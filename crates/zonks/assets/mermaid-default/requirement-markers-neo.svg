@@ -1,0 +1,15 @@
+<defs>
+    <marker id="MERMAID_NATIVE_ID_requirement-requirement_containsStart" refX="0" refY="10" markerWidth="20" markerHeight="20" orient="auto"
+            markerUnits="userSpaceOnUse">
+        <g>
+            <circle cx="10" cy="10" r="9" fill="none" stroke-width="MERMAID_THEME_strokeWidth"></circle>
+            <line x1="1" x2="19" y1="10" y2="10" stroke-width="MERMAID_THEME_strokeWidth"></line>
+            <line y1="1" y2="19" x1="10" x2="10" stroke-width="MERMAID_THEME_strokeWidth"></line>
+        </g>
+    </marker>
+</defs><defs>
+<marker id="MERMAID_NATIVE_ID_requirement-requirement_arrowEnd" refX="20" refY="10" markerWidth="20" markerHeight="20" orient="auto"
+        markerUnits="userSpaceOnUse" stroke-width="MERMAID_THEME_strokeWidth" viewBox="0 0 25 20">
+    <path d="M0,0&#10;      L20,10&#10;      M20,10&#10;      L0,20" stroke-linejoin="miter"></path>
+</marker>
+</defs>

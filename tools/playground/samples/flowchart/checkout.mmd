@@ -1,0 +1,11 @@
+flowchart LR
+    Cart([Cart]) --> Login{Signed in?}
+    Login -->|no| Guest[Guest details]
+    Login -->|yes| Address[Saved address]
+    Guest --> Payment
+    Address --> Payment[Payment]
+    Payment --> Valid{Approved?}
+    Valid -->|yes| Confirm[[Order confirmed]]
+    Valid -->|no| Retry[Choose another method]
+    Retry --> Payment
+    Confirm --> Mail[(Send receipt)]

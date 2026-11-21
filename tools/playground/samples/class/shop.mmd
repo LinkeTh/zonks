@@ -1,0 +1,21 @@
+classDiagram
+    class Repository {
+        <<interface>>
+        +find(id)
+        +save(entity)
+    }
+    class OrderService {
+        <<service>>
+        -Repository orders
+        +place(cart)
+        +cancel(id)
+    }
+    Repository <|.. SqlRepository
+    OrderService --> Repository : uses
+    Order *-- LineItem
+    Customer o-- Order
+    OrderService ..> Order
+    Order : +int id
+    Order : +total()
+    LineItem : +int quantity
+    Customer : +String name

@@ -1,0 +1,29 @@
+[package]
+name = "zonks-flow"
+description = "Deterministic, measured, compound flowchart layout"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+homepage.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+keywords = ["layout", "graph", "flowchart", "diagram"]
+categories = ["visualization"]
+readme = "README.md"
+
+[dependencies]
+serde = { workspace = true }
+rustc-hash = { workspace = true }
+libm = { workspace = true }
+
+[features]
+# Records every judged candidate's crossing events per stage and phase
+# timings in `LayoutResult::attribution` (measurement only).
+attribution = []
+
+[dev-dependencies]
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

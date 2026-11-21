@@ -1,0 +1,17 @@
+C4Container
+    title Observatory image archive
+    Person(observer, "Observer", "Looks up past observations")
+    System_Ext(camera, "Camera rig", "Uploads the night's exposures")
+    System_Boundary(archive, "Image archive") {
+        Container(portal, "Sky browser", "Web app", "Searches by target and date")
+        Container(ingest, "Ingest worker", "Rust", "Extracts exposure metadata")
+        ContainerDb(index, "Catalogue", "SQL", "Indexes targets and observation times")
+        ContainerDb(images, "Image store", "Object storage", "Keeps full-resolution exposures")
+    }
+    Rel(observer, portal, "Searches images")
+    Rel(camera, ingest, "Sends exposures")
+    Rel(ingest, index, "Indexes metadata")
+    Rel(ingest, images, "Stores originals")
+    Rel(portal, index, "Queries targets")
+    UpdateRelStyle(observer, portal, $offsetY="-30")
+    UpdateLayoutConfig($c4ShapeInRow="2")

@@ -1,0 +1,14 @@
+agentflow-beta TB
+    audio["Interview audio"]@{ shape: input }
+    flow transcription["Transcription desk"]
+        draft["Transcribe recording"]@{ shape: tool }
+        names["Check names against index"]@{ shape: task }
+        check["Unclear passages?"]@{ shape: decision }
+        draft --> names --> check
+    end
+    listen["Editor listens to marked passages"]@{ shape: task }
+    file["File transcript with recording"]@{ shape: action }
+    audio --> draft
+    check -- yes --> listen
+    check -- no --> file
+    listen --> file

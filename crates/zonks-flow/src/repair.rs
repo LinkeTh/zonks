@@ -1,0 +1,107 @@
+//! Scoped repair state. Ancestors repack changed boxes; siblings retain geometry.
+use crate::{diagnostics::*, geometry::*, hierarchy::Hierarchy, model::*};
+use std::collections::{BTreeMap, BTreeSet};
+#[derive(Default)]
+pub(crate) struct Repairs {
+    /// A previous grid candidate routed one edge over another's portal stub.
+    pub protect_portal_stubs: bool,
+    pub dirty: BTreeSet<ScopeId>,
+    gaps: BTreeMap<(ScopeId, i64), f64>,
+    boundaries: BTreeMap<(ScopeId, Side), f64>,
+    scopes: BTreeMap<ScopeId, f64>,
+    edges: BTreeMap<(ScopeId, EdgeId), usize>,
+    portals: BTreeMap<PortalId, usize>,
+    placement: Placement,
+    /// Every loop on its documented side (`spacing::end_sides` without
+    /// spilling): the engine's last repair when no candidate succeeds.
+    pub documented_loops: bool,
+}
+impl Repairs {
+    pub fn new(placement: Placement) -> Self {
+        Self {
+            placement,
+            ..Self::default()
+        }
+    }
+    fn invalidate(&mut self, h: &Hierarchy, mut scope: ScopeId) {
+        loop {
+            self.dirty.insert(scope);
+            let Some(parent) = h[scope].parent else {
+                break;
+            };
+            scope = parent;
+        }
+    }
+    pub fn apply(&mut self, h: &Hierarchy, feedback: &LayoutFeedback) {
+        self.dirty.clear();
+        match feedback {
+            LayoutFeedback::NeedSpace(d) => {
+                match d.target {
+                    SpaceTarget::RankGap { after_rank } => *self.gaps.entry((d.scope, after_rank)).or_default() += d.additional,
+                    SpaceTarget::BoundarySide { side } => *self.boundaries.entry((d.scope, side)).or_default() += d.additional,
+                    SpaceTarget::Scope => *self.scopes.entry(d.scope).or_default() += d.additional,
+                }
+                self.invalidate(h, d.scope);
+            }
+            LayoutFeedback::NeedTopologyRevision(d) => {
+                if let Some(edge) = d.edge {
+                    // Terminals are keyed by the segment's (layout) scope; a
+                    // demand may name an open group, whose edges its nearest
+                    // closed ancestor lays out (the validator reports the
+                    // containment owner).
+                    let scope = h[d.scope].layout;
+                    *self.edges.entry((scope, edge)).or_default() += 1;
+                    for p in h.portals.iter().filter(|p| p.edge == edge) {
+                        // A grid border follows its connector's requested side.
+                        if self.placement == Placement::Layered {
+                            *self.portals.entry(p.id).or_default() += 1;
+                        }
+                        self.invalidate(h, h.scope(Some(p.group)));
+                    }
+                }
+                self.invalidate(h, d.scope);
+            }
+            _ => {}
+        }
+    }
+    pub fn gap(&self, scope: ScopeId, rank: i64) -> f64 {
+        self.gaps.get(&(scope, rank)).copied().unwrap_or(0.0) + self.extra(scope)
+    }
+    pub fn extra(&self, scope: ScopeId) -> f64 {
+        self.scopes.get(&scope).copied().unwrap_or(0.0)
+    }
+    pub fn boundary(&self, scope: ScopeId, mut insets: Insets) -> Insets {
+        for side in [Side::Top, Side::Right, Side::Bottom, Side::Left] {
+            let value = crate::spacing::get(insets, side) + self.boundaries.get(&(scope, side)).copied().unwrap_or(0.0) + self.extra(scope);
+            crate::spacing::set_max(&mut insets, side, value);
+        }
+        insets
+    }
+    pub fn terminal_side(&self, scope: ScopeId, edge: EdgeId, side: Side) -> Side {
+        rotate(side, self.edges.get(&(scope, edge)).copied().unwrap_or(0))
+    }
+    pub fn portal_side(&self, portal: PortalId, side: Side) -> Side {
+        rotate(side, self.portals.get(&portal).copied().unwrap_or(0))
+    }
+    /// Whether a repair turned `portal` off whichever side it faces
+    /// (`portal_side` moves every side or none).
+    pub fn turned(&self, portal: PortalId) -> bool {
+        self.portals.get(&portal).is_some_and(|times| times % 4 != 0)
+    }
+    /// A repair that rotates `portal`'s side `times` steps (tests).
+    #[cfg(test)]
+    pub fn rotate_portal(&mut self, portal: PortalId, times: usize) {
+        *self.portals.entry(portal).or_default() += times;
+    }
+}
+fn rotate(mut side: Side, times: usize) -> Side {
+    for _ in 0..times % 4 {
+        side = match side {
+            Side::Left => Side::Right,
+            Side::Right => Side::Bottom,
+            Side::Bottom => Side::Top,
+            Side::Top => Side::Left,
+        };
+    }
+    side
+}

@@ -1,0 +1,49 @@
+{
+  "name": "zonks-playground",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "wasm": "cargo xtask wasm build",
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test src && playwright test",
+    "test:dist": "PLAYGROUND_DIST=1 playwright test",
+    "test:desktop": "bun run desktop:build && PLAYGROUND_DESKTOP=1 playwright test",
+    "desktop:fonts": "cargo xtask wasm desktop-fonts",
+    "desktop:build": "bun run desktop:fonts && tsc -p tsconfig.desktop.json && vite build --mode desktop",
+    "desktop:dev": "bun run desktop:fonts && vite --mode desktop --port 5174 --strictPort"
+  },
+  "dependencies": {
+    "@awesome.me/webawesome": "3.14.0",
+    "@codemirror/autocomplete": "6.20.4",
+    "@codemirror/commands": "6.11.1",
+    "@codemirror/language": "6.13.1",
+    "@codemirror/lint": "6.9.8",
+    "@codemirror/search": "6.7.2",
+    "@codemirror/state": "6.7.6",
+    "@codemirror/view": "6.43.15",
+    "@iconify-json/fa7-brands": "1.2.4",
+    "@iconify-json/fa7-regular": "1.2.3",
+    "@iconify-json/fa7-solid": "1.2.5",
+    "@lezer/highlight": "1.2.5",
+    "lucide-react": "1.73.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "@tauri-apps/api": "2.12.4",
+    "@tauri-apps/plugin-dialog": "2.8.4"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.1",
+    "@types/bun": "1.4.5",
+    "@types/node": "26.6.6",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.0",
+    "typescript": "7.0.2",
+    "vite": "8.3.8",
+    "@tauri-apps/cli": "2.12.4"
+  }
+}

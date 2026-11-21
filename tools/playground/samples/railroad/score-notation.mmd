@@ -1,0 +1,6 @@
+railroad-peg-beta
+score <- bar ("|" bar)* ;
+bar <- beat+ ;
+beat <- pitch duration? / "rest" ;
+pitch <- "C" / "D" / "E" / "F" / "G" / "A" / "B" ;
+duration <- "1" / "2" / "4" / "8" ;

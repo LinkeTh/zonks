@@ -1,0 +1,454 @@
+//! CSS `font-family` resolution over the supplied fonts (no host fonts).
+//!
+//! Each listed family resolves to the supplied faces carrying its name; the
+//! generic families and a few metric-compatible names resolve to the bundled
+//! Liberation families ([`family_aliases`]). Families the supplied fonts
+//! cannot satisfy are skipped; when none resolves, resolution fails.
+//! Within a family, CSS weight and style matching picks the face.
+//!
+//! Characters the faces of the list do not cover fall back per glyph to the
+//! supplied face that covers them and matches the requested style best
+//! ([`FaceSet::fallback_face`]); a character no supplied face covers fails
+//! explicitly (`measure::font_runs`).
+use anyhow::{Context, Result, ensure};
+use fontdb::{Database, ID, Style};
+use rustc_hash::FxHashMap;
+use std::borrow::Cow;
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, OnceLock};
+
+/// The generic families and the names the Liberation families are
+/// metric-compatible with, resolved to the bundled Liberation families.
+const ALIASES: &[(&str, &str)] = &[
+    ("arial", "Liberation Sans"),
+    ("helvetica", "Liberation Sans"),
+    ("courier", "Liberation Mono"),
+    ("courier new", "Liberation Mono"),
+    ("times", "Liberation Serif"),
+    ("times new roman", "Liberation Serif"),
+    ("sans-serif", "Liberation Sans"),
+    ("serif", "Liberation Serif"),
+    ("monospace", "Liberation Mono"),
+];
+
+/// The metric-compatible aliases and generic families (lower case) with
+/// the family each resolves to.
+pub(crate) fn family_aliases() -> &'static [(&'static str, &'static str)] {
+    ALIASES
+}
+
+/// Families after the first a `Font` keeps for per-glyph fallback.
+const LIST: usize = 3;
+/// Faces after the primary one a `Font` keeps: the further families'.
+const FACES: usize = 32;
+
+/// One font file: bytes in the binary (the bundled fonts), or bytes an
+/// application supplied, owned by its set.
+#[derive(Clone)]
+pub(crate) enum FontFile {
+    /// The bundled fonts, compiled in (feature `bundled-fonts`).
+    #[cfg_attr(all(not(feature = "bundled-fonts"), not(test)), expect(dead_code))]
+    Static(&'static [u8]),
+    Owned(Arc<Vec<u8>>),
+}
+
+impl FontFile {
+    pub(crate) fn data(&self) -> &[u8] {
+        match self {
+            Self::Static(bytes) => bytes,
+            Self::Owned(bytes) => bytes,
+        }
+    }
+
+    /// The file as a `fontdb` source, sharing the bytes.
+    pub(crate) fn source(&self) -> fontdb::Source {
+        fontdb::Source::Binary(match self {
+            Self::Static(bytes) => Arc::new(*bytes),
+            Self::Owned(bytes) => bytes.clone(),
+        })
+    }
+}
+
+/// The supplied fonts, indexed and parsed: built once per font set and
+/// shared by every render using it.
+pub(crate) struct FaceSet {
+    database: Database,
+    files: Vec<FontFile>,
+    faces: BTreeMap<ID, Slot>,
+    /// Per family name (ASCII lowercase), the faces naming it, in database
+    /// order: id, weight and whether the style is not normal.
+    families: rustc_hash::FxHashMap<String, Vec<(ID, u16, bool)>>,
+}
+
+/// A render's view of a [`FaceSet`]: the faces, with the session's
+/// caches when the render runs in one (shaped runs are memoized there,
+/// `measure::font_runs`). Dereferences to the set.
+#[derive(Clone, Copy)]
+pub(crate) struct FontBook<'a> {
+    faces: &'a FaceSet,
+    caches: Option<&'a crate::cache::Caches>,
+}
+
+impl<'a> FontBook<'a> {
+    pub(crate) fn new(faces: &'a FaceSet, caches: Option<&'a crate::cache::Caches>) -> Self {
+        Self { faces, caches }
+    }
+
+    /// The session's caches, if the render runs in one.
+    pub(crate) fn caches(&self) -> Option<&'a crate::cache::Caches> {
+        self.caches
+    }
+}
+
+impl std::ops::Deref for FontBook<'_> {
+    type Target = FaceSet;
+    fn deref(&self) -> &FaceSet {
+        self.faces
+    }
+}
+
+/// A face of the set: its file and its index there, and the face parsed
+/// for shaping on first use, kept with the set, as are its shape plans.
+struct Slot {
+    file: usize,
+    index: u32,
+    parsed: OnceLock<ParsedFace>,
+    plans: Mutex<FxHashMap<PlanKey, Arc<rustybuzz::ShapePlan>>>,
+}
+
+/// What a face's shape plan depends on besides the face: the weight (the
+/// variation coordinates of a variable face) and the segment properties.
+type PlanKey = (u16, rustybuzz::Direction, Option<rustybuzz::Script>, Option<rustybuzz::Language>);
+
+/// The most shape plans a face keeps.
+const PLANS_PER_FACE: usize = 64;
+
+/// `rustybuzz::Face::from_slice`'s result (`None`: the data does not
+/// parse), borrowing the bytes of [`ParsedFace`]'s file.
+type MaybeFace<'a> = Option<rustybuzz::Face<'a>>;
+
+self_cell::self_cell!(
+    /// A font file (sharing its bytes) with one of its faces parsed from
+    /// them: a parsed face borrows the bytes it is parsed from.
+    struct ParsedFace {
+        owner: FontFile,
+        #[covariant]
+        dependent: MaybeFace,
+    }
+);
+
+/// A resolved face and the size it is used at, with the style requested
+/// (a face lighter or more upright than requested is synthesized) and the
+/// faces of the further families of its CSS list (per-glyph fallback).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Font {
+    pub(crate) face: ID,
+    pub(crate) size: f64,
+    pub(crate) weight: u16,
+    pub(crate) italic: bool,
+    pub(crate) list: [Option<ID>; FACES],
+}
+
+/// What shaping reads of a [`Font`] (`measure::font_runs`): everything
+/// but the size.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct FaceKey {
+    face: ID,
+    weight: u16,
+    italic: bool,
+    list: [Option<ID>; FACES],
+}
+
+impl Font {
+    pub(crate) fn face_key(&self) -> FaceKey {
+        FaceKey {
+            face: self.face,
+            weight: self.weight,
+            italic: self.italic,
+            list: self.list,
+        }
+    }
+}
+
+impl FaceSet {
+    pub(crate) fn new(files: &[FontFile]) -> Result<Self> {
+        crate::fonts::check_sizes(files.iter().map(|f| f.data().len()))?;
+        let mut database = Database::new();
+        let mut faces = BTreeMap::new();
+        for (i, file) in files.iter().enumerate() {
+            let before = database.len();
+            for id in database.load_font_source(file.source()) {
+                let index = database.face(id).context("unknown face")?.index;
+                faces.insert(
+                    id,
+                    Slot {
+                        file: i,
+                        index,
+                        parsed: OnceLock::new(),
+                        plans: Mutex::default(),
+                    },
+                );
+            }
+            ensure!(database.len() > before, "unreadable font data");
+        }
+        let mut families = rustc_hash::FxHashMap::<String, Vec<(ID, u16, bool)>>::default();
+        for face in database.faces() {
+            for (name, _) in &face.families {
+                let named = families.entry(name.to_ascii_lowercase()).or_default();
+                if named.last().is_none_or(|last| last.0 != face.id) {
+                    named.push((face.id, face.weight.0, face.style != Style::Normal));
+                }
+            }
+        }
+        Ok(Self {
+            database,
+            files: files.to_vec(),
+            faces,
+            families,
+        })
+    }
+
+    /// The shape plan of `face` (face `id` of this set, at `weight`) for a
+    /// buffer with these segment properties: `rustybuzz::shape`'s plan, kept
+    /// with the face (up to [`PLANS_PER_FACE`]) since it depends on nothing
+    /// else.
+    pub(crate) fn shape_plan(
+        &self,
+        id: ID,
+        face: &rustybuzz::Face<'_>,
+        weight: u16,
+        direction: rustybuzz::Direction,
+        script: Option<rustybuzz::Script>,
+        language: Option<rustybuzz::Language>,
+    ) -> Arc<rustybuzz::ShapePlan> {
+        let build = |language: Option<&rustybuzz::Language>| Arc::new(rustybuzz::ShapePlan::new(face, direction, script, language, &[]));
+        let slot = self.faces.get(&id).expect("a face shaped from this set is in it");
+        let key = (weight, direction, script, language);
+        if let Some(plan) = slot.plans.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
+            return plan.clone();
+        }
+        let plan = build(key.3.as_ref());
+        let mut plans = slot.plans.lock().unwrap_or_else(|e| e.into_inner());
+        if plans.len() < PLANS_PER_FACE {
+            plans.entry(key).or_insert_with(|| plan.clone());
+        }
+        plan
+    }
+
+    /// Face `id` parsed for shaping and metrics; `None` for a face not in
+    /// the set or whose data does not parse. Each face is parsed once and
+    /// kept with the set.
+    pub(crate) fn face(&self, id: ID) -> Option<Cow<'_, rustybuzz::Face<'_>>> {
+        let slot = self.faces.get(&id)?;
+        slot.parsed
+            .get_or_init(|| ParsedFace::new(self.files[slot.file].clone(), |file| rustybuzz::Face::from_slice(file.data(), slot.index)))
+            .borrow_dependent()
+            .as_ref()
+            .map(Cow::Borrowed)
+    }
+
+    /// [`Self::font`], or the generic `serif` when no family of the list is
+    /// available. Renderers whose text needs a supplied family use
+    /// [`Self::font`].
+    pub(crate) fn font_or_standard(&self, families: &str, weight: u16, italic: bool, size: f64) -> Result<Font> {
+        let none = parse_family_list(families)?
+            .iter()
+            .all(|family| self.family_faces(family, weight, italic).is_empty());
+        if none {
+            self.font("serif", weight, italic, size)
+        } else {
+            self.font(families, weight, italic, size)
+        }
+    }
+
+    /// The `font-family` text draws with for [`Self::font_or_standard`]:
+    /// `families`, or `serif` when none of them is available.
+    pub(crate) fn drawn_family(&self, families: &str, weight: u16, italic: bool) -> Result<String> {
+        let none = parse_family_list(families)?
+            .iter()
+            .all(|family| self.family_faces(family, weight, italic).is_empty());
+        Ok(if none { "serif".into() } else { families.into() })
+    }
+
+    /// The font for a CSS `font-family` list at `weight` and style: the
+    /// first resolvable family's face (CSS font matching within the
+    /// family; a missing bold or italic face is synthesized), and the faces
+    /// of up to three further resolvable families for per-glyph fallback.
+    pub(crate) fn font(&self, families: &str, weight: u16, italic: bool, size: f64) -> Result<Font> {
+        let mut faces = vec![];
+        let mut resolved = 0;
+        for family in parse_family_list(families)? {
+            let found = self.family_faces(&family, weight, italic);
+            if !found.is_empty() {
+                resolved += 1;
+            }
+            for face in found {
+                if !faces.contains(&face) {
+                    faces.push(face);
+                }
+            }
+        }
+        let (&face, rest) = faces
+            .split_first()
+            .with_context(|| format!("no supplied font matches font-family {families:?}"))?;
+        ensure!(
+            resolved <= LIST + 1 && rest.len() <= FACES,
+            "font-family lists with more than {LIST} fallback families are not implemented"
+        );
+        let mut list = [None; FACES];
+        for (slot, face) in list.iter_mut().zip(rest) {
+            *slot = Some(*face);
+        }
+        Ok(Font {
+            face,
+            size,
+            weight,
+            italic,
+            list,
+        })
+    }
+
+    /// The faces of one family: at most one supplied face.
+    fn family_faces(&self, family: &str, weight: u16, italic: bool) -> Vec<ID> {
+        self.family_face(family, weight, italic).into_iter().collect()
+    }
+
+    /// CSS font matching within one family (aliases applied): the
+    /// requested slope if the family has it, then the weight (exact; for
+    /// 400 to 500 heavier up to 500, then lighter, then heavier; below 400
+    /// lighter first; above 500 heavier first).
+    fn family_face(&self, family: &str, weight: u16, italic: bool) -> Option<ID> {
+        let lower = family.to_lowercase();
+        let name = ALIASES.iter().find(|(alias, _)| *alias == lower).map_or(family, |(_, target)| target);
+        // The faces with a family name equal to `name` ignoring ASCII case.
+        let candidates: &[(ID, u16, bool)] = self.families.get(&name.to_ascii_lowercase()).map_or(&[], Vec::as_slice);
+        let styled: Vec<(ID, u16)> = candidates.iter().filter(|f| f.2 == italic).map(|f| (f.0, f.1)).collect();
+        let pool: Vec<(ID, u16)> = if styled.is_empty() {
+            candidates.iter().map(|f| (f.0, f.1)).collect()
+        } else {
+            styled
+        };
+        let lighter = || pool.iter().filter(|f| f.1 < weight).max_by_key(|f| f.1);
+        let heavier = || pool.iter().filter(|f| f.1 > weight).min_by_key(|f| f.1);
+        pool.iter()
+            .find(|f| f.1 == weight)
+            .or_else(|| {
+                if (400..=500).contains(&weight) {
+                    pool.iter()
+                        .filter(|f| f.1 > weight && f.1 <= 500)
+                        .min_by_key(|f| f.1)
+                        .or_else(lighter)
+                        .or_else(heavier)
+                } else if weight < 400 {
+                    lighter().or_else(heavier)
+                } else {
+                    heavier().or_else(lighter)
+                }
+            })
+            .map(|f| f.0)
+    }
+
+    /// Whether face `id` has a glyph for `c`.
+    pub(crate) fn covers(&self, id: ID, c: char) -> Result<bool> {
+        ensure!(self.faces.contains_key(&id), "font data unavailable");
+        Ok(self.face(id).is_some_and(|f| f.glyph_index(c).is_some()))
+    }
+
+    /// The supplied faces that have a glyph for `c`,
+    /// in the order they were supplied.
+    pub(crate) fn covering_faces(&self, c: char) -> Result<Vec<ID>> {
+        let mut out = vec![];
+        for face in self.database.faces() {
+            if self.covers(face.id, c)? {
+                out.push(face.id);
+            }
+        }
+        Ok(out)
+    }
+
+    /// The supplied face that draws `c` when no face of the CSS family
+    /// list covers it: of the faces covering `c`, the one with the
+    /// requested style, then the nearest weight; the first supplied on a
+    /// tie.
+    pub(crate) fn fallback_face(&self, c: char, weight: u16, italic: bool) -> Result<Option<ID>> {
+        let mut best: Option<((bool, u16), ID)> = None;
+        for face in self.covering_faces(c)? {
+            let info = self.database.face(face).context("unknown face")?;
+            let key = ((info.style != Style::Normal) != italic, info.weight.0.abs_diff(weight));
+            if best.is_none_or(|(k, _)| key < k) {
+                best = Some((key, face));
+            }
+        }
+        Ok(best.map(|(_, face)| face))
+    }
+
+    pub(crate) fn database(&self) -> &Database {
+        &self.database
+    }
+}
+
+/// The family of text whose `font-family` is never set: the generic
+/// `serif`.
+pub(crate) const INITIAL_FAMILY: &str = "serif";
+
+/// Whether CSSOM's `setProperty('font-family', value)` drops `value`: a `;`
+/// outside strings ends the declaration (Mermaid's default `fontFamily`
+/// ends with one).
+pub(crate) fn dropped_family(value: &str) -> bool {
+    let mut quote = None;
+    let mut escaped = false;
+    for c in value.chars() {
+        match (quote, c) {
+            _ if escaped => escaped = false,
+            (_, '\\') => escaped = true,
+            (Some(q), c) if c == q => quote = None,
+            (None, '"' | '\'') => quote = Some(c),
+            (None, ';') => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
+/// The family names of a CSS `font-family` value: comma separated, each
+/// either a quoted string or a sequence of identifiers joined by single
+/// spaces.
+fn parse_family_list(value: &str) -> Result<Vec<String>> {
+    let mut families = vec![];
+    for part in value.split(',') {
+        let part = part.trim_matches(|c: char| c.is_ascii_whitespace());
+        let name = if let Some(quoted) = part
+            .strip_prefix('"')
+            .and_then(|p| p.strip_suffix('"'))
+            .or_else(|| part.strip_prefix('\'').and_then(|p| p.strip_suffix('\'')))
+        {
+            ensure!(!quoted.contains(['"', '\'', '\\']), "unsupported font-family {value:?}");
+            quoted.to_owned()
+        } else {
+            // Unquoted names are CSS identifiers; a CSS-wide keyword or
+            // `default` invalidates the whole declaration (Chromium then
+            // inherits the font), which is not modeled.
+            let idents: Vec<&str> = part.split_ascii_whitespace().collect();
+            let ident = |w: &str| {
+                let body = w.strip_prefix('-').unwrap_or(w);
+                body.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+                    && w.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+            };
+            let keyword = |w: &str| {
+                ["inherit", "initial", "unset", "revert", "revert-layer", "default"]
+                    .iter()
+                    .any(|k| w.eq_ignore_ascii_case(k))
+            };
+            ensure!(
+                !idents.is_empty() && idents.iter().all(|w| ident(w)) && !(idents.len() == 1 && keyword(idents[0])),
+                "unsupported font-family {value:?}"
+            );
+            idents.join(" ")
+        };
+        families.push(name);
+    }
+    Ok(families)
+}
+
+#[cfg(test)]
+mod tests;

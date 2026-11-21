@@ -1,0 +1,885 @@
+{
+  "semantic": {
+    "nodes": [
+      {
+        "id": 1,
+        "parent": 0,
+        "label": "c0",
+        "source": null
+      },
+      {
+        "id": 3,
+        "parent": 2,
+        "label": "c1",
+        "source": null
+      },
+      {
+        "id": 5,
+        "parent": 4,
+        "label": "c7",
+        "source": null
+      },
+      {
+        "id": 7,
+        "parent": 6,
+        "label": "c2",
+        "source": null
+      },
+      {
+        "id": 9,
+        "parent": 8,
+        "label": "c3",
+        "source": null
+      },
+      {
+        "id": 11,
+        "parent": 10,
+        "label": "c4",
+        "source": null
+      },
+      {
+        "id": 13,
+        "parent": 12,
+        "label": "c5",
+        "source": null
+      },
+      {
+        "id": 15,
+        "parent": 14,
+        "label": "c6",
+        "source": null
+      },
+      {
+        "id": 17,
+        "parent": 16,
+        "label": "c9",
+        "source": null
+      },
+      {
+        "id": 18,
+        "parent": null,
+        "label": "root_start",
+        "source": null
+      }
+    ],
+    "groups": [
+      {
+        "id": 0,
+        "parent": null,
+        "label": "State1_____________",
+        "direction": "Down",
+        "source": null
+      },
+      {
+        "id": 2,
+        "parent": null,
+        "label": "State2_____________",
+        "direction": "Down",
+        "source": null
+      },
+      {
+        "id": 4,
+        "parent": null,
+        "label": "State3_____________",
+        "direction": "Down",
+        "source": null
+      },
+      {
+        "id": 6,
+        "parent": null,
+        "label": "State4_____________",
+        "direction": "Down",
+        "source": null
+      },
+      {
+        "id": 8,
+        "parent": null,
+        "label": "State5_____________",
+        "direction": "Down",
+        "source": null
+      },
+      {
+        "id": 10,
+        "parent": null,
+        "label": "State6_____________",
+        "direction": "Down",
+        "source": null
+      },
+      {
+        "id": 12,
+        "parent": null,
+        "label": "State7_____________",
+        "direction": "Down",
+        "source": null
+      },
+      {
+        "id": 14,
+        "parent": null,
+        "label": "State8_____________",
+        "direction": "Down",
+        "source": null
+      },
+      {
+        "id": 16,
+        "parent": null,
+        "label": "State9_____________",
+        "direction": "Down",
+        "source": null
+      }
+    ],
+    "edges": [
+      {
+        "id": 0,
+        "source": {
+          "Node": 18
+        },
+        "target": {
+          "Group": 0
+        },
+        "min_span": 1,
+        "weight": 1,
+        "visible": true,
+        "label": "",
+        "source_span": null
+      },
+      {
+        "id": 1,
+        "source": {
+          "Group": 0
+        },
+        "target": {
+          "Group": 2
+        },
+        "min_span": 1,
+        "weight": 1,
+        "visible": true,
+        "label": "Transition1_____",
+        "source_span": null
+      },
+      {
+        "id": 2,
+        "source": {
+          "Group": 2
+        },
+        "target": {
+          "Group": 6
+        },
+        "min_span": 1,
+        "weight": 1,
+        "visible": true,
+        "label": "Transition2_____",
+        "source_span": null
+      },
+      {
+        "id": 3,
+        "source": {
+          "Group": 2
+        },
+        "target": {
+          "Group": 4
+        },
+        "min_span": 1,
+        "weight": 1,
+        "visible": true,
+        "label": "Transition3_____",
+        "source_span": null
+      },
+      {
+        "id": 4,
+        "source": {
+          "Group": 4
+        },
+        "target": {
+          "Group": 2
+        },
+        "min_span": 1,
+        "weight": 1,
+        "visible": true,
+        "label": "",
+        "source_span": null
+      },
+      {
+        "id": 5,
+        "source": {
+          "Group": 6
+        },
+        "target": {
+          "Group": 2
+        },
+        "min_span": 1,
+        "weight": 1,
+        "visible": true,
+        "label": "Transition5_____",
+        "source_span": null
+      },
+      {
+        "id": 6,
+        "source": {
+          "Group": 6
+        },
+        "target": {
+          "Group": 8
+        },
+        "min_span": 1,
+        "weight": 1,
+        "visible": true,
+        "label": "Transition6_____",
+        "source_span": null
+      },
+      {
+        "id": 7,
+        "source": {
+          "Group": 8
+        },
+        "target": {
+          "Group": 10
+        },
+        "min_span": 1,
+        "weight": 1,
+        "visible": true,
+        "label": "Transition7_____",
+        "source_span": null
+      },
+      {
+        "id": 8,
+        "source": {
+          "Group": 10
+        },
+        "target": {
+          "Group": 6
+        },
+        "min_span": 1,
+        "weight": 1,
+        "visible": true,
+        "label": "Transition8_____",
+        "source_span": null
+      },
+      {
+        "id": 9,
+        "source": {
+          "Group": 2
+        },
+        "target": {
+          "Group": 12
+        },
+        "min_span": 1,
+        "weight": 1,
+        "visible": true,
+        "label": "Transition4_____",
+        "source_span": null
+      },
+      {
+        "id": 10,
+        "source": {
+          "Group": 6
+        },
+        "target": {
+          "Group": 12
+        },
+        "min_span": 1,
+        "weight": 1,
+        "visible": true,
+        "label": "Transition4_____",
+        "source_span": null
+      },
+      {
+        "id": 11,
+        "source": {
+          "Group": 8
+        },
+        "target": {
+          "Group": 12
+        },
+        "min_span": 1,
+        "weight": 1,
+        "visible": true,
+        "label": "Transition4_____",
+        "source_span": null
+      },
+      {
+        "id": 12,
+        "source": {
+          "Group": 10
+        },
+        "target": {
+          "Group": 12
+        },
+        "min_span": 1,
+        "weight": 1,
+        "visible": true,
+        "label": "Transition4_____",
+        "source_span": null
+      },
+      {
+        "id": 13,
+        "source": {
+          "Group": 12
+        },
+        "target": {
+          "Group": 0
+        },
+        "min_span": 1,
+        "weight": 1,
+        "visible": true,
+        "label": "Transition9_____",
+        "source_span": null
+      },
+      {
+        "id": 14,
+        "source": {
+          "Group": 8
+        },
+        "target": {
+          "Group": 14
+        },
+        "min_span": 1,
+        "weight": 1,
+        "visible": true,
+        "label": "Transition10____",
+        "source_span": null
+      },
+      {
+        "id": 15,
+        "source": {
+          "Group": 14
+        },
+        "target": {
+          "Group": 8
+        },
+        "min_span": 1,
+        "weight": 1,
+        "visible": true,
+        "label": "Transition11____",
+        "source_span": null
+      },
+      {
+        "id": 16,
+        "source": {
+          "Group": 16
+        },
+        "target": {
+          "Group": 14
+        },
+        "min_span": 1,
+        "weight": 1,
+        "visible": true,
+        "label": "Transition12____",
+        "source_span": null
+      }
+    ],
+    "rank_constraints": [],
+    "order_constraints": []
+  },
+  "nodes": [
+    {
+      "id": 1,
+      "size": {
+        "width": 136.0,
+        "height": 37.0
+      },
+      "shape": "Rectangle",
+      "margins": {
+        "top": 0.0,
+        "right": 0.0,
+        "bottom": 0.0,
+        "left": 0.0
+      }
+    },
+    {
+      "id": 3,
+      "size": {
+        "width": 136.0,
+        "height": 37.0
+      },
+      "shape": "Rectangle",
+      "margins": {
+        "top": 0.0,
+        "right": 0.0,
+        "bottom": 0.0,
+        "left": 0.0
+      }
+    },
+    {
+      "id": 5,
+      "size": {
+        "width": 136.0,
+        "height": 37.0
+      },
+      "shape": "Rectangle",
+      "margins": {
+        "top": 0.0,
+        "right": 0.0,
+        "bottom": 0.0,
+        "left": 0.0
+      }
+    },
+    {
+      "id": 7,
+      "size": {
+        "width": 136.0,
+        "height": 37.0
+      },
+      "shape": "Rectangle",
+      "margins": {
+        "top": 0.0,
+        "right": 0.0,
+        "bottom": 0.0,
+        "left": 0.0
+      }
+    },
+    {
+      "id": 9,
+      "size": {
+        "width": 136.0,
+        "height": 37.0
+      },
+      "shape": "Rectangle",
+      "margins": {
+        "top": 0.0,
+        "right": 0.0,
+        "bottom": 0.0,
+        "left": 0.0
+      }
+    },
+    {
+      "id": 11,
+      "size": {
+        "width": 136.0,
+        "height": 37.0
+      },
+      "shape": "Rectangle",
+      "margins": {
+        "top": 0.0,
+        "right": 0.0,
+        "bottom": 0.0,
+        "left": 0.0
+      }
+    },
+    {
+      "id": 13,
+      "size": {
+        "width": 136.0,
+        "height": 37.0
+      },
+      "shape": "Rectangle",
+      "margins": {
+        "top": 0.0,
+        "right": 0.0,
+        "bottom": 0.0,
+        "left": 0.0
+      }
+    },
+    {
+      "id": 15,
+      "size": {
+        "width": 136.0,
+        "height": 37.0
+      },
+      "shape": "Rectangle",
+      "margins": {
+        "top": 0.0,
+        "right": 0.0,
+        "bottom": 0.0,
+        "left": 0.0
+      }
+    },
+    {
+      "id": 17,
+      "size": {
+        "width": 136.0,
+        "height": 37.0
+      },
+      "shape": "Rectangle",
+      "margins": {
+        "top": 0.0,
+        "right": 0.0,
+        "bottom": 0.0,
+        "left": 0.0
+      }
+    },
+    {
+      "id": 18,
+      "size": {
+        "width": 14.0,
+        "height": 14.0
+      },
+      "shape": "Ellipse",
+      "margins": {
+        "top": 0.0,
+        "right": 0.0,
+        "bottom": 0.0,
+        "left": 0.0
+      }
+    }
+  ],
+  "groups": [
+    {
+      "id": 0,
+      "title": {
+        "width": 141.6953125,
+        "height": 21.0
+      },
+      "padding": {
+        "top": 8.0,
+        "right": 24.0,
+        "bottom": 24.0,
+        "left": 24.0
+      }
+    },
+    {
+      "id": 2,
+      "title": {
+        "width": 141.6953125,
+        "height": 21.0
+      },
+      "padding": {
+        "top": 8.0,
+        "right": 24.0,
+        "bottom": 24.0,
+        "left": 24.0
+      }
+    },
+    {
+      "id": 4,
+      "title": {
+        "width": 141.6953125,
+        "height": 21.0
+      },
+      "padding": {
+        "top": 8.0,
+        "right": 24.0,
+        "bottom": 24.0,
+        "left": 24.0
+      }
+    },
+    {
+      "id": 6,
+      "title": {
+        "width": 141.6953125,
+        "height": 21.0
+      },
+      "padding": {
+        "top": 8.0,
+        "right": 24.0,
+        "bottom": 24.0,
+        "left": 24.0
+      }
+    },
+    {
+      "id": 8,
+      "title": {
+        "width": 141.6953125,
+        "height": 21.0
+      },
+      "padding": {
+        "top": 8.0,
+        "right": 24.0,
+        "bottom": 24.0,
+        "left": 24.0
+      }
+    },
+    {
+      "id": 10,
+      "title": {
+        "width": 141.6953125,
+        "height": 21.0
+      },
+      "padding": {
+        "top": 8.0,
+        "right": 24.0,
+        "bottom": 24.0,
+        "left": 24.0
+      }
+    },
+    {
+      "id": 12,
+      "title": {
+        "width": 141.6953125,
+        "height": 21.0
+      },
+      "padding": {
+        "top": 8.0,
+        "right": 24.0,
+        "bottom": 24.0,
+        "left": 24.0
+      }
+    },
+    {
+      "id": 14,
+      "title": {
+        "width": 141.6953125,
+        "height": 21.0
+      },
+      "padding": {
+        "top": 8.0,
+        "right": 24.0,
+        "bottom": 24.0,
+        "left": 24.0
+      }
+    },
+    {
+      "id": 16,
+      "title": {
+        "width": 141.6953125,
+        "height": 21.0
+      },
+      "padding": {
+        "top": 8.0,
+        "right": 24.0,
+        "bottom": 24.0,
+        "left": 24.0
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": 0,
+      "label": null,
+      "source_marker": {
+        "length": 0.0,
+        "width": 0.0
+      },
+      "target_marker": {
+        "length": 19.0,
+        "width": 14.0
+      }
+    },
+    {
+      "id": 1,
+      "label": {
+        "width": 107.666015625,
+        "height": 21.0
+      },
+      "source_marker": {
+        "length": 0.0,
+        "width": 0.0
+      },
+      "target_marker": {
+        "length": 19.0,
+        "width": 14.0
+      }
+    },
+    {
+      "id": 2,
+      "label": {
+        "width": 107.666015625,
+        "height": 21.0
+      },
+      "source_marker": {
+        "length": 0.0,
+        "width": 0.0
+      },
+      "target_marker": {
+        "length": 19.0,
+        "width": 14.0
+      }
+    },
+    {
+      "id": 3,
+      "label": {
+        "width": 107.666015625,
+        "height": 21.0
+      },
+      "source_marker": {
+        "length": 0.0,
+        "width": 0.0
+      },
+      "target_marker": {
+        "length": 19.0,
+        "width": 14.0
+      }
+    },
+    {
+      "id": 4,
+      "label": null,
+      "source_marker": {
+        "length": 0.0,
+        "width": 0.0
+      },
+      "target_marker": {
+        "length": 19.0,
+        "width": 14.0
+      }
+    },
+    {
+      "id": 5,
+      "label": {
+        "width": 107.666015625,
+        "height": 21.0
+      },
+      "source_marker": {
+        "length": 0.0,
+        "width": 0.0
+      },
+      "target_marker": {
+        "length": 19.0,
+        "width": 14.0
+      }
+    },
+    {
+      "id": 6,
+      "label": {
+        "width": 107.666015625,
+        "height": 21.0
+      },
+      "source_marker": {
+        "length": 0.0,
+        "width": 0.0
+      },
+      "target_marker": {
+        "length": 19.0,
+        "width": 14.0
+      }
+    },
+    {
+      "id": 7,
+      "label": {
+        "width": 107.666015625,
+        "height": 21.0
+      },
+      "source_marker": {
+        "length": 0.0,
+        "width": 0.0
+      },
+      "target_marker": {
+        "length": 19.0,
+        "width": 14.0
+      }
+    },
+    {
+      "id": 8,
+      "label": {
+        "width": 107.666015625,
+        "height": 21.0
+      },
+      "source_marker": {
+        "length": 0.0,
+        "width": 0.0
+      },
+      "target_marker": {
+        "length": 19.0,
+        "width": 14.0
+      }
+    },
+    {
+      "id": 9,
+      "label": {
+        "width": 107.666015625,
+        "height": 21.0
+      },
+      "source_marker": {
+        "length": 0.0,
+        "width": 0.0
+      },
+      "target_marker": {
+        "length": 19.0,
+        "width": 14.0
+      }
+    },
+    {
+      "id": 10,
+      "label": {
+        "width": 107.666015625,
+        "height": 21.0
+      },
+      "source_marker": {
+        "length": 0.0,
+        "width": 0.0
+      },
+      "target_marker": {
+        "length": 19.0,
+        "width": 14.0
+      }
+    },
+    {
+      "id": 11,
+      "label": {
+        "width": 107.666015625,
+        "height": 21.0
+      },
+      "source_marker": {
+        "length": 0.0,
+        "width": 0.0
+      },
+      "target_marker": {
+        "length": 19.0,
+        "width": 14.0
+      }
+    },
+    {
+      "id": 12,
+      "label": {
+        "width": 107.666015625,
+        "height": 21.0
+      },
+      "source_marker": {
+        "length": 0.0,
+        "width": 0.0
+      },
+      "target_marker": {
+        "length": 19.0,
+        "width": 14.0
+      }
+    },
+    {
+      "id": 13,
+      "label": {
+        "width": 107.666015625,
+        "height": 21.0
+      },
+      "source_marker": {
+        "length": 0.0,
+        "width": 0.0
+      },
+      "target_marker": {
+        "length": 19.0,
+        "width": 14.0
+      }
+    },
+    {
+      "id": 14,
+      "label": {
+        "width": 107.666015625,
+        "height": 21.0
+      },
+      "source_marker": {
+        "length": 0.0,
+        "width": 0.0
+      },
+      "target_marker": {
+        "length": 19.0,
+        "width": 14.0
+      }
+    },
+    {
+      "id": 15,
+      "label": {
+        "width": 106.626953125,
+        "height": 21.0
+      },
+      "source_marker": {
+        "length": 0.0,
+        "width": 0.0
+      },
+      "target_marker": {
+        "length": 19.0,
+        "width": 14.0
+      }
+    },
+    {
+      "id": 16,
+      "label": {
+        "width": 107.666015625,
+        "height": 21.0
+      },
+      "source_marker": {
+        "length": 0.0,
+        "width": 0.0
+      },
+      "target_marker": {
+        "length": 19.0,
+        "width": 14.0
+      }
+    }
+  ]
+}

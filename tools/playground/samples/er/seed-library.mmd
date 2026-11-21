@@ -1,0 +1,26 @@
+erDiagram
+    VARIETY ||--o{ SEED_LOT : identifies
+    GROWER ||--o{ SEED_LOT : donates
+    GROWER ||--o{ WITHDRAWAL : requests
+    SEED_LOT ||--o{ WITHDRAWAL : supplies
+    VARIETY {
+        int variety_id PK
+        string crop
+        string cultivar
+    }
+    GROWER {
+        int grower_id PK
+        string name
+    }
+    SEED_LOT {
+        int lot_id PK
+        int variety_id FK
+        int donor_id FK
+        date harvested
+    }
+    WITHDRAWAL {
+        int withdrawal_id PK
+        int grower_id FK
+        int lot_id FK
+        int packets
+    }

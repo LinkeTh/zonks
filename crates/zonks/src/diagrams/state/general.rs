@@ -1,0 +1,55 @@
+//! State diagrams on the shared renderer (`stateRenderer-v3-unified`): the
+//! state grammar and `StateDB` build `data4Layout`, which the shared
+//! graph renderer ([`crate::diagrams::graph`]) lays out and paints.
+use crate::config::RenderConfig;
+use crate::diagrams::graph::general::{self, Front, render_front};
+use anyhow::{Result, ensure};
+
+/// The SVG for `source` rendered as `id`.
+pub(crate) fn render(
+    source: &str,
+    id: &str,
+    config: &RenderConfig,
+    fonts: &crate::fonts::RenderFonts,
+    icons: &crate::engine::IconPacks,
+) -> Result<String> {
+    let cfg = &config.resolved.config;
+    let (src, settings) = general::source(config, source, id, &["stateDiagram"], "general state")?;
+    let mut db = super::db::parse_db_with(&src.code, cfg)?;
+    let site = |_: crate::diagnostics::Element, _: &str| None;
+    let mut data = db.data().map_err(anyhow::Error::msg)?;
+    // `click` links, painted like flowchart links (a later link on a state
+    // replaces an earlier one); links to unknown states are ignored.
+    let strip = |v: &str| v.trim_start_matches('"').trim_end_matches('"').to_owned();
+    for link in &db.links {
+        let Some(node) = data.nodes.iter_mut().find(|n| n.id == link.state) else {
+            continue;
+        };
+        ensure!(!node.is_group, "links on composite states are not implemented");
+        node.link = Some(strip(&link.url));
+        node.link_target = Some("_blank".into());
+        let tooltip = strip(&link.tooltip);
+        if !tooltip.is_empty() {
+            node.tooltip = Some(tooltip);
+        }
+    }
+    render_front(
+        Front {
+            data,
+            settings,
+            direction: Some(db.direction()),
+            title: db.diagram_title.clone(),
+            acc_title: db.acc_title.clone(),
+            acc_description: db.acc_description.clone(),
+            site: &site,
+            class_defs: Some(db.class_defs()),
+        },
+        id,
+        config,
+        fonts,
+        icons,
+    )
+}
+
+#[cfg(test)]
+mod tests;

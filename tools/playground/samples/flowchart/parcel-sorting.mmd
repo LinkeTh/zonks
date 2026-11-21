@@ -1,0 +1,12 @@
+flowchart TD
+    Scan[Scan parcel] --> Readable{Label readable?}
+    Readable -->|No| Desk[Look up the address]
+    Desk --> Resolve{Address found?}
+    Resolve -->|No| Hold[Hold for sender]
+    Resolve -->|Yes| Print[Print a new label]
+    Print --> Scan
+    Readable -->|Yes| Sort{Local postcode?}
+    Sort -->|Yes| Van[Load delivery van]
+    Sort -->|No| Hub[Route to transfer hub]
+    Van --> Manifest[(Dispatch manifest)]
+    Hub --> Manifest

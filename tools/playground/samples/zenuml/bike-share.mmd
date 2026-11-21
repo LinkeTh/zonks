@@ -1,0 +1,12 @@
+zenuml
+    Kiosk.startRide() {
+        Passes.checkMembership() {
+            if (passValid) {
+                Dock.releaseBike() {
+                    openLatch() {
+                        return unlocked
+                    }
+                }
+            }
+        }
+    }

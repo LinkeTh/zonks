@@ -1,0 +1,45 @@
+<defs>
+    <marker id="MERMAID_NATIVE_ID_er-onlyOneStart" class="marker onlyOne er" refX="0" refY="9" markerWidth="18" markerHeight="18" orient="auto"
+            markerUnits="userSpaceOnUse">
+        <path d="M9,0 L9,18 M15,0 L15,18" stroke-width="MERMAID_THEME_strokeWidth"></path>
+    </marker>
+</defs><defs>
+<marker id="MERMAID_NATIVE_ID_er-onlyOneEnd" class="marker onlyOne er" refX="18" refY="9" markerWidth="18" markerHeight="18" orient="auto"
+        markerUnits="userSpaceOnUse">
+    <path d="M3,0 L3,18 M9,0 L9,18" stroke-width="MERMAID_THEME_strokeWidth"></path>
+</marker>
+</defs><defs>
+<marker id="MERMAID_NATIVE_ID_er-zeroOrOneStart" class="marker zeroOrOne er" refX="0" refY="9" markerWidth="30" markerHeight="18" orient="auto"
+        markerUnits="userSpaceOnUse">
+    <circle fill="MERMAID_THEME_mainBkg" cx="21" cy="9" stroke-width="MERMAID_THEME_strokeWidth" r="6"></circle>
+    <path d="M9,0 L9,18" stroke-width="MERMAID_THEME_strokeWidth"></path>
+</marker>
+</defs><defs>
+<marker id="MERMAID_NATIVE_ID_er-zeroOrOneEnd" class="marker zeroOrOne er" refX="30" refY="9" markerWidth="30" markerHeight="18"
+        markerUnits="userSpaceOnUse" orient="auto">
+    <circle fill="MERMAID_THEME_mainBkg" cx="9" cy="9" stroke-width="MERMAID_THEME_strokeWidth" r="6"></circle>
+    <path d="M21,0 L21,18" stroke-width="MERMAID_THEME_strokeWidth"></path>
+</marker>
+</defs><defs>
+<marker id="MERMAID_NATIVE_ID_er-oneOrMoreStart" class="marker oneOrMore er" refX="18" refY="18" markerWidth="45" markerHeight="36" orient="auto"
+        markerUnits="userSpaceOnUse">
+    <path d="M0,18 Q 18,0 36,18 Q 18,36 0,18 M42,9 L42,27" stroke-width="MERMAID_THEME_strokeWidth"></path>
+</marker>
+</defs><defs>
+<marker id="MERMAID_NATIVE_ID_er-oneOrMoreEnd" class="marker oneOrMore er" refX="27" refY="18" markerWidth="45" markerHeight="36"
+        markerUnits="userSpaceOnUse" orient="auto">
+    <path d="M3,9 L3,27 M9,18 Q27,0 45,18 Q27,36 9,18" stroke-width="MERMAID_THEME_strokeWidth"></path>
+</marker>
+</defs><defs>
+<marker id="MERMAID_NATIVE_ID_er-zeroOrMoreStart" class="marker zeroOrMore er" refX="18" refY="18" markerWidth="57" markerHeight="36"
+        markerUnits="userSpaceOnUse" orient="auto">
+    <circle fill="MERMAID_THEME_mainBkg" cx="45.5" cy="18" r="6" stroke-width="MERMAID_THEME_strokeWidth"></circle>
+    <path d="M0,18 Q18,0 36,18 Q18,36 0,18" stroke-width="MERMAID_THEME_strokeWidth"></path>
+</marker>
+</defs><defs>
+<marker id="MERMAID_NATIVE_ID_er-zeroOrMoreEnd" class="marker zeroOrMore er" refX="39" refY="18" markerWidth="57" markerHeight="36" orient="auto"
+        markerUnits="userSpaceOnUse">
+    <circle fill="MERMAID_THEME_mainBkg" cx="11" cy="18" r="6" stroke-width="MERMAID_THEME_strokeWidth"></circle>
+    <path d="M21,18 Q39,0 57,18 Q39,36 21,18" stroke-width="MERMAID_THEME_strokeWidth"></path>
+</marker>
+</defs>

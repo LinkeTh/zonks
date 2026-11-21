@@ -1,0 +1,20 @@
+stateDiagram-v2
+    [*] --> Pending
+    Pending --> Paid : payment received
+    Pending --> Cancelled : timeout
+    state check <<choice>>
+    Paid --> check
+    check --> Shipped : in stock
+    check --> Backordered : out of stock
+    Backordered --> Shipped : restocked
+    state fork_state <<fork>>
+    Shipped --> fork_state
+    fork_state --> Invoiced
+    fork_state --> Notified
+    state join_state <<join>>
+    Invoiced --> join_state
+    Notified --> join_state
+    join_state --> Delivered
+    Delivered --> [*]
+    Cancelled --> [*]
+    note right of Backordered : Customer is informed of the delay

@@ -1,0 +1,59 @@
+[package]
+name = "zonks"
+description = "Native Rust Mermaid renderer (SVG)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+homepage.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+exclude = ["fixtures"]
+keywords = ["mermaid", "diagram", "svg", "renderer"]
+categories = ["visualization", "rendering"]
+readme = "../../README.md"
+
+[dependencies]
+zonks-flow = { workspace = true }
+zonks-num = { workspace = true }
+zonks-css = { workspace = true }
+zonks-html = { workspace = true }
+zonks-svg = { workspace = true }
+serde = { workspace = true }
+anyhow = { workspace = true }
+serde_json = { workspace = true }
+serde_yaml_ng = "=0.10.0"
+
+rustybuzz = "=0.20.1"
+base64 = { version = "=0.23.1", default-features = false, features = ["std"] }
+fontdb = { version = "=0.24.0", default-features = false }
+time = { version = "=0.3.55", default-features = false, features = ["large-dates"] }
+pulldown-cmark = { version = "=0.13.6", default-features = false }
+svgtypes = { workspace = true }
+
+formel = { version = "=0.1.0", default-features = false }
+katex = { workspace = true }
+regex = "=1.13.2"
+unicode-linebreak = "=0.1.5"
+roxmltree = { workspace = true }
+self_cell = "=1.3.0"
+rustc-hash = { workspace = true }
+
+[features]
+default = ["bundled-fonts"]
+# `bundled-fonts`: the Liberation default set (about 3.9 MiB) is compiled in
+# (`fonts::default()`); without it the default set is empty and callers
+# supply fonts (the WebAssembly build passes them in as bytes).
+bundled-fonts = []
+# `inspect`: the layout inputs and placed geometry of a render, for the
+# tooling (`zonks::inspect`); recording never changes the output.
+inspect = []
+# Expose per-candidate phase timings and decisions during inspection.
+trace = ["inspect", "zonks-flow/attribution"]
+# `noto`: bundles Noto faces (math, wider Latin/Greek/Cyrillic, monochrome
+# emoji, symbols, a CJK subset; about 5.2 MiB) as coverage fallbacks after
+# the Liberation default set (`assets/fonts/noto/README.md`).
+noto = ["bundled-fonts"]
+
+[lints]
+workspace = true

@@ -1,0 +1,19 @@
+classDiagram
+    class Repository~T~ {
+        <<interface>>
+        +findAll() List~T~
+        +findById(int id) T
+        +save(T item) void
+    }
+    class UserRepository
+    class User {
+        -int id
+        -String name
+        +getName() String
+    }
+    class AuditLog {
+        +record(String event) void
+    }
+    Repository~T~ <|.. UserRepository
+    UserRepository --> "1..*" User : manages
+    UserRepository ..> AuditLog : writes

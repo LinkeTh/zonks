@@ -1,0 +1,124 @@
+//! Valid inputs whose scenes fail geometry checks that are limits of the
+//! input, not engine invariants (`validate::check_kind`): they lay out, or
+//! fail explicitly, and never as an engine invariant failure.
+use zonks_flow::*;
+
+/// Two sibling groups without padding, each with a 40x40 node; a loop on
+/// the first node with a 20x200 label and an edge to the second node: the
+/// first group grows around the label (`node-overlap`).
+fn crowded_siblings() -> MeasuredGraph {
+    crowded_siblings_with(200.0, 0.0)
+}
+
+/// [`crowded_siblings`] with a `label`-high loop label and `padding`.
+fn crowded_siblings_with(label: f64, padding: f64) -> MeasuredGraph {
+    let mut g = MeasuredGraph::default();
+    for i in 0..2 {
+        let mut m = GroupMeasurement::new(100 + i);
+        m.padding = Insets::uniform(padding);
+        g.add_group(Group::new(100 + i), m);
+        let mut node = Node::new(i);
+        node.parent = Some(GroupId(100 + i));
+        g.add_node(node, NodeMeasurement::new(i, 40.0, 40.0));
+    }
+    let mut looped = EdgeMeasurement::new(0);
+    looped.label = Some(Size::new(20.0, label));
+    g.add_edge(Edge::new(0, Endpoint::Node(NodeId(0)), Endpoint::Node(NodeId(0))), looped);
+    g.add_edge(
+        Edge::new(1, Endpoint::Node(NodeId(0)), Endpoint::Node(NodeId(1))),
+        EdgeMeasurement::new(1),
+    );
+    g
+}
+
+/// Two 40x40 nodes, one edge with a label 1e-8 wide (`label-carrier`).
+fn hair_thin_label() -> MeasuredGraph {
+    let mut g = MeasuredGraph::default();
+    for i in 0..2 {
+        g.add_node(Node::new(i), NodeMeasurement::new(i, 40.0, 40.0));
+    }
+    let mut m = EdgeMeasurement::new(0);
+    m.label = Some(Size::new(1e-8, 20.0));
+    g.add_edge(Edge::new(0, Endpoint::Node(NodeId(0)), Endpoint::Node(NodeId(1))), m);
+    g
+}
+
+/// Two 1e-10 x 1e-10 nodes and one unmarked edge (`docking`).
+fn dust_nodes() -> MeasuredGraph {
+    let mut g = MeasuredGraph::default();
+    for i in 0..2 {
+        g.add_node(Node::new(i), NodeMeasurement::new(i, 1e-10, 1e-10));
+    }
+    let mut m = EdgeMeasurement::new(0);
+    m.target_marker = Marker {
+        length: 0.0,
+        width: 0.0,
+        stacks: false,
+    };
+    g.add_edge(Edge::new(0, Endpoint::Node(NodeId(0)), Endpoint::Node(NodeId(1))), m);
+    g
+}
+
+/// The outcome with the default options, nested or with shared layers.
+fn outcome(g: &MeasuredGraph, nested_groups: bool) -> String {
+    let options = LayoutOptions {
+        nested_groups,
+        ..Default::default()
+    };
+    match layout(LayoutRequest::new(g, &options)) {
+        Ok(r) => {
+            let relaxed = r.diagnostics.iter().any(|d| d.code == "budget-relaxed");
+            format!("ok{}", if relaxed { "(relaxed)" } else { "" })
+        }
+        Err(e) => match &e {
+            LayoutError::InvalidInput(ds) | LayoutError::InvalidGeometry(ds) => {
+                format!("{}/{}", kind(&e), ds[0].code)
+            }
+            LayoutError::ConstraintConflict(d)
+            | LayoutError::SearchExhausted(d)
+            | LayoutError::BudgetExhausted(d)
+            | LayoutError::Internal(d)
+            | LayoutError::WorkLimit(d) => format!("{}/{}", kind(&e), d.code),
+        },
+    }
+}
+
+fn kind(e: &LayoutError) -> &'static str {
+    match e {
+        LayoutError::InvalidInput(_) => "InvalidInput",
+        LayoutError::ConstraintConflict(_) => "ConstraintConflict",
+        LayoutError::SearchExhausted(_) => "SearchExhausted",
+        LayoutError::BudgetExhausted(_) => "BudgetExhausted",
+        LayoutError::InvalidGeometry(_) => "InvalidGeometry",
+        LayoutError::Internal(_) => "Internal",
+        LayoutError::WorkLimit(_) => "WorkLimit",
+    }
+}
+
+/// The scenes' first failures in both modes, as explicit geometry failures
+/// (also in debug builds, without an engine invariant panic); nested, the
+/// crowded siblings are closed groups and lay out.
+#[test]
+fn valid_inputs_fail_as_input_limits() {
+    for (name, g, shared, nested) in [
+        ("crowded_siblings", crowded_siblings(), "InvalidGeometry/node-overlap", "ok"),
+        (
+            "hair_thin_label",
+            hair_thin_label(),
+            "InvalidGeometry/label-carrier",
+            "InvalidGeometry/label-carrier",
+        ),
+        ("dust_nodes", dust_nodes(), "InvalidGeometry/docking", "InvalidGeometry/docking"),
+        // A 228 high loop label also lands a transit portal on a group end
+        // (`transit-endpoint`).
+        (
+            "crowded_siblings 228",
+            crowded_siblings_with(228.0, 0.0),
+            "InvalidGeometry/node-overlap",
+            "ok",
+        ),
+    ] {
+        assert_eq!(outcome(&g, false), shared, "{name} shared");
+        assert_eq!(outcome(&g, true), nested, "{name} nested");
+    }
+}

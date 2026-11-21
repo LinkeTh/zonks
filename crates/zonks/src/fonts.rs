@@ -1,0 +1,316 @@
+//! The fonts a render measures and draws with. Nothing is discovered from
+//! the host: a [`FontSet`] is the entire font universe of a session.
+//!
+//! [`default()`] is the bundled set (Liberation Sans, Serif and Mono in
+//! regular, bold, italic and bold italic; with the `noto` feature also the
+//! Noto coverage fallbacks after them), read in place from the binary and
+//! shared. Without the `bundled-fonts` feature it is empty: text then fails
+//! until the caller supplies fonts ([`FontSet::new`]).
+//! [`FontSet::database`] gives the same faces as a [`fontdb::Database`] that
+//! resolves family names as zonks does (the generic families and
+//! metric-compatible names resolve to Liberation).
+use crate::text::fonts::{FaceSet, FontBook, FontFile};
+use std::sync::{Arc, LazyLock, OnceLock};
+
+/// The `fontdb` crate zonks uses, so callers building a preview
+/// resolve fonts with the same version.
+pub use fontdb;
+
+/// A shared, immutable set of font files (TrueType/OpenType bytes). Cloning
+/// is cheap; parsed forms are built once per set and shared by every
+/// session using it.
+#[derive(Clone)]
+pub struct FontSet {
+    inner: Arc<Inner>,
+}
+
+struct Inner {
+    files: Vec<FontFile>,
+    faces: OnceLock<Result<FaceSet, String>>,
+    database: OnceLock<Arc<fontdb::Database>>,
+}
+
+impl std::fmt::Debug for FontSet {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FontSet").field("fonts", &self.inner.files.len()).finish()
+    }
+}
+
+impl FontSet {
+    /// A set of exactly these font files; explicit fonts replace the
+    /// bundled ones entirely.
+    pub fn new(fonts: Vec<Vec<u8>>) -> Self {
+        Self::of(fonts.into_iter().map(|bytes| FontFile::Owned(Arc::new(bytes))).collect())
+    }
+
+    fn of(files: Vec<FontFile>) -> Self {
+        Self {
+            inner: Arc::new(Inner {
+                files,
+                faces: OnceLock::new(),
+                database: OnceLock::new(),
+            }),
+        }
+    }
+
+    /// Parses the set as a render does: the number of faces, or why the set
+    /// cannot be used (unreadable data, more than [`MAX_FONT_FILES`] files
+    /// or [`MAX_FONT_BYTES`] bytes, see [`check_sizes`]).
+    /// An empty set is valid; text then fails to measure.
+    pub fn check(&self) -> anyhow::Result<usize> {
+        Ok(self.book()?.database().len())
+    }
+
+    /// The font files, in order.
+    pub fn bytes(&self) -> impl ExactSizeIterator<Item = &[u8]> + DoubleEndedIterator + Clone {
+        self.inner.files.iter().map(FontFile::data)
+    }
+
+    /// The faces as a `fontdb` database with zonks's family
+    /// resolution: each metric-compatible alias (`Arial`, `Helvetica`,
+    /// `Courier`, `Courier New`, `Times`, `Times New Roman`, in their usual
+    /// and lower-case spellings) is an extra entry of the faces it stands
+    /// for, and the generic `sans-serif`, `serif` and `monospace` families
+    /// resolve to Liberation Sans, Serif and Mono. Weight
+    /// and style matching, synthetic styles and per-glyph fallback remain
+    /// the renderer's; a family the set cannot satisfy resolves to nothing,
+    /// as it fails in zonks.
+    pub fn database(&self) -> Arc<fontdb::Database> {
+        self.inner.database.get_or_init(|| Arc::new(self.preview_database())).clone()
+    }
+
+    fn preview_database(&self) -> fontdb::Database {
+        // Cloning the layout database preserves the identity of each file and
+        // collection face, including subsets sharing a PostScript name.
+        let mut db = match self.faces() {
+            Ok(faces) => faces.database().clone(),
+            Err(_) => {
+                // The public preview database also exposes readable files in a
+                // set that the renderer rejects.
+                let mut db = fontdb::Database::new();
+                for file in &self.inner.files {
+                    db.load_font_source(file.source());
+                }
+                db
+            }
+        };
+        add_aliases(&mut db);
+        db
+    }
+
+    /// The face of [`Self::database`] zonks's text layout selects for
+    /// the CSS `families` list (aliases and generic families resolved
+    /// case-insensitively), CSS `weight` and `italic` (font embedding).
+    /// `None` when the set cannot satisfy the list.
+    /// Synthetic bold and oblique styles are not represented.
+    pub fn face_for(&self, families: &str, weight: u16, italic: bool) -> Option<fontdb::ID> {
+        let book = self.book().ok()?;
+        let resolved = book.font(families, weight, italic, 16.0).ok()?;
+        Some(resolved.face)
+    }
+
+    /// Each character of `text` in the CSS `families` list at `weight` and
+    /// style, with the face of [`Self::database`] the text layout draws it
+    /// with (`text::measure::font_runs`, the measurement's own resolution).
+    pub(crate) fn drawn_faces(&self, families: &str, weight: u16, italic: bool, text: &str) -> anyhow::Result<Vec<(char, fontdb::ID)>> {
+        let book = self.book()?;
+        let font = book.font(families, weight, italic, 16.0)?;
+        let mut out = vec![];
+        for run in crate::text::measure::font_runs(&book, font, text)?.iter() {
+            out.extend(text[run.range.clone()].chars().map(|c| (c, run.face)));
+        }
+        Ok(out)
+    }
+
+    /// The parsed set the text layout uses (built on first use).
+    fn faces(&self) -> Result<&FaceSet, &str> {
+        self.inner
+            .faces
+            .get_or_init(|| FaceSet::new(&self.inner.files).map_err(|e| format!("{e:#}")))
+            .as_ref()
+            .map_err(String::as_str)
+    }
+
+    /// The parsed set as the text layout reads it, outside a session (no
+    /// caches).
+    pub(crate) fn book(&self) -> anyhow::Result<FontBook<'_>> {
+        self.faces().map(|faces| FontBook::new(faces, None)).map_err(|e| anyhow::anyhow!("{e}"))
+    }
+}
+
+/// A render's fonts: the session's set, read through the session's caches
+/// (`cache::Caches`). Dereferences to the set.
+pub(crate) struct RenderFonts<'a> {
+    set: &'a FontSet,
+    book: Result<FontBook<'a>, &'a str>,
+}
+
+impl<'a> RenderFonts<'a> {
+    pub(crate) fn new(set: &'a FontSet, caches: Option<&'a crate::cache::Caches>) -> Self {
+        Self {
+            set,
+            book: set.faces().map(|faces| FontBook::new(faces, caches)),
+        }
+    }
+
+    /// The parsed set the text layout uses; an error for a set that does
+    /// not index.
+    pub(crate) fn book(&self) -> anyhow::Result<&FontBook<'a>> {
+        self.book.as_ref().map_err(|e| anyhow::anyhow!("{e}"))
+    }
+}
+
+impl std::ops::Deref for RenderFonts<'_> {
+    type Target = FontSet;
+    fn deref(&self) -> &FontSet {
+        self.set
+    }
+}
+
+impl From<Vec<Vec<u8>>> for FontSet {
+    fn from(fonts: Vec<Vec<u8>>) -> Self {
+        Self::new(fonts)
+    }
+}
+
+impl Default for FontSet {
+    fn default() -> Self {
+        default()
+    }
+}
+
+/// The Noto coverage fallbacks of the `noto` feature, after Liberation:
+/// math symbols, wider Latin/Greek/Cyrillic, monochrome emoji, symbols and
+/// a CJK subset (`assets/fonts/noto/README.md`).
+#[cfg(feature = "noto")]
+const NOTO: &[&[u8]] = &[
+    include_bytes!("../assets/fonts/noto/NotoSansMath-Regular.ttf"),
+    include_bytes!("../assets/fonts/noto/NotoSans-Regular.ttf"),
+    include_bytes!("../assets/fonts/noto/NotoEmoji-Regular.ttf"),
+    include_bytes!("../assets/fonts/noto/NotoSansSymbols-Regular.ttf"),
+    include_bytes!("../assets/fonts/noto/NotoSansSymbols2-Regular.ttf"),
+    include_bytes!("../assets/fonts/noto/NotoSansCJKsc-Regular-subset.otf"),
+];
+#[cfg(all(feature = "bundled-fonts", not(feature = "noto")))]
+const NOTO: &[&[u8]] = &[];
+
+/// The most font files a set may hold.
+pub const MAX_FONT_FILES: usize = 128;
+/// The most bytes a set's files may hold together (256 MiB).
+pub const MAX_FONT_BYTES: usize = 256 * 1024 * 1024;
+
+/// Checks a set's size limits from its files' lengths alone, as
+/// [`FontSet::check`] does first: at most [`MAX_FONT_FILES`] files of at
+/// most [`MAX_FONT_BYTES`] together. Lets a host refuse oversized input
+/// before it copies the bytes.
+pub fn check_sizes(lengths: impl IntoIterator<Item = usize>) -> anyhow::Result<()> {
+    let (files, bytes) = lengths
+        .into_iter()
+        .fold((0usize, 0usize), |(n, sum), len| (n + 1, sum.saturating_add(len)));
+    anyhow::ensure!(files <= MAX_FONT_FILES, "at most {MAX_FONT_FILES} fonts are supported");
+    anyhow::ensure!(bytes <= MAX_FONT_BYTES, "fonts exceed {} MiB", MAX_FONT_BYTES >> 20);
+    Ok(())
+}
+
+/// Whether [`default()`] bundles the Noto coverage fallbacks (the `noto`
+/// feature).
+pub const BUNDLES_NOTO: bool = cfg!(feature = "noto");
+
+/// The Noto fallback files in the order the `noto` feature appends them to
+/// the Liberation set, relative to the crate's `assets/fonts/noto` (with
+/// their `OFL-*.txt` licenses there), for hosts that pass them in as files.
+pub const NOTO_FILES: [&str; 6] = [
+    "NotoSansMath-Regular.ttf",
+    "NotoSans-Regular.ttf",
+    "NotoEmoji-Regular.ttf",
+    "NotoSansSymbols-Regular.ttf",
+    "NotoSansSymbols2-Regular.ttf",
+    "NotoSansCJKsc-Regular-subset.otf",
+];
+
+/// Whether [`default()`] is the bundled Liberation set (the `bundled-fonts`
+/// feature) rather than empty.
+pub const BUNDLES_FONTS: bool = cfg!(feature = "bundled-fonts");
+
+#[cfg(not(feature = "bundled-fonts"))]
+static DEFAULT: LazyLock<FontSet> = LazyLock::new(|| FontSet::of(vec![]));
+
+#[cfg(feature = "bundled-fonts")]
+static DEFAULT: LazyLock<FontSet> = LazyLock::new(|| {
+    FontSet::of(
+        [
+            &include_bytes!("../assets/fonts/LiberationSans-Regular.ttf")[..],
+            include_bytes!("../assets/fonts/default/LiberationSans-Bold.ttf"),
+            include_bytes!("../assets/fonts/default/LiberationSans-Italic.ttf"),
+            include_bytes!("../assets/fonts/default/LiberationSans-BoldItalic.ttf"),
+            include_bytes!("../assets/fonts/sequence/LiberationSerif-Regular.ttf"),
+            include_bytes!("../assets/fonts/default/LiberationSerif-Bold.ttf"),
+            include_bytes!("../assets/fonts/default/LiberationSerif-Italic.ttf"),
+            include_bytes!("../assets/fonts/default/LiberationSerif-BoldItalic.ttf"),
+            include_bytes!("../assets/fonts/default/LiberationMono-Regular.ttf"),
+            include_bytes!("../assets/fonts/default/LiberationMono-Bold.ttf"),
+            include_bytes!("../assets/fonts/default/LiberationMono-Italic.ttf"),
+            include_bytes!("../assets/fonts/default/LiberationMono-BoldItalic.ttf"),
+        ]
+        .iter()
+        .chain(NOTO)
+        .map(|&bytes| FontFile::Static(bytes))
+        .collect(),
+    )
+});
+
+/// The bundled default set, shared: the files are read in place from the
+/// binary and parsed once per process. Empty without the `bundled-fonts`
+/// feature.
+pub fn default() -> FontSet {
+    DEFAULT.clone()
+}
+
+/// Add preview aliases after all original face IDs are in place.
+fn add_aliases(database: &mut fontdb::Database) {
+    for (alias, family) in crate::text::fonts::family_aliases() {
+        if alias.ends_with("serif") || *alias == "monospace" {
+            continue;
+        }
+        let faces: Vec<fontdb::FaceInfo> = database
+            .faces()
+            .filter(|f| f.families.iter().any(|(name, _)| name == family))
+            .cloned()
+            .collect();
+        for spelling in spellings(alias) {
+            for face in &faces {
+                let mut face = face.clone();
+                face.families = vec![(spelling.clone(), fontdb::Language::English_UnitedStates)];
+                database.push_face_info(face);
+            }
+        }
+    }
+    for (generic, family) in crate::text::fonts::family_aliases() {
+        match *generic {
+            "sans-serif" => database.set_sans_serif_family(*family),
+            "serif" => database.set_serif_family(*family),
+            "monospace" => database.set_monospace_family(*family),
+            _ => {}
+        }
+    }
+}
+
+/// An alias as written lower-case and title-cased (`courier new`,
+/// `Courier New`).
+fn spellings(alias: &str) -> Vec<String> {
+    let title: String = alias
+        .split(' ')
+        .map(|word| {
+            let mut chars = word.chars();
+            chars
+                .next()
+                .map_or(String::new(), |c| c.to_uppercase().collect::<String>() + chars.as_str())
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    if title == alias { vec![title] } else { vec![alias.to_owned(), title] }
+}
+
+// The tests are about the bundled set.
+#[cfg(all(test, feature = "bundled-fonts"))]
+mod tests;

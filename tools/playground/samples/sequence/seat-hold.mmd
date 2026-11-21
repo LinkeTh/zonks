@@ -1,0 +1,22 @@
+sequenceDiagram
+    autonumber
+    actor Guest
+    participant Desk as Box office
+    participant Seats as Seat inventory
+    participant Pay as Payments
+    Guest->>Desk: Reserve seat B12
+    Desk->>Seats: Hold B12 for five minutes
+    Seats-->>Desk: Hold reference
+    Desk->>Pay: Authorize fare
+    Pay-->>Desk: Authorization result
+    alt Authorized before expiry
+        Desk->>Seats: Confirm the hold
+        Seats-->>Desk: Ticket number
+        Desk-->>Guest: Issue ticket
+    else Declined or timed out
+        Desk->>Seats: Release B12
+        opt Authorization arrived late
+            Desk->>Pay: Void authorization
+        end
+        Desk-->>Guest: Offer another booking
+    end

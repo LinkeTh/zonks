@@ -1,0 +1,519 @@
+{
+  "semantic": {
+    "nodes": [
+      {
+        "id": 13,
+        "parent": 7,
+        "label": "CRM",
+        "source": null
+      },
+      {
+        "id": 14,
+        "parent": 7,
+        "label": "Accounting",
+        "source": null
+      },
+      {
+        "id": 15,
+        "parent": 7,
+        "label": "Inventory",
+        "source": null
+      },
+      {
+        "id": 16,
+        "parent": 7,
+        "label": "HRM",
+        "source": null
+      },
+      {
+        "id": 17,
+        "parent": 7,
+        "label": "Ecommerce",
+        "source": null
+      },
+      {
+        "id": 18,
+        "parent": 7,
+        "label": "MRP",
+        "source": null
+      },
+      {
+        "id": 19,
+        "parent": 7,
+        "label": "Payroll",
+        "source": null
+      },
+      {
+        "id": 21,
+        "parent": null,
+        "label": "Redis",
+        "source": null
+      },
+      {
+        "id": 22,
+        "parent": null,
+        "label": "NATS",
+        "source": null
+      },
+      {
+        "id": 27,
+        "parent": null,
+        "label": "Monitoring",
+        "source": null
+      },
+      {
+        "id": 31,
+        "parent": null,
+        "label": "Helm",
+        "source": null
+      }
+    ],
+    "groups": [
+      {
+        "id": 7,
+        "parent": null,
+        "label": "Namespace",
+        "direction": null,
+        "source": null
+      }
+    ],
+    "edges": [
+      {
+        "id": 48,
+        "source": {
+          "Node": 27
+        },
+        "target": {
+          "Node": 14
+        },
+        "min_span": 1,
+        "weight": 1,
+        "visible": true,
+        "label": "Scrapes",
+        "source_span": null
+      },
+      {
+        "id": 50,
+        "source": {
+          "Node": 27
+        },
+        "target": {
+          "Node": 22
+        },
+        "min_span": 1,
+        "weight": 1,
+        "visible": true,
+        "label": "Scrapes",
+        "source_span": null
+      },
+      {
+        "id": 51,
+        "source": {
+          "Node": 27
+        },
+        "target": {
+          "Node": 21
+        },
+        "min_span": 1,
+        "weight": 1,
+        "visible": true,
+        "label": "Scrapes",
+        "source_span": null
+      },
+      {
+        "id": 56,
+        "source": {
+          "Node": 31
+        },
+        "target": {
+          "Node": 13
+        },
+        "min_span": 1,
+        "weight": 1,
+        "visible": true,
+        "label": "Deploys",
+        "source_span": null
+      },
+      {
+        "id": 58,
+        "source": {
+          "Node": 31
+        },
+        "target": {
+          "Node": 15
+        },
+        "min_span": 1,
+        "weight": 1,
+        "visible": true,
+        "label": "Deploys",
+        "source_span": null
+      },
+      {
+        "id": 59,
+        "source": {
+          "Node": 31
+        },
+        "target": {
+          "Node": 16
+        },
+        "min_span": 1,
+        "weight": 1,
+        "visible": true,
+        "label": "Deploys",
+        "source_span": null
+      },
+      {
+        "id": 60,
+        "source": {
+          "Node": 31
+        },
+        "target": {
+          "Node": 17
+        },
+        "min_span": 1,
+        "weight": 1,
+        "visible": true,
+        "label": "Deploys",
+        "source_span": null
+      },
+      {
+        "id": 61,
+        "source": {
+          "Node": 31
+        },
+        "target": {
+          "Node": 18
+        },
+        "min_span": 1,
+        "weight": 1,
+        "visible": true,
+        "label": "Deploys",
+        "source_span": null
+      },
+      {
+        "id": 62,
+        "source": {
+          "Node": 31
+        },
+        "target": {
+          "Node": 19
+        },
+        "min_span": 1,
+        "weight": 1,
+        "visible": true,
+        "label": "Deploys",
+        "source_span": null
+      }
+    ],
+    "rank_constraints": [],
+    "order_constraints": []
+  },
+  "nodes": [
+    {
+      "id": 13,
+      "size": {
+        "width": 152.0,
+        "height": 108.0
+      },
+      "shape": "Rectangle",
+      "margins": {
+        "top": 0.0,
+        "right": 0.0,
+        "bottom": 0.0,
+        "left": 0.0
+      }
+    },
+    {
+      "id": 14,
+      "size": {
+        "width": 152.0,
+        "height": 108.0
+      },
+      "shape": "Rectangle",
+      "margins": {
+        "top": 0.0,
+        "right": 0.0,
+        "bottom": 0.0,
+        "left": 0.0
+      }
+    },
+    {
+      "id": 15,
+      "size": {
+        "width": 152.0,
+        "height": 108.0
+      },
+      "shape": "Rectangle",
+      "margins": {
+        "top": 0.0,
+        "right": 0.0,
+        "bottom": 0.0,
+        "left": 0.0
+      }
+    },
+    {
+      "id": 16,
+      "size": {
+        "width": 152.0,
+        "height": 108.0
+      },
+      "shape": "Rectangle",
+      "margins": {
+        "top": 0.0,
+        "right": 0.0,
+        "bottom": 0.0,
+        "left": 0.0
+      }
+    },
+    {
+      "id": 17,
+      "size": {
+        "width": 152.0,
+        "height": 108.0
+      },
+      "shape": "Rectangle",
+      "margins": {
+        "top": 0.0,
+        "right": 0.0,
+        "bottom": 0.0,
+        "left": 0.0
+      }
+    },
+    {
+      "id": 18,
+      "size": {
+        "width": 152.0,
+        "height": 87.0
+      },
+      "shape": "Rectangle",
+      "margins": {
+        "top": 0.0,
+        "right": 0.0,
+        "bottom": 0.0,
+        "left": 0.0
+      }
+    },
+    {
+      "id": 19,
+      "size": {
+        "width": 152.0,
+        "height": 87.0
+      },
+      "shape": "Rectangle",
+      "margins": {
+        "top": 0.0,
+        "right": 0.0,
+        "bottom": 0.0,
+        "left": 0.0
+      }
+    },
+    {
+      "id": 21,
+      "size": {
+        "width": 152.0,
+        "height": 129.0
+      },
+      "shape": "Rectangle",
+      "margins": {
+        "top": 0.0,
+        "right": 0.0,
+        "bottom": 0.0,
+        "left": 0.0
+      }
+    },
+    {
+      "id": 22,
+      "size": {
+        "width": 152.0,
+        "height": 129.0
+      },
+      "shape": "Rectangle",
+      "margins": {
+        "top": 0.0,
+        "right": 0.0,
+        "bottom": 0.0,
+        "left": 0.0
+      }
+    },
+    {
+      "id": 27,
+      "size": {
+        "width": 152.0,
+        "height": 108.0
+      },
+      "shape": "Rectangle",
+      "margins": {
+        "top": 0.0,
+        "right": 0.0,
+        "bottom": 0.0,
+        "left": 0.0
+      }
+    },
+    {
+      "id": 31,
+      "size": {
+        "width": 152.0,
+        "height": 129.0
+      },
+      "shape": "Rectangle",
+      "margins": {
+        "top": 0.0,
+        "right": 0.0,
+        "bottom": 0.0,
+        "left": 0.0
+      }
+    }
+  ],
+  "groups": [
+    {
+      "id": 7,
+      "title": {
+        "width": 164.158203125,
+        "height": 21.0
+      },
+      "padding": {
+        "top": 8.0,
+        "right": 24.0,
+        "bottom": 24.0,
+        "left": 24.0
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": 48,
+      "label": {
+        "width": 51.3583984375,
+        "height": 21.0
+      },
+      "source_marker": {
+        "length": 0.0,
+        "width": 0.0
+      },
+      "target_marker": {
+        "length": 14.5,
+        "width": 14.0
+      }
+    },
+    {
+      "id": 50,
+      "label": {
+        "width": 51.3583984375,
+        "height": 21.0
+      },
+      "source_marker": {
+        "length": 0.0,
+        "width": 0.0
+      },
+      "target_marker": {
+        "length": 14.5,
+        "width": 14.0
+      }
+    },
+    {
+      "id": 51,
+      "label": {
+        "width": 51.3583984375,
+        "height": 21.0
+      },
+      "source_marker": {
+        "length": 0.0,
+        "width": 0.0
+      },
+      "target_marker": {
+        "length": 14.5,
+        "width": 14.0
+      }
+    },
+    {
+      "id": 56,
+      "label": {
+        "width": 50.5791015625,
+        "height": 21.0
+      },
+      "source_marker": {
+        "length": 0.0,
+        "width": 0.0
+      },
+      "target_marker": {
+        "length": 14.5,
+        "width": 14.0
+      }
+    },
+    {
+      "id": 58,
+      "label": {
+        "width": 50.5791015625,
+        "height": 21.0
+      },
+      "source_marker": {
+        "length": 0.0,
+        "width": 0.0
+      },
+      "target_marker": {
+        "length": 14.5,
+        "width": 14.0
+      }
+    },
+    {
+      "id": 59,
+      "label": {
+        "width": 50.5791015625,
+        "height": 21.0
+      },
+      "source_marker": {
+        "length": 0.0,
+        "width": 0.0
+      },
+      "target_marker": {
+        "length": 14.5,
+        "width": 14.0
+      }
+    },
+    {
+      "id": 60,
+      "label": {
+        "width": 50.5791015625,
+        "height": 21.0
+      },
+      "source_marker": {
+        "length": 0.0,
+        "width": 0.0
+      },
+      "target_marker": {
+        "length": 14.5,
+        "width": 14.0
+      }
+    },
+    {
+      "id": 61,
+      "label": {
+        "width": 50.5791015625,
+        "height": 21.0
+      },
+      "source_marker": {
+        "length": 0.0,
+        "width": 0.0
+      },
+      "target_marker": {
+        "length": 14.5,
+        "width": 14.0
+      }
+    },
+    {
+      "id": 62,
+      "label": {
+        "width": 50.5791015625,
+        "height": 21.0
+      },
+      "source_marker": {
+        "length": 0.0,
+        "width": 0.0
+      },
+      "target_marker": {
+        "length": 14.5,
+        "width": 14.0
+      }
+    }
+  ]
+}

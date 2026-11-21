@@ -1,0 +1,184 @@
+{
+  "cases": [
+    {
+      "name": "sum",
+      "tex": "x+y",
+      "attempts": [
+        "dbbc6a26a9474f0ef7f897a7a772880635c6925d6492d24f5a0c792af119d4fc",
+        "dbbc6a26a9474f0ef7f897a7a772880635c6925d6492d24f5a0c792af119d4fc"
+      ],
+      "xml": "<div xmlns=\"http://www.w3.org/1999/xhtml\" style=\"display: flex; align-items: center; justify-content: center; white-space: nowrap;\"><span class=\"katex\"><math xmlns=\"http://www.w3.org/1998/Math/MathML\" display=\"block\"><semantics><mrow><mi>x</mi><mo>+</mo><mi>y</mi></mrow></semantics></math></span></div>"
+    },
+    {
+      "name": "fraction",
+      "tex": "\\frac{u+v}{w}",
+      "attempts": [
+        "4e284c09e55ce9a0919e353be65818b091a104ef6063ac323adc8c40ac907675",
+        "4e284c09e55ce9a0919e353be65818b091a104ef6063ac323adc8c40ac907675"
+      ],
+      "xml": "<div xmlns=\"http://www.w3.org/1999/xhtml\" style=\"display: flex; align-items: center; justify-content: center; white-space: nowrap;\"><span class=\"katex\"><math xmlns=\"http://www.w3.org/1998/Math/MathML\" display=\"block\"><semantics><mrow><mfrac><mrow><mi>u</mi><mo>+</mo><mi>v</mi></mrow><mi>w</mi></mfrac></mrow></semantics></math></span></div>"
+    },
+    {
+      "name": "radical",
+      "tex": "\\sqrt{p^2+q^2}",
+      "attempts": [
+        "baf8174794003116ac5d8ba68b835a95aa59e94d57074797bd08f159e2b1867f",
+        "baf8174794003116ac5d8ba68b835a95aa59e94d57074797bd08f159e2b1867f"
+      ],
+      "xml": "<div xmlns=\"http://www.w3.org/1999/xhtml\" style=\"display: flex; align-items: center; justify-content: center; white-space: nowrap;\"><span class=\"katex\"><math xmlns=\"http://www.w3.org/1998/Math/MathML\" display=\"block\"><semantics><mrow><msqrt><mrow><msup><mi>p</mi><mn>2</mn></msup><mo>+</mo><msup><mi>q</mi><mn>2</mn></msup></mrow></msqrt></mrow></semantics></math></span></div>"
+    },
+    {
+      "name": "integral",
+      "tex": "\\int_0^1 t\\,dt",
+      "attempts": [
+        "911f91b7978ef9961401880b5cb011a20ad4482ecaabbe24985d600cdb3df2cf",
+        "911f91b7978ef9961401880b5cb011a20ad4482ecaabbe24985d600cdb3df2cf"
+      ],
+      "xml": "<div xmlns=\"http://www.w3.org/1999/xhtml\" style=\"display: flex; align-items: center; justify-content: center; white-space: nowrap;\"><span class=\"katex\"><math xmlns=\"http://www.w3.org/1998/Math/MathML\" display=\"block\"><semantics><mrow><msubsup><mo>∫</mo><mn>0</mn><mn>1</mn></msubsup><mi>t</mi><mtext> </mtext><mi>d</mi><mi>t</mi></mrow></semantics></math></span></div>"
+    },
+    {
+      "name": "series",
+      "tex": "\\sum_{n=1}^{\\infty} n^{-2}",
+      "attempts": [
+        "520a44bc162b439b8b5581702293fc6f067011d4af346bda494d3979aacb70b4",
+        "520a44bc162b439b8b5581702293fc6f067011d4af346bda494d3979aacb70b4"
+      ],
+      "xml": "<div xmlns=\"http://www.w3.org/1999/xhtml\" style=\"display: flex; align-items: center; justify-content: center; white-space: nowrap;\"><span class=\"katex\"><math xmlns=\"http://www.w3.org/1998/Math/MathML\" display=\"block\"><semantics><mrow><munderover><mo>∑</mo><mrow><mi>n</mi><mo>=</mo><mn>1</mn></mrow><mi mathvariant=\"normal\">∞</mi></munderover><msup><mi>n</mi><mrow><mo>−</mo><mn>2</mn></mrow></msup></mrow></semantics></math></span></div>"
+    },
+    {
+      "name": "matrix",
+      "tex": "\\begin{bmatrix}1&2\\\\3&4\\end{bmatrix}",
+      "attempts": [
+        "a39a47b3700829e08b54b2546de1c66ad1095e5fbe81ca3e7b18583f095d95c6",
+        "a39a47b3700829e08b54b2546de1c66ad1095e5fbe81ca3e7b18583f095d95c6"
+      ],
+      "xml": "<div xmlns=\"http://www.w3.org/1999/xhtml\" style=\"display: flex; align-items: center; justify-content: center; white-space: nowrap;\"><span class=\"katex\"><math xmlns=\"http://www.w3.org/1998/Math/MathML\" display=\"block\"><semantics><mrow><mo fence=\"true\">[</mo><mtable rowspacing=\"0.16em\" columnalign=\"center center\" columnspacing=\"1em\"><mtr><mtd><mstyle scriptlevel=\"0\" displaystyle=\"false\"><mn>1</mn></mstyle></mtd><mtd><mstyle scriptlevel=\"0\" displaystyle=\"false\"><mn>2</mn></mstyle></mtd></mtr><mtr><mtd><mstyle scriptlevel=\"0\" displaystyle=\"false\"><mn>3</mn></mstyle></mtd><mtd><mstyle scriptlevel=\"0\" displaystyle=\"false\"><mn>4</mn></mstyle></mtd></mtr></mtable><mo fence=\"true\">]</mo></mrow></semantics></math></span></div>"
+    },
+    {
+      "name": "cases",
+      "tex": "\\begin{cases}a&b\\\\c&d\\end{cases}",
+      "attempts": [
+        "45d7ce77e5cb203275157475f1cf22ede54b1c2082a3fe078d775e2f40593ce7",
+        "45d7ce77e5cb203275157475f1cf22ede54b1c2082a3fe078d775e2f40593ce7"
+      ],
+      "xml": "<div xmlns=\"http://www.w3.org/1999/xhtml\" style=\"display: flex; align-items: center; justify-content: center; white-space: nowrap;\"><span class=\"katex\"><math xmlns=\"http://www.w3.org/1998/Math/MathML\" display=\"block\"><semantics><mrow><mo fence=\"true\">{</mo><mtable rowspacing=\"0.36em\" columnalign=\"left left\" columnspacing=\"1em\"><mtr><mtd><mstyle scriptlevel=\"0\" displaystyle=\"false\"><mi>a</mi></mstyle></mtd><mtd><mstyle scriptlevel=\"0\" displaystyle=\"false\"><mi>b</mi></mstyle></mtd></mtr><mtr><mtd><mstyle scriptlevel=\"0\" displaystyle=\"false\"><mi>c</mi></mstyle></mtd><mtd><mstyle scriptlevel=\"0\" displaystyle=\"false\"><mi>d</mi></mstyle></mtd></mtr></mtable></mrow></semantics></math></span></div>"
+    },
+    {
+      "name": "overbrace",
+      "tex": "\\overbrace{x+y}^{z}",
+      "attempts": [
+        "e56ff02902161b031dff54ecd946a6849e159db502ce2a84a7c0520d41aab544",
+        "e56ff02902161b031dff54ecd946a6849e159db502ce2a84a7c0520d41aab544"
+      ],
+      "xml": "<div xmlns=\"http://www.w3.org/1999/xhtml\" style=\"display: flex; align-items: center; justify-content: center; white-space: nowrap;\"><span class=\"katex\"><math xmlns=\"http://www.w3.org/1998/Math/MathML\" display=\"block\"><semantics><mrow><mover><mover><mrow><mi>x</mi><mo>+</mo><mi>y</mi></mrow><mo stretchy=\"true\">⏞</mo></mover><mi>z</mi></mover></mrow></semantics></math></span></div>"
+    },
+    {
+      "name": "phase",
+      "tex": "\\phase{45^\\circ}",
+      "attempts": [
+        "bd3b4e4a8455b2c344e6b4cf55f9cbe98bfd8cd83e3c8bccdfec14b38a756cdd",
+        "bd3b4e4a8455b2c344e6b4cf55f9cbe98bfd8cd83e3c8bccdfec14b38a756cdd"
+      ],
+      "xml": "<div xmlns=\"http://www.w3.org/1999/xhtml\" style=\"display: flex; align-items: center; justify-content: center; white-space: nowrap;\"><span class=\"katex\"><math xmlns=\"http://www.w3.org/1998/Math/MathML\" display=\"block\"><semantics><mrow><menclose notation=\"phasorangle\"><msup><mn>45</mn><mo>∘</mo></msup></menclose></mrow></semantics></math></span></div>"
+    },
+    {
+      "name": "brackets",
+      "tex": "\\Bigg(\\frac{u}{v}\\Bigg)",
+      "attempts": [
+        "ca3d86eee24e962e2512597f0824db76192ff20649af970c294295c9c1a38fbc",
+        "ca3d86eee24e962e2512597f0824db76192ff20649af970c294295c9c1a38fbc"
+      ],
+      "xml": "<div xmlns=\"http://www.w3.org/1999/xhtml\" style=\"display: flex; align-items: center; justify-content: center; white-space: nowrap;\"><span class=\"katex\"><math xmlns=\"http://www.w3.org/1998/Math/MathML\" display=\"block\"><semantics><mrow><mo fence=\"false\" stretchy=\"true\" minsize=\"3em\" maxsize=\"3em\">(</mo><mfrac><mi>u</mi><mi>v</mi></mfrac><mo fence=\"false\" stretchy=\"true\" minsize=\"3em\" maxsize=\"3em\">)</mo></mrow></semantics></math></span></div>"
+    },
+    {
+      "name": "text",
+      "tex": "\\text{ready now}",
+      "attempts": [
+        "64f84ea40855ae0488d982f3022179be7046a456cb701dbf60b6027631f8c478",
+        "64f84ea40855ae0488d982f3022179be7046a456cb701dbf60b6027631f8c478"
+      ],
+      "xml": "<div xmlns=\"http://www.w3.org/1999/xhtml\" style=\"display: flex; align-items: center; justify-content: center; white-space: nowrap;\"><span class=\"katex\"><math xmlns=\"http://www.w3.org/1998/Math/MathML\" display=\"block\"><semantics><mrow><mtext>ready now</mtext></mrow></semantics></math></span></div>"
+    },
+    {
+      "name": "hat",
+      "tex": "\\hat{g}(\\xi)",
+      "attempts": [
+        "610b657daa68fdb46ce3eb1693d23dbe1db73db6f44ef980fe0d5917c4969969",
+        "610b657daa68fdb46ce3eb1693d23dbe1db73db6f44ef980fe0d5917c4969969"
+      ],
+      "xml": "<div xmlns=\"http://www.w3.org/1999/xhtml\" style=\"display: flex; align-items: center; justify-content: center; white-space: nowrap;\"><span class=\"katex\"><math xmlns=\"http://www.w3.org/1998/Math/MathML\" display=\"block\"><semantics><mrow><mover accent=\"true\"><mi>g</mi><mo>^</mo></mover><mo stretchy=\"false\">(</mo><mi>ξ</mi><mo stretchy=\"false\">)</mo></mrow></semantics></math></span></div>"
+    },
+    {
+      "name": "bars",
+      "tex": "\\left|x\\right|",
+      "attempts": [
+        "06d52b5313ae55af4fba45016913843cffe8530e1e8b1a982e90b7aee342f504",
+        "06d52b5313ae55af4fba45016913843cffe8530e1e8b1a982e90b7aee342f504"
+      ],
+      "xml": "<div xmlns=\"http://www.w3.org/1999/xhtml\" style=\"display: flex; align-items: center; justify-content: center; white-space: nowrap;\"><span class=\"katex\"><math xmlns=\"http://www.w3.org/1998/Math/MathML\" display=\"block\"><semantics><mrow><mo fence=\"true\">∣</mo><mi>x</mi><mo fence=\"true\">∣</mo></mrow></semantics></math></span></div>"
+    },
+    {
+      "name": "bold",
+      "tex": "\\mathbf{x}",
+      "attempts": [
+        "b7ba14d7cace29946b5ea11edc71f18b545de06e57d3799049c2fa8b914a42c8",
+        "b7ba14d7cace29946b5ea11edc71f18b545de06e57d3799049c2fa8b914a42c8"
+      ],
+      "xml": "<div xmlns=\"http://www.w3.org/1999/xhtml\" style=\"display: flex; align-items: center; justify-content: center; white-space: nowrap;\"><span class=\"katex\"><math xmlns=\"http://www.w3.org/1998/Math/MathML\" display=\"block\"><semantics><mrow><mi mathvariant=\"bold\">x</mi></mrow></semantics></math></span></div>"
+    },
+    {
+      "name": "nested-fraction",
+      "tex": "\\frac{1}{1+\\frac{1}{2}}",
+      "attempts": [
+        "85e6a9ff8b87cdb92d6a36edb35482217272207a83540b37639a5b3ec8edf331",
+        "85e6a9ff8b87cdb92d6a36edb35482217272207a83540b37639a5b3ec8edf331"
+      ],
+      "xml": "<div xmlns=\"http://www.w3.org/1999/xhtml\" style=\"display: flex; align-items: center; justify-content: center; white-space: nowrap;\"><span class=\"katex\"><math xmlns=\"http://www.w3.org/1998/Math/MathML\" display=\"block\"><semantics><mrow><mfrac><mn>1</mn><mrow><mn>1</mn><mo>+</mo><mfrac><mn>1</mn><mn>2</mn></mfrac></mrow></mfrac></mrow></semantics></math></span></div>"
+    },
+    {
+      "name": "color",
+      "tex": "\\color{blue}{a+b}",
+      "attempts": [
+        "a57c5bd3a3d2c15a24eec952ba224be511ba29f35c57fff1a7d78f128715e058",
+        "a57c5bd3a3d2c15a24eec952ba224be511ba29f35c57fff1a7d78f128715e058"
+      ],
+      "xml": "<div xmlns=\"http://www.w3.org/1999/xhtml\" style=\"display: flex; align-items: center; justify-content: center; white-space: nowrap;\"><span class=\"katex\"><math xmlns=\"http://www.w3.org/1998/Math/MathML\" display=\"block\"><semantics><mrow><mstyle mathcolor=\"blue\"><mrow><mi>a</mi><mo>+</mo><mi>b</mi></mrow></mstyle></mrow></semantics></math></span></div>"
+    },
+    {
+      "name": "limits",
+      "tex": "\\lim_{x\\to 0}\\frac{\\sin x}{x}",
+      "attempts": [
+        "083939ffdac88400e9d11f09a572cfb68ca08619835ea03f642a6af29fb648e8",
+        "083939ffdac88400e9d11f09a572cfb68ca08619835ea03f642a6af29fb648e8"
+      ],
+      "xml": "<div xmlns=\"http://www.w3.org/1999/xhtml\" style=\"display: flex; align-items: center; justify-content: center; white-space: nowrap;\"><span class=\"katex\"><math xmlns=\"http://www.w3.org/1998/Math/MathML\" display=\"block\"><semantics><mrow><munder><mrow><mi>lim</mi><mo>⁡</mo></mrow><mrow><mi>x</mi><mo>→</mo><mn>0</mn></mrow></munder><mfrac><mrow><mi>sin</mi><mo>⁡</mo><mi>x</mi></mrow><mi>x</mi></mfrac></mrow></semantics></math></span></div>"
+    },
+    {
+      "name": "aligned",
+      "tex": "\\begin{aligned}x&=a+b\\\\y&=c\\end{aligned}",
+      "attempts": [
+        "1cb3333bea087439163c07cf76e6048a165125f40777050d5f31415bb686e4b1",
+        "1cb3333bea087439163c07cf76e6048a165125f40777050d5f31415bb686e4b1"
+      ],
+      "xml": "<div xmlns=\"http://www.w3.org/1999/xhtml\" style=\"display: flex; align-items: center; justify-content: center; white-space: nowrap;\"><span class=\"katex\"><math xmlns=\"http://www.w3.org/1998/Math/MathML\" display=\"block\"><semantics><mtable rowspacing=\"0.25em\" columnalign=\"right left\" columnspacing=\"0em\"><mtr><mtd><mstyle scriptlevel=\"0\" displaystyle=\"true\"><mi>x</mi></mstyle></mtd><mtd><mstyle scriptlevel=\"0\" displaystyle=\"true\"><mrow><mrow/><mo>=</mo><mi>a</mi><mo>+</mo><mi>b</mi></mrow></mstyle></mtd></mtr><mtr><mtd><mstyle scriptlevel=\"0\" displaystyle=\"true\"><mi>y</mi></mstyle></mtd><mtd><mstyle scriptlevel=\"0\" displaystyle=\"true\"><mrow><mrow/><mo>=</mo><mi>c</mi></mrow></mstyle></mtd></mtr></mtable></semantics></math></span></div>"
+    },
+    {
+      "name": "superscript",
+      "tex": "e^{i\\theta}+1=0",
+      "attempts": [
+        "438b3cbe18b781412aafd3af10e5e8ccb68f2ad5be1ce38894c8da704f8f56d6",
+        "438b3cbe18b781412aafd3af10e5e8ccb68f2ad5be1ce38894c8da704f8f56d6"
+      ],
+      "xml": "<div xmlns=\"http://www.w3.org/1999/xhtml\" style=\"display: flex; align-items: center; justify-content: center; white-space: nowrap;\"><span class=\"katex\"><math xmlns=\"http://www.w3.org/1998/Math/MathML\" display=\"block\"><semantics><mrow><msup><mi>e</mi><mrow><mi>i</mi><mi>θ</mi></mrow></msup><mo>+</mo><mn>1</mn><mo>=</mo><mn>0</mn></mrow></semantics></math></span></div>"
+    },
+    {
+      "name": "space",
+      "tex": "\\text{a b}\\quad x\\;y",
+      "attempts": [
+        "9ce098971328facb94cf4aaf8fcdddfda0fc8936268dba5eaa07a7ec2c284d7d",
+        "9ce098971328facb94cf4aaf8fcdddfda0fc8936268dba5eaa07a7ec2c284d7d"
+      ],
+      "xml": "<div xmlns=\"http://www.w3.org/1999/xhtml\" style=\"display: flex; align-items: center; justify-content: center; white-space: nowrap;\"><span class=\"katex\"><math xmlns=\"http://www.w3.org/1998/Math/MathML\" display=\"block\"><semantics><mrow><mtext>a b</mtext><mspace width=\"1em\"/><mi>x</mi><mtext>  </mtext><mi>y</mi></mrow></semantics></math></span></div>"
+    }
+  ]
+}

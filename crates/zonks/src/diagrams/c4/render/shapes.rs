@@ -1,0 +1,328 @@
+//! The elements: their shapes through the shared C4 node (`buildC4Node`)
+//! and their wrapped texts.
+
+use super::boundaries::insert;
+use super::{Bounds, Font, Geom, Renderer, Text, css_weight, js_string};
+use crate::diagrams::c4::db::{Bag, Val};
+use crate::diagrams::graph::data::{C4Node, LayoutNode, Preset};
+use crate::diagrams::graph::measure::MeasuredNode;
+use crate::diagrams::graph::placed::PlacedNode;
+use crate::output::dom::{Dom, NodeId, num};
+use crate::text::fonts::FontBook;
+use anyhow::{Context, Result, bail, ensure};
+use serde_json::Value;
+
+/// `calculateTextWidth`/`calculateTextHeight` of the unwrapped text: the
+/// widest line and the summed line heights.
+fn text_wh(book: &FontBook, text: &str, font: &Font) -> Result<(f64, f64)> {
+    let weight = font.weight_number()?;
+    let mut width: f64 = 0.0;
+    let mut height = 0.0;
+    for line in crate::text::measure::split_line_breaks(text) {
+        let (w, h, _) = crate::text::measure::calculate_text_dimensions(book, line, &font.family, font.size, weight)?;
+        width = width.max(w);
+        height += h;
+    }
+    Ok((width, height))
+}
+
+/// The Structurizr stereotype (`stereotypeText`).
+fn stereotype(bag: &Bag) -> String {
+    let kind = bag.text("typeC4Shape").unwrap_or("");
+    let base = kind.strip_prefix("external_").unwrap_or(kind);
+    let base = base.strip_suffix("_db").or_else(|| base.strip_suffix("_queue")).unwrap_or(base);
+    let name = match base {
+        "person" => "Person".to_owned(),
+        "system" => "Software System".to_owned(),
+        "container" => "Container".to_owned(),
+        "component" => "Component".to_owned(),
+        other => other.replace('_', " "),
+    };
+    match bag.get("techn") {
+        Some(Val::Text(t)) if !t.is_empty() => format!("[{name}: {t}]"),
+        _ => format!("[{name}]"),
+    }
+}
+
+/// `resolveNodeShape`.
+fn node_shape(bag: &Bag) -> Result<&'static str> {
+    let keyword = |v: Option<&str>| -> Option<&'static str> {
+        Some(match v?.to_ascii_lowercase().as_str() {
+            "person" => "person",
+            "box" | "rounded" => "rounded",
+            "cylinder" | "database" | "db" => "cylinder",
+            "queue" | "pipe" => "h-cyl",
+            "component" => "fr-rect",
+            _ => return None,
+        })
+    };
+    if let Some(s) = keyword(bag.str("shape")).or_else(|| keyword(bag.str("sprite"))) {
+        return Ok(s);
+    }
+    if let Some(tags) = bag.str("tags") {
+        for tag in tags.split(',') {
+            if let Some(s) = keyword(Some(tag.trim_matches(crate::parse::js_space))) {
+                return Ok(s);
+            }
+        }
+    }
+    let kind = bag.text("typeC4Shape").unwrap_or("");
+    Ok(match kind {
+        "person" | "external_person" => "person",
+        k if k.ends_with("_db") && is_element_type(k) => "cylinder",
+        k if k.ends_with("_queue") && is_element_type(k) => "h-cyl",
+        _ => "rounded",
+    })
+}
+
+fn is_element_type(kind: &str) -> bool {
+    let base = kind.strip_prefix("external_").unwrap_or(kind);
+    matches!(
+        base,
+        "person"
+            | "system"
+            | "system_db"
+            | "system_queue"
+            | "container"
+            | "container_db"
+            | "container_queue"
+            | "component"
+            | "component_db"
+            | "component_queue"
+    )
+}
+
+impl<'a> Renderer<'a> {
+    /// `buildC4Node(c4Shape, conf, c4ShapePadding, look, conf.width)`.
+    fn node(&self, i: usize) -> Result<LayoutNode> {
+        let bag = &self.db.shapes[i];
+        let kind = bag.text("typeC4Shape").unwrap_or("").to_owned();
+        let alias = bag.str("alias").unwrap_or("").to_owned();
+        let mut classes = vec!["c4-shape".to_owned(), format!("c4-{kind}")];
+        if kind.starts_with("external_") {
+            classes.push("c4-external".into());
+        }
+        let shape = node_shape(bag)?;
+        // `elementCssStyles`.
+        let c4 = &self.conf.c4;
+        let config_color = |suffix: &str| {
+            if is_element_type(&kind) {
+                c4[format!("{kind}_{suffix}")].as_str().filter(|s| !s.is_empty()).map(str::to_owned)
+            } else {
+                None
+            }
+        };
+        // `shape.bgColor ?? config`: an empty override stays empty (and
+        // adds no declaration).
+        let mut styles = vec![];
+        let fill = match bag.str("bgColor") {
+            Some(s) => Some(s.to_owned()),
+            None => config_color("bg_color"),
+        };
+        if let Some(fill) = fill.filter(|s| !s.is_empty()) {
+            styles.push(format!("fill:{fill}"));
+        }
+        let stroke = match bag.str("borderColor") {
+            Some(s) => Some(s.to_owned()),
+            None => config_color("border_color"),
+        };
+        if let Some(stroke) = stroke.filter(|s| !s.is_empty()) {
+            styles.push(format!("stroke:{stroke}"));
+        }
+        styles.push(format!(
+            "color:{}",
+            bag.str("fontColor")
+                .or_else(|| self.zonks?["primaryTextColor"].as_str())
+                .unwrap_or("#FFFFFF")
+        ));
+        if matches!(shape, "rounded" | "fr-rect") {
+            styles.push("rx:12px".into());
+            styles.push("ry:12px".into());
+        }
+        ensure!(
+            bag.str("fontColor").is_none_or(|s| !s.is_empty()),
+            "empty C4 font colours are not implemented"
+        );
+        // The stylesheet's `.c4-shape.c4-<type> .label` font.
+        let family = c4[format!("{kind}FontFamily")].as_str().filter(|s| !s.is_empty()).map(str::to_owned);
+        let size = match &c4[format!("{kind}FontSize")] {
+            // The stylesheet sets only truthy values; others inherit.
+            Value::Number(n) => n.as_f64().filter(|v| *v != 0.0 && !v.is_nan()),
+            Value::Null => None,
+            other => bail!("c4.{kind}FontSize {other} is not implemented"),
+        };
+        let weight = js_string(&c4[format!("{kind}FontWeight")]).filter(|w| !w.is_empty() && w != "0");
+        let theme = &self.cfg["themeVariables"];
+        let family = family
+            .or_else(|| theme["fontFamily"].as_str().map(str::to_owned))
+            .context("C4 label font")?;
+        let size = match size {
+            Some(s) => s,
+            None => theme["fontSize"]
+                .as_str()
+                .and_then(|s| s.strip_suffix("px"))
+                .and_then(|s| s.trim().parse::<f64>().ok())
+                .context("themeVariables.fontSize")?,
+        };
+        let weight = match weight {
+            Some(w) => css_weight(&w)?,
+            None => 400,
+        };
+        let descr = match bag.get("descr") {
+            Some(Val::Text(t)) if !t.is_empty() => vec![t.clone()],
+            _ => vec![],
+        };
+        let look = self.cfg.get("look").and_then(Value::as_str).unwrap_or("classic");
+        Ok(LayoutNode {
+            id: alias.clone(),
+            label: bag.text("label").unwrap_or("").to_owned(),
+            label_type: "string".into(),
+            shape: shape.into(),
+            css_classes: classes.join(" "),
+            css_styles: Some(styles),
+            padding: Value::from(self.conf.shape_padding),
+            look: Some(Value::from(look)),
+            dom_id: Some(alias),
+            preset: Some(Box::new(Preset {
+                width: Some(self.conf.width).filter(|w| *w != 0.0),
+                height: None,
+                positioned: false,
+                wrapping: f64::INFINITY,
+                directions: vec![],
+                width_in_columns: 1,
+                style: String::new(),
+                label_style: String::new(),
+            })),
+            c4: Some(Box::new(C4Node {
+                stereotype: stereotype(bag),
+                description: descr,
+                font_family: family,
+                font_size: size,
+                font_weight: weight,
+                wrap: self.cfg.pointer("/c4/wrap").and_then(Value::as_bool).unwrap_or(true),
+            })),
+            ..LayoutNode::default()
+        })
+    }
+
+    fn measure_shape(&self, i: usize) -> Result<(LayoutNode, MeasuredNode)> {
+        let node = self.node(i)?;
+        let measured = self.measure.shape(&node, None).with_context(|| format!("C4 element {}", node.id))?;
+        Ok((node, measured))
+    }
+
+    /// `drawC4ShapeArray(currentBounds, diagram, c4ShapeArray, keys)`.
+    pub(super) fn draw_shapes(&mut self, bounds: &mut Bounds, shapes: &[usize], shape_in_row: i64) -> Result<()> {
+        // Pass 1: the shapes' own sizes.
+        let mut measured = vec![];
+        for &i in shapes {
+            let (_, m) = self.measure_shape(i)?;
+            self.shape_geom[i] = Some(Geom {
+                x: 0.0,
+                y: 0.0,
+                width: m.width,
+                height: m.height,
+            });
+            measured.push(m);
+        }
+        for &i in shapes {
+            let mut g = self.shape_geom[i].expect("measured");
+            insert(bounds, &mut g, self.conf.shape_margin, self.conf.next_line_padding_x, shape_in_row);
+            self.shape_geom[i] = Some(g);
+        }
+        // Pass 2: each shape drawn into a group at its centre.
+        for (k, &i) in shapes.iter().enumerate() {
+            let g = self.shape_geom[i].expect("placed");
+            let (node, m) = self.measure_shape(i)?;
+            ensure!(m == measured[k], "C4 shapes measured differently at their position are not implemented");
+            let (cx, cy) = (g.x + g.width / 2.0, g.y + g.height / 2.0);
+            let group = self.dom.append(Dom::ROOT, "g");
+            self.dom.attr(group, "transform", format!("translate({}, {})", num(cx), num(cy)));
+            // Painted apart and inserted as markup: the shape's attributes
+            // are not trimmed by C4's serialization (`trim` under DOMPurify).
+            let mut shape = Dom::new("g");
+            let element = crate::diagrams::graph::paint::paint_node(
+                &mut shape,
+                self.cfg,
+                &self.id,
+                &node,
+                &m,
+                &PlacedNode {
+                    x: cx,
+                    y: cy,
+                    width: m.width,
+                    height: m.height,
+                    title_x: None,
+                    grown: (0.0, 0.0),
+                },
+                false,
+                true,
+            )?;
+            self.dom.append_raw(group, shape.markup(element));
+            self.shape_outline[i] = Some((m.outline.clone(), m.width, m.height));
+        }
+        // `bumpLastMargin`.
+        if let Some(v) = &mut bounds.data.stopx {
+            *v += self.conf.shape_margin;
+        }
+        if let Some(v) = &mut bounds.data.stopy {
+            *v += self.conf.shape_margin;
+        }
+        Ok(())
+    }
+
+    /// `calcC4ShapeTextWH(textType, c4Shape, wrap, textConf, textLimitWidth)`.
+    pub(super) fn text(&self, text: &str, font: &Font, wrap: bool, limit: f64) -> Result<Text> {
+        if wrap {
+            let weight = font.weight_number()?;
+            let measure =
+                |t: &str| -> Result<f64> { Ok(crate::text::measure::calculate_text_dimensions(self.book, t, &font.family, font.size, weight)?.0) };
+            let wrapped = crate::text::measure::wrap_label(text, limit, &measure)?;
+            let (_, height, _) = crate::text::measure::calculate_text_dimensions(self.book, &wrapped, &font.family, font.size, weight)?;
+            return Ok(Text {
+                text: wrapped,
+                width: limit,
+                height,
+                y: 0.0,
+            });
+        }
+        let (width, height) = text_wh(self.book, text, font)?;
+        Ok(Text {
+            text: text.to_owned(),
+            width,
+            height,
+            y: 0.0,
+        })
+    }
+
+    /// `calculateTextWidth(text, font)`.
+    pub(super) fn text_width(&self, text: &str, font: &Font) -> Result<f64> {
+        Ok(crate::text::measure::calculate_text_dimensions(self.book, text, &font.family, font.size, font.weight_number()?)?.0)
+    }
+
+    /// `byTspan(content, g, x, y, width, height, textAttrs, conf)`.
+    #[expect(clippy::too_many_arguments)]
+    pub(super) fn by_tspan(&mut self, g: NodeId, content: &str, x: f64, y: f64, width: f64, attrs: &[(&str, &str)], font: &Font) -> Result<()> {
+        let lines = crate::text::measure::split_line_breaks(content);
+        let count = lines.len() as f64;
+        for (i, line) in lines.iter().enumerate() {
+            let dy = i as f64 * font.size - (font.size * (count - 1.0)) / 2.0;
+            let text = self.dom.append(g, "text");
+            self.dom.attr_num(text, "x", x + width / 2.0);
+            self.dom.attr_num(text, "y", y);
+            self.dom.style(text, "text-anchor", Some("middle"))?;
+            self.dom.attr(text, "dominant-baseline", "middle");
+            self.dom.style(text, "font-size", Some(&format!("{}px", num(font.size))))?;
+            self.dom.style(text, "font-weight", Some(&font.weight))?;
+            self.dom.style(text, "font-family", Some(&font.family))?;
+            let tspan = self.dom.append(text, "tspan");
+            self.dom.attr_num(tspan, "dy", dy);
+            self.dom.text(tspan, &crate::text::sanitize::text_value(line));
+            self.dom.attr(tspan, "alignment-baseline", "mathematical");
+            for (k, v) in attrs {
+                self.dom.attr(text, k, *v);
+            }
+        }
+        Ok(())
+    }
+}

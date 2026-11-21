@@ -1,0 +1,1304 @@
+{
+  "tests": {
+    "cases/engine-container-svg/horizontal": {
+      "config": {},
+      "steps": [
+        {
+          "source": "graph LR; a --> b",
+          "render_id": "graphDiv"
+        }
+      ]
+    },
+    "cases/flow-compound-fan-svg/two-groups": {
+      "config": {
+        "fontFamily": "courier",
+        "layout": "elk"
+      },
+      "steps": [
+        {
+          "source": "flowchart TD\n subgraph Prepare\n a[Begin] --> b[Check]\n end\n subgraph Commit\n c[Apply] --> d[(Storage)]\n end\n b --> c",
+          "render_id": "compoundProbe"
+        }
+      ]
+    },
+    "cases/flow-forest-svg/entry-fan": {
+      "config": {
+        "fontFamily": "courier",
+        "theme": "forest"
+      },
+      "steps": [
+        {
+          "source": "graph TD\n a(Entry) --> b[/Process/]\n a --> c[Finish]\n subgraph Panel\n b\n c\n end",
+          "render_id": "forestProbe"
+        }
+      ]
+    },
+    "cases/flow-html-blocks/margin-units": {
+      "config": {},
+      "steps": [
+        {
+          "source": "flowchart LR\n  a[\"<p style='margin-top:12pt;margin-bottom:12pt'>Alpha</p>\"] --> b[\"<p style='margin-top:0pt;margin-bottom:10pt'>Alpha</p>\"]\n  b --> c[\"<p style='margin-top:0.3em;margin-bottom:7px'>Alpha</p>\"]\n",
+          "render_id": "mermaid"
+        }
+      ]
+    },
+    "cases/flow-icon-forms/labeled": {
+      "config": {},
+      "steps": [
+        {
+          "source": "flowchart TD\n  S@{ icon: 'fa:bell', form: 'square', label: 'Square below' } --> R@{ icon: 'fa:bell', form: 'rounded', label: 'Rounded on top', pos: 't' }\n  R --> C@{ icon: 'fa:bell', form: 'circle', label: 'Circle label' }\n  C --> P@{ icon: 'fa:bell', label: 'Plain', pos: 't' }\n  P --> CT@{ icon: 'fa:bell', form: 'circle', label: 'Circle on top', pos: 't' }\n",
+          "render_id": "mermaid"
+        }
+      ]
+    },
+    "cases/flow-markdown-svg/short-svg": {
+      "config": {
+        "fontFamily": "courier",
+        "htmlLabels": false
+      },
+      "steps": [
+        {
+          "source": "flowchart TD\n A[\"`**Bold**`\"] --> B[\"`*Italic*`\"]",
+          "render_id": "labelProbe"
+        }
+      ]
+    },
+    "cases/flow-nested-svg/lexical-groups": {
+      "config": {
+        "fontFamily": "courier",
+        "htmlLabels": true,
+        "flowchart": {
+          "htmlLabels": true
+        },
+        "securityLevel": "loose"
+      },
+      "steps": [
+        {
+          "source": "flowchart TD\n subgraph Upper\n subgraph Lower\n a[Receive] --> b[Answer]\n end\n c[Queue] --> b\n end",
+          "render_id": "nestedProbe"
+        }
+      ]
+    },
+    "cases/link-security-svg/flowchart-encoded-schemes": {
+      "config": {
+        "fontFamily": "courier",
+        "fontSize": "16px"
+      },
+      "steps": [
+        {
+          "source": "flowchart LR\n  A --> B --> C\n  click A \"#106;avascript:alert(1)\" \"Letter\"\n  click B \"javascript#58;alert(1)\"\n  click C \"https#58;//example.com/c\" \"Docs#58; here\"\n",
+          "render_id": "mermaid"
+        }
+      ]
+    },
+    "upstream-e2e/flowchart/nightly-check/dagre/01-7-dagre-should-render-a-flowchart-when-usemaxwidth-is-true-default": {
+      "config": {
+        "fontFamily": "courier",
+        "fontSize": "16px",
+        "sequence": {
+          "actorFontFamily": "courier",
+          "noteFontFamily": "courier",
+          "messageFontFamily": "courier"
+        },
+        "handDrawnSeed": 1,
+        "architecture": {
+          "seed": 1
+        },
+        "cynefin": {
+          "seed": 1
+        }
+      },
+      "steps": [
+        {
+          "source": "---\ndescription:\n  Verifies that a dagre-layout flowchart fills its container width when\n  useMaxWidth defaults to true, rather than rendering at its natural (smaller)\n  size.\nconfig:\n  layout: \"dagre\"\n  flowchart:\n    useMaxWidth: true\n---\nflowchart TD\n      A[Christmas] -->|Get money| B(Go shopping)\n      B --> C{Let me think}\n      C -->|One| D[Laptop]\n      C -->|Two| E[iPhone]\n      C -->|Three| F[fa:fa-car Car]\n      \n",
+          "render_id": "mermaid"
+        }
+      ]
+    },
+    "upstream-e2e/flowchart/nightly-check/dagre/4-dagre-length-of-edges": {
+      "config": {
+        "fontFamily": "courier",
+        "fontSize": "16px",
+        "sequence": {
+          "actorFontFamily": "courier",
+          "noteFontFamily": "courier",
+          "messageFontFamily": "courier"
+        },
+        "handDrawnSeed": 1,
+        "architecture": {
+          "seed": 1
+        },
+        "cynefin": {
+          "seed": 1
+        }
+      },
+      "steps": [
+        {
+          "source": "---\ndescription:\n  Exercises many flowchart edge syntax variants together (differing dash/dot\n  counts, bidirectional arrows, thick and dotted lines, and both prefix- and\n  infix-style labels), checking that dagre lays out edges of varying rendered\n  length correctly.\nconfig:\n  layout: dagre\n---\nflowchart TD\n  L1 --- L2\n  L2 --- C\n  M1 ---> C\n  R1 .-> R2\n  R2 <.-> C\n  C -->|Label 1| E1\n  C <-- Label 2 ---> E2\n  C ----> E3\n  C <-...-> E4\n  C ======> E5\n",
+          "render_id": "mermaid"
+        }
+      ]
+    },
+    "upstream-e2e/flowchart/nightly-check/dagre/59-dagre-handle-styling-of-subgraphs-and-links": {
+      "config": {
+        "fontFamily": "courier",
+        "fontSize": "16px",
+        "sequence": {
+          "actorFontFamily": "courier",
+          "noteFontFamily": "courier",
+          "messageFontFamily": "courier"
+        },
+        "handDrawnSeed": 1,
+        "architecture": {
+          "seed": 1
+        },
+        "cynefin": {
+          "seed": 1
+        }
+      },
+      "steps": [
+        {
+          "source": "---\ndescription:\n  Verifies that classDef-based styling can be applied to both a regular node and\n  a subgraph via the class statement, and that linkStyle can target edges by\n  numeric index to override their stroke and text color.\nconfig:\n  layout: dagre\n  htmlLabels: true\n  flowchart:\n    htmlLabels: true\n  securityLevel: loose\n---\nflowchart TD\n  A[Christmas] ==> D\n  A[Christmas] -->|Get money| B(Go shopping)\n  A[Christmas] ==> C\n  subgraph T [\"Test\"]\n  A\n  B\n  C\n  end\n\n  classDef Test fill:#F84E68,stroke:#333,color:white;\n  class A,T Test\n  classDef TestSub fill:green;\n  class T TestSub\n  linkStyle 0,1 color:orange, stroke: orange;\n",
+          "render_id": "mermaid"
+        }
+      ]
+    },
+    "upstream-e2e/flowchart/nightly-check/dagre/65-dagre-text-color-from-classes": {
+      "config": {
+        "fontFamily": "courier",
+        "fontSize": "16px",
+        "sequence": {
+          "actorFontFamily": "courier",
+          "noteFontFamily": "courier",
+          "messageFontFamily": "courier"
+        },
+        "handDrawnSeed": 1,
+        "architecture": {
+          "seed": 1
+        },
+        "cynefin": {
+          "seed": 1
+        }
+      },
+      "steps": [
+        {
+          "source": "---\ndescription:\n  Verifies that a classDef's color property correctly sets node label text color\n  for the specific nodes assigned that class, while other nodes in the same\n  chain keep default styling.\nconfig:\n  layout: dagre\n  htmlLabels: true\n  flowchart:\n    htmlLabels: true\n  securityLevel: loose\n---\nflowchart LR\n  classDef dark fill:#000,stroke:#000,stroke-width:4px,color:#fff\n  Lorem --> Ipsum --> Dolor\n  class Lorem,Dolor dark\n",
+          "render_id": "mermaid"
+        }
+      ]
+    },
+    "upstream-e2e/flowchart/nightly-check/dagre/dagre-recursive-flow-with-dagre-keepentrynodeontop-false-keeps-the-default-layout-7827": {
+      "config": {
+        "fontFamily": "courier",
+        "fontSize": "16px",
+        "sequence": {
+          "actorFontFamily": "courier",
+          "noteFontFamily": "courier",
+          "messageFontFamily": "courier"
+        },
+        "handDrawnSeed": 1,
+        "architecture": {
+          "seed": 1
+        },
+        "cynefin": {
+          "seed": 1
+        }
+      },
+      "steps": [
+        {
+          "source": "---\ndescription:\n  Regression test (issue 7827) for a flowchart containing a cycle (a decision\n  node looping back to an earlier node in the chain), verifying that with\n  keepEntryNodeOnTop left at its default/false, the recursive flow lays out\n  using dagre's normal (non-pinned) node placement.\nconfig:\n  layout: dagre\n---\nflowchart TD\n  brief --> web_sources --> academic_sources --> expert_voices --> synthesize --> decision\n  decision -->|Needs completion| brief\n  decision -->|If complete| format_output\n",
+          "render_id": "mermaid"
+        }
+      ]
+    },
+    "upstream-e2e/flowchart/nightly-check/dagre/with-styling-and-classes-2": {
+      "config": {
+        "fontFamily": "courier",
+        "fontSize": "16px",
+        "sequence": {
+          "actorFontFamily": "courier",
+          "noteFontFamily": "courier",
+          "messageFontFamily": "courier"
+        },
+        "handDrawnSeed": 1,
+        "architecture": {
+          "seed": 1
+        },
+        "cynefin": {
+          "seed": 1
+        }
+      },
+      "steps": [
+        {
+          "source": "---\ndescription:\n  Verifies the ':::className' inline class-shorthand syntax combined with a\n  markdown-formatted node label, alongside classDef and per-node style\n  directives, with htmlLabels disabled.\nconfig:\n  layout: dagre\n  flowchart:\n    titleTopMargin: 0\n---\n%%{init: {\"flowchart\": {\"htmlLabels\": false}} }%%\nflowchart LR\n  A:::someclass --> B[\"`The **cat** in the hat`\"]:::someclass\n  id1(Start)-->id2(Stop)\n  style id1 fill:#f9f,stroke:#333,stroke-width:4px\n  style id2 fill:#bbf,stroke:#f66,stroke-width:2px,color:#fff,stroke-dasharray: 5 5\n  classDef someclass fill:#f96\n",
+          "render_id": "mermaid"
+        }
+      ]
+    },
+    "upstream-e2e/flowchart/nightly-check/handdrawn/fontawesome-icons-in-edge-labels": {
+      "config": {
+        "fontFamily": "courier",
+        "fontSize": "16px",
+        "sequence": {
+          "actorFontFamily": "courier",
+          "noteFontFamily": "courier",
+          "messageFontFamily": "courier"
+        },
+        "handDrawnSeed": 1,
+        "architecture": {
+          "seed": 1
+        },
+        "cynefin": {
+          "seed": 1
+        }
+      },
+      "steps": [
+        {
+          "source": "---\ndescription:\n  Verifies that FontAwesome icons render correctly both inside a node label and\n  inside an edge label, under the hand-drawn look.\nconfig:\n  look: handDrawn\n  htmlLabels: true\n  flowchart:\n    htmlLabels: true\n  securityLevel: loose\n---\ngraph TD\n  C -->|fa:fa-car Car| F[fa:fa-car Car]\n",
+          "render_id": "mermaid"
+        }
+      ]
+    },
+    "upstream-e2e/flowchart/nightly-check/handdrawn/render-cylindrical-shape": {
+      "config": {
+        "fontFamily": "courier",
+        "fontSize": "16px",
+        "sequence": {
+          "actorFontFamily": "courier",
+          "noteFontFamily": "courier",
+          "messageFontFamily": "courier"
+        },
+        "handDrawnSeed": 1,
+        "architecture": {
+          "seed": 1
+        },
+        "cynefin": {
+          "seed": 1
+        }
+      },
+      "steps": [
+        {
+          "source": "---\ndescription:\n  Verifies that cylindrical (database) shaped nodes render correctly, including\n  click bindings and class-based fill styling, under the hand-drawn look.\nconfig:\n  look: handDrawn\n  flowchart:\n    htmlLabels: false\n  fontFamily: courier\n---\ngraph LR\n  A[(cylindrical<br />shape<br />test)]\n  A -->|Get money| B1[(Go shopping 1)]\n  A -->|Get money| B2[(Go shopping 2)]\n  A -->|Get money| B3[(Go shopping 3)]\n  C[(Let me think...<br />Do I want something for work,<br />something to spend every free second with,<br />or something to get around?)]\n  B1 --> C\n  B2 --> C\n  B3 --> C\n  C -->|One| D[(Laptop)]\n  C -->|Two| E[(iPhone)]\n  C -->|Three| F[(Car)]\n  click A \"index.html#link-clicked\" \"link test\"\n  click B testClick \"click test\"\n  classDef someclass fill:#f96;\n  class A someclass;\n",
+          "render_id": "mermaid"
+        }
+      ]
+    },
+    "upstream-e2e/flowchart/nightly-check/handdrawn/should-render-a-simple-flowchart-no-htmllabels": {
+      "config": {
+        "fontFamily": "courier",
+        "fontSize": "16px",
+        "sequence": {
+          "actorFontFamily": "courier",
+          "noteFontFamily": "courier",
+          "messageFontFamily": "courier"
+        },
+        "handDrawnSeed": 1,
+        "architecture": {
+          "seed": 1
+        },
+        "cynefin": {
+          "seed": 1
+        }
+      },
+      "steps": [
+        {
+          "source": "---\ndescription:\n  Verifies that a simple flowchart with several node shapes and a FontAwesome\n  icon in a node label renders correctly with HTML labels disabled, under the\n  hand-drawn look.\nconfig:\n  look: handDrawn\n  flowchart:\n    htmlLabels: false\n  fontFamily: courier\n---\ngraph TD\n  A[Christmas] -->|Get money| B(Go shopping)\n  B --> C{Let me think}\n  C -->|One| D[Laptop]\n  C -->|Two| E[iPhone]\n  C -->|Three| F[fa:fa-car Car]\n",
+          "render_id": "mermaid"
+        }
+      ]
+    },
+    "upstream-e2e/flowchart/nightly-check/handdrawn/should-render-subgraphs-with-a-title-starting-with-a-digit": {
+      "config": {
+        "fontFamily": "courier",
+        "fontSize": "16px",
+        "sequence": {
+          "actorFontFamily": "courier",
+          "noteFontFamily": "courier",
+          "messageFontFamily": "courier"
+        },
+        "handDrawnSeed": 1,
+        "architecture": {
+          "seed": 1
+        },
+        "cynefin": {
+          "seed": 1
+        }
+      },
+      "steps": [
+        {
+          "source": "---\ndescription:\n  Verifies that a subgraph whose title starts with a digit is parsed and\n  rendered correctly, under the hand-drawn look.\nconfig:\n  look: handDrawn\n  fontFamily: courier\n---\ngraph TB\n  subgraph 2Two\n  a1-->a2\n  end\n",
+          "render_id": "mermaid"
+        }
+      ]
+    },
+    "upstream-e2e/flowchart/nightly-check/icon/10-should-render-registered-icons-on-theme-neutral": {
+      "config": {
+        "fontFamily": "courier",
+        "fontSize": "16px",
+        "sequence": {
+          "actorFontFamily": "courier",
+          "noteFontFamily": "courier",
+          "messageFontFamily": "courier"
+        },
+        "handDrawnSeed": 1,
+        "architecture": {
+          "seed": 1
+        },
+        "cynefin": {
+          "seed": 1
+        }
+      },
+      "steps": [
+        {
+          "source": "---\ndescription:\n  Verifies that a custom icon registered via mermaid's icon-pack API\n  (fa:fa-bell, not the live Font Awesome library) renders correctly inside a\n  single node label under the neutral theme.\nconfig:\n  theme: \"neutral\"\n---\nflowchart TD\n            A(\"fa:fa-bell Bell\")\n        \n",
+          "render_id": "mermaid"
+        }
+      ]
+    },
+    "upstream-e2e/flowchart/nightly-check/redux-color-subgraphs/13-should-render-subgraphs-subgraph-containers": {
+      "config": {
+        "fontFamily": "courier",
+        "fontSize": "16px",
+        "sequence": {
+          "actorFontFamily": "courier",
+          "noteFontFamily": "courier",
+          "messageFontFamily": "courier"
+        },
+        "handDrawnSeed": 1,
+        "architecture": {
+          "seed": 1
+        },
+        "cynefin": {
+          "seed": 1
+        }
+      },
+      "steps": [
+        {
+          "source": "---\ndescription: >-\n  Five sequential subgraphs (Ingest/Transform/Store/Serve/Observe), each\n  expected to take a distinct colour slot, rendered under the \"redux-dark\"\n  theme.\nconfig:\n  theme: \"redux-dark\"\n---\nflowchart TB\n    subgraph Ingest\n      A[Fetch] --> B[Validate]\n    end\n    subgraph Transform\n      C[Normalise] --> D[Enrich]\n    end\n    subgraph Store\n      E[(Warehouse)]\n    end\n    subgraph Serve\n      F[API] --> G[Cache]\n    end\n    subgraph Observe\n      H[Metrics]\n    end\n    B --> C\n    D --> E\n    E --> F\n    F --> H\n",
+          "render_id": "mermaid"
+        }
+      ]
+    },
+    "upstream-e2e/flowchart/nightly-check/shape-alias/10-all-trap-b-trapezoid-bottom-priority-should-render-same-shape": {
+      "config": {
+        "fontFamily": "courier",
+        "fontSize": "16px",
+        "sequence": {
+          "actorFontFamily": "courier",
+          "noteFontFamily": "courier",
+          "messageFontFamily": "courier"
+        },
+        "handDrawnSeed": 1,
+        "architecture": {
+          "seed": 1
+        },
+        "cynefin": {
+          "seed": 1
+        }
+      },
+      "steps": [
+        {
+          "source": "---\ndescription:\n  Verifies that the `trap-b`, `trapezoid-bottom`, and `priority` names all\n  render the same trapezoid-base-bottom priority-action shape.\n---\nflowchart \n n0@{ shape: trap-b, label: \"trap-b\" }\n n1@{ shape: trapezoid-bottom, label: \"trapezoid-bottom\" }\n n2@{ shape: priority, label: \"priority\" }\n",
+          "render_id": "mermaid"
+        }
+      ]
+    },
+    "upstream-e2e/flowchart/nightly-check/shape-alias/23-all-lin-cyl-disk-lined-cylinder-should-render-same-shape": {
+      "config": {
+        "fontFamily": "courier",
+        "fontSize": "16px",
+        "sequence": {
+          "actorFontFamily": "courier",
+          "noteFontFamily": "courier",
+          "messageFontFamily": "courier"
+        },
+        "handDrawnSeed": 1,
+        "architecture": {
+          "seed": 1
+        },
+        "cynefin": {
+          "seed": 1
+        }
+      },
+      "steps": [
+        {
+          "source": "---\ndescription:\n  Verifies that the `lin-cyl`, `disk`, and `lined-cylinder` names all render the\n  same lined-cylinder disk-storage shape.\n---\nflowchart \n n0@{ shape: lin-cyl, label: \"lin-cyl\" }\n n1@{ shape: disk, label: \"disk\" }\n n2@{ shape: lined-cylinder, label: \"lined-cylinder\" }\n",
+          "render_id": "mermaid"
+        }
+      ]
+    },
+    "upstream-e2e/flowchart/nightly-check/shape-alias/36-all-bow-rect-stored-data-bow-tie-rectangle-should-render-same-shape": {
+      "config": {
+        "fontFamily": "courier",
+        "fontSize": "16px",
+        "sequence": {
+          "actorFontFamily": "courier",
+          "noteFontFamily": "courier",
+          "messageFontFamily": "courier"
+        },
+        "handDrawnSeed": 1,
+        "architecture": {
+          "seed": 1
+        },
+        "cynefin": {
+          "seed": 1
+        }
+      },
+      "steps": [
+        {
+          "source": "---\ndescription:\n  Verifies that the `bow-rect`, `stored-data`, and `bow-tie-rectangle` names all\n  render the same bow-tie-rectangle stored-data shape.\n---\nflowchart \n n0@{ shape: bow-rect, label: \"bow-rect\" }\n n1@{ shape: stored-data, label: \"stored-data\" }\n n2@{ shape: bow-tie-rectangle, label: \"bow-tie-rectangle\" }\n",
+          "render_id": "mermaid"
+        }
+      ]
+    },
+    "upstream-e2e/flowchart/nightly-check/shape-themes/07-connect-all-shapes-with-each-other": {
+      "config": {
+        "fontFamily": "courier",
+        "fontSize": "16px",
+        "sequence": {
+          "actorFontFamily": "courier",
+          "noteFontFamily": "courier",
+          "messageFontFamily": "courier"
+        },
+        "handDrawnSeed": 1,
+        "architecture": {
+          "seed": 1
+        },
+        "cynefin": {
+          "seed": 1
+        }
+      },
+      "steps": [
+        {
+          "source": "---\ndescription:\n  Fully interconnects the rounded, rect, start, and stop node shapes (every\n  shape linked to every other) under the 'neo' theme with the 'neo' look,\n  verifying this batch of 4 shapes renders correctly and stays visually distinct\n  under this theme/look combination.\nconfig:\n  look: \"neo\"\n  theme: \"neo\"\n---\nflowchart TB\n  n00@{ shape: rounded, label: 'This is a label for rounded shape' }\n  n11@{ shape: rect, label: 'This is a label for rect shape' }\n  n22@{ shape: start, label: 'This is a label for start shape' }\n  n33@{ shape: stop, label: 'This is a label for stop shape' }\n  n00 --> n11\n  n00 --> n22\n  n00 --> n33\n  n11 --> n22\n  n11 --> n33\n  n22 --> n33\n",
+          "render_id": "mermaid"
+        }
+      ]
+    },
+    "upstream-e2e/flowchart/nightly-check/shape-themes/20-connect-all-shapes-with-each-other": {
+      "config": {
+        "fontFamily": "courier",
+        "fontSize": "16px",
+        "sequence": {
+          "actorFontFamily": "courier",
+          "noteFontFamily": "courier",
+          "messageFontFamily": "courier"
+        },
+        "handDrawnSeed": 1,
+        "architecture": {
+          "seed": 1
+        },
+        "cynefin": {
+          "seed": 1
+        }
+      },
+      "steps": [
+        {
+          "source": "---\ndescription:\n  Fully interconnects the anchor, lean-r, lean-l, trap-t, and trap-b node shapes\n  (every shape linked to every other) under the 'neo-dark' theme with the 'neo'\n  look, verifying this batch of 5 shapes renders correctly and stays visually\n  distinct under this theme/look combination.\nconfig:\n  look: \"neo\"\n  theme: \"neo-dark\"\n---\nflowchart TB\n  n00@{ shape: anchor, label: 'This is a label for anchor shape' }\n  n11@{ shape: lean-r, label: 'This is a label for lean-r shape' }\n  n22@{ shape: lean-l, label: 'This is a label for lean-l shape' }\n  n33@{ shape: trap-t, label: 'This is a label for trap-t shape' }\n  n44@{ shape: trap-b, label: 'This is a label for trap-b shape' }\n  n00 --> n11\n  n00 --> n22\n  n00 --> n33\n  n00 --> n44\n  n11 --> n22\n  n11 --> n33\n  n11 --> n44\n  n22 --> n33\n  n22 --> n44\n  n33 --> n44\n",
+          "render_id": "mermaid"
+        }
+      ]
+    },
+    "upstream-e2e/flowchart/nightly-check/shape-themes/33-connect-all-shapes-with-each-other": {
+      "config": {
+        "fontFamily": "courier",
+        "fontSize": "16px",
+        "sequence": {
+          "actorFontFamily": "courier",
+          "noteFontFamily": "courier",
+          "messageFontFamily": "courier"
+        },
+        "handDrawnSeed": 1,
+        "architecture": {
+          "seed": 1
+        },
+        "cynefin": {
+          "seed": 1
+        }
+      },
+      "steps": [
+        {
+          "source": "---\ndescription:\n  Fully interconnects the curved-trapezoid, bow-rect, tagged-document,\n  divided-rectangle, and crossed-circle node shapes (every shape linked to every\n  other) under the 'redux-dark' theme with the 'neo' look, verifying this batch\n  of 5 shapes renders correctly and stays visually distinct under this\n  theme/look combination.\nconfig:\n  look: \"neo\"\n  theme: \"redux-dark\"\n---\nflowchart TB\n  n00@{ shape: curved-trapezoid, label: 'This is a label for curved-trapezoid shape' }\n  n11@{ shape: bow-rect, label: 'This is a label for bow-rect shape' }\n  n22@{ shape: tagged-document, label: 'This is a label for tagged-document shape' }\n  n33@{ shape: divided-rectangle, label: 'This is a label for divided-rectangle shape' }\n  n44@{ shape: crossed-circle, label: 'This is a label for crossed-circle shape' }\n  n00 --> n11\n  n00 --> n22\n  n00 --> n33\n  n00 --> n44\n  n11 --> n22\n  n11 --> n33\n  n11 --> n44\n  n22 --> n33\n  n22 --> n44\n  n33 --> n44\n",
+          "render_id": "mermaid"
+        }
+      ]
+    },
+    "upstream-e2e/flowchart/nightly-check/v2/06-should-wrap-edge-labels-markdownautowrap-true-htmllabels-false": {
+      "config": {
+        "fontFamily": "courier",
+        "fontSize": "16px",
+        "sequence": {
+          "actorFontFamily": "courier",
+          "noteFontFamily": "courier",
+          "messageFontFamily": "courier"
+        },
+        "handDrawnSeed": 1,
+        "architecture": {
+          "seed": 1
+        },
+        "cynefin": {
+          "seed": 1
+        }
+      },
+      "steps": [
+        {
+          "source": "---\ndescription:\n  Verifies that long plain-text and markdown node/edge labels still auto-wrap\n  onto multiple lines when markdownAutoWrap is true even though htmlLabels is\n  false (non-HTML/SVG text labels). Split from a single upstream test that\n  rendered three config variants side by side into this standalone fixture.\nconfig:\n  markdownAutoWrap: true\n  htmlLabels: false\ntitle: \"Testing with {\\\"markdownAutoWrap\\\":true,\\\"htmlLabels\\\":false}\"\n---\nflowchart TD\n    A[\"This is a really long line of plain text that will autowrap and support \\n newlines too.\"]\n    B[\"`This is a really long line of **markdown** text that will autowrap, unless markdownAutoWrap:false is set.`\"]\n    A -- \"Plain text **labels** in flowcharts will autowrap,like node labels. \\n Newline characters work too.\" --> B\n    B -- \"`**Markdown** edge labels will autowrap, unless markdownAutoWrap: false is set`\" --> C\n",
+          "render_id": "mermaid"
+        }
+      ]
+    },
+    "upstream-e2e/flowchart/pr-check/circle-content-sizing": {
+      "config": {
+        "fontFamily": "courier",
+        "fontSize": "16px",
+        "sequence": {
+          "actorFontFamily": "courier",
+          "noteFontFamily": "courier",
+          "messageFontFamily": "courier"
+        },
+        "handDrawnSeed": 1,
+        "architecture": {
+          "seed": 1
+        },
+        "cynefin": {
+          "seed": 1
+        }
+      },
+      "steps": [
+        {
+          "source": "%% Circles size from their label, not flowchart.minNodeWidth (#8352); the rects still follow it.\nflowchart LR\n  subgraph circles[\"circle\"]\n    direction TB\n    ct[Start] --> c1((a)) --> c2((Circle)) --> c3((A considerably longer circle label that wraps)) --> cb(End)\n  end\n  subgraph doubles[\"dbl-circ\"]\n    direction TB\n    dt[Start] --> d1(((a))) --> d2(((Circle))) --> d3(((A considerably longer circle label that wraps))) --> db(End)\n  end\n  circles ~~~ doubles\n",
+          "render_id": "mermaid"
+        }
+      ]
+    },
+    "upstream-e2e/flowchart/visual-check/2-should-render-a-simple-flowchart-with-diagrampadding-set-to-0": {
+      "config": {
+        "fontFamily": "courier",
+        "fontSize": "16px",
+        "sequence": {
+          "actorFontFamily": "courier",
+          "noteFontFamily": "courier",
+          "messageFontFamily": "courier"
+        },
+        "handDrawnSeed": 1,
+        "architecture": {
+          "seed": 1
+        },
+        "cynefin": {
+          "seed": 1
+        }
+      },
+      "steps": [
+        {
+          "source": "---\ndescription:\n  Verifies that setting the `flowchart.diagramPadding` config option to 0\n  removes the padding around the rendered flowchart's outer SVG viewport.\nconfig:\n  flowchart:\n    diagramPadding: 0\n---\nflowchart TD\n  A[Christmas] -->|Get money| B(Go shopping)\n  B --> C{Let me think}\n  %% this is a comment\n  C -->|One| D[Laptop]\n  C -->|Two| E[iPhone]\n  C -->|Three| F[fa:fa-car Car]\n",
+          "render_id": "mermaid"
+        }
+      ]
+    },
+    "upstream-e2e/flowchart/visual-check/2824-clipping-of-edges": {
+      "config": {
+        "fontFamily": "courier",
+        "fontSize": "16px",
+        "sequence": {
+          "actorFontFamily": "courier",
+          "noteFontFamily": "courier",
+          "messageFontFamily": "courier"
+        },
+        "handDrawnSeed": 1,
+        "architecture": {
+          "seed": 1
+        },
+        "cynefin": {
+          "seed": 1
+        }
+      },
+      "steps": [
+        {
+          "source": "---\ndescription: >-\n  Regression test for issue #2824 verifying that edges converging on a shared\n  node in a small triangular connection pattern (A→B, A→C, B→C) render fully\n  without their paths or arrowheads being visually clipped where multiple edges\n  meet a node.\nconfig:\n  htmlLabels: true\n  flowchart:\n    htmlLabels: true\n  securityLevel: loose\n---\nflowchart TD\n  A --> B\n  A --> C\n  B --> C\n",
+          "render_id": "mermaid"
+        }
+      ]
+    },
+    "upstream-e2e/flowchart/visual-check/36-should-render-escaped-without-html-labels": {
+      "config": {
+        "fontFamily": "courier",
+        "fontSize": "16px",
+        "sequence": {
+          "actorFontFamily": "courier",
+          "noteFontFamily": "courier",
+          "messageFontFamily": "courier"
+        },
+        "handDrawnSeed": 1,
+        "architecture": {
+          "seed": 1
+        },
+        "cynefin": {
+          "seed": 1
+        }
+      },
+      "steps": [
+        {
+          "source": "---\ndescription:\n  Verifies that with htmlLabels disabled, an HTML tag written inside a node\n  label's quoted string (<strong>Haiya</strong>) is escaped and shown as literal\n  text rather than being interpreted as markup.\nconfig:\n  htmlLabels: false\n  flowchart:\n    htmlLabels: false\n---\ngraph TD\n  a[\"<strong>Haiya</strong>\"]-->b\n",
+          "render_id": "mermaid"
+        }
+      ]
+    },
+    "upstream-e2e/flowchart/visual-check/54-handle-nested-subgraphs-with-outgoing-links": {
+      "config": {
+        "fontFamily": "courier",
+        "fontSize": "16px",
+        "sequence": {
+          "actorFontFamily": "courier",
+          "noteFontFamily": "courier",
+          "messageFontFamily": "courier"
+        },
+        "handDrawnSeed": 1,
+        "architecture": {
+          "seed": 1
+        },
+        "cynefin": {
+          "seed": 1
+        }
+      },
+      "steps": [
+        {
+          "source": "---\ndescription:\n  Checks that an edge from a node inside a doubly-nested subgraph\n  (subcontainer-child, inside subcontainer, inside main) to a sibling node that\n  is never explicitly declared (subcontainer-sibling) is still placed correctly\n  within the parent subgraph rather than escaping to the top level.\nconfig:\n  htmlLabels: true\n  flowchart:\n    htmlLabels: true\n  securityLevel: loose\n---\nflowchart TD\n  subgraph  main\n  subgraph subcontainer\n    subcontainer-child\n  end\n   subcontainer-child--> subcontainer-sibling\n  end\n",
+          "render_id": "mermaid"
+        }
+      ]
+    },
+    "upstream-e2e/flowchart/visual-check/6-should-render-non-escaped-with-html-labels": {
+      "config": {
+        "fontFamily": "courier",
+        "fontSize": "16px",
+        "sequence": {
+          "actorFontFamily": "courier",
+          "noteFontFamily": "courier",
+          "messageFontFamily": "courier"
+        },
+        "handDrawnSeed": 1,
+        "architecture": {
+          "seed": 1
+        },
+        "cynefin": {
+          "seed": 1
+        }
+      },
+      "steps": [
+        {
+          "source": "---\ndescription:\n  Verifies that when htmlLabels and securityLevel loose are enabled, a raw HTML\n  tag strong inside a node label is rendered as actual bold HTML rather\n  than being escaped as literal text, connected to a bare node via a thick arrow.\nconfig:\n  htmlLabels: true\n  flowchart:\n    htmlLabels: true\n  securityLevel: loose\n---\nflowchart TD\n  a[\"<strong>Haiya</strong>\"]===>b\n",
+          "render_id": "mermaid"
+        }
+      ]
+    },
+    "upstream-e2e/flowchart/visual-check/67-more-nested-subgraph-cases-rl": {
+      "config": {
+        "fontFamily": "courier",
+        "fontSize": "16px",
+        "sequence": {
+          "actorFontFamily": "courier",
+          "noteFontFamily": "courier",
+          "messageFontFamily": "courier"
+        },
+        "handDrawnSeed": 1,
+        "architecture": {
+          "seed": 1
+        },
+        "cynefin": {
+          "seed": 1
+        }
+      },
+      "steps": [
+        {
+          "source": "---\ndescription:\n  Tests edge resolution between two sibling subgraphs and their child nodes (a\n  subgraph-to-subgraph edge plus a subgraph-to-inner-node edge) laid out in the\n  right-to-left (RL) flowchart direction.\nconfig:\n  htmlLabels: true\n  flowchart:\n    htmlLabels: true\n  securityLevel: loose\n---\nflowchart RL\n  subgraph two\n  b1\n  end\n  subgraph three\n  c2\n  end\n\n  three --> two\n  two --> c2\n",
+          "render_id": "mermaid"
+        }
+      ]
+    },
+    "upstream-e2e/flowchart/visual-check/72-handle-nested-subgraph-cases-bt-link-out-and-link-between-subgraphs": {
+      "config": {
+        "fontFamily": "courier",
+        "fontSize": "16px",
+        "sequence": {
+          "actorFontFamily": "courier",
+          "noteFontFamily": "courier",
+          "messageFontFamily": "courier"
+        },
+        "handDrawnSeed": 1,
+        "architecture": {
+          "seed": 1
+        },
+        "cynefin": {
+          "seed": 1
+        }
+      },
+      "steps": [
+        {
+          "source": "---\ndescription:\n  Tests the same subgraph-to-subgraph link and cross-subgraph node link pattern\n  as the analogous TB/RL fixtures (S1 --> S2 plus sub1 --> sub4), but with the\n  flowchart set to BT (bottom-to-top) direction.\nconfig:\n  htmlLabels: true\n  flowchart:\n    htmlLabels: true\n  securityLevel: loose\n---\nflowchart BT\n  subgraph S1\n   sub1 -->sub2\n  end\n  subgraph S2\n   sub4\n  end\n  S1 --> S2\n  sub1 --> sub4\n",
+          "render_id": "mermaid"
+        }
+      ]
+    },
+    "upstream-e2e/flowchart/visual-check/issue-4648-nested-subgraph-with-external-connection": {
+      "config": {
+        "fontFamily": "courier",
+        "fontSize": "16px",
+        "sequence": {
+          "actorFontFamily": "courier",
+          "noteFontFamily": "courier",
+          "messageFontFamily": "courier"
+        },
+        "handDrawnSeed": 1,
+        "architecture": {
+          "seed": 1
+        },
+        "cynefin": {
+          "seed": 1
+        }
+      },
+      "steps": [
+        {
+          "source": "---\ndescription: >-\n  Regression test for issue #4648: verifies that an edge connecting a node\n  inside a doubly-nested subgraph (Inner, which uses its own LR direction,\n  nested within Wrapper) to a node outside all subgraphs renders correctly\n  without breaking the nested layout.\nconfig:\n  htmlLabels: true\n  flowchart:\n    htmlLabels: true\n  securityLevel: loose\n---\nflowchart TD\n\n  subgraph Wrapper\n  direction LR\n  subgraph Inner\n  D1 --> D2\n  D2 --> D3\n  end\n  end\n\n  %% External connection to nested subgraph\n  D3 --- E1\n",
+          "render_id": "mermaid"
+        }
+      ]
+    },
+    "upstream-e2e/flowchart/visual-check/should-not-auto-wrap-when-markdownautowrap-is-false": {
+      "config": {
+        "fontFamily": "courier",
+        "fontSize": "16px",
+        "sequence": {
+          "actorFontFamily": "courier",
+          "noteFontFamily": "courier",
+          "messageFontFamily": "courier"
+        },
+        "handDrawnSeed": 1,
+        "architecture": {
+          "seed": 1
+        },
+        "cynefin": {
+          "seed": 1
+        }
+      },
+      "steps": [
+        {
+          "source": "---\ndescription:\n  Verifies that when markdownAutoWrap is set to false, markdown-string node\n  labels with their own explicit line breaks (bold text, italic text, and\n  bracketed units on separate lines) are rendered using exactly those manual\n  breaks instead of being automatically re-wrapped by mermaid.\nconfig:\n  markdownAutoWrap: false\n---\nflowchart TD\n  angular_velocity[\"`**angular_velocity**\n  *angular_displacement / duration*\n  [rad/s, 1/s]\n  {vector}`\"]\n  frequency[\"frequency\n  (1 / period_duration)\n  [Hz, 1/s]\"]\n",
+          "render_id": "mermaid"
+        }
+      ]
+    },
+    "upstream-e2e/flowchart/visual-check/should-render-subgraphs-with-title-margins-and-edge-labels": {
+      "config": {
+        "fontFamily": "courier",
+        "fontSize": "16px",
+        "sequence": {
+          "actorFontFamily": "courier",
+          "noteFontFamily": "courier",
+          "messageFontFamily": "courier"
+        },
+        "handDrawnSeed": 1,
+        "architecture": {
+          "seed": 1
+        },
+        "cynefin": {
+          "seed": 1
+        }
+      },
+      "steps": [
+        {
+          "source": "---\ndescription:\n  Verifies that the subGraphTitleMargin config (top/bottom spacing reserved for\n  subgraph titles) renders correctly alongside labeled edges that cross subgraph\n  boundaries and connect nested subgraphs with differing directions (TB, RL, BT)\n  to each other.\nconfig:\n  flowchart:\n    subGraphTitleMargin:\n      top: 10\n      bottom: 5\n---\nflowchart LR\n\n  subgraph TOP\n  direction TB\n  subgraph B1\n      direction RL\n      i1 --lb1-->f1\n  end\n  subgraph B2\n      direction BT\n      i2 --lb2-->f2\n  end\n  end\n  A --lb3--> TOP --lb4--> B\n  B1 --lb5--> B2\n",
+          "render_id": "mermaid"
+        }
+      ]
+    },
+    "upstream-e2e/flowchart/visual-check/with-styling-and-classes": {
+      "config": {
+        "fontFamily": "courier",
+        "fontSize": "16px",
+        "sequence": {
+          "actorFontFamily": "courier",
+          "noteFontFamily": "courier",
+          "messageFontFamily": "courier"
+        },
+        "handDrawnSeed": 1,
+        "architecture": {
+          "seed": 1
+        },
+        "cynefin": {
+          "seed": 1
+        }
+      },
+      "steps": [
+        {
+          "source": "---\ndescription:\n  Verifies that classDef class assignment (via :::someclass) and per-node style\n  directives (style id1 fill:...) can both be applied simultaneously, including\n  to a node whose label uses markdown bold formatting, with htmlLabels enabled.\nconfig:\n  flowchart:\n    titleTopMargin: 0\n---\n%%{init: {\"flowchart\": {\"htmlLabels\": true}} }%%\nflowchart LR\n  A:::someclass --> B[\"`The **cat** in the hat`\"]:::someclass\n  id1(Start)-->id2(Stop)\n  style id1 fill:#f9f,stroke:#333,stroke-width:4px\n  style id2 fill:#bbf,stroke:#f66,stroke-width:2px,color:#fff,stroke-dasharray: 5 5\n  classDef someclass fill:#f96\n",
+          "render_id": "mermaid"
+        }
+      ]
+    },
+    "upstream-rendering/common-tests/nightly-check/conf-and-directives.spec.js/5": {
+      "config": {
+        "theme": "forest",
+        "fontFamily": "courier",
+        "fontSize": "16px",
+        "sequence": {
+          "actorFontFamily": "courier",
+          "noteFontFamily": "courier",
+          "messageFontFamily": "courier"
+        },
+        "handDrawnSeed": 1,
+        "architecture": {
+          "seed": 1
+        },
+        "cynefin": {
+          "seed": 1
+        }
+      },
+      "steps": [
+        {
+          "source": "\n---\nconfig:\n  theme: base\n  themeVariables:\n    primaryColor: '#ff0000'\n---\ngraph TD\n          A(Start) --> B[/Another/]\n          A[/nodes should be red/] --> C[End]\n          subgraph section\n            B\n            C\n          end\n        ",
+          "render_id": "mermaid"
+        }
+      ]
+    }
+  },
+  "cases": [
+    {
+      "id": "cases/engine-container-svg/horizontal",
+      "steps": [
+        {
+          "error": null,
+          "layouts": [
+            "{\"nodes\":[{\"id\":\"a\",\"label\":\"a\",\"labelType\":\"text\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-a-0\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"b\",\"label\":\"b\",\"labelType\":\"text\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-b-1\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"}],\"edges\":[{\"id\":\"L_a_b_0\",\"isUserDefinedId\":false,\"start\":\"a\",\"end\":\"b\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"}],\"other\":{},\"type\":\"flowchart-v2\",\"layoutAlgorithm\":\"elk\",\"direction\":\"LR\",\"nodeSpacing\":\"\\u000050\",\"rankSpacing\":\"\\u000050\",\"markers\":[\"point\",\"circle\",\"cross\"],\"diagramId\":\"graphDiv\"}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "cases/flow-compound-fan-svg/two-groups",
+      "steps": [
+        {
+          "error": null,
+          "layouts": [
+            "{\"nodes\":[{\"id\":\"Commit\",\"label\":\"Commit\",\"labelStyle\":\"\",\"labelType\":\"text\",\"padding\":\"\\u00008\",\"cssCompiledStyles\":[],\"cssClasses\":\"\",\"shape\":\"rect\",\"isGroup\":true,\"look\":\"neo\",\"colorIndex\":\"\\u00001\"},{\"id\":\"Prepare\",\"label\":\"Prepare\",\"labelStyle\":\"\",\"labelType\":\"text\",\"padding\":\"\\u00008\",\"cssCompiledStyles\":[],\"cssClasses\":\"\",\"shape\":\"rect\",\"isGroup\":true,\"look\":\"neo\",\"colorIndex\":\"\\u00000\"},{\"id\":\"a\",\"label\":\"Begin\",\"labelType\":\"text\",\"labelStyle\":\"\",\"parentId\":\"Prepare\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-a-0\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"b\",\"label\":\"Check\",\"labelType\":\"text\",\"labelStyle\":\"\",\"parentId\":\"Prepare\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-b-1\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"c\",\"label\":\"Apply\",\"labelType\":\"text\",\"labelStyle\":\"\",\"parentId\":\"Commit\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-c-2\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"d\",\"label\":\"Storage\",\"labelType\":\"text\",\"labelStyle\":\"\",\"parentId\":\"Commit\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-d-3\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"cylinder\",\"minWidth\":\"\\u0000120\"}],\"edges\":[{\"id\":\"L_a_b_0\",\"isUserDefinedId\":false,\"start\":\"a\",\"end\":\"b\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_c_d_0\",\"isUserDefinedId\":false,\"start\":\"c\",\"end\":\"d\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_b_c_0\",\"isUserDefinedId\":false,\"start\":\"b\",\"end\":\"c\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"}],\"other\":{},\"type\":\"flowchart-v2\",\"layoutAlgorithm\":\"elk\",\"direction\":\"TB\",\"nodeSpacing\":\"\\u000050\",\"rankSpacing\":\"\\u000050\",\"markers\":[\"point\",\"circle\",\"cross\"],\"diagramId\":\"compoundProbe\"}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "cases/flow-forest-svg/entry-fan",
+      "steps": [
+        {
+          "error": null,
+          "layouts": [
+            "{\"nodes\":[{\"id\":\"Panel\",\"label\":\"Panel\",\"labelStyle\":\"\",\"labelType\":\"text\",\"padding\":\"\\u00008\",\"cssCompiledStyles\":[],\"cssClasses\":\"\",\"shape\":\"rect\",\"isGroup\":true,\"look\":\"neo\",\"colorIndex\":\"\\u00000\"},{\"id\":\"a\",\"label\":\"Entry\",\"labelType\":\"text\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-a-0\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"roundedRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"b\",\"label\":\"Process\",\"labelType\":\"text\",\"labelStyle\":\"\",\"parentId\":\"Panel\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-b-1\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"lean_right\",\"minWidth\":\"\\u0000120\"},{\"id\":\"c\",\"label\":\"Finish\",\"labelType\":\"text\",\"labelStyle\":\"\",\"parentId\":\"Panel\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-c-3\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"}],\"edges\":[{\"id\":\"L_a_b_0\",\"isUserDefinedId\":false,\"start\":\"a\",\"end\":\"b\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_a_c_0\",\"isUserDefinedId\":false,\"start\":\"a\",\"end\":\"c\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"}],\"other\":{},\"type\":\"flowchart-v2\",\"layoutAlgorithm\":\"elk\",\"direction\":\"TB\",\"nodeSpacing\":\"\\u000050\",\"rankSpacing\":\"\\u000050\",\"markers\":[\"point\",\"circle\",\"cross\"],\"diagramId\":\"forestProbe\"}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "cases/flow-html-blocks/margin-units",
+      "steps": [
+        {
+          "error": null,
+          "layouts": [
+            "{\"nodes\":[{\"id\":\"a\",\"label\":\"<p style=\\\"margin-top:12pt;margin-bottom:12pt\\\">Alpha</p>\",\"labelType\":\"string\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-a-0\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"b\",\"label\":\"<p style=\\\"margin-top:0pt;margin-bottom:10pt\\\">Alpha</p>\",\"labelType\":\"string\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-b-1\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"c\",\"label\":\"<p style=\\\"margin-top:0.3em;margin-bottom:7px\\\">Alpha</p>\",\"labelType\":\"string\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-c-3\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"}],\"edges\":[{\"id\":\"L_a_b_0\",\"isUserDefinedId\":false,\"start\":\"a\",\"end\":\"b\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_b_c_0\",\"isUserDefinedId\":false,\"start\":\"b\",\"end\":\"c\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"}],\"other\":{},\"type\":\"flowchart-v2\",\"layoutAlgorithm\":\"elk\",\"direction\":\"LR\",\"nodeSpacing\":\"\\u000050\",\"rankSpacing\":\"\\u000050\",\"markers\":[\"point\",\"circle\",\"cross\"],\"diagramId\":\"mermaid\"}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "cases/flow-icon-forms/labeled",
+      "steps": [
+        {
+          "error": null,
+          "layouts": [
+            "{\"nodes\":[{\"id\":\"S\",\"label\":\"Square below\",\"labelType\":\"markdown\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-S-0\",\"look\":\"neo\",\"icon\":\"fa:bell\",\"isGroup\":false,\"shape\":\"iconSquare\",\"minWidth\":\"\\u0000120\"},{\"id\":\"R\",\"label\":\"Rounded on top\",\"labelType\":\"markdown\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-R-2\",\"look\":\"neo\",\"icon\":\"fa:bell\",\"pos\":\"t\",\"isGroup\":false,\"shape\":\"iconRounded\",\"minWidth\":\"\\u0000120\"},{\"id\":\"C\",\"label\":\"Circle label\",\"labelType\":\"markdown\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-C-5\",\"look\":\"neo\",\"icon\":\"fa:bell\",\"isGroup\":false,\"shape\":\"iconCircle\",\"minWidth\":\"\\u0000120\"},{\"id\":\"P\",\"label\":\"Plain\",\"labelType\":\"markdown\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-P-8\",\"look\":\"neo\",\"icon\":\"fa:bell\",\"pos\":\"t\",\"isGroup\":false,\"shape\":\"icon\",\"minWidth\":\"\\u0000120\"},{\"id\":\"CT\",\"label\":\"Circle on top\",\"labelType\":\"markdown\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-CT-11\",\"look\":\"neo\",\"icon\":\"fa:bell\",\"pos\":\"t\",\"isGroup\":false,\"shape\":\"iconCircle\",\"minWidth\":\"\\u0000120\"}],\"edges\":[{\"id\":\"L_S_R_0\",\"isUserDefinedId\":false,\"start\":\"S\",\"end\":\"R\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_R_C_0\",\"isUserDefinedId\":false,\"start\":\"R\",\"end\":\"C\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_C_P_0\",\"isUserDefinedId\":false,\"start\":\"C\",\"end\":\"P\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_P_CT_0\",\"isUserDefinedId\":false,\"start\":\"P\",\"end\":\"CT\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"}],\"other\":{},\"type\":\"flowchart-v2\",\"layoutAlgorithm\":\"elk\",\"direction\":\"TB\",\"nodeSpacing\":\"\\u000050\",\"rankSpacing\":\"\\u000050\",\"markers\":[\"point\",\"circle\",\"cross\"],\"diagramId\":\"mermaid\"}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "cases/flow-markdown-svg/short-svg",
+      "steps": [
+        {
+          "error": null,
+          "layouts": [
+            "{\"nodes\":[{\"id\":\"A\",\"label\":\"**Bold**\",\"labelType\":\"markdown\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-A-0\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"B\",\"label\":\"*Italic*\",\"labelType\":\"markdown\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-B-1\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"}],\"edges\":[{\"id\":\"L_A_B_0\",\"isUserDefinedId\":false,\"start\":\"A\",\"end\":\"B\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"}],\"other\":{},\"type\":\"flowchart-v2\",\"layoutAlgorithm\":\"elk\",\"direction\":\"TB\",\"nodeSpacing\":\"\\u000050\",\"rankSpacing\":\"\\u000050\",\"markers\":[\"point\",\"circle\",\"cross\"],\"diagramId\":\"labelProbe\"}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "cases/flow-nested-svg/lexical-groups",
+      "steps": [
+        {
+          "error": null,
+          "layouts": [
+            "{\"nodes\":[{\"id\":\"Upper\",\"label\":\"Upper\",\"labelStyle\":\"\",\"labelType\":\"text\",\"padding\":\"\\u00008\",\"cssCompiledStyles\":[],\"cssClasses\":\"\",\"shape\":\"rect\",\"isGroup\":true,\"look\":\"neo\",\"colorIndex\":\"\\u00000\"},{\"id\":\"Lower\",\"label\":\"Lower\",\"labelStyle\":\"\",\"labelType\":\"text\",\"parentId\":\"Upper\",\"padding\":\"\\u00008\",\"cssCompiledStyles\":[],\"cssClasses\":\"\",\"shape\":\"rect\",\"isGroup\":true,\"look\":\"neo\",\"colorIndex\":\"\\u00001\"},{\"id\":\"a\",\"label\":\"Receive\",\"labelType\":\"text\",\"labelStyle\":\"\",\"parentId\":\"Lower\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-a-0\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"b\",\"label\":\"Answer\",\"labelType\":\"text\",\"labelStyle\":\"\",\"parentId\":\"Lower\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-b-1\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"c\",\"label\":\"Queue\",\"labelType\":\"text\",\"labelStyle\":\"\",\"parentId\":\"Upper\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-c-2\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"}],\"edges\":[{\"id\":\"L_a_b_0\",\"isUserDefinedId\":false,\"start\":\"a\",\"end\":\"b\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_c_b_0\",\"isUserDefinedId\":false,\"start\":\"c\",\"end\":\"b\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"}],\"other\":{},\"type\":\"flowchart-v2\",\"layoutAlgorithm\":\"elk\",\"direction\":\"TB\",\"nodeSpacing\":\"\\u000050\",\"rankSpacing\":\"\\u000050\",\"markers\":[\"point\",\"circle\",\"cross\"],\"diagramId\":\"nestedProbe\"}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "cases/link-security-svg/flowchart-encoded-schemes",
+      "steps": [
+        {
+          "error": null,
+          "layouts": [
+            "{\"nodes\":[{\"id\":\"A\",\"label\":\"A\",\"labelType\":\"text\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default clickable\",\"domId\":\"flowchart-A-0\",\"look\":\"neo\",\"link\":\"ﬂ°°106¶ßavascript:alert(1)\",\"tooltip\":\"Letter\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"B\",\"label\":\"B\",\"labelType\":\"text\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default clickable\",\"domId\":\"flowchart-B-1\",\"look\":\"neo\",\"link\":\"javascriptﬂ°°58¶ßalert(1)\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"C\",\"label\":\"C\",\"labelType\":\"text\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default clickable\",\"domId\":\"flowchart-C-2\",\"look\":\"neo\",\"link\":\"httpsﬂ°°58¶ß//example.com/c\",\"tooltip\":\"Docsﬂ°°58¶ß here\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"}],\"edges\":[{\"id\":\"L_A_B_0\",\"isUserDefinedId\":false,\"start\":\"A\",\"end\":\"B\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_B_C_0\",\"isUserDefinedId\":false,\"start\":\"B\",\"end\":\"C\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"}],\"other\":{},\"type\":\"flowchart-v2\",\"layoutAlgorithm\":\"elk\",\"direction\":\"LR\",\"nodeSpacing\":\"\\u000050\",\"rankSpacing\":\"\\u000050\",\"markers\":[\"point\",\"circle\",\"cross\"],\"diagramId\":\"mermaid\"}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "upstream-e2e/flowchart/nightly-check/dagre/01-7-dagre-should-render-a-flowchart-when-usemaxwidth-is-true-default",
+      "steps": [
+        {
+          "error": null,
+          "layouts": [
+            "{\"nodes\":[{\"id\":\"A\",\"label\":\"Christmas\",\"labelType\":\"text\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-A-0\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"B\",\"label\":\"Go shopping\",\"labelType\":\"text\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-B-1\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"roundedRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"C\",\"label\":\"Let me think\",\"labelType\":\"text\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-C-3\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"diamond\",\"minWidth\":\"\\u0000120\"},{\"id\":\"D\",\"label\":\"Laptop\",\"labelType\":\"text\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-D-5\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"E\",\"label\":\"iPhone\",\"labelType\":\"text\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-E-7\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"F\",\"label\":\"fa:fa-car Car\",\"labelType\":\"text\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-F-9\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"}],\"edges\":[{\"id\":\"L_A_B_0\",\"isUserDefinedId\":false,\"start\":\"A\",\"end\":\"B\",\"type\":\"arrow_point\",\"label\":\"Get money\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_B_C_0\",\"isUserDefinedId\":false,\"start\":\"B\",\"end\":\"C\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_C_D_0\",\"isUserDefinedId\":false,\"start\":\"C\",\"end\":\"D\",\"type\":\"arrow_point\",\"label\":\"One\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_C_E_0\",\"isUserDefinedId\":false,\"start\":\"C\",\"end\":\"E\",\"type\":\"arrow_point\",\"label\":\"Two\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_C_F_0\",\"isUserDefinedId\":false,\"start\":\"C\",\"end\":\"F\",\"type\":\"arrow_point\",\"label\":\"Three\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"}],\"other\":{},\"type\":\"flowchart-v2\",\"layoutAlgorithm\":\"dagre\",\"direction\":\"TB\",\"nodeSpacing\":\"\\u000050\",\"rankSpacing\":\"\\u000050\",\"markers\":[\"point\",\"circle\",\"cross\"],\"diagramId\":\"mermaid\"}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "upstream-e2e/flowchart/nightly-check/dagre/4-dagre-length-of-edges",
+      "steps": [
+        {
+          "error": null,
+          "layouts": [
+            "{\"nodes\":[{\"id\":\"L1\",\"label\":\"L1\",\"labelType\":\"text\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-L1-0\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"L2\",\"label\":\"L2\",\"labelType\":\"text\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-L2-1\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"C\",\"label\":\"C\",\"labelType\":\"text\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-C-3\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"M1\",\"label\":\"M1\",\"labelType\":\"text\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-M1-4\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"R1\",\"label\":\"R1\",\"labelType\":\"text\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-R1-6\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"R2\",\"label\":\"R2\",\"labelType\":\"text\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-R2-7\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"E1\",\"label\":\"E1\",\"labelType\":\"text\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-E1-11\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"E2\",\"label\":\"E2\",\"labelType\":\"text\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-E2-13\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"E3\",\"label\":\"E3\",\"labelType\":\"text\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-E3-15\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"E4\",\"label\":\"E4\",\"labelType\":\"text\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-E4-17\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"E5\",\"label\":\"E5\",\"labelType\":\"text\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-E5-19\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"}],\"edges\":[{\"id\":\"L_L1_L2_0\",\"isUserDefinedId\":false,\"start\":\"L1\",\"end\":\"L2\",\"type\":\"arrow_open\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"none\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_L2_C_0\",\"isUserDefinedId\":false,\"start\":\"L2\",\"end\":\"C\",\"type\":\"arrow_open\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"none\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_M1_C_0\",\"isUserDefinedId\":false,\"start\":\"M1\",\"end\":\"C\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00002\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_R1_R2_0\",\"isUserDefinedId\":false,\"start\":\"R1\",\"end\":\"R2\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"dotted\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"dotted\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_R2_C_0\",\"isUserDefinedId\":false,\"start\":\"R2\",\"end\":\"C\",\"type\":\"double_arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"dotted\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"arrow_point\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"dotted\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_C_E1_0\",\"isUserDefinedId\":false,\"start\":\"C\",\"end\":\"E1\",\"type\":\"arrow_point\",\"label\":\"Label 1\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_C_E2_0\",\"isUserDefinedId\":false,\"start\":\"C\",\"end\":\"E2\",\"type\":\"double_arrow_point\",\"label\":\"Label 2\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00002\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"arrow_point\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_C_E3_0\",\"isUserDefinedId\":false,\"start\":\"C\",\"end\":\"E3\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00003\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_C_E4_0\",\"isUserDefinedId\":false,\"start\":\"C\",\"end\":\"E4\",\"type\":\"double_arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"dotted\",\"minlen\":\"\\u00003\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"arrow_point\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"dotted\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_C_E5_0\",\"isUserDefinedId\":false,\"start\":\"C\",\"end\":\"E5\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"thick\",\"minlen\":\"\\u00005\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"thick\",\"look\":\"neo\",\"curve\":\"basis\"}],\"other\":{},\"type\":\"flowchart-v2\",\"layoutAlgorithm\":\"dagre\",\"direction\":\"TB\",\"nodeSpacing\":\"\\u000050\",\"rankSpacing\":\"\\u000050\",\"markers\":[\"point\",\"circle\",\"cross\"],\"diagramId\":\"mermaid\"}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "upstream-e2e/flowchart/nightly-check/dagre/59-dagre-handle-styling-of-subgraphs-and-links",
+      "steps": [
+        {
+          "error": null,
+          "layouts": [
+            "{\"nodes\":[{\"id\":\"T\",\"label\":\"Test\",\"labelStyle\":\"\",\"labelType\":\"string\",\"padding\":\"\\u00008\",\"cssCompiledStyles\":[\"fill:#F84E68\",\"stroke:#333\",\"color:white\",\"color:white\",\"fill:green\"],\"cssClasses\":\"Test TestSub\",\"shape\":\"rect\",\"isGroup\":true,\"look\":\"neo\",\"colorIndex\":\"\\u00000\"},{\"id\":\"A\",\"label\":\"Christmas\",\"labelType\":\"text\",\"labelStyle\":\"\",\"parentId\":\"T\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[\"fill:#F84E68\",\"stroke:#333\",\"color:white\",\"color:white\"],\"cssClasses\":\"default Test\",\"domId\":\"flowchart-A-0\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"D\",\"label\":\"D\",\"labelType\":\"text\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-D-1\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"B\",\"label\":\"Go shopping\",\"labelType\":\"text\",\"labelStyle\":\"\",\"parentId\":\"T\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-B-3\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"roundedRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"C\",\"label\":\"C\",\"labelType\":\"text\",\"labelStyle\":\"\",\"parentId\":\"T\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-C-5\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"}],\"edges\":[{\"id\":\"L_A_D_0\",\"isUserDefinedId\":false,\"start\":\"A\",\"end\":\"D\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"thick\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[\"color:orange\",\" stroke: orange\",\"fill:none\"],\"style\":[\"color:orange\",\" stroke: orange\",\"fill:none\"],\"pattern\":\"thick\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_A_B_0\",\"isUserDefinedId\":false,\"start\":\"A\",\"end\":\"B\",\"type\":\"arrow_point\",\"label\":\"Get money\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[\"color:orange\",\" stroke: orange\",\"fill:none\"],\"style\":[\"color:orange\",\" stroke: orange\",\"fill:none\"],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_A_C_0\",\"isUserDefinedId\":false,\"start\":\"A\",\"end\":\"C\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"thick\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"thick\",\"look\":\"neo\",\"curve\":\"basis\"}],\"other\":{},\"type\":\"flowchart-v2\",\"layoutAlgorithm\":\"dagre\",\"direction\":\"TB\",\"nodeSpacing\":\"\\u000050\",\"rankSpacing\":\"\\u000050\",\"markers\":[\"point\",\"circle\",\"cross\"],\"diagramId\":\"mermaid\"}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "upstream-e2e/flowchart/nightly-check/dagre/65-dagre-text-color-from-classes",
+      "steps": [
+        {
+          "error": null,
+          "layouts": [
+            "{\"nodes\":[{\"id\":\"Lorem\",\"label\":\"Lorem\",\"labelType\":\"text\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[\"fill:#000\",\"stroke:#000\",\"stroke-width:4px\",\"color:#fff\",\"color:#fff\"],\"cssClasses\":\"default dark\",\"domId\":\"flowchart-Lorem-0\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"Ipsum\",\"label\":\"Ipsum\",\"labelType\":\"text\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-Ipsum-1\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"Dolor\",\"label\":\"Dolor\",\"labelType\":\"text\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[\"fill:#000\",\"stroke:#000\",\"stroke-width:4px\",\"color:#fff\",\"color:#fff\"],\"cssClasses\":\"default dark\",\"domId\":\"flowchart-Dolor-2\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"}],\"edges\":[{\"id\":\"L_Lorem_Ipsum_0\",\"isUserDefinedId\":false,\"start\":\"Lorem\",\"end\":\"Ipsum\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_Ipsum_Dolor_0\",\"isUserDefinedId\":false,\"start\":\"Ipsum\",\"end\":\"Dolor\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"}],\"other\":{},\"type\":\"flowchart-v2\",\"layoutAlgorithm\":\"dagre\",\"direction\":\"LR\",\"nodeSpacing\":\"\\u000050\",\"rankSpacing\":\"\\u000050\",\"markers\":[\"point\",\"circle\",\"cross\"],\"diagramId\":\"mermaid\"}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "upstream-e2e/flowchart/nightly-check/dagre/dagre-recursive-flow-with-dagre-keepentrynodeontop-false-keeps-the-default-layout-7827",
+      "steps": [
+        {
+          "error": null,
+          "layouts": [
+            "{\"nodes\":[{\"id\":\"brief\",\"label\":\"brief\",\"labelType\":\"text\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-brief-0\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"web_sources\",\"label\":\"web_sources\",\"labelType\":\"text\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-web_sources-1\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"academic_sources\",\"label\":\"academic_sources\",\"labelType\":\"text\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-academic_sources-2\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"expert_voices\",\"label\":\"expert_voices\",\"labelType\":\"text\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-expert_voices-3\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"synthesize\",\"label\":\"synthesize\",\"labelType\":\"text\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-synthesize-4\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"decision\",\"label\":\"decision\",\"labelType\":\"text\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-decision-5\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"format_output\",\"label\":\"format_output\",\"labelType\":\"text\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-format_output-9\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"}],\"edges\":[{\"id\":\"L_brief_web_sources_0\",\"isUserDefinedId\":false,\"start\":\"brief\",\"end\":\"web_sources\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_web_sources_academic_sources_0\",\"isUserDefinedId\":false,\"start\":\"web_sources\",\"end\":\"academic_sources\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_academic_sources_expert_voices_0\",\"isUserDefinedId\":false,\"start\":\"academic_sources\",\"end\":\"expert_voices\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_expert_voices_synthesize_0\",\"isUserDefinedId\":false,\"start\":\"expert_voices\",\"end\":\"synthesize\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_synthesize_decision_0\",\"isUserDefinedId\":false,\"start\":\"synthesize\",\"end\":\"decision\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_decision_brief_0\",\"isUserDefinedId\":false,\"start\":\"decision\",\"end\":\"brief\",\"type\":\"arrow_point\",\"label\":\"Needs completion\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_decision_format_output_0\",\"isUserDefinedId\":false,\"start\":\"decision\",\"end\":\"format_output\",\"type\":\"arrow_point\",\"label\":\"If complete\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"}],\"other\":{},\"type\":\"flowchart-v2\",\"layoutAlgorithm\":\"dagre\",\"direction\":\"TB\",\"nodeSpacing\":\"\\u000050\",\"rankSpacing\":\"\\u000050\",\"markers\":[\"point\",\"circle\",\"cross\"],\"diagramId\":\"mermaid\"}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "upstream-e2e/flowchart/nightly-check/dagre/with-styling-and-classes-2",
+      "steps": [
+        {
+          "error": null,
+          "layouts": [
+            "{\"nodes\":[{\"id\":\"A\",\"label\":\"A\",\"labelType\":\"text\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[\"fill:#f96\"],\"cssClasses\":\"default someclass\",\"domId\":\"flowchart-A-0\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"B\",\"label\":\"The **cat** in the hat\",\"labelType\":\"markdown\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[\"fill:#f96\"],\"cssClasses\":\"default someclass\",\"domId\":\"flowchart-B-1\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"id1\",\"label\":\"Start\",\"labelType\":\"text\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[\"fill:#f9f\",\"stroke:#333\",\"stroke-width:4px\"],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-id1-2\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"roundedRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"id2\",\"label\":\"Stop\",\"labelType\":\"text\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[\"fill:#bbf\",\"stroke:#f66\",\"stroke-width:2px\",\"color:#fff\",\"stroke-dasharray: 5 5\"],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-id2-3\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"roundedRect\",\"minWidth\":\"\\u0000120\"}],\"edges\":[{\"id\":\"L_A_B_0\",\"isUserDefinedId\":false,\"start\":\"A\",\"end\":\"B\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_id1_id2_0\",\"isUserDefinedId\":false,\"start\":\"id1\",\"end\":\"id2\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"}],\"other\":{},\"type\":\"flowchart-v2\",\"layoutAlgorithm\":\"dagre\",\"direction\":\"LR\",\"nodeSpacing\":\"\\u000050\",\"rankSpacing\":\"\\u000050\",\"markers\":[\"point\",\"circle\",\"cross\"],\"diagramId\":\"mermaid\"}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "upstream-e2e/flowchart/nightly-check/handdrawn/fontawesome-icons-in-edge-labels",
+      "steps": [
+        {
+          "error": null,
+          "layouts": [
+            "{\"nodes\":[{\"id\":\"C\",\"label\":\"C\",\"labelType\":\"text\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-C-0\",\"look\":\"handDrawn\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"F\",\"label\":\"fa:fa-car Car\",\"labelType\":\"text\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-F-1\",\"look\":\"handDrawn\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"}],\"edges\":[{\"id\":\"L_C_F_0\",\"isUserDefinedId\":false,\"start\":\"C\",\"end\":\"F\",\"type\":\"arrow_point\",\"label\":\"fa:fa-car Car\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"handDrawn\",\"curve\":\"basis\"}],\"other\":{},\"type\":\"flowchart-v2\",\"layoutAlgorithm\":\"elk\",\"direction\":\"TB\",\"nodeSpacing\":\"\\u000050\",\"rankSpacing\":\"\\u000050\",\"markers\":[\"point\",\"circle\",\"cross\"],\"diagramId\":\"mermaid\"}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "upstream-e2e/flowchart/nightly-check/handdrawn/render-cylindrical-shape",
+      "steps": [
+        {
+          "error": null,
+          "layouts": [
+            "{\"nodes\":[{\"id\":\"A\",\"label\":\"cylindrical<br>shape<br>test\",\"labelType\":\"text\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[\"fill:#f96\"],\"cssClasses\":\"default clickable someclass\",\"domId\":\"flowchart-A-0\",\"look\":\"handDrawn\",\"link\":\"index.html#link-clicked\",\"tooltip\":\"link test\",\"isGroup\":false,\"shape\":\"cylinder\",\"minWidth\":\"\\u0000120\"},{\"id\":\"B1\",\"label\":\"Go shopping 1\",\"labelType\":\"text\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-B1-2\",\"look\":\"handDrawn\",\"isGroup\":false,\"shape\":\"cylinder\",\"minWidth\":\"\\u0000120\"},{\"id\":\"B2\",\"label\":\"Go shopping 2\",\"labelType\":\"text\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-B2-4\",\"look\":\"handDrawn\",\"isGroup\":false,\"shape\":\"cylinder\",\"minWidth\":\"\\u0000120\"},{\"id\":\"B3\",\"label\":\"Go shopping 3\",\"labelType\":\"text\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-B3-6\",\"look\":\"handDrawn\",\"isGroup\":false,\"shape\":\"cylinder\",\"minWidth\":\"\\u0000120\"},{\"id\":\"C\",\"label\":\"Let me think...<br>Do I want something for work,<br>something to spend every free second with,<br>or something to get around?\",\"labelType\":\"text\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-C-7\",\"look\":\"handDrawn\",\"isGroup\":false,\"shape\":\"cylinder\",\"minWidth\":\"\\u0000120\"},{\"id\":\"D\",\"label\":\"Laptop\",\"labelType\":\"text\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-D-15\",\"look\":\"handDrawn\",\"isGroup\":false,\"shape\":\"cylinder\",\"minWidth\":\"\\u0000120\"},{\"id\":\"E\",\"label\":\"iPhone\",\"labelType\":\"text\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-E-17\",\"look\":\"handDrawn\",\"isGroup\":false,\"shape\":\"cylinder\",\"minWidth\":\"\\u0000120\"},{\"id\":\"F\",\"label\":\"Car\",\"labelType\":\"text\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-F-19\",\"look\":\"handDrawn\",\"isGroup\":false,\"shape\":\"cylinder\",\"minWidth\":\"\\u0000120\"}],\"edges\":[{\"id\":\"L_A_B1_0\",\"isUserDefinedId\":false,\"start\":\"A\",\"end\":\"B1\",\"type\":\"arrow_point\",\"label\":\"Get money\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"handDrawn\",\"curve\":\"basis\"},{\"id\":\"L_A_B2_0\",\"isUserDefinedId\":false,\"start\":\"A\",\"end\":\"B2\",\"type\":\"arrow_point\",\"label\":\"Get money\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"handDrawn\",\"curve\":\"basis\"},{\"id\":\"L_A_B3_0\",\"isUserDefinedId\":false,\"start\":\"A\",\"end\":\"B3\",\"type\":\"arrow_point\",\"label\":\"Get money\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"handDrawn\",\"curve\":\"basis\"},{\"id\":\"L_B1_C_0\",\"isUserDefinedId\":false,\"start\":\"B1\",\"end\":\"C\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"handDrawn\",\"curve\":\"basis\"},{\"id\":\"L_B2_C_0\",\"isUserDefinedId\":false,\"start\":\"B2\",\"end\":\"C\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"handDrawn\",\"curve\":\"basis\"},{\"id\":\"L_B3_C_0\",\"isUserDefinedId\":false,\"start\":\"B3\",\"end\":\"C\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"handDrawn\",\"curve\":\"basis\"},{\"id\":\"L_C_D_0\",\"isUserDefinedId\":false,\"start\":\"C\",\"end\":\"D\",\"type\":\"arrow_point\",\"label\":\"One\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"handDrawn\",\"curve\":\"basis\"},{\"id\":\"L_C_E_0\",\"isUserDefinedId\":false,\"start\":\"C\",\"end\":\"E\",\"type\":\"arrow_point\",\"label\":\"Two\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"handDrawn\",\"curve\":\"basis\"},{\"id\":\"L_C_F_0\",\"isUserDefinedId\":false,\"start\":\"C\",\"end\":\"F\",\"type\":\"arrow_point\",\"label\":\"Three\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"handDrawn\",\"curve\":\"basis\"}],\"other\":{},\"type\":\"flowchart-v2\",\"layoutAlgorithm\":\"elk\",\"direction\":\"LR\",\"nodeSpacing\":\"\\u000050\",\"rankSpacing\":\"\\u000050\",\"markers\":[\"point\",\"circle\",\"cross\"],\"diagramId\":\"mermaid\"}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "upstream-e2e/flowchart/nightly-check/handdrawn/should-render-a-simple-flowchart-no-htmllabels",
+      "steps": [
+        {
+          "error": null,
+          "layouts": [
+            "{\"nodes\":[{\"id\":\"A\",\"label\":\"Christmas\",\"labelType\":\"text\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-A-0\",\"look\":\"handDrawn\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"B\",\"label\":\"Go shopping\",\"labelType\":\"text\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-B-1\",\"look\":\"handDrawn\",\"isGroup\":false,\"shape\":\"roundedRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"C\",\"label\":\"Let me think\",\"labelType\":\"text\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-C-3\",\"look\":\"handDrawn\",\"isGroup\":false,\"shape\":\"diamond\",\"minWidth\":\"\\u0000120\"},{\"id\":\"D\",\"label\":\"Laptop\",\"labelType\":\"text\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-D-5\",\"look\":\"handDrawn\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"E\",\"label\":\"iPhone\",\"labelType\":\"text\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-E-7\",\"look\":\"handDrawn\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"F\",\"label\":\"fa:fa-car Car\",\"labelType\":\"text\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-F-9\",\"look\":\"handDrawn\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"}],\"edges\":[{\"id\":\"L_A_B_0\",\"isUserDefinedId\":false,\"start\":\"A\",\"end\":\"B\",\"type\":\"arrow_point\",\"label\":\"Get money\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"handDrawn\",\"curve\":\"basis\"},{\"id\":\"L_B_C_0\",\"isUserDefinedId\":false,\"start\":\"B\",\"end\":\"C\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"handDrawn\",\"curve\":\"basis\"},{\"id\":\"L_C_D_0\",\"isUserDefinedId\":false,\"start\":\"C\",\"end\":\"D\",\"type\":\"arrow_point\",\"label\":\"One\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"handDrawn\",\"curve\":\"basis\"},{\"id\":\"L_C_E_0\",\"isUserDefinedId\":false,\"start\":\"C\",\"end\":\"E\",\"type\":\"arrow_point\",\"label\":\"Two\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"handDrawn\",\"curve\":\"basis\"},{\"id\":\"L_C_F_0\",\"isUserDefinedId\":false,\"start\":\"C\",\"end\":\"F\",\"type\":\"arrow_point\",\"label\":\"Three\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"handDrawn\",\"curve\":\"basis\"}],\"other\":{},\"type\":\"flowchart-v2\",\"layoutAlgorithm\":\"elk\",\"direction\":\"TB\",\"nodeSpacing\":\"\\u000050\",\"rankSpacing\":\"\\u000050\",\"markers\":[\"point\",\"circle\",\"cross\"],\"diagramId\":\"mermaid\"}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "upstream-e2e/flowchart/nightly-check/handdrawn/should-render-subgraphs-with-a-title-starting-with-a-digit",
+      "steps": [
+        {
+          "error": null,
+          "layouts": [
+            "{\"nodes\":[{\"id\":\"2Two\",\"label\":\"2Two\",\"labelStyle\":\"\",\"labelType\":\"text\",\"padding\":\"\\u00008\",\"cssCompiledStyles\":[],\"cssClasses\":\"\",\"shape\":\"rect\",\"isGroup\":true,\"look\":\"handDrawn\",\"colorIndex\":\"\\u00000\"},{\"id\":\"a1\",\"label\":\"a1\",\"labelType\":\"text\",\"labelStyle\":\"\",\"parentId\":\"2Two\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-a1-0\",\"look\":\"handDrawn\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"a2\",\"label\":\"a2\",\"labelType\":\"text\",\"labelStyle\":\"\",\"parentId\":\"2Two\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-a2-1\",\"look\":\"handDrawn\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"}],\"edges\":[{\"id\":\"L_a1_a2_0\",\"isUserDefinedId\":false,\"start\":\"a1\",\"end\":\"a2\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"handDrawn\",\"curve\":\"basis\"}],\"other\":{},\"type\":\"flowchart-v2\",\"layoutAlgorithm\":\"elk\",\"direction\":\"TB\",\"nodeSpacing\":\"\\u000050\",\"rankSpacing\":\"\\u000050\",\"markers\":[\"point\",\"circle\",\"cross\"],\"diagramId\":\"mermaid\"}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "upstream-e2e/flowchart/nightly-check/icon/10-should-render-registered-icons-on-theme-neutral",
+      "steps": [
+        {
+          "error": null,
+          "layouts": [
+            "{\"nodes\":[{\"id\":\"A\",\"label\":\"fa:fa-bell Bell\",\"labelType\":\"string\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-A-0\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"roundedRect\",\"minWidth\":\"\\u0000120\"}],\"edges\":[],\"other\":{},\"type\":\"flowchart-v2\",\"layoutAlgorithm\":\"elk\",\"direction\":\"TB\",\"nodeSpacing\":\"\\u000050\",\"rankSpacing\":\"\\u000050\",\"markers\":[\"point\",\"circle\",\"cross\"],\"diagramId\":\"mermaid\"}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "upstream-e2e/flowchart/nightly-check/redux-color-subgraphs/13-should-render-subgraphs-subgraph-containers",
+      "steps": [
+        {
+          "error": null,
+          "layouts": [
+            "{\"nodes\":[{\"id\":\"Observe\",\"label\":\"Observe\",\"labelStyle\":\"\",\"labelType\":\"text\",\"padding\":\"\\u00008\",\"cssCompiledStyles\":[],\"cssClasses\":\"\",\"shape\":\"rect\",\"isGroup\":true,\"look\":\"neo\",\"colorIndex\":\"\\u00004\"},{\"id\":\"Serve\",\"label\":\"Serve\",\"labelStyle\":\"\",\"labelType\":\"text\",\"padding\":\"\\u00008\",\"cssCompiledStyles\":[],\"cssClasses\":\"\",\"shape\":\"rect\",\"isGroup\":true,\"look\":\"neo\",\"colorIndex\":\"\\u00003\"},{\"id\":\"Store\",\"label\":\"Store\",\"labelStyle\":\"\",\"labelType\":\"text\",\"padding\":\"\\u00008\",\"cssCompiledStyles\":[],\"cssClasses\":\"\",\"shape\":\"rect\",\"isGroup\":true,\"look\":\"neo\",\"colorIndex\":\"\\u00002\"},{\"id\":\"Transform\",\"label\":\"Transform\",\"labelStyle\":\"\",\"labelType\":\"text\",\"padding\":\"\\u00008\",\"cssCompiledStyles\":[],\"cssClasses\":\"\",\"shape\":\"rect\",\"isGroup\":true,\"look\":\"neo\",\"colorIndex\":\"\\u00001\"},{\"id\":\"Ingest\",\"label\":\"Ingest\",\"labelStyle\":\"\",\"labelType\":\"text\",\"padding\":\"\\u00008\",\"cssCompiledStyles\":[],\"cssClasses\":\"\",\"shape\":\"rect\",\"isGroup\":true,\"look\":\"neo\",\"colorIndex\":\"\\u00000\"},{\"id\":\"A\",\"label\":\"Fetch\",\"labelType\":\"text\",\"labelStyle\":\"\",\"parentId\":\"Ingest\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-A-0\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"B\",\"label\":\"Validate\",\"labelType\":\"text\",\"labelStyle\":\"\",\"parentId\":\"Ingest\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-B-1\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"C\",\"label\":\"Normalise\",\"labelType\":\"text\",\"labelStyle\":\"\",\"parentId\":\"Transform\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-C-2\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"D\",\"label\":\"Enrich\",\"labelType\":\"text\",\"labelStyle\":\"\",\"parentId\":\"Transform\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-D-3\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"E\",\"label\":\"Warehouse\",\"labelType\":\"text\",\"labelStyle\":\"\",\"parentId\":\"Store\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-E-4\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"cylinder\",\"minWidth\":\"\\u0000120\"},{\"id\":\"F\",\"label\":\"API\",\"labelType\":\"text\",\"labelStyle\":\"\",\"parentId\":\"Serve\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-F-5\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"G\",\"label\":\"Cache\",\"labelType\":\"text\",\"labelStyle\":\"\",\"parentId\":\"Serve\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-G-6\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"H\",\"label\":\"Metrics\",\"labelType\":\"text\",\"labelStyle\":\"\",\"parentId\":\"Observe\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-H-7\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"}],\"edges\":[{\"id\":\"L_A_B_0\",\"isUserDefinedId\":false,\"start\":\"A\",\"end\":\"B\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_C_D_0\",\"isUserDefinedId\":false,\"start\":\"C\",\"end\":\"D\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_F_G_0\",\"isUserDefinedId\":false,\"start\":\"F\",\"end\":\"G\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_B_C_0\",\"isUserDefinedId\":false,\"start\":\"B\",\"end\":\"C\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_D_E_0\",\"isUserDefinedId\":false,\"start\":\"D\",\"end\":\"E\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_E_F_0\",\"isUserDefinedId\":false,\"start\":\"E\",\"end\":\"F\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_F_H_0\",\"isUserDefinedId\":false,\"start\":\"F\",\"end\":\"H\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"}],\"other\":{},\"type\":\"flowchart-v2\",\"layoutAlgorithm\":\"elk\",\"direction\":\"TB\",\"nodeSpacing\":\"\\u000050\",\"rankSpacing\":\"\\u000050\",\"markers\":[\"point\",\"circle\",\"cross\"],\"diagramId\":\"mermaid\"}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "upstream-e2e/flowchart/nightly-check/shape-alias/10-all-trap-b-trapezoid-bottom-priority-should-render-same-shape",
+      "steps": [
+        {
+          "error": null,
+          "layouts": [
+            "{\"nodes\":[{\"id\":\"n0\",\"label\":\"trap-b\",\"labelType\":\"markdown\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-n0-0\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"trap-b\",\"minWidth\":\"\\u0000120\"},{\"id\":\"n1\",\"label\":\"trapezoid-bottom\",\"labelType\":\"markdown\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-n1-2\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"trapezoid-bottom\",\"minWidth\":\"\\u0000120\"},{\"id\":\"n2\",\"label\":\"priority\",\"labelType\":\"markdown\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-n2-4\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"priority\",\"minWidth\":\"\\u0000120\"}],\"edges\":[],\"other\":{},\"type\":\"flowchart-v2\",\"layoutAlgorithm\":\"elk\",\"direction\":\"TB\",\"nodeSpacing\":\"\\u000050\",\"rankSpacing\":\"\\u000050\",\"markers\":[\"point\",\"circle\",\"cross\"],\"diagramId\":\"mermaid\"}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "upstream-e2e/flowchart/nightly-check/shape-alias/23-all-lin-cyl-disk-lined-cylinder-should-render-same-shape",
+      "steps": [
+        {
+          "error": null,
+          "layouts": [
+            "{\"nodes\":[{\"id\":\"n0\",\"label\":\"lin-cyl\",\"labelType\":\"markdown\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-n0-0\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"lin-cyl\",\"minWidth\":\"\\u0000120\"},{\"id\":\"n1\",\"label\":\"disk\",\"labelType\":\"markdown\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-n1-2\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"disk\",\"minWidth\":\"\\u0000120\"},{\"id\":\"n2\",\"label\":\"lined-cylinder\",\"labelType\":\"markdown\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-n2-4\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"lined-cylinder\",\"minWidth\":\"\\u0000120\"}],\"edges\":[],\"other\":{},\"type\":\"flowchart-v2\",\"layoutAlgorithm\":\"elk\",\"direction\":\"TB\",\"nodeSpacing\":\"\\u000050\",\"rankSpacing\":\"\\u000050\",\"markers\":[\"point\",\"circle\",\"cross\"],\"diagramId\":\"mermaid\"}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "upstream-e2e/flowchart/nightly-check/shape-alias/36-all-bow-rect-stored-data-bow-tie-rectangle-should-render-same-shape",
+      "steps": [
+        {
+          "error": null,
+          "layouts": [
+            "{\"nodes\":[{\"id\":\"n0\",\"label\":\"bow-rect\",\"labelType\":\"markdown\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-n0-0\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"bow-rect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"n1\",\"label\":\"stored-data\",\"labelType\":\"markdown\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-n1-2\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"stored-data\",\"minWidth\":\"\\u0000120\"},{\"id\":\"n2\",\"label\":\"bow-tie-rectangle\",\"labelType\":\"markdown\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-n2-4\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"bow-tie-rectangle\",\"minWidth\":\"\\u0000120\"}],\"edges\":[],\"other\":{},\"type\":\"flowchart-v2\",\"layoutAlgorithm\":\"elk\",\"direction\":\"TB\",\"nodeSpacing\":\"\\u000050\",\"rankSpacing\":\"\\u000050\",\"markers\":[\"point\",\"circle\",\"cross\"],\"diagramId\":\"mermaid\"}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "upstream-e2e/flowchart/nightly-check/shape-themes/07-connect-all-shapes-with-each-other",
+      "steps": [
+        {
+          "error": null,
+          "layouts": [
+            "{\"nodes\":[{\"id\":\"n00\",\"label\":\"This is a label for rounded shape\",\"labelType\":\"markdown\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-n00-0\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"rounded\",\"minWidth\":\"\\u0000120\"},{\"id\":\"n11\",\"label\":\"This is a label for rect shape\",\"labelType\":\"markdown\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-n11-2\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"rect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"n22\",\"label\":\"This is a label for start shape\",\"labelType\":\"markdown\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-n22-4\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"start\",\"minWidth\":\"\\u0000120\"},{\"id\":\"n33\",\"label\":\"This is a label for stop shape\",\"labelType\":\"markdown\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-n33-6\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"stop\",\"minWidth\":\"\\u0000120\"}],\"edges\":[{\"id\":\"L_n00_n11_0\",\"isUserDefinedId\":false,\"start\":\"n00\",\"end\":\"n11\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_n00_n22_0\",\"isUserDefinedId\":false,\"start\":\"n00\",\"end\":\"n22\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_n00_n33_0\",\"isUserDefinedId\":false,\"start\":\"n00\",\"end\":\"n33\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_n11_n22_0\",\"isUserDefinedId\":false,\"start\":\"n11\",\"end\":\"n22\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_n11_n33_0\",\"isUserDefinedId\":false,\"start\":\"n11\",\"end\":\"n33\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_n22_n33_0\",\"isUserDefinedId\":false,\"start\":\"n22\",\"end\":\"n33\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"}],\"other\":{},\"type\":\"flowchart-v2\",\"layoutAlgorithm\":\"elk\",\"direction\":\"TB\",\"nodeSpacing\":\"\\u000050\",\"rankSpacing\":\"\\u000050\",\"markers\":[\"point\",\"circle\",\"cross\"],\"diagramId\":\"mermaid\"}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "upstream-e2e/flowchart/nightly-check/shape-themes/20-connect-all-shapes-with-each-other",
+      "steps": [
+        {
+          "error": null,
+          "layouts": [
+            "{\"nodes\":[{\"id\":\"n00\",\"label\":\"This is a label for anchor shape\",\"labelType\":\"markdown\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-n00-0\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"anchor\",\"minWidth\":\"\\u0000120\"},{\"id\":\"n11\",\"label\":\"This is a label for lean-r shape\",\"labelType\":\"markdown\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-n11-2\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"lean-r\",\"minWidth\":\"\\u0000120\"},{\"id\":\"n22\",\"label\":\"This is a label for lean-l shape\",\"labelType\":\"markdown\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-n22-4\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"lean-l\",\"minWidth\":\"\\u0000120\"},{\"id\":\"n33\",\"label\":\"This is a label for trap-t shape\",\"labelType\":\"markdown\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-n33-6\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"trap-t\",\"minWidth\":\"\\u0000120\"},{\"id\":\"n44\",\"label\":\"This is a label for trap-b shape\",\"labelType\":\"markdown\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-n44-8\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"trap-b\",\"minWidth\":\"\\u0000120\"}],\"edges\":[{\"id\":\"L_n00_n11_0\",\"isUserDefinedId\":false,\"start\":\"n00\",\"end\":\"n11\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_n00_n22_0\",\"isUserDefinedId\":false,\"start\":\"n00\",\"end\":\"n22\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_n00_n33_0\",\"isUserDefinedId\":false,\"start\":\"n00\",\"end\":\"n33\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_n00_n44_0\",\"isUserDefinedId\":false,\"start\":\"n00\",\"end\":\"n44\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_n11_n22_0\",\"isUserDefinedId\":false,\"start\":\"n11\",\"end\":\"n22\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_n11_n33_0\",\"isUserDefinedId\":false,\"start\":\"n11\",\"end\":\"n33\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_n11_n44_0\",\"isUserDefinedId\":false,\"start\":\"n11\",\"end\":\"n44\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_n22_n33_0\",\"isUserDefinedId\":false,\"start\":\"n22\",\"end\":\"n33\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_n22_n44_0\",\"isUserDefinedId\":false,\"start\":\"n22\",\"end\":\"n44\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_n33_n44_0\",\"isUserDefinedId\":false,\"start\":\"n33\",\"end\":\"n44\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"}],\"other\":{},\"type\":\"flowchart-v2\",\"layoutAlgorithm\":\"elk\",\"direction\":\"TB\",\"nodeSpacing\":\"\\u000050\",\"rankSpacing\":\"\\u000050\",\"markers\":[\"point\",\"circle\",\"cross\"],\"diagramId\":\"mermaid\"}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "upstream-e2e/flowchart/nightly-check/shape-themes/33-connect-all-shapes-with-each-other",
+      "steps": [
+        {
+          "error": null,
+          "layouts": [
+            "{\"nodes\":[{\"id\":\"n00\",\"label\":\"This is a label for curved-trapezoid shape\",\"labelType\":\"markdown\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-n00-0\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"curved-trapezoid\",\"minWidth\":\"\\u0000120\"},{\"id\":\"n11\",\"label\":\"This is a label for bow-rect shape\",\"labelType\":\"markdown\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-n11-2\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"bow-rect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"n22\",\"label\":\"This is a label for tagged-document shape\",\"labelType\":\"markdown\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-n22-4\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"tagged-document\",\"minWidth\":\"\\u0000120\"},{\"id\":\"n33\",\"label\":\"This is a label for divided-rectangle shape\",\"labelType\":\"markdown\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-n33-6\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"divided-rectangle\",\"minWidth\":\"\\u0000120\"},{\"id\":\"n44\",\"label\":\"This is a label for crossed-circle shape\",\"labelType\":\"markdown\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-n44-8\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"crossed-circle\",\"minWidth\":\"\\u0000120\"}],\"edges\":[{\"id\":\"L_n00_n11_0\",\"isUserDefinedId\":false,\"start\":\"n00\",\"end\":\"n11\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_n00_n22_0\",\"isUserDefinedId\":false,\"start\":\"n00\",\"end\":\"n22\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_n00_n33_0\",\"isUserDefinedId\":false,\"start\":\"n00\",\"end\":\"n33\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_n00_n44_0\",\"isUserDefinedId\":false,\"start\":\"n00\",\"end\":\"n44\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_n11_n22_0\",\"isUserDefinedId\":false,\"start\":\"n11\",\"end\":\"n22\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_n11_n33_0\",\"isUserDefinedId\":false,\"start\":\"n11\",\"end\":\"n33\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_n11_n44_0\",\"isUserDefinedId\":false,\"start\":\"n11\",\"end\":\"n44\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_n22_n33_0\",\"isUserDefinedId\":false,\"start\":\"n22\",\"end\":\"n33\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_n22_n44_0\",\"isUserDefinedId\":false,\"start\":\"n22\",\"end\":\"n44\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_n33_n44_0\",\"isUserDefinedId\":false,\"start\":\"n33\",\"end\":\"n44\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"}],\"other\":{},\"type\":\"flowchart-v2\",\"layoutAlgorithm\":\"elk\",\"direction\":\"TB\",\"nodeSpacing\":\"\\u000050\",\"rankSpacing\":\"\\u000050\",\"markers\":[\"point\",\"circle\",\"cross\"],\"diagramId\":\"mermaid\"}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "upstream-e2e/flowchart/nightly-check/v2/06-should-wrap-edge-labels-markdownautowrap-true-htmllabels-false",
+      "steps": [
+        {
+          "error": null,
+          "layouts": [
+            "{\"nodes\":[{\"id\":\"A\",\"label\":\"This is a really long line of plain text that will autowrap and support \\\\n newlines too.\",\"labelType\":\"string\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-A-0\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"B\",\"label\":\"This is a really long line of **markdown** text that will autowrap, unless markdownAutoWrap:false is set.\",\"labelType\":\"markdown\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-B-1\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"C\",\"label\":\"C\",\"labelType\":\"text\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-C-5\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"}],\"edges\":[{\"id\":\"L_A_B_0\",\"isUserDefinedId\":false,\"start\":\"A\",\"end\":\"B\",\"type\":\"arrow_point\",\"label\":\"Plain text **labels** in flowcharts will autowrap,like node labels. \\\\n Newline characters work too.\",\"labelType\":\"string\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_B_C_0\",\"isUserDefinedId\":false,\"start\":\"B\",\"end\":\"C\",\"type\":\"arrow_point\",\"label\":\"**Markdown** edge labels will autowrap, unless markdownAutoWrap: false is set\",\"labelType\":\"markdown\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"}],\"other\":{},\"type\":\"flowchart-v2\",\"layoutAlgorithm\":\"elk\",\"direction\":\"TB\",\"nodeSpacing\":\"\\u000050\",\"rankSpacing\":\"\\u000050\",\"markers\":[\"point\",\"circle\",\"cross\"],\"diagramId\":\"mermaid\"}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "upstream-e2e/flowchart/pr-check/circle-content-sizing",
+      "steps": [
+        {
+          "error": null,
+          "layouts": [
+            "{\"nodes\":[{\"id\":\"doubles\",\"label\":\"dbl-circ\",\"labelStyle\":\"\",\"labelType\":\"string\",\"padding\":\"\\u00008\",\"cssCompiledStyles\":[],\"cssClasses\":\"\",\"shape\":\"rect\",\"dir\":\"TB\",\"isGroup\":true,\"look\":\"neo\",\"colorIndex\":\"\\u00001\",\"cssStyles\":[]},{\"id\":\"circles\",\"label\":\"circle\",\"labelStyle\":\"\",\"labelType\":\"string\",\"padding\":\"\\u00008\",\"cssCompiledStyles\":[],\"cssClasses\":\"\",\"shape\":\"rect\",\"dir\":\"TB\",\"isGroup\":true,\"look\":\"neo\",\"colorIndex\":\"\\u00000\",\"cssStyles\":[]},{\"id\":\"ct\",\"label\":\"Start\",\"labelType\":\"text\",\"labelStyle\":\"\",\"parentId\":\"circles\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-ct-0\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"c1\",\"label\":\"a\",\"labelType\":\"text\",\"labelStyle\":\"\",\"parentId\":\"circles\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-c1-1\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"circle\",\"minWidth\":\"\\u0000120\"},{\"id\":\"c2\",\"label\":\"Circle\",\"labelType\":\"text\",\"labelStyle\":\"\",\"parentId\":\"circles\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-c2-2\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"circle\",\"minWidth\":\"\\u0000120\"},{\"id\":\"c3\",\"label\":\"A considerably longer circle label that wraps\",\"labelType\":\"text\",\"labelStyle\":\"\",\"parentId\":\"circles\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-c3-3\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"circle\",\"minWidth\":\"\\u0000120\"},{\"id\":\"cb\",\"label\":\"End\",\"labelType\":\"text\",\"labelStyle\":\"\",\"parentId\":\"circles\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-cb-4\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"roundedRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"dt\",\"label\":\"Start\",\"labelType\":\"text\",\"labelStyle\":\"\",\"parentId\":\"doubles\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-dt-5\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"d1\",\"label\":\"a\",\"labelType\":\"text\",\"labelStyle\":\"\",\"parentId\":\"doubles\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-d1-6\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"doublecircle\",\"minWidth\":\"\\u0000120\"},{\"id\":\"d2\",\"label\":\"Circle\",\"labelType\":\"text\",\"labelStyle\":\"\",\"parentId\":\"doubles\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-d2-7\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"doublecircle\",\"minWidth\":\"\\u0000120\"},{\"id\":\"d3\",\"label\":\"A considerably longer circle label that wraps\",\"labelType\":\"text\",\"labelStyle\":\"\",\"parentId\":\"doubles\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-d3-8\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"doublecircle\",\"minWidth\":\"\\u0000120\"},{\"id\":\"db\",\"label\":\"End\",\"labelType\":\"text\",\"labelStyle\":\"\",\"parentId\":\"doubles\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-db-9\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"roundedRect\",\"minWidth\":\"\\u0000120\"}],\"edges\":[{\"id\":\"L_ct_c1_0\",\"isUserDefinedId\":false,\"start\":\"ct\",\"end\":\"c1\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_c1_c2_0\",\"isUserDefinedId\":false,\"start\":\"c1\",\"end\":\"c2\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_c2_c3_0\",\"isUserDefinedId\":false,\"start\":\"c2\",\"end\":\"c3\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_c3_cb_0\",\"isUserDefinedId\":false,\"start\":\"c3\",\"end\":\"cb\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_dt_d1_0\",\"isUserDefinedId\":false,\"start\":\"dt\",\"end\":\"d1\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_d1_d2_0\",\"isUserDefinedId\":false,\"start\":\"d1\",\"end\":\"d2\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_d2_d3_0\",\"isUserDefinedId\":false,\"start\":\"d2\",\"end\":\"d3\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_d3_db_0\",\"isUserDefinedId\":false,\"start\":\"d3\",\"end\":\"db\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_circles_doubles_0\",\"isUserDefinedId\":false,\"start\":\"circles\",\"end\":\"doubles\",\"type\":\"arrow_open\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"invisible\",\"minlen\":\"\\u00001\",\"classes\":\"\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"none\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"invisible\",\"look\":\"neo\",\"curve\":\"basis\"}],\"other\":{},\"type\":\"flowchart-v2\",\"layoutAlgorithm\":\"elk\",\"direction\":\"LR\",\"nodeSpacing\":\"\\u000050\",\"rankSpacing\":\"\\u000050\",\"markers\":[\"point\",\"circle\",\"cross\"],\"diagramId\":\"mermaid\"}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "upstream-e2e/flowchart/visual-check/2-should-render-a-simple-flowchart-with-diagrampadding-set-to-0",
+      "steps": [
+        {
+          "error": null,
+          "layouts": [
+            "{\"nodes\":[{\"id\":\"A\",\"label\":\"Christmas\",\"labelType\":\"text\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-A-0\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"B\",\"label\":\"Go shopping\",\"labelType\":\"text\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-B-1\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"roundedRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"C\",\"label\":\"Let me think\",\"labelType\":\"text\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-C-3\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"diamond\",\"minWidth\":\"\\u0000120\"},{\"id\":\"D\",\"label\":\"Laptop\",\"labelType\":\"text\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-D-5\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"E\",\"label\":\"iPhone\",\"labelType\":\"text\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-E-7\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"F\",\"label\":\"fa:fa-car Car\",\"labelType\":\"text\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-F-9\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"}],\"edges\":[{\"id\":\"L_A_B_0\",\"isUserDefinedId\":false,\"start\":\"A\",\"end\":\"B\",\"type\":\"arrow_point\",\"label\":\"Get money\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_B_C_0\",\"isUserDefinedId\":false,\"start\":\"B\",\"end\":\"C\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_C_D_0\",\"isUserDefinedId\":false,\"start\":\"C\",\"end\":\"D\",\"type\":\"arrow_point\",\"label\":\"One\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_C_E_0\",\"isUserDefinedId\":false,\"start\":\"C\",\"end\":\"E\",\"type\":\"arrow_point\",\"label\":\"Two\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_C_F_0\",\"isUserDefinedId\":false,\"start\":\"C\",\"end\":\"F\",\"type\":\"arrow_point\",\"label\":\"Three\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"}],\"other\":{},\"type\":\"flowchart-v2\",\"layoutAlgorithm\":\"elk\",\"direction\":\"TB\",\"nodeSpacing\":\"\\u000050\",\"rankSpacing\":\"\\u000050\",\"markers\":[\"point\",\"circle\",\"cross\"],\"diagramId\":\"mermaid\"}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "upstream-e2e/flowchart/visual-check/2824-clipping-of-edges",
+      "steps": [
+        {
+          "error": null,
+          "layouts": [
+            "{\"nodes\":[{\"id\":\"A\",\"label\":\"A\",\"labelType\":\"text\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-A-0\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"B\",\"label\":\"B\",\"labelType\":\"text\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-B-1\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"C\",\"label\":\"C\",\"labelType\":\"text\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-C-3\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"}],\"edges\":[{\"id\":\"L_A_B_0\",\"isUserDefinedId\":false,\"start\":\"A\",\"end\":\"B\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_A_C_0\",\"isUserDefinedId\":false,\"start\":\"A\",\"end\":\"C\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_B_C_0\",\"isUserDefinedId\":false,\"start\":\"B\",\"end\":\"C\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"}],\"other\":{},\"type\":\"flowchart-v2\",\"layoutAlgorithm\":\"elk\",\"direction\":\"TB\",\"nodeSpacing\":\"\\u000050\",\"rankSpacing\":\"\\u000050\",\"markers\":[\"point\",\"circle\",\"cross\"],\"diagramId\":\"mermaid\"}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "upstream-e2e/flowchart/visual-check/36-should-render-escaped-without-html-labels",
+      "steps": [
+        {
+          "error": null,
+          "layouts": [
+            "{\"nodes\":[{\"id\":\"a\",\"label\":\"<strong>Haiya</strong>\",\"labelType\":\"string\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-a-0\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"b\",\"label\":\"b\",\"labelType\":\"text\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-b-1\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"}],\"edges\":[{\"id\":\"L_a_b_0\",\"isUserDefinedId\":false,\"start\":\"a\",\"end\":\"b\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"}],\"other\":{},\"type\":\"flowchart-v2\",\"layoutAlgorithm\":\"elk\",\"direction\":\"TB\",\"nodeSpacing\":\"\\u000050\",\"rankSpacing\":\"\\u000050\",\"markers\":[\"point\",\"circle\",\"cross\"],\"diagramId\":\"mermaid\"}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "upstream-e2e/flowchart/visual-check/54-handle-nested-subgraphs-with-outgoing-links",
+      "steps": [
+        {
+          "error": null,
+          "layouts": [
+            "{\"nodes\":[{\"id\":\"main\",\"label\":\"main\",\"labelStyle\":\"\",\"labelType\":\"text\",\"padding\":\"\\u00008\",\"cssCompiledStyles\":[],\"cssClasses\":\"\",\"shape\":\"rect\",\"isGroup\":true,\"look\":\"neo\",\"colorIndex\":\"\\u00000\"},{\"id\":\"subcontainer\",\"label\":\"subcontainer\",\"labelStyle\":\"\",\"labelType\":\"text\",\"parentId\":\"main\",\"padding\":\"\\u00008\",\"cssCompiledStyles\":[],\"cssClasses\":\"\",\"shape\":\"rect\",\"isGroup\":true,\"look\":\"neo\",\"colorIndex\":\"\\u00001\"},{\"id\":\"subcontainer-child\",\"label\":\"subcontainer-child\",\"labelType\":\"text\",\"labelStyle\":\"\",\"parentId\":\"subcontainer\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-subcontainer-child-0\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"subcontainer-sibling\",\"label\":\"subcontainer-sibling\",\"labelType\":\"text\",\"labelStyle\":\"\",\"parentId\":\"main\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-subcontainer-sibling-2\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"}],\"edges\":[{\"id\":\"L_subcontainer-child_subcontainer-sibling_0\",\"isUserDefinedId\":false,\"start\":\"subcontainer-child\",\"end\":\"subcontainer-sibling\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"}],\"other\":{},\"type\":\"flowchart-v2\",\"layoutAlgorithm\":\"elk\",\"direction\":\"TB\",\"nodeSpacing\":\"\\u000050\",\"rankSpacing\":\"\\u000050\",\"markers\":[\"point\",\"circle\",\"cross\"],\"diagramId\":\"mermaid\"}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "upstream-e2e/flowchart/visual-check/6-should-render-non-escaped-with-html-labels",
+      "steps": [
+        {
+          "error": null,
+          "layouts": [
+            "{\"nodes\":[{\"id\":\"a\",\"label\":\"<strong>Haiya</strong>\",\"labelType\":\"string\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-a-0\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"b\",\"label\":\"b\",\"labelType\":\"text\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-b-1\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"}],\"edges\":[{\"id\":\"L_a_b_0\",\"isUserDefinedId\":false,\"start\":\"a\",\"end\":\"b\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"thick\",\"minlen\":\"\\u00002\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"thick\",\"look\":\"neo\",\"curve\":\"basis\"}],\"other\":{},\"type\":\"flowchart-v2\",\"layoutAlgorithm\":\"elk\",\"direction\":\"TB\",\"nodeSpacing\":\"\\u000050\",\"rankSpacing\":\"\\u000050\",\"markers\":[\"point\",\"circle\",\"cross\"],\"diagramId\":\"mermaid\"}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "upstream-e2e/flowchart/visual-check/67-more-nested-subgraph-cases-rl",
+      "steps": [
+        {
+          "error": null,
+          "layouts": [
+            "{\"nodes\":[{\"id\":\"three\",\"label\":\"three\",\"labelStyle\":\"\",\"labelType\":\"text\",\"padding\":\"\\u00008\",\"cssCompiledStyles\":[],\"cssClasses\":\"\",\"shape\":\"rect\",\"isGroup\":true,\"look\":\"neo\",\"colorIndex\":\"\\u00001\",\"cssStyles\":[]},{\"id\":\"two\",\"label\":\"two\",\"labelStyle\":\"\",\"labelType\":\"text\",\"padding\":\"\\u00008\",\"cssCompiledStyles\":[],\"cssClasses\":\"\",\"shape\":\"rect\",\"isGroup\":true,\"look\":\"neo\",\"colorIndex\":\"\\u00000\",\"cssStyles\":[]},{\"id\":\"b1\",\"label\":\"b1\",\"labelType\":\"text\",\"labelStyle\":\"\",\"parentId\":\"two\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-b1-0\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"c2\",\"label\":\"c2\",\"labelType\":\"text\",\"labelStyle\":\"\",\"parentId\":\"three\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-c2-1\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"}],\"edges\":[{\"id\":\"L_three_two_0\",\"isUserDefinedId\":false,\"start\":\"three\",\"end\":\"two\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_two_c2_0\",\"isUserDefinedId\":false,\"start\":\"two\",\"end\":\"c2\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"}],\"other\":{},\"type\":\"flowchart-v2\",\"layoutAlgorithm\":\"elk\",\"direction\":\"RL\",\"nodeSpacing\":\"\\u000050\",\"rankSpacing\":\"\\u000050\",\"markers\":[\"point\",\"circle\",\"cross\"],\"diagramId\":\"mermaid\"}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "upstream-e2e/flowchart/visual-check/72-handle-nested-subgraph-cases-bt-link-out-and-link-between-subgraphs",
+      "steps": [
+        {
+          "error": null,
+          "layouts": [
+            "{\"nodes\":[{\"id\":\"S2\",\"label\":\"S2\",\"labelStyle\":\"\",\"labelType\":\"text\",\"padding\":\"\\u00008\",\"cssCompiledStyles\":[],\"cssClasses\":\"\",\"shape\":\"rect\",\"isGroup\":true,\"look\":\"neo\",\"colorIndex\":\"\\u00001\",\"cssStyles\":[]},{\"id\":\"S1\",\"label\":\"S1\",\"labelStyle\":\"\",\"labelType\":\"text\",\"padding\":\"\\u00008\",\"cssCompiledStyles\":[],\"cssClasses\":\"\",\"shape\":\"rect\",\"isGroup\":true,\"look\":\"neo\",\"colorIndex\":\"\\u00000\",\"cssStyles\":[]},{\"id\":\"sub1\",\"label\":\"sub1\",\"labelType\":\"text\",\"labelStyle\":\"\",\"parentId\":\"S1\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-sub1-0\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"sub2\",\"label\":\"sub2\",\"labelType\":\"text\",\"labelStyle\":\"\",\"parentId\":\"S1\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-sub2-1\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"sub4\",\"label\":\"sub4\",\"labelType\":\"text\",\"labelStyle\":\"\",\"parentId\":\"S2\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-sub4-2\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"}],\"edges\":[{\"id\":\"L_sub1_sub2_0\",\"isUserDefinedId\":false,\"start\":\"sub1\",\"end\":\"sub2\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_S1_S2_0\",\"isUserDefinedId\":false,\"start\":\"S1\",\"end\":\"S2\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_sub1_sub4_0\",\"isUserDefinedId\":false,\"start\":\"sub1\",\"end\":\"sub4\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"}],\"other\":{},\"type\":\"flowchart-v2\",\"layoutAlgorithm\":\"elk\",\"direction\":\"BT\",\"nodeSpacing\":\"\\u000050\",\"rankSpacing\":\"\\u000050\",\"markers\":[\"point\",\"circle\",\"cross\"],\"diagramId\":\"mermaid\"}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "upstream-e2e/flowchart/visual-check/issue-4648-nested-subgraph-with-external-connection",
+      "steps": [
+        {
+          "error": null,
+          "layouts": [
+            "{\"nodes\":[{\"id\":\"Wrapper\",\"label\":\"Wrapper\",\"labelStyle\":\"\",\"labelType\":\"text\",\"padding\":\"\\u00008\",\"cssCompiledStyles\":[],\"cssClasses\":\"\",\"shape\":\"rect\",\"dir\":\"LR\",\"isGroup\":true,\"look\":\"neo\",\"colorIndex\":\"\\u00000\"},{\"id\":\"Inner\",\"label\":\"Inner\",\"labelStyle\":\"\",\"labelType\":\"text\",\"parentId\":\"Wrapper\",\"padding\":\"\\u00008\",\"cssCompiledStyles\":[],\"cssClasses\":\"\",\"shape\":\"rect\",\"isGroup\":true,\"look\":\"neo\",\"colorIndex\":\"\\u00001\"},{\"id\":\"D1\",\"label\":\"D1\",\"labelType\":\"text\",\"labelStyle\":\"\",\"parentId\":\"Inner\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-D1-0\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"D2\",\"label\":\"D2\",\"labelType\":\"text\",\"labelStyle\":\"\",\"parentId\":\"Inner\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-D2-1\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"D3\",\"label\":\"D3\",\"labelType\":\"text\",\"labelStyle\":\"\",\"parentId\":\"Inner\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-D3-3\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"E1\",\"label\":\"E1\",\"labelType\":\"text\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-E1-5\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"}],\"edges\":[{\"id\":\"L_D1_D2_0\",\"isUserDefinedId\":false,\"start\":\"D1\",\"end\":\"D2\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_D2_D3_0\",\"isUserDefinedId\":false,\"start\":\"D2\",\"end\":\"D3\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_D3_E1_0\",\"isUserDefinedId\":false,\"start\":\"D3\",\"end\":\"E1\",\"type\":\"arrow_open\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"none\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"}],\"other\":{},\"type\":\"flowchart-v2\",\"layoutAlgorithm\":\"elk\",\"direction\":\"TB\",\"nodeSpacing\":\"\\u000050\",\"rankSpacing\":\"\\u000050\",\"markers\":[\"point\",\"circle\",\"cross\"],\"diagramId\":\"mermaid\"}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "upstream-e2e/flowchart/visual-check/should-not-auto-wrap-when-markdownautowrap-is-false",
+      "steps": [
+        {
+          "error": null,
+          "layouts": [
+            "{\"nodes\":[{\"id\":\"angular_velocity\",\"label\":\"**angular_velocity**\\n  *angular_displacement / duration*\\n  [rad/s, 1/s]\\n  {vector}\",\"labelType\":\"markdown\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-angular_velocity-0\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"frequency\",\"label\":\"frequency\\n  (1 / period_duration)\\n  [Hz, 1/s]\",\"labelType\":\"string\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-frequency-1\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"}],\"edges\":[],\"other\":{},\"type\":\"flowchart-v2\",\"layoutAlgorithm\":\"elk\",\"direction\":\"TB\",\"nodeSpacing\":\"\\u000050\",\"rankSpacing\":\"\\u000050\",\"markers\":[\"point\",\"circle\",\"cross\"],\"diagramId\":\"mermaid\"}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "upstream-e2e/flowchart/visual-check/should-render-subgraphs-with-title-margins-and-edge-labels",
+      "steps": [
+        {
+          "error": null,
+          "layouts": [
+            "{\"nodes\":[{\"id\":\"TOP\",\"label\":\"TOP\",\"labelStyle\":\"\",\"labelType\":\"text\",\"padding\":\"\\u00008\",\"cssCompiledStyles\":[],\"cssClasses\":\"\",\"shape\":\"rect\",\"dir\":\"TB\",\"isGroup\":true,\"look\":\"neo\",\"colorIndex\":\"\\u00000\",\"cssStyles\":[]},{\"id\":\"B2\",\"label\":\"B2\",\"labelStyle\":\"\",\"labelType\":\"text\",\"parentId\":\"TOP\",\"padding\":\"\\u00008\",\"cssCompiledStyles\":[],\"cssClasses\":\"\",\"shape\":\"rect\",\"dir\":\"BT\",\"isGroup\":true,\"look\":\"neo\",\"colorIndex\":\"\\u00002\",\"cssStyles\":[]},{\"id\":\"B1\",\"label\":\"B1\",\"labelStyle\":\"\",\"labelType\":\"text\",\"parentId\":\"TOP\",\"padding\":\"\\u00008\",\"cssCompiledStyles\":[],\"cssClasses\":\"\",\"shape\":\"rect\",\"dir\":\"RL\",\"isGroup\":true,\"look\":\"neo\",\"colorIndex\":\"\\u00001\",\"cssStyles\":[]},{\"id\":\"i1\",\"label\":\"i1\",\"labelType\":\"text\",\"labelStyle\":\"\",\"parentId\":\"B1\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-i1-0\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"f1\",\"label\":\"f1\",\"labelType\":\"text\",\"labelStyle\":\"\",\"parentId\":\"B1\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-f1-1\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"i2\",\"label\":\"i2\",\"labelType\":\"text\",\"labelStyle\":\"\",\"parentId\":\"B2\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-i2-2\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"f2\",\"label\":\"f2\",\"labelType\":\"text\",\"labelStyle\":\"\",\"parentId\":\"B2\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-f2-3\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"A\",\"label\":\"A\",\"labelType\":\"text\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-A-4\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"B\",\"label\":\"B\",\"labelType\":\"text\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-B-6\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"}],\"edges\":[{\"id\":\"L_i1_f1_0\",\"isUserDefinedId\":false,\"start\":\"i1\",\"end\":\"f1\",\"type\":\"arrow_point\",\"label\":\"lb1\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_i2_f2_0\",\"isUserDefinedId\":false,\"start\":\"i2\",\"end\":\"f2\",\"type\":\"arrow_point\",\"label\":\"lb2\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_A_TOP_0\",\"isUserDefinedId\":false,\"start\":\"A\",\"end\":\"TOP\",\"type\":\"arrow_point\",\"label\":\"lb3\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_TOP_B_0\",\"isUserDefinedId\":false,\"start\":\"TOP\",\"end\":\"B\",\"type\":\"arrow_point\",\"label\":\"lb4\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_B1_B2_0\",\"isUserDefinedId\":false,\"start\":\"B1\",\"end\":\"B2\",\"type\":\"arrow_point\",\"label\":\"lb5\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"}],\"other\":{},\"type\":\"flowchart-v2\",\"layoutAlgorithm\":\"elk\",\"direction\":\"LR\",\"nodeSpacing\":\"\\u000050\",\"rankSpacing\":\"\\u000050\",\"markers\":[\"point\",\"circle\",\"cross\"],\"diagramId\":\"mermaid\"}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "upstream-e2e/flowchart/visual-check/with-styling-and-classes",
+      "steps": [
+        {
+          "error": null,
+          "layouts": [
+            "{\"nodes\":[{\"id\":\"A\",\"label\":\"A\",\"labelType\":\"text\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[\"fill:#f96\"],\"cssClasses\":\"default someclass\",\"domId\":\"flowchart-A-0\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"B\",\"label\":\"The **cat** in the hat\",\"labelType\":\"markdown\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[],\"cssCompiledStyles\":[\"fill:#f96\"],\"cssClasses\":\"default someclass\",\"domId\":\"flowchart-B-1\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"squareRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"id1\",\"label\":\"Start\",\"labelType\":\"text\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[\"fill:#f9f\",\"stroke:#333\",\"stroke-width:4px\"],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-id1-2\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"roundedRect\",\"minWidth\":\"\\u0000120\"},{\"id\":\"id2\",\"label\":\"Stop\",\"labelType\":\"text\",\"labelStyle\":\"\",\"padding\":\"\\u000015\",\"cssStyles\":[\"fill:#bbf\",\"stroke:#f66\",\"stroke-width:2px\",\"color:#fff\",\"stroke-dasharray: 5 5\"],\"cssCompiledStyles\":[],\"cssClasses\":\"default \",\"domId\":\"flowchart-id2-3\",\"look\":\"neo\",\"isGroup\":false,\"shape\":\"roundedRect\",\"minWidth\":\"\\u0000120\"}],\"edges\":[{\"id\":\"L_A_B_0\",\"isUserDefinedId\":false,\"start\":\"A\",\"end\":\"B\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"},{\"id\":\"L_id1_id2_0\",\"isUserDefinedId\":false,\"start\":\"id1\",\"end\":\"id2\",\"type\":\"arrow_point\",\"label\":\"\",\"labelType\":\"text\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"minlen\":\"\\u00001\",\"classes\":\"edge-thickness-normal edge-pattern-solid flowchart-link\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"arrow_point\",\"arrowheadStyle\":\"fill: #333\",\"cssCompiledStyles\":[],\"labelStyle\":[],\"style\":[],\"pattern\":\"normal\",\"look\":\"neo\",\"curve\":\"basis\"}],\"other\":{},\"type\":\"flowchart-v2\",\"layoutAlgorithm\":\"elk\",\"direction\":\"LR\",\"nodeSpacing\":\"\\u000050\",\"rankSpacing\":\"\\u000050\",\"markers\":[\"point\",\"circle\",\"cross\"],\"diagramId\":\"mermaid\"}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "upstream-rendering/common-tests/nightly-check/conf-and-directives.spec.js/5",
+      "steps": [
+        {
+          "error": "Parse error on line 1:\n---config:  theme:\n^\nExpecting 'NEWLINE', 'SPACE', 'GRAPH', got 'LINK'",
+          "layouts": []
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,503 @@
+use super::*;
+
+/// Shapes whose text is part of the shape (class and entity boxes) and the
+/// small pseudo-state symbols keep their measured size under a crowd of
+/// connectors (`fixed_size`): nothing is painted scaled, so no text
+/// stretches and the start state keeps its disc.
+#[test]
+fn boxes_with_their_own_text_and_symbols_are_never_scaled() {
+    let lines = |head: &str, line: &str| {
+        let mut source = format!("{head}\n");
+        for i in 0..30 {
+            source.push_str(&line.replace("{i}", &i.to_string()));
+            source.push('\n');
+        }
+        source
+    };
+    for source in [
+        lines("classDiagram\ndirection LR\nclass A {\n+int a\n+go() void\n}", "A --> B : r{i}"),
+        lines("erDiagram\ndirection LR\nA {\nint id PK\n}", "A ||--o{ B : r{i}"),
+        lines("stateDiagram-v2", "[*] --> S{i}"),
+    ] {
+        let svg = render(&source, "grow").unwrap_or_else(|e| panic!("{source}: {e}"));
+        assert!(!svg.contains("scale("), "{source}");
+    }
+}
+
+#[test]
+fn library_renders_engine_families_deterministically() {
+    for (source, label) in [
+        ("flowchart LR\n A[Source] --> B[Native]", "Source"),
+        ("pie\n title Test\n \"A\": 2\n \"B\": 1", "Test"),
+        ("packet-beta\n0-15: \"Source Port\"", "Source Port"),
+    ] {
+        let a = render(source, "test-id").unwrap();
+        assert_eq!(a, render(source, "test-id").unwrap());
+        assert!(a.contains("test-id") && a.contains(label), "{source}");
+        roxmltree::Document::parse(&a).unwrap();
+    }
+    let error = render_with("flowchart LR\n A[unterminated", &Options::default()).unwrap_err();
+    assert_eq!(error.category, ErrorCategory::Parse);
+    assert!(render(">", "unknown").is_err());
+}
+#[test]
+fn detects_diagram_types_without_rendering() {
+    let d = detect("---\ntitle: T\n---\n%%{init: {}}%%\nxychart-beta\n  x-axis [a]\n").unwrap();
+    assert_eq!((d.keyword.as_str(), d.family), ("xychart-beta", "xychart"));
+    assert_eq!(detect("graph LR\nA-->B").unwrap().family, "flowchart-v2");
+    assert_eq!(detect("flowchart-elk TD\nA-->B").unwrap().family, "flowchart-elk");
+    assert_eq!(detect("railroad-ebnf-beta\nx = \"a\";").unwrap().family, "railroadEbnf");
+    assert_eq!(detect("stateDiagram-v2\n[*] --> A").unwrap().family, "stateDiagram");
+    assert!(detect("nonsense\n").is_none());
+    assert_eq!(MERMAID_SYNTAX_VERSION, "12.2.0");
+}
+#[test]
+fn default_widths_are_gantt_1200_and_c4_1440() {
+    let with = |source: &str, width: Option<f64>, config: serde_json::Value| {
+        render_with(
+            source,
+            &Options {
+                width,
+                config,
+                now_unix_ms: Some(0),
+                ..Options::default()
+            },
+        )
+        .unwrap()
+    };
+    let none = serde_json::json!({});
+    let gantt = "gantt\n dateFormat YYYY-MM-DD\n A :a, 2024-01-01, 3d\n";
+    let default = with(gantt, None, none.clone());
+    assert_eq!(default, with(gantt, Some(1200.0), none.clone()));
+    assert_ne!(default, with(gantt, Some(800.0), none.clone()));
+    assert!(default.contains("viewBox=\"0 0 1200 "), "{}", &default[..300]);
+    // `gantt.useWidth` sets the chart's width over the layout width.
+    let used = with(gantt, Some(1500.0), serde_json::json!({"gantt": {"useWidth": 900}}));
+    assert!(used.contains("viewBox=\"0 0 900 "), "{}", &used[..300]);
+    let c4 = "C4Context\n Person(a, \"A person with a rather long description\", \"Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore\")\n System(b, \"B\")\n System(c, \"C\")\n System(d, \"D\")\n System(e, \"E\")\n";
+    let default = with(c4, None, none.clone());
+    assert_eq!(default, with(c4, Some(1440.0), none.clone()));
+    assert_ne!(default, with(c4, Some(400.0), none));
+}
+
+#[test]
+fn checked_detection_reads_the_front_matter() {
+    let malformed = "---\nfoo: [\n---\nflowchart LR\n A\n";
+    let unchecked = detect(malformed).unwrap();
+    assert_eq!(unchecked.family, "flowchart-v2");
+    assert!(unchecked.keyword.is_empty());
+    let e = detect_checked(malformed).unwrap_err();
+    assert_eq!(e.category, ErrorCategory::Preprocess);
+    assert!(e.message.contains("invalid YAML frontmatter"), "{}", e.message);
+    assert_eq!(detect_checked("nonsense\n").unwrap_err().category, ErrorCategory::UnknownDiagram);
+    // Preprocessing normalizes lone carriage returns. Family detection reads the original source.
+    let comment = "%% comment\rpie\n";
+    assert_eq!(detect(comment), None);
+    assert_eq!(detect_checked(comment).unwrap_err().category, ErrorCategory::UnknownDiagram);
+    let source = "---\ntitle: T\n---\n%%\ngraph TD;A-->B";
+    let checked = detect_checked(source).unwrap();
+    assert_eq!(checked.family, "flowchart-v2");
+    assert_eq!(checked.keyword, "graph");
+    assert_eq!(Some(checked), detect(source));
+}
+#[test]
+fn render_ids_are_checked_before_the_source() {
+    // An invalid ID fails first, even for a source that does not parse.
+    for source in ["pie\n \"A\": 1", ">", "---\nfoo: [\n---\npie"] {
+        let e = render(source, "1x").unwrap_err();
+        assert_eq!(e.category, ErrorCategory::Configuration, "{source}");
+        assert!(e.message.contains("render ID"), "{}", e.message);
+    }
+    assert!(check_render_id("a-1.b:c").is_ok());
+}
+#[test]
+fn output_is_xml() {
+    // An HTML `<br>` label and a node link.
+    let source = "flowchart LR\n A[one<br>two] --> B\n click A \"https://example.com\"";
+    let xml = render(source, "x").unwrap();
+    roxmltree::Document::parse(&xml).unwrap();
+    assert!(!xml.contains("<foreignObject"), "{xml}");
+}
+#[test]
+fn explicit_fonts_clock_width_background_and_limits_are_enforced() {
+    let source = "pie\n \"A\": 1";
+    for fonts in [vec![], vec![b"bad font".to_vec()]] {
+        let options = Options {
+            fonts: fonts.into(),
+            ..Options::default()
+        };
+        assert!(render_with(source, &options).is_err());
+    }
+    assert!(render_with(&"x".repeat(1024 * 1024 + 1), &Options::default()).is_err());
+    for invalid in [
+        Options {
+            width: Some(0.0),
+            ..Options::default()
+        },
+        Options {
+            width: Some(f64::NAN),
+            ..Options::default()
+        },
+        Options {
+            now_unix_ms: Some(i64::MAX),
+            ..Options::default()
+        },
+    ] {
+        let error = render_with(source, &invalid).unwrap_err();
+        assert_eq!(error.category, ErrorCategory::Configuration);
+    }
+    let painted = Options {
+        background: Some("lightgray".into()),
+        ..Options::default()
+    };
+    let svg = render_with(source, &painted).unwrap();
+    let root = &svg[..svg.find('>').unwrap()];
+    assert!(root.contains("background-color: lightgray;"), "{root}");
+    let unsafe_color = Options {
+        background: Some("red;}".into()),
+        ..Options::default()
+    };
+    assert!(render_with(source, &unsafe_color).is_err());
+}
+#[test]
+fn used_fonts_are_embedded_on_request() {
+    let source = "pie\n \"A\": 1";
+    let config = serde_json::json!({"fontFamily": "courier"});
+    let plain = render_with(
+        source,
+        &Options {
+            config: config.clone(),
+            ..Options::default()
+        },
+    )
+    .unwrap();
+    assert!(!plain.contains("@font-face"));
+    let embedded = render_with(
+        source,
+        &Options {
+            config,
+            embed_fonts: true,
+            ..Options::default()
+        },
+    )
+    .unwrap();
+    roxmltree::Document::parse(&embedded).unwrap();
+    assert!(
+        embedded.contains("@font-face{font-family:\"courier\";font-weight:400;font-style:normal;src:url(data:font/ttf;base64,"),
+        "{}",
+        &embedded[..400]
+    );
+}
+
+#[test]
+fn bold_and_italic_label_faces_are_embedded() {
+    let embedded = render_with(
+        "flowchart LR\n A[\"`**bold** *it*`\"]",
+        &Options {
+            config: serde_json::json!({"fontFamily": "courier"}),
+            embed_fonts: true,
+            ..Options::default()
+        },
+    )
+    .unwrap();
+    for (weight, style) in [(400, "normal"), (700, "normal"), (400, "italic")] {
+        assert!(
+            embedded.contains(&format!("@font-face{{font-family:\"courier\";font-weight:{weight};font-style:{style};")),
+            "{weight} {style}"
+        );
+    }
+    assert_eq!(embedded.matches("@font-face").count(), 3);
+}
+
+/// Mermaid's layout names are aliases of zonks-flow (mindmaps: of the
+/// tidy tree), and other names fall back to it: each renders exactly as the
+/// family's own layout.
+#[test]
+fn mermaid_layout_names_are_aliases() {
+    let with = |layout: &str, body: &str| format!("---\nconfig:\n  layout: {layout}\n---\n{body}");
+    let families = [
+        ("zonks-flow", "flowchart LR\n A --> B\n B --> C"),
+        ("zonks-flow", "stateDiagram-v2\n a --> b"),
+        ("zonks-flow", "classDiagram\n A <|-- B"),
+        ("zonks-flow", "erDiagram\n A ||--o{ B : has"),
+        ("zonks-flow", "architecture-beta\n service a(server)[A]\n service b(disk)[B]\n a:R -- L:b"),
+        ("zonks-flow", "swimlane-beta LR\n subgraph L1\n  a --> b\n end"),
+        ("tidy-tree", "mindmap\n root\n  child"),
+    ];
+    for (own, body) in families {
+        let expected = render(&with(own, body), "alias").unwrap();
+        for alias in ["elk", "elk.stress", "dagre", "cose-bilkent", "fcose", "swimlane", "unregistered"] {
+            assert_eq!(render(&with(alias, body), "alias").unwrap(), expected, "{alias}: {body}");
+        }
+    }
+    // Mindmaps are not laid out by zonks-flow.
+    let e = render(&with("zonks-flow", "mindmap\n root"), "flow").unwrap_err();
+    assert_eq!(e.category, ErrorCategory::Unsupported);
+}
+
+/// Emoji, CJK and Hangul render with the `noto` feature's bundled fallbacks
+/// and fail explicitly without them.
+#[test]
+fn emoji_cjk_and_hangul_need_the_noto_feature() {
+    let source = "flowchart LR\n A[Go 🚀] --> B[日本語] --> C[한국어 ひらがな]";
+    let result = render(source, "noto");
+    if cfg!(feature = "noto") {
+        let svg = result.unwrap();
+        roxmltree::Document::parse(&svg).unwrap();
+        assert!(svg.contains("🚀") && svg.contains("日本語") && svg.contains("한국어"));
+        // `↖` (Noto Emoji, Symbols 2 and Sans Math cover it) measures alike
+        // before and after the rocket.
+        let view_box = |label: &str| {
+            let svg = render(&format!("flowchart LR\n A[\"{label}\"]"), "noto").unwrap();
+            let doc = roxmltree::Document::parse(&svg).unwrap();
+            doc.root_element().attribute("viewBox").unwrap().to_owned()
+        };
+        assert_eq!(view_box("🚀↖↖↖↖↖↖↖↖"), view_box("↖↖↖↖↖↖↖↖🚀"));
+    } else {
+        let error = result.unwrap_err();
+        assert_eq!(error.category, ErrorCategory::Unsupported);
+        assert!(error.message.contains("no supplied font has a glyph"), "{error}");
+    }
+}
+#[test]
+fn theme_color_limits_are_bounded() {
+    use engine::MAX_THEME_COLOR_LIMIT as MAX;
+    use serde_json::{Map, Value, json};
+    // A palette of the most colours, as a configuration must supply beyond
+    // the themes' twelve.
+    let variables = |limit: Value| {
+        let mut v: Map<String, Value> = (0..MAX).map(|i| (format!("cScale{i}"), json!(format!("#{:06x}", i * 0x10101)))).collect();
+        v.insert("THEME_COLOR_LIMIT".into(), limit);
+        Value::Object(v)
+    };
+    let options = |limit: Value| Options {
+        config: json!({"theme": "dark", "themeVariables": variables(limit)}),
+        ..Options::default()
+    };
+    let pie = "pie\n \"A\": 1";
+    let svg = render_with(pie, &options(json!(MAX))).unwrap();
+    assert!(svg.contains(".pieCircle"), "{svg}");
+    let refused = format!("themeVariables.THEME_COLOR_LIMIT {} exceeds the maximum of {MAX}", MAX + 1);
+    let error = render_with(pie, &options(json!(MAX + 1))).unwrap_err();
+    assert_eq!(error.category, ErrorCategory::Configuration);
+    assert_eq!((error.message.as_str(), error.to_string()), (&*refused, refused.clone()));
+    // Huge values (`Number` coerces strings) fail before any work (theme
+    // derivation would count up to them).
+    for (limit, shown) in [
+        (json!(1e12), "1000000000000"),
+        (json!(" 1e300 "), "1e300"),
+        (json!("Infinity"), "Infinity"),
+    ] {
+        let error = render_with(pie, &options(limit.clone())).unwrap_err();
+        assert_eq!(error.category, ErrorCategory::Configuration);
+        assert!(error.message.contains(&format!("LIMIT {shown} exceeds")), "{error}");
+        // Front matter and directives are refused alike.
+        for source in [
+            format!("%%{{init: {{\"theme\": \"dark\", \"themeVariables\": {{\"THEME_COLOR_LIMIT\": {limit}}}}}}}%%\nmindmap\n  root\n"),
+            format!("---\nconfig:\n  themeVariables:\n    THEME_COLOR_LIMIT: {limit}\n---\ngitGraph\n  commit\n"),
+        ] {
+            let error = render(&source, "a").unwrap_err();
+            assert_eq!(error.category, ErrorCategory::Preprocess, "{source}");
+            assert!(error.message.contains(&format!("LIMIT {shown} exceeds")), "{error}");
+        }
+    }
+}
+
+#[test]
+fn blank_subgraph_titles_paint_an_empty_cluster_label() {
+    // `subgraph S[" "]` trims to an empty title, which Mermaid still paints.
+    let body = "flowchart LR\n subgraph S[\" \"]\n  a --> b\n end\n c --> a";
+    let svg = render(body, "blank").unwrap();
+    assert!(svg.contains(r#"<g class="cluster" id="blank-S""#), "{svg}");
+    let label = svg.split(r#"<g class="cluster-label" transform=""#).nth(1).expect("cluster label");
+    assert!(label.split_once('>').is_some_and(|(_, rest)| rest.starts_with("</g>")), "{svg}");
+}
+
+#[test]
+fn nowrap_class_notes_draw_the_lines_they_are_measured_with() {
+    // In courier the note is wider than the wrapping width: Mermaid's
+    // `white-space: nowrap` keeps it on one line, in a box that fits it.
+    let svg = render_with(
+        "classDiagram\n note for C1 \"This is a outer note for C1\"\n class C1",
+        &Options {
+            config: serde_json::json!({"fontFamily": "courier"}),
+            ..Options::default()
+        },
+    )
+    .unwrap();
+    let note = svg.split(r#"id="mermaid-note0""#).nth(1).expect("the note");
+    let text = &note[..note.find("</text>").expect("its text")];
+    assert_eq!(text.matches("<tspan").count(), 1, "{text}");
+    assert!(text.contains(">This is a outer note for C1</tspan>"), "{text}");
+}
+
+#[test]
+fn a_left_text_align_style_starts_every_line_at_the_label_start() {
+    // Probed in Mermaid 12.2.0: plain and markdown (class note) labels alike.
+    let xs = |source: &str, id: &str| {
+        let svg = render(source, "align").unwrap();
+        let at = svg.find(&format!(r#"id="align-{id}"#)).expect("the node");
+        let text = &svg[at..at + svg[at..].find("</text>").expect("its text")];
+        text.split("<tspan x=\"")
+            .skip(1)
+            .map(|t| t[..t.find('"').unwrap()].to_owned())
+            .collect::<Vec<_>>()
+    };
+    let flow = xs(
+        "flowchart TB\n B[\"short<br>and a much longer second line\"]\n style B text-align:left",
+        "flowchart-B",
+    );
+    assert_eq!(flow, ["0", "0", "0"].map(String::from), "{flow:?}");
+    let note = xs(
+        "classDiagram\n note for C1 \"short<br>and a much longer second line\"\n class C1",
+        "note0",
+    );
+    assert!(note.len() == 2 && note.iter().all(|x| x == "0"), "{note:?}");
+}
+
+#[test]
+fn text_align_styles_take_the_last_value_and_refuse_unsupported_ones() {
+    let flow = |style: &str| {
+        render(
+            &format!("flowchart TB\n B[\"short<br>and a much longer second line\"]\n style B {style}"),
+            "align",
+        )
+        .map_err(|e| e.message)
+    };
+    // The last declaration wins.
+    let centred = flow("text-align:left,text-align:center").unwrap();
+    assert!(!centred.contains(r#"<tspan x="0""#), "{centred}");
+    assert!(flow("text-align:LEFT !important").unwrap().contains(r#"<tspan x="0""#));
+    for value in ["right", "justify"] {
+        let e = flow(&format!("text-align:{value}")).unwrap_err();
+        assert!(e.contains(&format!("text-align {value}")), "{e}");
+    }
+    // A math label ignores it (its marks stay centred).
+    assert!(render("flowchart TB\n B[\"$$x^2$$\"]\n style B text-align:right", "align").is_ok());
+}
+
+#[test]
+fn kanban_item_lines_start_at_the_label_start() {
+    // Probed in Mermaid 12.2.0: the items' `text-align: left` label style.
+    let svg = render(
+        "kanban\n  Todo\n    a[short<br>and a considerably longer second line that wraps around]",
+        "kanban",
+    )
+    .unwrap();
+    let title = svg.split("<text").find(|t| t.contains(">short</tspan>")).expect("the title");
+    let xs: Vec<&str> = title.split("<tspan x=\"").skip(1).map(|t| &t[..t.find('"').unwrap()]).collect();
+    assert!(xs.len() > 2 && xs.iter().all(|&x| x == "0"), "{xs:?}");
+}
+
+#[test]
+fn sequence_actor_menus_write_a_numeric_font_size_in_pixels() {
+    // d3 writes `conf.actorFontSize` without a unit; Chromium serializes it
+    // as pixels (probed in Mermaid 12.2.0).
+    let svg = render(
+        "sequenceDiagram\n participant A\n link A: Dashboard @ https://example.com/a\n A->>A: hi",
+        "menu",
+    )
+    .unwrap();
+    let menu = svg.split(r#"class="actorPopupMenu""#).nth(1).expect("the menu");
+    let text = &menu[menu.find("<text").expect("a menu item")..];
+    let style = &text[..text.find('>').unwrap()];
+    assert!(style.contains("font-size: 16px;"), "{style}");
+}
+
+#[test]
+fn code_in_a_label_is_set_in_the_monospace_family() {
+    // Chromium's `code { font-family: monospace }`; the size stays inherited
+    // (probed in Mermaid 12.2.0: 18 characters of 0.6 em at 14 px).
+    let svg = render("classDiagram\n class T\n note for T \"<code>note about mermaid</code>\"", "code").unwrap();
+    assert!(
+        svg.contains(r#"<tspan style="font-family: monospace;">note about mermaid</tspan>"#),
+        "{svg}"
+    );
+    let note = svg.split(r#"id="code-note0""#).nth(1).expect("the note");
+    assert!(note.contains("M-81.6123046875 "), "{}", &note[..400]);
+}
+
+#[test]
+fn label_images_without_a_usable_source_or_size_take_a_placeholder() {
+    let image = |label: &str| {
+        let svg = render(&format!("flowchart LR\n A[\"{label}\"]"), "img").unwrap();
+        svg.find("<image ").map(|at| svg[at..at + svg[at..].find('>').unwrap()].to_owned())
+    };
+    // No source, or one DOMPurify removes: an empty box, nothing drawn.
+    assert_eq!(image("<img>"), None);
+    assert_eq!(image("<img src='javascript:alert(1)' width='20' height='20'>"), None);
+    // DOMPurify keeps `data:` URIs on images; zonks raster ones only.
+    let data = image("<img src='data:image/png;base64,AAAA' width='30' height='10'>").expect("the data image");
+    assert!(
+        data.contains(r#"xlink:href="data:image/png;base64,AAAA""#) && data.contains(r#"height="10""#),
+        "{data}"
+    );
+    assert_eq!(image("<img src='data:image/svg+xml,%3Csvg/%3E' width='30' height='10'>"), None);
+    assert_eq!(image("<img src='data:image/s\tvg+xml,%3Csvg/%3E' width='30' height='10'>"), None);
+    // A missing image inside a link writes no link, title or alt text.
+    let svg = render("flowchart LR\n A[\"<a href='https://e.com' title='T'><img alt='Alt'></a>\"]", "img").unwrap();
+    assert!(!svg.contains("<a ") && !svg.contains("Alt") && !svg.contains(">T<"), "{svg}");
+    // Sizes are not probed: an open side is 20 px.
+    let open = image("text <img src='https://example.com/a.png'>").expect("the linked image");
+    assert!(open.contains(r#"width="20""#) && open.contains(r#"height="20""#), "{open}");
+}
+
+#[test]
+fn padding_and_italic_node_styles_render_as_mermaid_draws_them() {
+    // `padding` lands on the SVG shape, where it changes nothing (probed in
+    // Mermaid 12.2.0): the node keeps its size.
+    let with = render("flowchart TB\n A((User))\n style A padding:40", "pad").unwrap();
+    let without = render("flowchart TB\n A((User))", "pad").unwrap();
+    assert!(with.contains(r#"style="padding:40 !important""#), "{with}");
+    let viewbox = |svg: &str| svg[svg.find("viewBox=").unwrap()..][..40].to_owned();
+    assert_eq!(viewbox(&with), viewbox(&without));
+    // A class's `font-style: italic` reaches the state's label.
+    let svg = render("stateDiagram-v2\n classDef moving font-style:italic;\n A --> B\n class A moving", "ital").unwrap();
+    assert!(svg.contains("font-style: italic;"), "{svg}");
+}
+
+#[test]
+fn use_case_stereotypes_draw_a_label_above_the_name() {
+    // Mermaid 12.2.0 (probed): the actor's outline grows by the stereotype
+    // and 2 px, the business ellipse by its height and 2 px.
+    let svg = render(
+        "usecase-beta\n actor A(\"Sales agent\")@{ business: true } <<Employee>>\n Q(\"Prepare quote\")@{ business: true } <<Core>>\n A --> Q",
+        "st",
+    )
+    .unwrap();
+    assert_eq!(svg.matches(r#"<g class="label usecase-stereotype""#).count(), 2, "{svg}");
+    assert!(svg.contains("«Employee»") && svg.contains("«Core»"), "{svg}");
+    assert!(svg.contains(r#"y="-72" width="#) && svg.contains(r#"height="144""#), "{svg}");
+    assert!(svg.contains(r#"rx="80" ry="39""#), "{svg}");
+}
+
+/// `htmlLabels` (top-level or `flowchart.htmlLabels`) is accepted and
+/// ignored: every label takes the one (HTML) label layout.
+#[test]
+fn html_labels_false_renders_like_the_default() {
+    for body in [
+        "flowchart LR\n subgraph S[\"Group\"]\n  a[\"*x*<br>y\"] -- edge --> b@{ shape: tri }\n end",
+        "usecase-beta\n actor U(\"User\") <<Employee>>\n L(\"Log in\")\n U --> L",
+        "erDiagram\n A {\n  *__List~int~x__* name\n }",
+        "requirementDiagram\nrequirement \"a<br/>bbbbbbbb\" {\nid: 1\n}\n",
+        "kanban\n  a[A]\n",
+        "classDiagram\n class C1 {\n  +int x\n }",
+    ] {
+        let default = render(body, "h").unwrap_or_else(|e| panic!("{body}: {e}"));
+        for config in ["htmlLabels: false", "flowchart:\n    htmlLabels: false", "htmlLabels: true"] {
+            let set = render(&format!("---\nconfig:\n  {config}\n---\n{body}"), "h").unwrap_or_else(|e| panic!("{config}: {body}: {e}"));
+            assert_eq!(set, default, "{config}: {body}");
+        }
+    }
+}
+
+#[test]
+fn use_case_stereotypes_are_markdown_without_the_label_classes() {
+    // `insertLabel` calls `createText` with its default `markdown: true` and
+    // no classes, whatever the node's label type.
+    let svg = render("usecase-beta\n actor A(\"`Sales`\") <<*Core*>>", "stmd").unwrap();
+    let stereotype = &svg[svg.find(r#"<g class="label usecase-stereotype""#).unwrap()..];
+    let stereotype = &stereotype[..stereotype.find("</g>").unwrap()];
+    assert!(stereotype.contains("font-style: italic;") && !stereotype.contains('*'), "{stereotype}");
+    assert!(!stereotype.contains("markdown-node-label"), "{stereotype}");
+}

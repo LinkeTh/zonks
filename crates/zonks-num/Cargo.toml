@@ -1,0 +1,18 @@
+[package]
+name = "zonks-num"
+description = "Number formatting, elementary math, total sort orders and string helpers for zonks"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+homepage.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow = { workspace = true }
+libm = { workspace = true }
+zmij = { workspace = true }
+
+[lints]
+workspace = true

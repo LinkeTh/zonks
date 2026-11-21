@@ -1,0 +1,46 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Zonks Desktop",
+  "version": "0.1.0",
+  "identifier": "dev.zonks.desktop",
+  "build": {
+    "frontendDist": "../playground/dist-desktop",
+    "devUrl": "http://localhost:5174",
+    "beforeDevCommand": "bun run frontend:dev",
+    "beforeBuildCommand": "bun run frontend:build"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "create": false,
+        "title": "Zonks Desktop",
+        "width": 1280,
+        "height": 800,
+        "minWidth": 720,
+        "minHeight": 480
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "category": "DeveloperTool",
+    "shortDescription": "Mermaid diagram editor with native rendering",
+    "longDescription": "Edit Mermaid diagrams with a live preview and export SVG or PNG using the system webview.",
+    "icon": [
+      "assets/app-icon.png",
+      "assets/app-icon.ico",
+      "assets/app-icon.icns"
+    ],
+    "resources": {
+      "../../THIRD_PARTY_NOTICES.md": "licenses/THIRD_PARTY_NOTICES.md",
+      "../../crates/zonks-katex/*LICENSE": "licenses/katex/",
+      "../../crates/zonks-svg/src/rough_rs/LICENSE": "licenses/rough-rs/LICENSE",
+      "../../crates/zonks/assets/mermaid-*/*LICENSE": "licenses/mermaid/",
+      "../../crates/zonks/assets/mathml-core/LICENSE": "licenses/mathml-core/LICENSE"
+    }
+  }
+}

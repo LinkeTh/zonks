@@ -1,0 +1,753 @@
+/* Layout and look of Mermaider. Colors come from theme.ts (CSS variables). */
+@import "@awesome.me/webawesome/dist/styles/themes/default.css";
+
+@font-face {
+  font-family: "DM Sans";
+  src: url("./assets/dm-sans-latin-wght-normal.woff2") format("woff2");
+  font-weight: 100 1000;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: Spectral;
+  src: url("./assets/spectral-latin-500-italic.woff2") format("woff2");
+  font-weight: 500;
+  font-style: italic;
+  font-display: swap;
+}
+
+:root {
+  --sans: "Inter", "Cantarell", "Segoe UI", system-ui, sans-serif;
+  --mono: "JetBrains Mono", "Fira Code", "DejaVu Sans Mono", ui-monospace, monospace;
+  --radius: 12px;
+  --button-radius: 8px;
+  --header-height: 30px;
+
+  /* Shared Web Awesome tokens, derived from the current Mermaider palette. */
+  --wa-font-family-body: var(--sans);
+  --wa-font-size-s: 12px;
+  --wa-color-surface-default: var(--background);
+  --wa-color-surface-raised: var(--background);
+  --wa-color-surface-border: var(--buttons);
+  --wa-color-text-normal: var(--text);
+  --wa-color-text-quiet: var(--muted);
+  --wa-color-focus: var(--accent);
+  --wa-color-neutral-fill-normal: var(--hover);
+  --wa-color-neutral-on-normal: var(--text);
+  --wa-color-brand-fill-loud: var(--primary-fill);
+  --wa-color-brand-on-loud: var(--on-accent);
+  --wa-form-control-border-color: var(--buttons);
+  --wa-form-control-background-color: var(--background);
+  --wa-form-control-padding-block: 0.3em;
+  --wa-focus-ring-width: 2px;
+  --wa-border-radius-m: var(--button-radius);
+  --wa-tooltip-background-color: var(--background);
+  --wa-tooltip-content-color: var(--text);
+  --wa-tooltip-border-color: var(--buttons);
+  --wa-tooltip-border-width: var(--wa-border-width-s);
+  --wa-tooltip-font-size: var(--wa-font-size-s);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: var(--background);
+  color: var(--text);
+  font: 13px/1.4 var(--sans);
+  user-select: none;
+}
+
+#root {
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  height: 100%;
+  min-height: 0;
+}
+
+.startup {
+  padding: var(--wa-space-l);
+}
+
+[hidden] {
+  display: none !important;
+}
+
+.spacer {
+  flex: 1;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.small {
+  font-size: 11px;
+}
+
+.danger {
+  color: var(--danger);
+}
+
+.separator {
+  width: 1px;
+  height: 20px;
+  background: color-mix(in srgb, var(--text) 20%, transparent);
+  margin: 0 4px;
+}
+
+svg.lucide {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
+/* ---- Buttons ---- */
+
+button {
+  font: inherit;
+  color: var(--text);
+}
+
+button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--button-radius);
+  background: none;
+  cursor: pointer;
+}
+
+button:hover:not(:disabled) {
+  background: var(--hover);
+  border-color: var(--accent);
+  box-shadow: 0 2px 2px rgb(0 0 0 / 0.25);
+}
+
+button:active:not(:disabled) {
+  background: var(--accent-soft);
+}
+
+button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+button.compact {
+  padding: 3px 6px;
+}
+
+button.compact svg.lucide {
+  width: 14px;
+  height: 14px;
+}
+
+button.labelled {
+  font-size: 12px;
+}
+
+button.accent {
+  background: var(--primary-fill);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}
+
+[data-palette="Zonks"] button.accent:hover:not(:disabled) {
+  color: var(--text);
+}
+
+button.toggled {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+}
+
+.chip {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--buttons);
+  background: var(--border);
+  font-size: 12px;
+  justify-content: center;
+}
+
+.dropdown-trigger {
+  justify-content: space-between;
+}
+
+.dropdown-trigger svg.lucide {
+  width: 13px;
+  height: 13px;
+}
+
+.dropdown-trigger:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+wa-dropdown,
+wa-select,
+wa-tooltip {
+  /* Immediate closing also prevents menu animations racing a native dialog. */
+  --show-duration: 0ms;
+  --hide-duration: 0ms;
+  --wa-transition-fast: 0ms;
+}
+
+wa-tooltip::part(body) {
+  font: var(--wa-font-size-s)/var(--wa-line-height-normal) var(--wa-font-family-body);
+  border: var(--wa-border-width-s) solid var(--wa-color-surface-border);
+}
+
+wa-spinner {
+  --indicator-color: var(--wa-color-brand-fill-loud);
+  --track-color: var(--wa-color-surface-border);
+  flex: none;
+}
+
+wa-dropdown {
+  --auto-size-available-width: min(360px, calc(100vw - 20px));
+}
+
+wa-dropdown::part(menu) {
+  min-width: 136px;
+}
+
+wa-dropdown::part(menu),
+wa-select::part(listbox) {
+  font: 12px/1.4 var(--sans);
+  max-width: min(360px, calc(100vw - 20px));
+}
+
+wa-dropdown-item {
+  font-size: 12px;
+  white-space: normal;
+}
+
+/* ---- Header and footer ---- */
+
+.app-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 16px;
+  background: linear-gradient(90deg, var(--header-start), var(--header-end));
+  box-shadow: 0 2px 6px rgb(0 0 0 / 0.25);
+  z-index: 1;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 19px;
+  font-weight: 700;
+  margin-right: 10px;
+}
+
+.brand img {
+  object-fit: contain;
+}
+
+.brand .wordmark {
+  font: italic 500 1.65rem/1 Spectral, Georgia, serif;
+  letter-spacing: -.06em;
+}
+
+:root[data-palette="Zonks"] {
+  --sans: "DM Sans", system-ui, sans-serif;
+  --editor-button: var(--card);
+  /* CodeMirror paints the selection underneath the active line. */
+  --editor-active-line: color-mix(in srgb, var(--accent) 8%, transparent);
+  --radius: 7px;
+  --button-radius: 5px;
+  --wa-color-brand-fill-quiet: var(--accent-soft);
+  --wa-color-brand-fill-normal: var(--primary-fill);
+  --wa-color-brand-on-normal: var(--on-accent);
+  --wa-color-brand-on-quiet: var(--text);
+  accent-color: var(--accent);
+}
+
+[data-palette="Zonks"] .brand {
+  font-size: 14px;
+  font-weight: 500;
+  gap: 6px;
+}
+
+[data-palette="Zonks"][data-dark="true"] .wordmark {
+  color: var(--warning);
+}
+
+[data-palette="Zonks"] .chip,
+[data-palette="Zonks"] .app-footer wa-select::part(combobox) {
+  background: var(--background);
+}
+
+[data-palette="Zonks"] .chip:hover {
+  background: var(--hover);
+}
+
+[data-palette="Zonks"] :is(button, input, select, textarea):focus-visible {
+  outline: var(--wa-focus-ring);
+  outline-offset: 2px;
+}
+
+[data-palette="Zonks"] .editor {
+  background: var(--background);
+}
+
+.document {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  margin-left: 6px;
+}
+
+.document svg.lucide {
+  width: 14px;
+  height: 14px;
+  color: var(--muted);
+}
+
+.badge {
+  font-size: 11px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+}
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.app-footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 16px;
+  background: var(--footer);
+  font-size: 11px;
+}
+
+.app-footer wa-select {
+  width: 132px;
+  flex: none;
+}
+
+.app-footer wa-select::part(combobox) {
+  min-height: 24px;
+  background: var(--border);
+}
+
+.app-footer wa-select::part(display-input) {
+  font-size: 11px;
+}
+
+.app-footer wa-select::part(expand-icon) {
+  color: var(--text);
+}
+
+/* Keep the accessible name without adding a visible footer label. */
+.app-footer wa-select::part(form-control-label) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.app-footer .attribution a {
+  color: inherit;
+}
+
+.app-footer svg.lucide {
+  width: 13px;
+  height: 13px;
+}
+
+/* ---- Workspace ---- */
+
+.workspace {
+  padding: 12px 14px;
+  min-height: 0;
+}
+
+.workspace wa-split-panel {
+  height: 100%;
+  --divider-width: 10px;
+  --source-min-width: 200px;
+  --preview-min-width: 240px;
+  --min: max(calc(15% - var(--divider-width) / 2), var(--source-min-width));
+  --max: min(calc(85% - var(--divider-width) / 2), calc(100% - var(--divider-width) - var(--preview-min-width)));
+}
+
+.workspace wa-split-panel::part(divider) {
+  background: transparent;
+}
+
+.workspace wa-split-panel::part(divider):focus-visible {
+  outline: var(--wa-focus-ring);
+  outline-offset: calc(-1 * var(--wa-focus-ring-width));
+  background: var(--accent-soft);
+}
+
+.workspace wa-split-panel.source-hidden {
+  --divider-width: 0px;
+  --min: 0%;
+  --max: 100%;
+  /* The component's inline grid assumes two visible slotted panels. */
+  grid-template-columns: 1fr !important;
+}
+
+.workspace wa-split-panel.source-hidden::part(start),
+.workspace wa-split-panel.source-hidden::part(divider) {
+  display: none;
+}
+
+.workspace .card {
+  height: 100%;
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+
+.pane-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: var(--header-height);
+  padding: 0 12px;
+  background: var(--card);
+  flex: none;
+}
+
+.pane-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-weight: 600;
+}
+
+.pane-title svg.lucide {
+  width: 14px;
+  height: 14px;
+  color: var(--accent);
+}
+
+.zoom {
+  width: 40px;
+  text-align: center;
+}
+
+/* ---- Source pane ---- */
+
+.editor {
+  flex: 1;
+  min-height: 0;
+  user-select: text;
+}
+
+.samples {
+  flex: none;
+  background: var(--card);
+}
+
+.samples-toggle {
+  width: 100%;
+  padding: 7px 12px;
+  border-radius: 0;
+}
+
+.samples-toggle svg.lucide:first-child {
+  color: var(--accent);
+}
+
+.samples .when-open,
+.samples.open .when-closed {
+  display: none;
+}
+
+.samples.open .when-open {
+  display: block;
+}
+
+.sample-list {
+  display: none;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0 12px 10px;
+  max-height: 164px;
+  overflow-y: auto;
+}
+
+.samples.open .sample-list {
+  display: flex;
+}
+
+.sample-list .chip {
+  width: 136px;
+}
+
+/* Every sample button's text starts on the left; a menu's chevron stays right. */
+.sample-list .chip:not(.dropdown-trigger) {
+  justify-content: flex-start;
+}
+
+/* ---- Preview ---- */
+
+.stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--background);
+  cursor: grab;
+  margin: 1px;
+  border-radius: 0 0 calc(var(--radius) - 2px) calc(var(--radius) - 2px);
+}
+
+.stage.dragging {
+  cursor: grabbing;
+}
+
+.diagram {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+}
+
+.diagram svg {
+  display: block;
+}
+
+.placeholder {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  background: var(--background);
+  color: var(--text);
+  cursor: default;
+}
+
+.placeholder svg.lucide {
+  width: 36px;
+  height: 36px;
+  color: var(--accent);
+}
+
+.placeholder strong {
+  font-size: 18px;
+  font-weight: 500;
+}
+
+.error-overlay {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 10px;
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  max-height: 160px;
+  padding: 8px 12px;
+  background: var(--alert);
+  color: var(--text);
+  border: 1px solid var(--danger);
+  border-radius: var(--button-radius);
+  box-shadow: 0 2px 6px rgb(0 0 0 / 0.3);
+  cursor: default;
+  user-select: text;
+}
+
+/* The cause, then the sites and context it names, scrolling together. */
+.error-text {
+  flex: 1;
+  min-width: 0;
+  max-height: 142px;
+  overflow: auto;
+  padding-right: 6px;
+}
+
+.error-overlay pre {
+  margin: 0;
+  font: 12px/1.4 var(--sans);
+  white-space: pre-wrap;
+}
+
+.error-text p {
+  margin: 4px 0 0;
+}
+
+.error-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+.error-actions .chip {
+  font-size: 11px;
+}
+
+.error-actions svg.lucide {
+  width: 12px;
+  height: 12px;
+}
+
+/* ---- Scrollbars, like the Iced version's ---- */
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--card);
+  border-radius: 2px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 2px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--accent);
+}
+
+/* The day/night toggle shows where it switches to. */
+html[data-dark="true"] .when-light,
+html[data-dark="false"] .when-dark {
+  display: none;
+}
+
+/* The playground's settings panel (render settings, icon packs, cases). */
+.settings-panel {
+  position: fixed;
+  top: calc(var(--header-height) + 24px);
+  right: 12px;
+  bottom: 44px;
+  width: min(340px, calc(100vw - 24px));
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  background: var(--background);
+  border: 1px solid var(--buttons);
+  box-shadow: 0 8px 32px rgb(0 0 0 / 0.3);
+  user-select: text;
+}
+
+.settings-panel[hidden] {
+  display: none;
+}
+
+.settings-body {
+  overflow: auto;
+  padding: 4px 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.settings-body h3 {
+  margin: 10px 0 0;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+
+.settings-body label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.settings-body label.check {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+
+.settings-body select,
+.settings-body input[type="text"],
+.settings-body input[type="number"],
+.settings-body textarea {
+  font: inherit;
+  color: var(--text);
+  background: var(--background);
+  border: 1px solid var(--buttons);
+  border-radius: var(--button-radius);
+  padding: 4px 8px;
+}
+
+.settings-body textarea.config {
+  min-height: 140px;
+  resize: vertical;
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+.settings-body textarea.config.invalid {
+  border-color: var(--danger);
+}
+
+.settings-body .field-error {
+  margin: 0;
+  color: var(--danger);
+  font-size: 12px;
+}
+
+.settings-body .packs {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.settings-body .packs li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.settings-body p {
+  margin: 0;
+}
+
+/* The engine's figures shrink before the rest of the footer (the full text
+   is the title). */
+#engine-metrics {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}

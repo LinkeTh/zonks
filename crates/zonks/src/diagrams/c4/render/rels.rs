@@ -1,0 +1,155 @@
+//! The relationships: lines and quadratic curves between the outlines, with
+//! their labels.
+
+use super::Renderer;
+use crate::diagrams::c4::db::Val;
+use crate::diagrams::graph::measure::Outline;
+use crate::diagrams::graph::placed::{P, intersect_outline};
+use crate::output::dom::{Dom, NodeId, num};
+use anyhow::{Context, Result, bail, ensure};
+
+impl<'a> Renderer<'a> {
+    /// The element or boundary `alias` names: its centre, size and outline.
+    fn endpoint(&self, alias: &str) -> Result<(f64, f64, f64, f64, Outline)> {
+        if let Some(i) = self.db.shapes.iter().position(|s| s.str("alias") == Some(alias)) {
+            let g = self.shape_geom[i].context("C4 element without a position")?;
+            let (outline, w, h) = self.shape_outline[i]
+                .clone()
+                .with_context(|| format!("C4 element \"{alias}\" has no intersect function"))?;
+            return Ok((g.x + g.width / 2.0, g.y + g.height / 2.0, w, h, outline));
+        }
+        if let Some(i) = self.db.boundaries.iter().position(|s| s.str("alias") == Some(alias)) {
+            let g = self.boundary_geom[i].with_context(|| format!("C4 element \"{alias}\" has no intersect function"))?;
+            return Ok((g.x + g.width / 2.0, g.y + g.height / 2.0, g.width, g.height, Outline::Rect));
+        }
+        bail!("C4 rel references an unknown shape or boundary {alias}")
+    }
+
+    /// `drawRels` (the renderer's, then `svgDraw.drawRels`).
+    pub(super) fn draw_rels(&mut self) -> Result<()> {
+        let dynamic = self.db.c4_type == "C4Dynamic";
+        let g = self.dom.append(Dom::ROOT, "g");
+        let font = self.conf.message.clone();
+        let mut first = true;
+        for (n, rel) in self.db.rels.iter().enumerate() {
+            let wrap = rel.truthy("wrap") && self.conf.wrap;
+            let mut label_text = rel.text("label").unwrap_or("").to_owned();
+            if dynamic {
+                label_text = format!("{}: {label_text}", n + 1);
+            }
+            let limit = self.text_width(&label_text, &font)?;
+            let label = self.text(&label_text, &font, wrap, limit)?;
+            let label_text = label.text.clone();
+            let techn = match rel.get("techn") {
+                Some(Val::Text(t)) if !t.is_empty() => {
+                    let limit = self.text_width(t, &font)?;
+                    Some(self.text(t, &font, wrap, limit)?)
+                }
+                Some(Val::Text(_)) | None => None,
+                Some(_) => {
+                    bail!("C4 relationship technologies as plain values are not implemented")
+                }
+            };
+            if let Some(Val::Text(t)) = rel.get("descr")
+                && !t.is_empty()
+            {
+                let limit = self.text_width(t, &font)?;
+                self.text(t, &font, wrap, limit)?;
+            }
+            let from = rel.str("from").context("rel from")?;
+            let to = rel.str("to").context("rel to")?;
+            let (fx, fy, fw, fh, fo) = self.endpoint(from)?;
+            let (tx, ty, tw, th, to_outline) = self.endpoint(to)?;
+            let start = intersect_outline(&fo, fx, fy, fw, fh, P { x: tx, y: ty });
+            let end = intersect_outline(&to_outline, tx, ty, tw, th, P { x: fx, y: fy });
+            let text_color = rel
+                .str("textColor")
+                .filter(|s| !s.is_empty())
+                .or_else(|| self.zonks?["textColor"].as_str())
+                .unwrap_or("#444444")
+                .to_owned();
+            let stroke = rel
+                .str("lineColor")
+                .filter(|s| !s.is_empty())
+                .or_else(|| self.zonks?["lineColor"].as_str())
+                .unwrap_or("#444444")
+                .to_owned();
+            let offset = |k: &str| match rel.get(k) {
+                Some(Val::Num(v)) if *v != 0.0 && !v.is_nan() => *v,
+                Some(Val::Str(s)) if !s.is_empty() => crate::parse::parse_int(s, None),
+                _ => 0.0,
+            };
+            let (ox, oy) = (offset("offsetX"), offset("offsetY"));
+            ensure!(!ox.is_nan() && !oy.is_nan(), "non-numeric C4 offsets are not implemented");
+            let kind = rel.str("type").unwrap_or("");
+            self.draw_rel_line(g, start, end, &stroke, kind, first)?;
+            first = false;
+            let mx = start.x.min(end.x) + (end.x - start.x).abs() / 2.0 + ox;
+            let my = start.y.min(end.y) + (end.y - start.y).abs() / 2.0 + oy;
+            self.by_tspan(g, &label_text, mx, my, label.width, &[("fill", &text_color)], &font)?;
+            if let Some(t) = techn {
+                self.by_tspan(
+                    g,
+                    &format!("[{}]", t.text),
+                    mx,
+                    my + font.size + 5.0,
+                    label.width.max(t.width),
+                    &[("fill", &text_color), ("font-style", "italic")],
+                    &font,
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    /// A relationship's line: straight for the first, a quadratic curve for
+    /// the others, with the markers its type asks for.
+    fn draw_rel_line(&mut self, g: NodeId, start: P, end: P, stroke: &str, kind: &str, straight: bool) -> Result<()> {
+        let marker_end = kind != "rel_b";
+        let marker_start = kind == "birel" || kind == "rel_b";
+        let id = self.id.clone();
+        if straight {
+            let line = self.dom.append(g, "line");
+            self.dom.attr_num(line, "x1", start.x);
+            self.dom.attr_num(line, "y1", start.y);
+            self.dom.attr_num(line, "x2", end.x);
+            self.dom.attr_num(line, "y2", end.y);
+            self.dom.attr(line, "stroke-width", "1");
+            self.dom.attr(line, "stroke", stroke);
+            self.dom.style(line, "fill", Some("none"))?;
+            if marker_end {
+                self.dom.attr(line, "marker-end", format!("url(#{id}-arrowhead)"));
+            }
+            if marker_start {
+                self.dom.attr(line, "marker-start", format!("url(#{id}-arrowend)"));
+            }
+        } else {
+            let path = self.dom.append(g, "path");
+            self.dom.attr(path, "fill", "none");
+            self.dom.attr(path, "stroke-width", "1");
+            self.dom.attr(path, "stroke", stroke);
+            let cx = start.x + (end.x - start.x) / 2.0 - (end.x - start.x) / 4.0;
+            let cy = start.y + (end.y - start.y) / 2.0;
+            self.dom.attr(
+                path,
+                "d",
+                format!(
+                    "M{},{} Q{},{} {},{} ",
+                    num(start.x),
+                    num(start.y),
+                    num(cx),
+                    num(cy),
+                    num(end.x),
+                    num(end.y)
+                ),
+            );
+            if marker_end {
+                self.dom.attr(path, "marker-end", format!("url(#{id}-arrowhead)"));
+            }
+            if marker_start {
+                self.dom.attr(path, "marker-start", format!("url(#{id}-arrowend)"));
+            }
+        }
+        Ok(())
+    }
+}

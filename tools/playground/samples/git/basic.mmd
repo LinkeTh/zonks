@@ -1,0 +1,11 @@
+gitGraph
+    commit id: "Init"
+    commit id: "Setup"
+    branch develop
+    commit id: "FeatureA"
+    checkout main
+    commit id: "Hotfix"
+    checkout develop
+    commit id: "FeatureB"
+    checkout main
+    cherry-pick id: "FeatureA" tag: "release"

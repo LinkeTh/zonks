@@ -1,0 +1,14 @@
+flowchart LR
+    subgraph Device
+        edit[Edit note offline] --> queue[(Pending edits)]
+        queue --> sync[Reconnect]
+    end
+    subgraph Server
+        sync --> rev{Base revision current?}
+        rev -->|Yes| save[Save new revision]
+        rev -->|No| overlap{Same lines changed?}
+        overlap -->|No| merge[Merge edits] --> save
+    end
+    overlap -->|Yes| resolve[Show both versions]
+    resolve -->|User resolves| save
+    save --> ack[Clear pending edit]

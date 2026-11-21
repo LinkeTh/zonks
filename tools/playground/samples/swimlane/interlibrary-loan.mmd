@@ -1,0 +1,22 @@
+swimlane-beta LR
+    subgraph Reader
+        request[Request book]
+        collect[Collect book]
+        notice[Receive notice]
+    end
+    subgraph Library
+        check[Check catalogue]
+        shelf{On shelf?}
+        reserve[Reserve copy]
+        borrow[Ask partner]
+    end
+    subgraph Partner
+        find{Copy available?}
+        send[Send copy]
+    end
+    request --> check --> shelf
+    shelf -->|Yes| reserve
+    shelf -->|No| borrow --> find
+    find -->|Yes| send --> reserve
+    find -->|No| notice
+    reserve --> collect

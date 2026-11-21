@@ -1,0 +1,211 @@
+//! `getData()`: the layout nodes and edges of the class diagram.
+use super::{ClassDb, Note, Relation, Res};
+use crate::diagrams::graph::data::{LayoutData, LayoutEdge, LayoutNode};
+use serde_json::Value;
+
+impl ClassDb<'_> {
+    /// `getClasses()` as the stylesheet reads it (the class nodes): the
+    /// classes with styles, which are the ones `createCssStyles` turns into
+    /// rules.
+    pub(crate) fn class_defs(&self) -> Vec<crate::theme::classes::ClassDef> {
+        self.classes
+            .iter()
+            .filter(|c| !c.body.styles.is_empty())
+            .map(|c| crate::theme::classes::ClassDef {
+                id: c.id.clone(),
+                styles: c.body.styles.clone(),
+                text_styles: vec![],
+            })
+            .collect()
+    }
+
+    /// The nearest explicit namespace at or above `id`
+    /// (`resolveExplicitAncestor`).
+    fn explicit_ancestor(&self, id: Option<&str>) -> Option<String> {
+        let mut current = id.map(str::to_owned);
+        while let Some(c) = current {
+            let ns = &self.namespaces[*self.namespace_index.get(&c)?];
+            if ns.explicit {
+                return Some(c);
+            }
+            current = ns.parent.clone();
+        }
+        None
+    }
+
+    /// `class.padding`, or `default` when unset.
+    fn class_padding(&self, default: i64) -> Value {
+        self.config
+            .get("class")
+            .and_then(|c| c.get("padding"))
+            .filter(|v| !v.is_null())
+            .cloned()
+            .unwrap_or(Value::from(default))
+    }
+
+    /// `getData()` (nodes and edges).
+    pub(crate) fn data(&self) -> Res<LayoutData> {
+        let class_conf = self.config.get("class");
+        // `config.class?.hierarchicalNamespaces ?? true`.
+        let hierarchical = class_conf
+            .and_then(|c| c.get("hierarchicalNamespaces"))
+            .filter(|v| !v.is_null())
+            .is_none_or(crate::config::js::truthy);
+        let look = self.config.get("look").filter(|v| !v.is_null()).cloned();
+        let mut nodes = vec![];
+        for ns in &self.namespaces {
+            if !hierarchical && !ns.explicit {
+                continue;
+            }
+            nodes.push(LayoutNode {
+                id: ns.id.clone(),
+                label: if hierarchical { ns.label.clone() } else { ns.id.clone() },
+                is_group: true,
+                // `cssClasses` is undefined: `cluster ${node.cssClasses}`.
+                css_classes: "undefined".into(),
+                padding: self.class_padding(16),
+                shape: "rect".into(),
+                css_styles: Some(vec![]),
+                look: look.clone(),
+                parent_id: if hierarchical { ns.parent.clone() } else { None },
+                ..LayoutNode::default()
+            });
+        }
+        for (color, class) in self.classes.iter().enumerate() {
+            let parent_id = if hierarchical {
+                class.body.parent.clone()
+            } else {
+                self.explicit_ancestor(class.body.parent.as_deref())
+            };
+            nodes.push(LayoutNode {
+                id: class.id.clone(),
+                label: class.label.clone(),
+                css_classes: class.css_classes.clone(),
+                dom_id: Some(class.dom_id.clone()),
+                link: class.link.clone(),
+                link_target: class.link_target.clone(),
+                tooltip: class.tooltip.clone(),
+                is_group: false,
+                shape: "classBox".into(),
+                padding: Value::Null,
+                parent_id,
+                look: look.clone(),
+                color_index: Some(color),
+                class_box: Some(class.body.clone()),
+                ..LayoutNode::default()
+            });
+        }
+        let mut edges = vec![];
+        for note in &self.notes {
+            let parent_id = if hierarchical {
+                note.parent.clone()
+            } else {
+                self.explicit_ancestor(note.parent.as_deref())
+            };
+            nodes.push(self.note_node(note, parent_id, &look));
+            if let Some(edge) = self.note_edge(note, &look) {
+                edges.push(edge);
+            }
+        }
+        for (i, (label, _)) in self.interfaces.iter().enumerate() {
+            nodes.push(LayoutNode {
+                id: format!("interface{i}"),
+                label: label.clone(),
+                is_group: false,
+                shape: "rect".into(),
+                css_classes: "undefined".into(),
+                css_styles: Some(vec!["opacity: 0;".into()]),
+                look: look.clone(),
+                padding: Value::Null,
+                ..LayoutNode::default()
+            });
+        }
+        for (n, relation) in self.relations.iter().enumerate() {
+            edges.push(relation_edge(relation, n + 1, &look));
+        }
+        Ok(LayoutData { nodes, edges })
+    }
+
+    /// A note's node, coloured from the theme's note variables.
+    fn note_node(&self, note: &Note, parent_id: Option<String>, look: &Option<Value>) -> LayoutNode {
+        let theme = self.config.get("themeVariables");
+        let theme_value = |key: &str| match theme.and_then(|t| t.get(key)) {
+            Some(Value::String(s)) => s.clone(),
+            Some(v) if !v.is_null() => v.to_string(),
+            _ => "undefined".into(),
+        };
+        LayoutNode {
+            id: note.id.clone(),
+            label: note.text.clone(),
+            is_group: false,
+            shape: "note".into(),
+            css_classes: "undefined".into(),
+            padding: self.class_padding(6),
+            css_styles: Some(vec![
+                "text-align: left".into(),
+                "white-space: nowrap".into(),
+                format!("fill: {}", theme_value("noteBkgColor")),
+                format!("stroke: {}", theme_value("noteBorderColor")),
+            ]),
+            look: look.clone(),
+            parent_id,
+            label_type: "markdown".into(),
+            ..LayoutNode::default()
+        }
+    }
+
+    /// The dotted edge from a note to its class, when it has one.
+    fn note_edge(&self, note: &Note, look: &Option<Value>) -> Option<LayoutEdge> {
+        let class_id = note
+            .class
+            .as_ref()
+            .and_then(|c| self.class_index.get(c))
+            .map(|&i| self.classes[i].id.clone())
+            .filter(|id| !id.is_empty())?;
+        Some(LayoutEdge {
+            id: format!("edgeNote{}", note.index),
+            start: note.id.clone(),
+            end: class_id,
+            kind: "normal".into(),
+            thickness: Some("normal".into()),
+            classes: "relation".into(),
+            arrow_type_start: "none".into(),
+            arrow_type_end: "none".into(),
+            label_style: Some(vec![String::new()]),
+            style: vec!["fill: none".into()],
+            pattern: Some("dotted".into()),
+            look: look.clone(),
+            label_undefined: true,
+            ..LayoutEdge::default()
+        })
+    }
+}
+
+/// The edge of the `count`th relation (1-based).
+fn relation_edge(relation: &Relation, count: usize, look: &Option<Value>) -> LayoutEdge {
+    let terminal = |t: &str| {
+        if t == "none" { String::new() } else { t.to_owned() }
+    };
+    LayoutEdge {
+        id: format!("id_{}_{}_{count}", relation.id1, relation.id2),
+        start: relation.id1.clone(),
+        end: relation.id2.clone(),
+        kind: "normal".into(),
+        label: relation.title.clone().unwrap_or_default(),
+        label_undefined: relation.title.is_none(),
+        label_type: "markdown".into(),
+        thickness: Some("normal".into()),
+        classes: "relation".into(),
+        arrow_type_start: relation.type1.marker().into(),
+        arrow_type_end: relation.type2.marker().into(),
+        start_label_right: terminal(&relation.relation_title1),
+        end_label_left: terminal(&relation.relation_title2),
+        label_style: Some(vec!["display: inline-block".into()]),
+        // `style: classRelation.style || ''`, which `insertEdge`
+        // wraps as `['']`.
+        style: vec![String::new()],
+        pattern: Some(if relation.line_type == 1 { "dashed" } else { "solid" }.into()),
+        look: look.clone(),
+        ..LayoutEdge::default()
+    }
+}

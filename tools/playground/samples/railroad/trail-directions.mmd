@@ -1,0 +1,5 @@
+railroad-ebnf-beta
+route = step , { "then" , step } ;
+step = turn , [ "at" , landmark ] ;
+turn = "left" | "right" | "straight" ;
+landmark = "bridge" | "gate" | "trailhead" ;

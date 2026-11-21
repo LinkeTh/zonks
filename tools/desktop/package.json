@@ -1,0 +1,10 @@
+{
+  "name": "zonks-desktop",
+  "private": true,
+  "scripts": {
+    "dev": "bun ../playground/node_modules/@tauri-apps/cli/tauri.js dev",
+    "bundle": "bun ../playground/node_modules/@tauri-apps/cli/tauri.js build",
+    "frontend:dev": "bun run --cwd ../playground desktop:dev",
+    "frontend:build": "bun run --cwd ../playground desktop:build"
+  }
+}

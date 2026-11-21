@@ -1,0 +1,15 @@
+gantt
+    title Preparing a gallery exhibition
+    dateFormat YYYY-MM-DD
+    axisFormat %d %b
+    excludes weekends
+    todayMarker off
+    section Curatorial
+    Select works       :done, list, 2026-05-04, 4d
+    Confirm loans      :crit, loans, after list, 5d
+    Write wall labels  :labels, after list, 3d
+    section Gallery
+    Paint walls        :paint, 2026-05-06, 4d
+    Hang works         :crit, hang, after loans paint, 3d
+    Install labels     :lettering, after hang labels, 1d
+    Opening night      :milestone, after lettering, 0d

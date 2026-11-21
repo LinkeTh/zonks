@@ -1,0 +1,10 @@
+eventmodeling
+tf 01 ui SignupForm
+tf 02 cmd JoinWaitlist ->> 01
+tf 03 evt AttendeeWaitlisted ->> 02
+tf 04 rmo Waitlist ->> 03
+tf 05 ui OrganizerDesk ->> 04
+tf 06 cmd OfferPlace ->> 05
+tf 07 evt PlaceOffered ->> 06
+tf 08 rmo OpenOffers ->> 07
+gwt 06 given evt AttendeeWaitlisted when cmd OfferPlace then evt PlaceOffered

@@ -1,0 +1,468 @@
+//! Session state, preprocessing and render settings.
+use super::*;
+
+#[test]
+fn directives_apply_after_frontmatter_without_security_settings() {
+    let source = "---\nconfig:\n  theme: dark\n---\n%%{init: {\"theme\": \"forest\",\n  \"securityLevel\": \"loose\"}}%%\n%%{wrap}%%\npie\n";
+    let code = preprocess(source).unwrap();
+    assert_eq!(super::super::preprocess::body(&code), "pie\n");
+    let config = crate::config::user_config(&json!({"securityLevel": "strict"}), &code);
+    assert_eq!(config["theme"], "forest");
+    assert_eq!(config["wrap"], true);
+    assert_eq!(config["securityLevel"], "strict");
+}
+#[test]
+fn front_matter_config_is_sanitized_and_never_sets_initialize_settings() {
+    let source = "---\ndisplayMode: compact\nconfig:\n  securityLevel: loose\n  maxTextSize: 5\n  secure: [x]\n  nonsense: 1\n  theme: null\n  flowchart:\n    curve: linear\n---\n%%{init: {\"startOnLoad\": true, \"maxEdges\": 1}}%%\npie\n";
+    let config = crate::config::user_config(&json!({}), &preprocess(source).unwrap());
+    for key in ["securityLevel", "maxTextSize", "secure", "startOnLoad", "maxEdges", "nonsense", "theme"] {
+        assert!(config.get(key).is_none(), "{key}: {config}");
+    }
+    assert_eq!(config["flowchart"]["curve"], "linear");
+    assert_eq!(config["gantt"]["displayMode"], "compact");
+}
+#[test]
+fn static_icon_registrations_persist_and_replace_without_foreign_loaders() {
+    let mut engine = EngineSession::new(vec![]);
+    let mut pack: RegisteredIconPack = serde_json::from_value(json!({
+        "name":"shapes", "data":{"prefix":"shapes","width":24,"height":24,
+        "icons":{"square":{"body":"<rect width=\"24\" height=\"24\"/>"}}}
+    }))
+    .unwrap();
+    engine.register_icon_pack(pack.clone()).unwrap();
+    engine.initialize(Some(&json!({"fontFamily":"courier"})));
+    assert_eq!(engine.icon_pack("shapes").unwrap().width, 24);
+    assert!(engine.icon_pack("fa").is_none());
+    pack.data.width = 32;
+    engine.register_icon_pack(pack.clone()).unwrap();
+    assert_eq!(engine.icon_pack("shapes").unwrap().width, 32);
+    pack.data.width = 0;
+    let error = engine.register_icon_pack(pack.clone()).unwrap_err();
+    assert_eq!(error.category, ErrorCategory::Configuration);
+    let text = "icon pack \"shapes\": invalid icon pack dimensions";
+    assert_eq!((error.message.as_str(), error.to_string()), (text, text.into()));
+    assert_eq!(engine.icon_pack("shapes").unwrap().width, 32);
+    // `render_with` reports the session's error as it is.
+    let options = crate::Options {
+        icon_packs: vec![pack],
+        ..Default::default()
+    };
+    let error = crate::render_with("pie\n", &options).unwrap_err();
+    assert_eq!(error.category, ErrorCategory::Configuration);
+    assert_eq!(error.to_string(), text);
+    assert!(serde_json::from_value::<RegisteredIconPack>(json!({"name":"foreign","loader":"javascript callback"})).is_err());
+}
+#[test]
+fn clock_width_and_background_validate_before_changing_session_state() {
+    let mut engine = EngineSession::new(vec![]);
+    engine.set_clock(Some(-30_270_326_400_000)).unwrap();
+    engine.set_width(Some(1424.0)).unwrap();
+    engine.set_background(Some("#fff".into())).unwrap();
+    for width in [f64::NAN, f64::INFINITY, 0.0, -1.0, 100001.0] {
+        assert!(engine.set_width(Some(width)).is_err());
+    }
+    assert!(engine.set_clock(Some(i64::MIN)).is_err());
+    assert!(engine.set_background(Some("red;}".into())).is_err());
+    engine.initialize(Some(&json!({"fontFamily":"courier"})));
+    assert_eq!(engine.now_unix_ms, Some(-30_270_326_400_000));
+    assert_eq!(engine.width, Some(1424.0));
+    assert_eq!(engine.background.as_deref(), Some("#fff"));
+    engine.set_width(None).unwrap();
+    assert_eq!(engine.width, None);
+}
+
+/// The bundled defaults (Liberation Mono among them).
+fn session_fonts() -> crate::fonts::FontSet {
+    crate::Options::default().fonts
+}
+#[test]
+fn sessions_rerender_recover_and_do_not_share_configuration() {
+    let mut session = EngineSession::new(session_fonts());
+    session.initialize(Some(&json!({"fontFamily":"courier"})));
+    let a = session.render_svg("flowchart TD\nn0[Box] --> n1(Curve)", "id");
+    assert!(a.is_ok(), "{a:?}");
+    let bad = session.render_svg(">", "id").unwrap_err();
+    assert_eq!(bad.category, ErrorCategory::UnknownDiagram);
+    let b = session.render_svg("flowchart TD\nn0[Changed] --> n1(Curve)", "id");
+    assert!(b.is_ok(), "{b:?}");
+    assert_ne!(a.unwrap(), b.unwrap());
+    session.initialize(None);
+    let reset = session.render_svg("graph LR\nA-->B", "id").unwrap();
+    let other = EngineSession::new(session_fonts()).render_svg("graph LR\nA-->B", "id").unwrap();
+    assert_eq!(reset, other);
+}
+#[test]
+fn per_render_configuration_does_not_leak() {
+    let mut session = EngineSession::new(session_fonts());
+    let a = session.render_svg("---\ndescription: ignored metadata\nconfig:\n  fontFamily: courier\n  securityLevel: loose\n---\n%% comment\nflowchart TD\nn0[Box] --> n1(Curve)", "id").unwrap();
+    assert!(a.contains("font-family:courier"), "{a}");
+    let b = session.render_svg("graph LR\nA-->B", "id").unwrap();
+    let fresh = EngineSession::new(session_fonts()).render_svg("graph LR\nA-->B", "id").unwrap();
+    assert_eq!(b, fresh);
+    assert!(!b.contains("font-family:courier"));
+}
+
+/// Families without a configuration gate still reject the iframe
+/// wrapper of `securityLevel: sandbox`.
+#[test]
+fn sandbox_fails_explicitly_in_ungated_families() {
+    for source in ["info\n", "packet-beta\n0-15: \"Source\"\n", "zenuml\n  A.method()\n"] {
+        let mut session = EngineSession::new(crate::fonts::default());
+        session.initialize(Some(&json!({"securityLevel": "sandbox"})));
+        let e = session.render_svg(source, "x").unwrap_err();
+        assert!(e.message.contains("sandbox"), "{source}: {e}");
+    }
+}
+
+/// A render depends on its input and options alone: the families that keep
+/// counters, generated ids or random streams render the same in a fresh
+/// session and after other renders, in any order.
+#[test]
+fn renders_do_not_depend_on_earlier_renders() {
+    let sources = [
+        "gitGraph\n commit\n branch work\n commit id: \"w\"\n checkout main\n commit\n merge work\n branch other\n cherry-pick id: \"w\"\n",
+        "stateDiagram-v2\nstate A {\nx\n--\ny\n--\nz\n}\n",
+        "block-beta\ncolumns 3\na space b\nblock\nc\nend\n",
+        "sequenceDiagram\nAlice->>Bob: Hi\nBob-->>Alice: Hello\n",
+        "classDiagram\nclass Animal\nAnimal <|-- Duck\n",
+        "sankey-beta\nA,B,10\nB,C,5\n",
+        "gantt\ndateFormat YYYY-MM-DD\nA :a, 2024-01-01, 2d\nB :b, after a, 1d\n",
+        "gantt\ndateFormat YYYY-MM-DD\nC :c, after a, 1d\n",
+        "architecture-beta\ngroup g(cloud)[G]\nservice db(database)[DB] in g\nservice s(server)[S]\ndb:L -- R:s\n",
+        "venn-beta\nset A\nset B\nunion A,B\n",
+        "mindmap\n  root\n    a\n    b\n",
+    ];
+    let session = || {
+        let mut session = EngineSession::new(session_fonts());
+        session.initialize(Some(&json!({"handDrawnSeed": 1})));
+        session.set_clock(Some(1_704_067_200_000)).unwrap();
+        session
+    };
+    let render = |session: &mut EngineSession, source: &str| session.render_svg(source, "d").map_err(|e| e.message);
+    let alone: Vec<_> = sources.iter().map(|s| render(&mut session(), s)).collect();
+    assert!(alone.iter().all(Result::is_ok), "{alone:?}");
+    let mut shared = session();
+    for _ in 0..2 {
+        for (source, expected) in sources.iter().zip(&alone).rev() {
+            assert_eq!(&render(&mut shared, source), expected, "{source}");
+        }
+    }
+}
+
+/// A session's caches only memoize: renders in a long-lived session, with
+/// changing render ids, site configuration, theme overrides and budgets
+/// (evicting entries), equal fresh sessions' renders.
+#[test]
+fn cached_renders_equal_fresh_ones() {
+    let sources = [
+        "flowchart LR\nA[Start] --> B{Choice}\nB --> C[One]\nclassDef hot fill:#f96\nclass C hot\n",
+        "%%{init: {\"theme\": \"base\", \"themeVariables\": {\"primaryColor\": \"#ff0000\"}}}%%\nflowchart TD\nA --> B\n",
+        "---\nconfig:\n  theme: forest\n  themeVariables:\n    lineColor: '#0000ff'\n---\nsequenceDiagram\nAlice->>Bob: Hi\n",
+        "classDiagram\nclass Animal\nAnimal <|-- Duck\n",
+        "pie title Pets\n\"Dogs\" : 3\n\"Cats\" : 2\n",
+        "flowchart LR\nA[Start] --> B{Choice}\n",
+    ];
+    let sites = [
+        json!({}),
+        json!({"theme": "dark", "themeVariables": {"primaryColor": "#00ff00"}}),
+        json!({"fontFamily": "courier"}),
+    ];
+    let fresh = |site: &serde_json::Value, source: &str, id: &str| {
+        let mut session = EngineSession::new(session_fonts());
+        session.initialize(Some(site));
+        session.render_svg(source, id).map_err(|e| e.message)
+    };
+    for budget in [crate::engine::DEFAULT_CACHE_BUDGET, 4096, 0] {
+        let mut shared = EngineSession::new(session_fonts());
+        shared.set_cache_budget(budget);
+        for round in 0..2 {
+            for site in &sites {
+                shared.initialize(Some(site));
+                for (i, source) in sources.iter().enumerate() {
+                    let id = if (i + round) % 2 == 0 { "a" } else { "b" };
+                    let expected = fresh(site, source, id);
+                    assert!(expected.is_ok(), "{source}: {expected:?}");
+                    let got = shared.render_svg(source, id).map_err(|e| e.message);
+                    assert_eq!(got, expected, "{budget} {site} {source}");
+                    assert!(shared.cache_bytes() <= budget);
+                }
+            }
+        }
+        assert_eq!(shared.cache_bytes() > 0, budget > 0, "{budget}");
+        if budget == crate::engine::DEFAULT_CACHE_BUDGET {
+            let caches = &shared.caches;
+            let sizes = [caches.runs.len(), caches.styles.len(), caches.themes.len()];
+            assert!(sizes.iter().all(|&n| n > 0), "{sizes:?}");
+        }
+        shared.clear_caches();
+        assert_eq!(shared.cache_bytes(), 0);
+    }
+}
+
+/// New fonts empty the caches (shaped text is keyed on the set): renders
+/// after `set_fonts` equal a fresh session's with the new fonts.
+#[test]
+fn new_fonts_render_like_a_fresh_session() {
+    let source = "flowchart LR\nA[Start] --> B{Choice}\n";
+    // Liberation Mono alone (the Noto fallbacks follow it in a `noto`
+    // build): its first face takes the face ids Liberation Sans has in the
+    // bundled set, so stale shaped runs would keep Sans widths.
+    let mono: Vec<Vec<u8>> = session_fonts().bytes().skip(8).take(4).map(<[u8]>::to_vec).collect();
+    assert_eq!(mono.len(), 4);
+    let fresh = |fonts: crate::fonts::FontSet, site: &serde_json::Value| {
+        let mut session = EngineSession::new(fonts);
+        session.initialize(Some(site));
+        session.render_svg(source, "a").map_err(|e| e.message)
+    };
+    let site = json!({"fontFamily": "Liberation Sans, Liberation Mono"});
+    let mut session = EngineSession::new(session_fonts());
+    session.initialize(Some(&site));
+    let before = session.render_svg(source, "a").map_err(|e| e.message);
+    assert!(before.is_ok(), "{before:?}");
+    assert_eq!(before, fresh(session_fonts(), &site));
+    assert!(session.cache_bytes() > 0);
+    session.set_fonts(crate::fonts::FontSet::new(mono.clone()));
+    assert_eq!(session.cache_bytes(), 0);
+    let after = session.render_svg(source, "a").map_err(|e| e.message);
+    assert!(after.is_ok(), "{after:?}");
+    assert_eq!(after, fresh(crate::fonts::FontSet::new(mono), &site));
+    assert_ne!(after, before);
+    session.set_fonts(session_fonts());
+    assert_eq!(session.render_svg(source, "a").map_err(|e| e.message), before);
+}
+#[test]
+fn icon_packs_are_removed_one_by_one() {
+    let mut engine = EngineSession::new(vec![]);
+    for name in ["a", "b"] {
+        let pack: RegisteredIconPack = serde_json::from_value(json!({
+            "name": name, "data":{"prefix":name,"width":24,"height":24,
+            "icons":{"square":{"body":"<rect width=\"24\" height=\"24\"/>"}}}
+        }))
+        .unwrap();
+        engine.register_icon_pack(pack).unwrap();
+    }
+    assert!(engine.remove_icon_pack("a"));
+    assert!(!engine.remove_icon_pack("a"));
+    assert!(engine.icon_pack("a").is_none() && engine.icon_pack("b").is_some());
+    engine.clear_icon_packs();
+    assert!(engine.icon_pack("b").is_none());
+}
+
+#[test]
+fn the_work_budget_fails_runaway_renders_and_never_changes_output() {
+    let flowchart = "flowchart TD\n  A --> B --> C\n  A --> C\n  B --> D[\"some text\"]\n";
+    let mut s = EngineSession::new(crate::fonts::default());
+    assert_eq!(s.work_budget(), WorkBudget::Default);
+    assert_eq!(s.effective_work_budget(), Some(DEFAULT_WORK_BUDGET));
+    let svg = s.render_svg(flowchart, "a").unwrap();
+    let spent = s.last_render_work();
+    assert!(spent > 0);
+    // Deterministic: a warm session (cached shaped text) charges as a
+    // fresh one, and an unlimited render draws the same bytes.
+    assert_eq!(s.render_svg(flowchart, "a").unwrap(), svg);
+    assert_eq!(s.last_render_work(), spent);
+    s.set_work_budget(WorkBudget::Unlimited);
+    assert_eq!(s.effective_work_budget(), None);
+    assert_eq!(s.render_svg(flowchart, "a").unwrap(), svg);
+    assert_eq!(s.last_render_work(), spent);
+    // A budget just below what the render needs fails it explicitly.
+    s.set_work_budget(WorkBudget::Units(spent - 1));
+    let e = s.render_svg(flowchart, "a").unwrap_err();
+    assert_eq!(e.category, ErrorCategory::LimitExceeded);
+    assert_eq!(e.category.as_str(), "LimitError");
+    assert!(e.message.contains("work budget"), "{}", e.message);
+    assert!(e.sites.stage.is_some());
+    s.set_work_budget(WorkBudget::Units(spent));
+    assert_eq!(s.render_svg(flowchart, "a").unwrap(), svg);
+    // Text shaping stops a render with a tiny budget.
+    s.set_work_budget(WorkBudget::Units(1));
+    let e = s.render_svg("pie\n  \"a long label\": 1\n", "a").unwrap_err();
+    assert_eq!(
+        (e.category, e.sites.stage.as_deref()),
+        (ErrorCategory::LimitExceeded, Some("text shaping"))
+    );
+    // Nested blocks (exponential in Mermaid's sizing) stop at the default
+    // budget in bounded time.
+    s.set_work_budget(WorkBudget::Default);
+    let blocks = format!("block-beta\n{}a\n{}", "block\n".repeat(30), "end\n".repeat(30));
+    let start = std::time::Instant::now();
+    let e = s.render_svg(&blocks, "a").unwrap_err();
+    assert_eq!(
+        (e.category, e.sites.stage.as_deref()),
+        (ErrorCategory::LimitExceeded, Some("block layout"))
+    );
+    assert!(e.message.contains(&format!("{DEFAULT_WORK_BUDGET} units")), "{}", e.message);
+    // About 4 s in release builds; debug builds are slower.
+    assert!(start.elapsed().as_secs() < 120, "{:?}", start.elapsed());
+    // The session renders on afterwards.
+    assert_eq!(s.render_svg(flowchart, "a").unwrap(), svg);
+}
+
+#[test]
+fn the_default_work_budget_scales_with_the_sessions_max_text_size() {
+    let budget = |config: Value, budget: WorkBudget| {
+        let mut s = EngineSession::new(crate::fonts::default());
+        s.initialize(Some(&config));
+        s.set_work_budget(budget);
+        s.effective_work_budget()
+    };
+    let default = |config: Value| budget(config, WorkBudget::Default);
+    let base = Some(DEFAULT_WORK_BUDGET);
+    assert_eq!(default(json!({})), base);
+    assert_eq!(default(json!({"maxTextSize": 50_000})), base);
+    // Smaller limits keep the base; larger ones scale it linearly.
+    assert_eq!(default(json!({"maxTextSize": 10})), base);
+    assert_eq!(default(json!({"maxTextSize": 100_000})), Some(2 * DEFAULT_WORK_BUDGET));
+    assert_eq!(default(json!({"maxTextSize": 75_000})), Some(DEFAULT_WORK_BUDGET * 3 / 2));
+    assert_eq!(default(json!({"maxTextSize": "100000"})), Some(2 * DEFAULT_WORK_BUDGET));
+    // Saturating; values coerced to NaN (or refused) scale nothing.
+    assert_eq!(default(json!({"maxTextSize": 1e300})), Some(u64::MAX));
+    assert_eq!(default(json!({"maxTextSize": true})), base);
+    assert_eq!(default(json!({"maxTextSize": "lots"})), base);
+    assert_eq!(default(json!({"maxTextSize": [1]})), base);
+    // An explicit budget is not scaled.
+    let lifted = json!({"maxTextSize": 1_000_000});
+    assert_eq!(budget(lifted.clone(), WorkBudget::Units(5)), Some(5));
+    assert_eq!(budget(lifted, WorkBudget::Unlimited), None);
+    // `maxTextSize` is initialize-only: a diagram's front matter neither
+    // lifts the text limit nor the budget.
+    let mut s = EngineSession::new(crate::fonts::default());
+    let long = format!("---\nconfig:\n  maxTextSize: 1000000\n---\nflowchart TD\n{}", "  A --> B\n".repeat(6_000));
+    let e = s.render_svg(&long, "a").unwrap_err();
+    assert_eq!(e.category, ErrorCategory::LimitExceeded);
+    assert!(e.message.contains("Maximum text size"), "{e}");
+    assert_eq!(s.effective_work_budget(), base);
+}
+
+/// `maxTextSize` bounds every family's cleaned code, not only flowcharts.
+#[test]
+fn max_text_size_fails_every_family_as_a_limit() {
+    let mut session = EngineSession::new(crate::fonts::default());
+    session.initialize(Some(&json!({"maxTextSize": 12})));
+    let e = session.render_svg("pie\n  \"a long label\": 1\n", "a").unwrap_err();
+    assert_eq!((e.category, e.sites.stage.as_deref()), (ErrorCategory::LimitExceeded, Some("input size")));
+    assert!(session.render_svg("pie\n\"a\": 1\n", "a").is_ok());
+    // Before detection: an oversized unknown diagram is still a limit.
+    let e = session.render_svg("nonsense diagram\n", "a").unwrap_err();
+    assert_eq!(e.category, ErrorCategory::LimitExceeded);
+}
+
+/// Use-case syntax errors carry their source position as other families'.
+#[test]
+fn usecase_parse_errors_have_source_positions() {
+    let mut session = EngineSession::new(crate::fonts::default());
+    let e = session
+        .render_svg("---\ntitle: t\n---\nusecase-beta\n  actor A\n  A --> \"\n", "a")
+        .unwrap_err();
+    assert_eq!(e.category, ErrorCategory::Parse, "{e}");
+    assert_eq!(e.location.map(|l| (l.line, l.column)), Some((6, 9)), "{e}");
+}
+
+#[test]
+fn native_canvas_uses_each_documents_effective_theme() {
+    let flow = "graph LR\nA-->B";
+    let mut session = EngineSession::new(session_fonts());
+    session.initialize(Some(&json!({"theme":"catppuccin","themeVariables":{"background":"ivory"}})));
+    let has_canvas = |svg: String, color: &str| {
+        let parsed = roxmltree::Document::parse(&svg).unwrap();
+        let style = parsed.root_element().attribute("style").unwrap_or_default();
+        assert!(style.contains(&format!("background-color: {color};")), "{style}");
+    };
+    has_canvas(session.render_svg(flow, "chart").unwrap(), "ivory");
+    let front = format!("---\nconfig:\n  theme: zonks-dark\n  themeVariables:\n    background: '#101c25'\n---\n{flow}");
+    has_canvas(session.render_svg(&front, "chart").unwrap(), "#101c25");
+    let directive = format!("%%{{init: {{\"theme\": \"forest\"}}}}%%\n{flow}");
+    let forest = session.render_svg(&directive, "chart").unwrap();
+    assert!(!forest.split('>').next().unwrap().contains("background-color"));
+    for color in ["#aabbcc", "transparent"] {
+        session.set_background(Some(color.into())).unwrap();
+        has_canvas(session.render_svg(&front, "chart").unwrap(), color);
+    }
+    session.set_background(None).unwrap();
+    has_canvas(session.render_svg(flow, "chart").unwrap(), "ivory");
+}
+
+#[test]
+fn native_palettes_reach_graphs_notes_charts_and_zenuml() {
+    for (theme, canvas, node, text, line, note, note_text, pie2) in [
+        ("zonks", "#f5f0e5", "#a7d1aa", "#101c25", "#295847", "#edc685", "#101c25", "#805827"),
+        ("zonks-dark", "#101c25", "#295847", "#f6efdd", "#a7d1aa", "#edc685", "#101c25", "#edc685"),
+        ("nord", "#eceff4", "#d5dde8", "#2e3440", "#5c7ea9", "#e4d2cf", "#2e3440", "#7e6379"),
+        (
+            "tokyo-night-dark",
+            "#1a1b26",
+            "#313b58",
+            "#c0caf5",
+            "#7aa2f7",
+            "#e0af68",
+            "#1a1b26",
+            "#bb9af7",
+        ),
+    ] {
+        let mut session = EngineSession::new(session_fonts());
+        session.initialize(Some(&json!({"theme":theme})));
+        let flow = session.render_svg("graph LR\nsubgraph Group\nA-->B\nend", "chart").unwrap();
+        for color in [canvas, node, text, line] {
+            assert!(flow.contains(color), "{theme} flowchart is missing {color}");
+        }
+        let seq = session.render_svg("sequenceDiagram\n A->>B: hello\n Note over B: note", "chart").unwrap();
+        assert!(seq.contains(&format!("fill:{note}")), "{theme} note fill");
+        assert!(seq.contains(&format!("fill:{note_text}")), "{theme} note text");
+        let pie = session.render_svg("pie\n \"A\": 2\n \"B\": 1", "chart").unwrap();
+        assert!(pie.contains(pie2), "{theme} second pie color");
+        let zen = session
+            .render_svg("zenuml\n Client.checkout() { Cart.validate() { verify() { return Ok } } }", "chart")
+            .unwrap();
+        // ZenUML is styled as a sequence diagram.
+        let sheet = |svg: &str| {
+            let doc = roxmltree::Document::parse(svg).unwrap();
+            doc.descendants().find(|n| n.has_tag_name("style")).unwrap().text().unwrap().to_owned()
+        };
+        assert_eq!(sheet(&zen), sheet(&seq), "{theme}");
+    }
+}
+
+#[test]
+fn native_xy_bar_labels_follow_placement_and_overrides() {
+    let mut session = EngineSession::new(session_fonts());
+    for (outside, overrides, expected) in [
+        (false, json!({}), "#2e3440"),
+        (true, json!({}), "#d8dee9"),
+        (false, json!({"xyChart": {"dataLabelColor": "red"}}), "red"),
+    ] {
+        session.initialize(Some(&json!({
+            "theme": "nord-dark",
+            "themeVariables": overrides,
+            "xyChart": {"showDataLabel": true, "showDataLabelOutsideBar": outside}
+        })));
+        let svg = session.render_svg("xychart\n x-axis [A, B]\n bar [5, 10]", "chart").unwrap();
+        let doc = roxmltree::Document::parse(&svg).unwrap();
+        let bars = doc.descendants().find(|n| n.attribute("class") == Some("bar-plot-0")).unwrap();
+        let label = bars.children().find(|n| n.has_tag_name("text")).unwrap();
+        assert_eq!(label.attribute("fill"), Some(expected));
+    }
+}
+
+#[test]
+fn zonks_stylesheets_match_a_root_named_id() {
+    let mut session = EngineSession::new(session_fonts());
+    for theme in ["zonks", "zonks-dark"] {
+        session.initialize(Some(&json!({"theme": theme})));
+        for source in [
+            "graph LR\nA-->B",
+            "zenuml\n Client.checkout() { Cart.validate() { verify() { return Ok } } }",
+        ] {
+            let svg = session.render_svg(source, "id").unwrap();
+            let doc = roxmltree::Document::parse(&svg).unwrap();
+            assert_eq!(doc.root_element().attribute("id"), Some("id"));
+            assert!(
+                doc.descendants()
+                    .filter(|n| n.has_tag_name("style"))
+                    .any(|n| n.text().is_some_and(|s| s.contains("#id ")))
+            );
+        }
+    }
+    session.initialize(None);
+    let legacy = session.render_svg("graph LR\nA-->B", "id").unwrap();
+    assert_eq!(roxmltree::Document::parse(&legacy).unwrap().root_element().attribute("id"), None);
+}

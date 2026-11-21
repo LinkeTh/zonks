@@ -1,0 +1,12 @@
+architecture-beta
+    group intake(cloud)[Ingest]
+    service upload(internet)[Upload] in intake
+    service worker(server)[Thumbnail worker] in intake
+    group archive(cloud)[Archive]
+    service originals(disk)[Original photos] in archive
+    service thumbs(disk)[Thumbnails] in archive
+    service catalog(database)[Photo index] in archive
+    upload:R --> L:originals
+    upload:B --> T:worker
+    worker:R --> L:thumbs
+    thumbs:R -- L:catalog

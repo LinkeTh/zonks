@@ -1,0 +1,15 @@
+---
+title: Weather beacon observation
+config:
+  packet:
+    bitsPerRow: 16
+---
+packet
+    +4: "Version"
+    +4: "Flags"
+    +8: "Station ID"
+    +16: "Sample counter"
+    +16: "Temperature (0.1 °C)"
+    +8: "Humidity (%)"
+    +8: "Battery (%)"
+    +16: "CRC-16"

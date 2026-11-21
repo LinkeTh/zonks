@@ -1,0 +1,161 @@
+use super::*;
+use crate::output::svg_text::Paint;
+
+fn book() -> crate::text::fonts::FontBook<'static> {
+    static SET: std::sync::LazyLock<crate::fonts::FontSet> = std::sync::LazyLock::new(crate::fonts::default);
+    SET.book().unwrap()
+}
+
+#[test]
+fn repeated_measurements_share_the_shaped_runs() {
+    let faces = book();
+    let cache = crate::cache::Caches::new(crate::cache::DEFAULT_CACHE_BUDGET);
+    let book = crate::text::fonts::FontBook::new(&faces, Some(&cache));
+    let font = book.font("sans-serif", 400, false, 16.0).unwrap();
+    let first = font_runs(&book, font, "office").unwrap();
+    let warm = font_runs(&book, font, "office").unwrap();
+    assert!(std::sync::Arc::ptr_eq(&first, &warm));
+    cache.clear();
+    let fresh = font_runs(&book, font, "office").unwrap();
+    assert!(!std::sync::Arc::ptr_eq(&first, &fresh));
+}
+
+#[test]
+fn advances_are_unrounded_shaped_sums() {
+    let book = &book();
+    let font = book.font("sans-serif", 400, false, 16.0).unwrap();
+    let a = advance(book, font, "A").unwrap();
+    let v = advance(book, font, "V").unwrap();
+    let av = advance(book, font, "AV").unwrap();
+    // Kerning pulls the pair together; nothing is rounded to a grid.
+    assert!(av < a + v, "{av} {a} {v}");
+    let b = svg_text_box_at(book, &[(font, "AV".into())], 0.0).unwrap();
+    assert_eq!(b.width, av);
+    let (ascent, descent) = ascent_descent(book, font).unwrap();
+    assert_eq!((b.y, b.height), (-ascent, ascent + descent));
+}
+
+#[test]
+fn character_positions_include_each_runs_byte_offset() {
+    let book = &book();
+    let font = book.font("sans-serif", 400, false, 16.0).unwrap();
+    // The noncharacter is replaced in a separate run between multibyte
+    // characters. The following covered run starts after all their bytes.
+    let a = advance(book, font, "é").unwrap();
+    let replacement = advance(book, font, "\u{fffd}").unwrap();
+    let b = advance(book, font, "ç").unwrap();
+    assert_eq!(
+        shaping::char_positions(book, font, "é\u{fffe}ç").unwrap(),
+        [0.0, a, a + replacement, a + replacement + b]
+    );
+}
+
+#[test]
+fn wrapping_breaks_greedily_and_hangs_spaces() {
+    let book = &book();
+    let font = book.font("sans-serif", 400, false, 16.0).unwrap();
+    let fonts = |_: TextStyle| Ok(font);
+    let runs = vec![("lined-rectangle shape".to_owned(), TextStyle::default(), Paint::default())];
+    let text =
+        |lines: &[Vec<(String, TextStyle, Paint)>]| -> Vec<String> { lines.iter().map(|l| l.iter().map(|r| r.0.as_str()).collect()).collect() };
+    let (one, widest) = wrap(book, &fonts, &runs, 1000.0).unwrap();
+    assert_eq!(text(&one), ["lined-rectangle shape"]);
+    assert_eq!(widest, advance(book, font, "rectangle").unwrap());
+    let (two, _) = wrap(book, &fonts, &runs, 120.0).unwrap();
+    assert_eq!(text(&two), ["lined-rectangle", "shape"]);
+    let (three, _) = wrap(book, &fonts, &runs, 10.0).unwrap();
+    assert_eq!(text(&three), ["lined-", "rectangle", "shape"]);
+}
+
+#[test]
+fn end_spaces_do_not_count_when_fitting() {
+    let book = &book();
+    let font = book.font("sans-serif", 400, false, 16.0).unwrap();
+    let fonts = |_: TextStyle| Ok(font);
+    let runs = vec![("aa bb cc".to_owned(), TextStyle::default(), Paint::default())];
+    // Exactly "aa bb" wide: the space after "bb" hangs.
+    let width = advance(book, font, "aa bb").unwrap();
+    let (lines, _) = wrap(book, &fonts, &runs, width).unwrap();
+    let text: Vec<String> = lines.iter().map(|l| l.iter().map(|r| r.0.as_str()).collect()).collect();
+    assert_eq!(text, ["aa bb", "cc"]);
+}
+
+#[test]
+fn run_places_come_from_one_shaping_pass() {
+    let book = &book();
+    let font = book.font("sans-serif", 400, false, 16.0).unwrap();
+    let fonts = |_: TextStyle| Ok(font);
+    let yellow = Paint {
+        background: Some("yellow".into()),
+        ..Paint::default()
+    };
+    // Many highlighted runs: each placed at the advance before it.
+    let runs: Vec<(String, TextStyle, Paint)> = (0..200).map(|k| (format!("w{k} "), TextStyle::default(), yellow.clone())).collect();
+    let line = super::lines::text_line(book, &fonts, &runs, 0.0).unwrap();
+    let whole: String = runs.iter().map(|r| r.0.as_str()).collect();
+    assert!((line.width - advance(book, font, &whole).unwrap()).abs() < 1e-6);
+    for pair in line.runs.windows(2) {
+        assert!((pair[0].x + pair[0].width - pair[1].x).abs() < 1e-6);
+    }
+}
+
+#[test]
+fn line_boxes_grow_for_scripts_and_images() {
+    use super::html::{HtmlBlock, HtmlLine, LineHeight};
+    let book = &book();
+    let font = book.font("sans-serif", 400, false, 16.0).unwrap();
+    let fonts = |_: TextStyle| Ok(font);
+    let line = |runs: Vec<(&str, TextStyle)>| HtmlBlock {
+        lines: vec![HtmlLine {
+            paints: runs.iter().map(|_| Paint::default()).collect(),
+            runs: runs.into_iter().map(|(t, s)| (t.to_owned(), s)).collect(),
+        }],
+        line_height: LineHeight::Inherited,
+        margin_top: 0.0,
+        margin_bottom: 0.0,
+        paint: Paint::default(),
+    };
+    let height = |b: HtmlBlock| super::html_blocks_box(book, &fonts, &[b], 1e6, 0.0).unwrap().1;
+    let plain = height(line(vec![("x", TextStyle::default())]));
+    assert_eq!(plain, 24.0);
+    let sup = TextStyle {
+        script: Script::default().nested(true).unwrap(),
+        ..TextStyle::default()
+    };
+    let sub = TextStyle {
+        script: Script::default().nested(false).unwrap(),
+        ..TextStyle::default()
+    };
+    let raised = height(line(vec![("x", TextStyle::default()), ("2", sup)]));
+    assert!(raised > plain, "{raised}");
+    let lowered = height(line(vec![("x", TextStyle::default()), ("2", sub)]));
+    assert!(lowered >= plain, "{lowered}");
+    let image = TextStyle {
+        object: Some(ObjectSize {
+            width: 10.0,
+            height: 50.0,
+            drop: 0.0,
+        }),
+        ..TextStyle::default()
+    };
+    let tall = height(line(vec![("x", TextStyle::default()), ("\u{fffc}", image)]));
+    // The image above the baseline plus the strut below it.
+    let (ascent, descent) = ascent_descent(book, font).unwrap();
+    let below = descent + (24.0 - ascent - descent) / 2.0;
+    assert!((tall - (50.0 + below)).abs() < 1e-9, "{tall}");
+    // Its width is its own, not a glyph's.
+    let width = super::html_blocks_box(book, &fonts, &[line(vec![("\u{fffc}", image)])], 1e6, 0.0)
+        .unwrap()
+        .0;
+    assert_eq!(width, 10.0);
+}
+
+#[test]
+fn line_breaks_split_on_javascript_white_space() {
+    assert_eq!(
+        split_line_breaks("a<br>b<BR />c<bR\u{feff}/>d<br\u{85}>e<br/ >f<"),
+        ["a", "b", "c", "d<br\u{85}>e<br/ >f<"]
+    );
+    assert_eq!(split_line_breaks(""), [""]);
+    assert_eq!(split_line_breaks("<br>"), ["", ""]);
+}

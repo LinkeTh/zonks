@@ -1,0 +1,17 @@
+stateDiagram-v2
+    [*] --> Idle
+    Idle --> Armed : select input
+    Armed --> Idle : disarm
+    Armed --> Session : start take
+    state Session {
+        [*] --> Capturing
+        Capturing --> Paused : pause
+        Paused --> Capturing : resume
+        Capturing --> Finalizing : stop
+        Paused --> Finalizing : stop
+        Finalizing --> [*] : file written
+    }
+    Session --> Review
+    Review --> Armed : record another take
+    Review --> Idle : close session
+    note right of Paused : Resuming appends to the same take

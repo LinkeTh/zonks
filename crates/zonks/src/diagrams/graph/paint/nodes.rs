@@ -1,0 +1,603 @@
+//! Nodes (`insertNode`): the shape markup with its label, gradients and
+//! block nodes.
+use super::Painting;
+use super::edges::ColoredMarker;
+use super::labels::append_html_label;
+use crate::diagrams::graph::data::LayoutNode;
+use crate::diagrams::graph::measure::{MeasuredNode, Painted, RoughKind};
+use crate::diagrams::graph::placed::PlacedNode;
+use crate::output::dom::{Dom, NodeId};
+use crate::svg::Bounds as Rect;
+use crate::svg::common::number as n;
+use anyhow::{Context, Result, ensure};
+use serde_json::Value;
+
+/// `themeVariables.nodeShadow`: small nodes take the small drop shadow.
+fn node_shadow(config: &Value) -> Result<bool> {
+    match &config["themeVariables"]["nodeShadow"] {
+        Value::Null | Value::Bool(false) => Ok(false),
+        Value::Bool(true) => Ok(true),
+        other => Err(crate::diagnostics::unsupported_setting("themeVariables.nodeShadow", other)),
+    }
+}
+
+/// `stampColorSlot`: the `data-color-id` attribute of a coloured element
+/// under the redux colour themes.
+pub(crate) fn color_slot(config: &Value, color_index: Option<usize>) -> String {
+    color_slot_id(config, color_index)
+        .map(|c| format!(" data-color-id=\"{c}\""))
+        .unwrap_or_default()
+}
+
+/// [`color_slot`]'s `data-color-id` value.
+pub(crate) fn color_slot_id(config: &Value, color_index: Option<usize>) -> Option<String> {
+    let theme = config.get("theme").and_then(Value::as_str);
+    let palette = config.pointer("/themeVariables/borderColorArray");
+    match (color_index, palette.and_then(Value::as_array)) {
+        (Some(c), Some(palette)) if matches!(theme, Some("redux-color" | "redux-dark-color")) && !palette.is_empty() => {
+            Some(format!("color-{}", c % palette.len()))
+        }
+        _ => None,
+    }
+}
+
+/// One node as `insertNode` (or, `bare`, the shape handler called directly:
+/// no `data-look` and no position) draws it, outside the tree.
+#[expect(clippy::too_many_arguments)]
+pub(crate) fn paint_node(
+    dom: &mut Dom,
+    config: &Value,
+    id: &str,
+    node: &LayoutNode,
+    measured: &MeasuredNode,
+    placed: &PlacedNode,
+    background: bool,
+    bare: bool,
+) -> Result<NodeId> {
+    let look = node.look.as_ref().and_then(Value::as_str).unwrap_or("");
+    let dom_id = node.dom_id.as_deref().unwrap_or(&node.id);
+    let label = &measured.label;
+    // `getNodeClasses`; `stateStart` sets its own.
+    let classes = if let Some(class) = &measured.group_class {
+        class.clone()
+    } else if matches!(
+        crate::diagrams::graph::measure::shape_handler(&node.shape),
+        Some("stateStart" | "stateEnd")
+    ) {
+        "node default".to_owned()
+    } else if look == "handDrawn" && node.shape == "rectWithTitle" {
+        // `rectWithTitle` writes its own classes in every look (the
+        // classic look reaches the same text through `getNodeClasses`).
+        let classes = if node.css_classes.is_empty() {
+            "node default".to_owned()
+        } else {
+            format!("node {}", node.css_classes)
+        };
+        classes.trim_matches(crate::parse::js_space).to_owned()
+    } else {
+        // `getNodeClasses(node)`: `extra` is empty; `insertNode` adds
+        // `clickable` for nodes with a callback.
+        let callback = node.class_box.as_ref().is_some_and(|c| c.have_callback == Some(true));
+        ensure!(!callback || node.link.is_none(), "linked out with callbacks are not implemented");
+        format!(
+            "{} {} {}",
+            if look == "handDrawn" { "rough-node" } else { "node" },
+            node.css_classes,
+            if callback { " clickable" } else { "" }
+        )
+        .trim_matches(crate::parse::js_space)
+        .to_owned()
+    };
+    // `insertNode`: the tooltip is the shape's `title`, decoded to its
+    // characters; the final DOMPurify pass keeps what passes its checks of
+    // it (`None` when the pass removes it).
+    let title = match &node.tooltip {
+        Some(t) => crate::text::sanitize::purified_attribute("title", t).map_err(anyhow::Error::msg)?,
+        None => None,
+    };
+    // `squareRect` and `collapsedGroup` stamp the colour slot
+    // (`stampColorSlot`).
+    let slot = if measured.color_slot {
+        color_slot_id(config, node.color_index)
+    } else {
+        None
+    };
+    ensure!(!bare || node.link.is_none(), "linked nodes drawn without insertNode are not implemented");
+    let translate = format!("translate({}, {})", n(placed.x), n(placed.y));
+    let (element, g) = if let Some(link) = &node.link {
+        // The shape inside an `<a>` that takes `data-look` and the
+        // position (no `target`).
+        // The db keeps Mermaid's `formatUrl` value with its entity
+        // placeholders: the link is decoded to its characters and checked
+        // on them under every security level (`loose` too).
+        let href = crate::text::sanitize::checked_link(link);
+        let a = dom.detached("a");
+        if let Some(href) = href {
+            dom.attr(a, "xlink:href", href);
+        }
+        dom.attrs(a, &[("data-look", look), ("transform", &translate)]);
+        let g = dom.append_with(a, "g", &[("class", &classes), ("id", &format!("{id}-{dom_id}"))]);
+        if let Some(slot) = &slot {
+            dom.attr(g, "data-color-id", slot.as_str());
+        }
+        if let Some(title) = &title {
+            dom.attr(g, "title", title.as_str());
+        }
+        (a, g)
+    } else {
+        let g = dom.detached_with("g", &[("class", &classes), ("id", &format!("{id}-{dom_id}"))]);
+        if let Some(slot) = &slot {
+            dom.attr(g, "data-color-id", slot.as_str());
+        }
+        if !bare {
+            if !background {
+                dom.attr(g, "data-look", look);
+            }
+            if measured.color_slot_after_look
+                && let Some(slot) = color_slot_id(config, node.color_index)
+            {
+                dom.attr(g, "data-color-id", slot);
+            }
+        }
+        if let Some(title) = &title {
+            dom.attr(g, "title", title.as_str());
+        }
+        if !bare {
+            dom.attr(g, "transform", translate.as_str());
+        }
+        (g, g)
+    };
+    match grown_scale(measured, placed) {
+        Some(scale) => paint_grown_shape(dom, g, config, id, node, measured, dom_id, scale)?,
+        None => paint_shape(dom, g, config, id, node, measured, dom_id)?,
+    }
+    let (lx, ly) = measured.label_translate;
+    if !measured.labelled {
+        return Ok(element);
+    }
+    let group = dom.append_with(
+        g,
+        "g",
+        &[
+            ("class", measured.label_class),
+            ("style", &measured.label_styles),
+            (
+                "transform",
+                &format!("translate({},{}{})", n(lx), if measured.label_tight { "" } else { " " }, n(ly)),
+            ),
+        ],
+    );
+    dom.append(group, "rect");
+    if let Some(c4) = &label.c4 {
+        dom.append_fragment(group, &c4.markup);
+    } else {
+        append_html_label(dom, group, label, "nodeLabel", measured.label_background, &measured.label_styles)?;
+    }
+    if let Painted::Split { after, .. } = &measured.painted {
+        dom.append_fragment(g, after);
+    }
+    Ok(element)
+}
+
+/// How the layout grew a node beyond its measured outline to give each
+/// connector end its own port (zonks-flow's node growth), as factors of
+/// width and height; `None` where it kept the size.
+pub(crate) fn grown_scale(measured: &MeasuredNode, placed: &PlacedNode) -> Option<(f64, f64)> {
+    use super::super::measure::Outline;
+    // The outline the layout grew (`flow::graph`): circles and ellipses
+    // keep the margins around theirs.
+    let (ow, oh) = match measured.outline {
+        Outline::Circle(r) => (r * 2.0, r * 2.0),
+        Outline::Ellipse { rx, ry } => (rx * 2.0, ry * 2.0),
+        _ => (measured.width, measured.height),
+    };
+    let (sx, sy) = (grown_factor(placed.grown.0, ow), grown_factor(placed.grown.1, oh));
+    (sx != 1.0 || sy != 1.0).then_some((sx, sy))
+}
+
+/// The factor an outline `outline` long grew by `grown`. Only the layout's
+/// growth scales, which is at least one port pitch (half a clearance): a
+/// placed size that differs from the painted one by a fraction of a pixel
+/// (a hand-drawn outline, a state end) stays as measured.
+pub(super) fn grown_factor(grown: f64, outline: f64) -> f64 {
+    if outline > 0.0 && grown > 0.5 {
+        (outline + grown) / outline
+    } else {
+        1.0
+    }
+}
+
+/// [`paint_shape`] for a node the layout grew by `(sx, sy)`: a rectangle
+/// takes the grown size, any other shape a scale transform under which
+/// every element keeps its stroke width. The label is painted apart and
+/// keeps its size.
+#[expect(clippy::too_many_arguments)] // `paint_shape`'s inputs and the scale
+fn paint_grown_shape(
+    dom: &mut Dom,
+    g: NodeId,
+    config: &Value,
+    id: &str,
+    node: &LayoutNode,
+    measured: &MeasuredNode,
+    dom_id: &str,
+    (sx, sy): (f64, f64),
+) -> Result<()> {
+    if let Painted::Rect { w, h, rx, dash, class } = &measured.painted {
+        let mut grown = measured.clone();
+        grown.painted = Painted::Rect {
+            w: w * sx,
+            h: h * sy,
+            rx: *rx,
+            dash: *dash,
+            class,
+        };
+        return paint_shape(dom, g, config, id, node, &grown, dom_id);
+    }
+    let inner = dom.append_with(g, "g", &[("transform", &format!("scale({},{})", n(sx), n(sy)))]);
+    paint_shape(dom, inner, config, id, node, measured, dom_id)?;
+    // `vector-effect` is not inherited: every element under the scale, not
+    // only the shape's own (a sketch's or a wrapper group's paths).
+    for child in dom.descendants(inner) {
+        dom.attr(child, "vector-effect", "non-scaling-stroke");
+    }
+    Ok(())
+}
+
+/// The shape `insertNode`'s handler painted, appended to the node group
+/// `g`.
+fn paint_shape(dom: &mut Dom, g: NodeId, config: &Value, id: &str, node: &LayoutNode, measured: &MeasuredNode, dom_id: &str) -> Result<()> {
+    let styles = measured.node_styles.as_str();
+    match &measured.painted {
+        Painted::LabelRect => unreachable!("painted above"),
+        Painted::Sketch { svg } => {
+            dom.append_fragment(g, svg);
+        }
+        Painted::StateEnd { body } => {
+            let shadow = node_shadow(config)?;
+            let outer = dom.append_with(g, "g", &[("class", "outer-path")]);
+            if shadow {
+                dom.attr(outer, "style", format!("filter:url(#{id}-drop-shadow-small)"));
+            }
+            dom.append_fragment(outer, body);
+        }
+        Painted::StateStart => {
+            // Small nodes take the small drop shadow when the theme
+            // has node shadows.
+            let shadow = node_shadow(config)?;
+            let circle = dom.append_with(g, "circle", &[("class", "state-start"), ("r", "7"), ("width", "14"), ("height", "14")]);
+            if shadow {
+                dom.attr(circle, "style", format!("filter:url(#{id}-drop-shadow-small)"));
+            }
+        }
+        Painted::Rect { w, h, rx, dash, class } => {
+            let rect = dom.append_with(g, "rect", &[("class", class), ("style", styles)]);
+            if let Some(r) = rx {
+                dom.attrs(rect, &[("rx", &n(*r)), ("ry", &n(*r))]);
+            }
+            dom.attrs(rect, &[("x", &n(-w / 2.0)), ("y", &n(-h / 2.0)), ("width", &n(*w)), ("height", &n(*h))]);
+            if let Some((a, b)) = dash {
+                dom.attr(rect, "stroke-dasharray", format!("{} {}", n(*a), n(*b)));
+            }
+        }
+        Painted::Split { before, .. } => {
+            let from = dom.children(g).len();
+            dom.append_fragment(g, before);
+            let group_id = format!("{id}-{dom_id}");
+            let count = dom.children(g).len();
+            for i in from..count {
+                let node = dom.children(g)[i];
+                dom.replace_text(node, crate::diagrams::graph::measure::DOM_ID, &group_id);
+            }
+        }
+        Painted::ShapePath { d, transform } => {
+            let d = d.trim_matches(crate::parse::js_space);
+            dom.append_with(
+                g,
+                "path",
+                &[("class", "basic label-container"), ("style", styles), ("d", d), ("transform", transform)],
+            );
+        }
+        Painted::PlainPath { d } => {
+            dom.append_with(g, "path", &[("d", d), ("class", "basic label-container"), ("style", styles)]);
+        }
+        Painted::Polygon {
+            points,
+            translate: (tx, ty),
+            spaced,
+        } => {
+            let polygon = dom.append_with(
+                g,
+                "polygon",
+                &[
+                    ("points", &polygon_points(points)),
+                    ("class", "label-container"),
+                    (
+                        "transform",
+                        &format!("translate({},{}{})", n(*tx), if *spaced { " " } else { "" }, n(*ty)),
+                    ),
+                ],
+            );
+            // Set only when non-empty.
+            if !styles.is_empty() {
+                dom.attr(polygon, "style", styles);
+            }
+        }
+        Painted::Person {
+            rect: (x, y, w, h, r),
+            head: (cy, hr),
+        } => {
+            let group = dom.append_with(g, "g", &[("class", "basic label-container")]);
+            dom.append_with(
+                group,
+                "rect",
+                &[
+                    ("x", &n(*x)),
+                    ("y", &n(*y)),
+                    ("width", &n(*w)),
+                    ("height", &n(*h)),
+                    ("rx", &n(*r)),
+                    ("ry", &n(*r)),
+                    ("style", styles),
+                ],
+            );
+            dom.append_with(group, "circle", &[("cx", "0"), ("cy", &n(*cy)), ("r", &n(*hr)), ("style", styles)]);
+        }
+        Painted::BlockArrow {
+            points,
+            translate: (tx, ty),
+            style,
+        } => {
+            dom.append_with(
+                g,
+                "polygon",
+                &[
+                    ("points", &polygon_points(points)),
+                    ("class", "label-container"),
+                    ("transform", &format!("translate({},{})", n(*tx), n(*ty))),
+                    ("style", style),
+                ],
+            );
+        }
+        Painted::Path { d, transform } => {
+            let path = dom.append_with(g, "path", &[("d", d), ("class", "basic label-container outer-path"), ("style", styles)]);
+            dom.attr(path, "transform", transform.as_str());
+        }
+        Painted::Circle { r } => {
+            dom.append_with(
+                g,
+                "circle",
+                &[
+                    ("class", "basic label-container"),
+                    ("style", styles),
+                    ("r", &n(*r)),
+                    ("cx", "0"),
+                    ("cy", "0"),
+                ],
+            );
+        }
+        Painted::DoubleCircle { outer, inner } => {
+            let group = dom.append_with(g, "g", &[("class", "basic label-container"), ("style", styles)]);
+            for (class, r) in [("outer-circle", outer), ("inner-circle", inner)] {
+                dom.append_with(
+                    group,
+                    "circle",
+                    &[("class", class), ("style", styles), ("r", &n(*r)), ("cx", "0"), ("cy", "0")],
+                );
+            }
+        }
+        Painted::Rough { paths, group, kind, colors } => {
+            // `userNodeOverrides(node, {})` (fill, stroke and stroke
+            // width from the styles) with roughness 0 and a solid fill.
+            let mut paint = crate::diagrams::graph::measure::rough_paint(config, node)?;
+            if let Some((fill, stroke)) = colors {
+                (paint.fill, paint.stroke) = (fill.clone(), stroke.clone());
+            }
+            let (fill, stroke) = (paint.fill.as_str(), paint.stroke.as_str());
+            // roughjs omits a path whose paint is `none`.
+            ensure!(
+                stroke != "none"
+                    // `generator.path` omits `none` and `transparent`
+                    // fills, `generator.polygon` neither.
+                    && (!["none", "transparent"].contains(&fill)
+                        || paths.iter().all(|p| !p.filled)),
+                "roughjs shapes without fill or stroke are not painted yet"
+            );
+            // `cssStyles` (an array, so truthy even when empty) lands on
+            // the paths as its `toString()`, the node styles after it.
+            let style = if *kind == RoughKind::ShadedPolygon {
+                // The group takes `cssStyles`; the paths the node
+                // styles whenever either is set.
+                if styles.is_empty() && node.css_styles.is_none() {
+                    None
+                } else {
+                    Some(styles.to_owned())
+                }
+            } else if styles.is_empty() {
+                node.css_styles.as_ref().map(|styles| styles.join(","))
+            } else {
+                Some(styles.to_owned())
+            };
+            // roughjs marks polygon fills `evenodd`.
+            let rule = matches!(kind, RoughKind::ShadedPolygon | RoughKind::Polygon);
+            let outer = dom.append(g, "g");
+            for (name, value) in group {
+                dom.attr(outer, name, value.as_str());
+            }
+            for path in paths {
+                let (fill_d, stroke_d) = crate::diagrams::graph::measure::rough_path_data(path);
+                let style = if path.nested.is_some() && *kind == RoughKind::Children {
+                    None
+                } else {
+                    style.as_deref()
+                };
+                let styled = |dom: &mut Dom, element: NodeId| {
+                    if let Some(style) = style {
+                        dom.attr(element, "style", style);
+                    }
+                };
+                if *kind == RoughKind::Merged {
+                    // `mergePaths`: one path with the fill path's fill
+                    // and the stroke path's stroke.
+                    let fill_d = fill_d.context("merged roughjs paths are filled")?;
+                    let merged = dom.append(outer, "g");
+                    let element = dom.append_with(
+                        merged,
+                        "path",
+                        &[
+                            ("d", &format!("{fill_d} {stroke_d}")),
+                            ("fill", fill),
+                            ("fill-opacity", "1"),
+                            ("stroke", stroke),
+                            ("stroke-width", &n(paint.width)),
+                            ("stroke-opacity", "1"),
+                        ],
+                    );
+                    styled(dom, element);
+                    continue;
+                }
+                let parent = match &path.nested {
+                    Some(attrs) => {
+                        let nested = dom.append(outer, "g");
+                        for (name, value) in attrs {
+                            dom.attr(nested, name, value.as_str());
+                        }
+                        nested
+                    }
+                    None => outer,
+                };
+                if let Some(fill_d) = fill_d {
+                    let element = dom.append_with(
+                        parent,
+                        "path",
+                        &[("d", &fill_d), ("stroke", "none"), ("stroke-width", "0"), ("fill", fill)],
+                    );
+                    if rule {
+                        dom.attr(element, "fill-rule", "evenodd");
+                    }
+                    styled(dom, element);
+                }
+                let element = dom.append_with(
+                    parent,
+                    "path",
+                    &[
+                        ("d", &stroke_d),
+                        ("stroke", stroke),
+                        ("stroke-width", &n(paint.width)),
+                        ("fill", "none"),
+                        ("stroke-dasharray", &paint.dasharray()),
+                    ],
+                );
+                styled(dom, element);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A polygon's `points`.
+fn polygon_points(points: &[(f64, f64)]) -> String {
+    points.iter().map(|(x, y)| format!("{},{}", n(*x), n(*y))).collect::<Vec<_>>().join(" ")
+}
+
+/// `insertLookDefs`: the gradient the themed stylesheet refers to.
+pub(super) fn gradient_defs(dom: &mut Dom, parent: NodeId, config: &Value, id: &str) -> Result<()> {
+    if !config.pointer("/themeVariables/useGradient").is_some_and(crate::config::js::truthy) {
+        return Ok(());
+    }
+    // `attr(name, value)`: `null`/`undefined` removes the attribute.
+    let color = |key: &str| -> Result<Option<String>> {
+        Ok(match config.pointer(&format!("/themeVariables/{key}")) {
+            None | Some(Value::Null) => None,
+            Some(Value::String(c)) => Some(c.clone()),
+            Some(Value::Number(v)) => Some(n(v.as_f64().context("number")?)),
+            Some(other) => {
+                return Err(crate::diagnostics::unsupported_setting(&format!("themeVariables.{key}"), other));
+            }
+        })
+    };
+    let (start, stop) = (color("gradientStart")?, color("gradientStop")?);
+    let gradient = dom.append_with(
+        parent,
+        "linearGradient",
+        &[
+            ("id", &format!("{id}-gradient")),
+            ("gradientUnits", "objectBoundingBox"),
+            ("x1", "0%"),
+            ("y1", "0%"),
+            ("x2", "100%"),
+            ("y2", "0%"),
+        ],
+    );
+    for (offset, color) in [("0%", start), ("100%", stop)] {
+        let stop = dom.append_with(gradient, "stop", &[("offset", offset)]);
+        if let Some(color) = color {
+            dom.attr(stop, "stop-color", color);
+        }
+        dom.attr(stop, "stop-opacity", "1");
+    }
+    Ok(())
+}
+
+/// `blockRenderer.draw`'s document: `insertLookDefs`, `insertMarkers` and the
+/// `block` group straight in the root, sized from the group's `getBBox()`.
+pub(super) fn paint_block(p: &Painting, dom: &mut Dom, content: &[NodeId], bbox: Option<Rect>, clones: &[ColoredMarker]) -> Result<()> {
+    let id = p.id;
+    ensure!(
+        p.title.is_empty() && p.acc_title.is_empty() && p.acc_description.is_empty(),
+        "block titles are not implemented"
+    );
+    let markers = super::markers::marker_assets(include_str!("../../../../assets/mermaid-default/block-markers.svg"), p.config, id, None)?;
+    let colored = clones
+        .iter()
+        .map(|c| super::markers::clone_marker(&markers, c))
+        .collect::<Result<Vec<_>>>()?;
+    let b = bbox.context("an empty block diagram")?;
+    let (x, y, w, h) = (b.x, b.y, b.w, b.h);
+    ensure!(
+        w.is_finite() && h.is_finite() && h != 0.0,
+        "block diagrams without height are not implemented"
+    );
+    // `Math.max(1, Math.round(0.125 * (width / height)))`.
+    let magic = (0.125 * (w / h) + 0.5).floor().max(1.0);
+    let (height, width) = (h + magic + 10.0, w + 10.0);
+    let use_max_width = match p.config.pointer("/block/useMaxWidth") {
+        None | Some(Value::Null) => false,
+        Some(v) => crate::config::js::truthy(v),
+    };
+    let root = Dom::ROOT;
+    super::root_id(dom, id)?;
+    if use_max_width {
+        dom.attrs(
+            root,
+            &[
+                ("width", "100%"),
+                ("xmlns", super::SVG_NAMESPACE),
+                ("style", &format!("max-width: {}px;", n(width))),
+            ],
+        );
+    } else {
+        dom.attrs(root, &[("width", &n(width)), ("xmlns", super::SVG_NAMESPACE), ("height", &n(height))]);
+    }
+    let view_box = format!("{} {} {} {}", n(x - 5.0), n(y - 5.0), n(w + 10.0), n(h + 10.0));
+    dom.attrs(
+        root,
+        &[
+            ("viewBox", &view_box),
+            ("role", "graphics-document document"),
+            ("aria-roledescription", "block"),
+        ],
+    );
+    let style = dom.append(root, "style");
+    dom.text(style, p.stylesheet);
+    dom.append(root, "g");
+    super::drop_shadows(dom, root, id, p.config);
+    gradient_defs(dom, root, p.config, id)?;
+    dom.append_fragment(root, &markers);
+    for &c in content {
+        dom.adopt(root, c);
+    }
+    for clone in &colored {
+        dom.append_fragment(root, clone);
+    }
+    Ok(())
+}

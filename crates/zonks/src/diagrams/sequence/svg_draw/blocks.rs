@@ -1,0 +1,152 @@
+//! Participant boxes, activations and loops (`drawBox`, `drawActivation`,
+//! `drawLoop`).
+use super::{Draw, LoopModel, Rect, TextData, has_katex, palette_color};
+use crate::output::dom::{Dom, NodeId};
+use anyhow::{Result, bail, ensure};
+
+impl Draw<'_> {
+    /// `drawBox(elem, box, conf)`.
+    #[expect(clippy::too_many_arguments)]
+    pub(crate) fn draw_box(
+        &mut self,
+        startx: f64,
+        starty: f64,
+        stopx: f64,
+        stopy: f64,
+        fill: &str,
+        name: Option<&str>,
+        x: f64,
+        y: f64,
+        width: f64,
+        text_max_height: f64,
+    ) -> Result<()> {
+        let root = self.root();
+        let g = self.dom.append(root, "g");
+        self.draw_background_rect(g, startx, starty, stopx, stopy, Some(fill.to_owned()), Some("rgb(0,0,0, 0.5)".into()));
+        if let Some(name) = name.filter(|n| !n.is_empty()) {
+            self.text_candidate(name, g, x, y + self.conf.box_text_margin + text_max_height / 2.0, width, 0.0, "text")?;
+        }
+        self.dom.lower(g);
+        Ok(())
+    }
+
+    /// `drawActivation(elem, bounds, verticalPos, conf, actorActivations)`.
+    #[expect(clippy::too_many_arguments)]
+    pub(crate) fn draw_activation(
+        &mut self,
+        anchored: NodeId,
+        startx: f64,
+        starty: f64,
+        stopx: f64,
+        vertical_pos: f64,
+        activations: usize,
+        index: usize,
+    ) -> Result<()> {
+        let mut rect = Rect::note();
+        rect.x = startx;
+        rect.y = starty;
+        rect.class = Some(format!("activation{}", activations % 3));
+        rect.width = stopx - startx;
+        rect.height = vertical_pos - starty;
+        let elem = self.draw_rect(anchored, &rect);
+        if self.color_theme() {
+            let tv = &self.conf.theme_variables;
+            let stroke = palette_color(&tv["borderColorArray"], index);
+            self.dom.style(elem, "stroke", stroke.as_deref())?;
+            let fill = palette_color(&tv["bkgColorArray"], index).or_else(|| tv["mainBkg"].as_str().map(str::to_owned));
+            self.dom.style(elem, "fill", fill.as_deref())?;
+        }
+        Ok(())
+    }
+
+    /// `drawLoop(elem, loopModel, labelText, conf, msg)`; returns the
+    /// loop's height and updates the sections' heights.
+    pub(crate) fn draw_loop(&mut self, l: &mut LoopModel, label: &str, msg_id: &str) -> Result<()> {
+        let c = self.conf;
+        let root = self.root();
+        let g = self.dom.append(root, "g");
+        self.dom.attr(g, "data-et", "control-structure");
+        self.dom.attr(g, "data-id", format!("i{msg_id}"));
+        // A block without content keeps `undefined` bounds, which d3
+        // drops from the lines.
+        let (Some(sx), Some(ex), Some(ey)) = (l.startx, l.stopx, l.stopy) else {
+            bail!("sequence blocks without content are not implemented");
+        };
+        let sy = l.starty;
+        let line = |d: &mut Dom, x1: f64, y1: f64, x2: f64, y2: f64| -> NodeId {
+            let n = d.append(g, "line");
+            d.attr_num(n, "x1", x1);
+            d.attr_num(n, "y1", y1);
+            d.attr_num(n, "x2", x2);
+            d.attr_num(n, "y2", y2);
+            d.attr(n, "class", "loopLine");
+            n
+        };
+        line(&mut self.dom, sx, sy, ex, sy);
+        line(&mut self.dom, ex, sy, ex, ey);
+        line(&mut self.dom, sx, ey, ex, ey);
+        line(&mut self.dom, sx, sy, sx, ey);
+        if let Some(sections) = &l.sections {
+            for s in sections {
+                let n = line(&mut self.dom, sx, s.y, ex, s.y);
+                self.dom.style(n, "stroke-dasharray", Some("3, 3"))?;
+            }
+        }
+        let font = c.message_font.clone();
+        let mut txt = TextData {
+            text: label.to_owned(),
+            x: sx,
+            y: sy,
+            font: Some(font.clone()),
+            anchor: Some("middle".into()),
+            valign: Some("middle".into()),
+            tspan: false,
+            width: Some(c.label_box_width.max(50.0)),
+            height: Some({
+                let h = c.label_box_height + if c.look == "neo" { 15.0 } else { 0.0 };
+                if h == 0.0 || h.is_nan() { 20.0 } else { h }
+            }),
+            text_margin: c.box_text_margin,
+            class: Some("labelText".into()),
+            ..TextData::default()
+        };
+        self.draw_label(g, &mut txt)?;
+        let title = l.title.clone().unwrap_or_default();
+        ensure!(!has_katex(&title), "KaTeX in sequence loops is not implemented");
+        let mut txt = TextData {
+            text: if l.title.is_some() { title } else { "undefined".into() },
+            x: sx + c.label_box_width / 2.0 + (ex - sx) / 2.0,
+            y: sy + c.box_margin + c.box_text_margin,
+            anchor: Some("middle".into()),
+            valign: Some("middle".into()),
+            text_margin: c.box_text_margin,
+            class: Some("loopText".into()),
+            font: Some(font.clone()),
+            tspan: true,
+            ..TextData::default()
+        };
+        ensure!(l.title.is_some(), "loops without a title text are not implemented");
+        let text_elems = self.draw_text(g, &mut txt)?;
+        if let (Some(titles), Some(sections)) = (&l.section_titles, &mut l.sections) {
+            for (idx, item) in titles.iter().enumerate() {
+                let Some(message) = item.as_ref().filter(|m| !m.is_empty()) else {
+                    continue;
+                };
+                ensure!(!has_katex(message), "KaTeX in sequence loops is not implemented");
+                txt.text = message.clone();
+                txt.x = sx + (ex - sx) / 2.0;
+                txt.y = sections[idx].y + c.box_margin + c.box_text_margin;
+                txt.class = Some("sectionTitle".into());
+                txt.anchor = Some("middle".into());
+                txt.valign = Some("middle".into());
+                txt.tspan = false;
+                self.draw_text(g, &mut txt)?;
+                // The loop title's text heights (`textElem`), as written.
+                let section_height: f64 = text_elems.iter().map(|(_, h)| *h).sum();
+                sections[idx].height += (section_height + 0.5).floor() - (c.box_margin + c.box_text_margin);
+            }
+        }
+        l.height = (ey - sy + 0.5).floor();
+        Ok(())
+    }
+}

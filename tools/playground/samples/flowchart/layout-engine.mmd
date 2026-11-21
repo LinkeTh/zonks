@@ -1,0 +1,79 @@
+---
+config:
+  flowchart:
+    wrappingWidth: 270
+---
+flowchart TB
+    accTitle: How zonks-flow lays out a measured graph
+    accDescr: Each connected component uses layered or grid placement. Both feed the same orthogonal router. The engine selects a valid candidate, retries recoverable failures, then packs the component scenes.
+
+    subgraph request["Request and component planning"]
+        direction LR
+        input["layout(LayoutRequest)<br/>Measured graph, options and budget"]
+        check["Validate IDs, measurements,<br/>containment and constraints"]
+        hierarchy["Assign edges to their lowest common<br/>ancestor scope. Plan boundary portals<br/>and split edges at closed borders"]
+        split["Find connected components.<br/>Edges, containment and constraints<br/>join items. Lanes stay together"]
+        input --> check
+        check -->|Valid| hierarchy --> split
+        check -->|Invalid| invalid["LayoutError"]
+    end
+
+    mode{"Placement mode?"}
+
+    subgraph layered["Layered placement by scope"]
+        direction TB
+        rank["Reverse feedback arcs for ranking.<br/>Seed ranks by longest path and<br/>refine them with network simplex"]
+        layers["Add long-edge transits, label vertices<br/>and borders for open groups.<br/>Try dedicated label ranks when eligible"]
+        order["Reduce crossings with barycenter<br/>sweeps and greedy switches.<br/>Order ports across linked groups"]
+        position["Place closed scopes bottom-up.<br/>Use Brandes–Köpf block alignment<br/>and reserve gaps between ranks"]
+        choose["Choose among placed orders by<br/>layer crossings and drawing area"]
+        rank --> layers --> order --> position --> choose
+    end
+
+    subgraph grid["Grid placement across the component"]
+        direction TB
+        cells["Walk requested endpoint sides<br/>and apply row and column constraints"]
+        tracks["Size shared tracks, fit nested<br/>group frames and reserve labels"]
+        cells --> tracks
+    end
+
+    subgraph routing["Orthogonal routing for one candidate"]
+        direction LR
+        dock["Assemble scope geometry.<br/>Assign group portals and dock<br/>edge ends on shape outlines"]
+        plan["Index obstacles and reserve markers.<br/>Plan channel tracks and label lanes"]
+        route["Try clear tracks and direct paths.<br/>Search remaining legs with heading-aware<br/>A* on a windowed Hanan grid"]
+        join["Join segments from source to target<br/>through group portals. Flatten bends<br/>and place terminal labels"]
+        dock --> plan --> route --> join
+    end
+
+    subgraph selection["Candidate selection and recovery"]
+        assess["Measure the routed candidate.<br/>Check constraints, clearances and<br/>legal boundary crossings before selection"]
+        replay["Place the saved order in another<br/>alignment. Try another order only if<br/>all alignments of the first fail"]
+        winner{"Round outcome?"}
+        repair["Widen gaps or revise attachments<br/>within the repair budget. If eligible,<br/>retry once with a relaxed budget"]
+        keep["Select by crossings, bends, length,<br/>area and declaration order. Try compaction<br/>and balance for layered layouts without lanes"]
+        assess -->|More layered trials| replay
+        assess -->|Round complete| winner
+        winner -->|Valid candidate| keep
+        winner -->|Recoverable failure| repair
+        winner -->|No retry left| error["LayoutError"]
+    end
+
+    subgraph output["Packed scene and result"]
+        direction LR
+        pack["Pack and translate component outlines.<br/>Restore semantic declaration order"]
+        verify["Validate and measure the packed scene.<br/>Try uncrossing or separating branches<br/>that share a dock"]
+        result["LayoutResult<br/>Scene, quality metrics,<br/>diagnostics and repair feedback"]
+        pack --> verify --> result
+    end
+
+    request -->|For each component| mode
+    mode -->|Layered| layered
+    mode -->|Grid| grid
+    layered --> routing
+    grid --> routing
+    routing --> assess
+    replay --> routing
+    repair --> mode
+    keep -->|All components solved| output
+

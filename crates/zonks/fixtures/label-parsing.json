@@ -1,0 +1,198 @@
+{
+  "cases": [
+    {
+      "input": "Plain text",
+      "lines": [
+        [
+          {
+            "content": "Plain",
+            "type": "normal"
+          },
+          {
+            "content": "text",
+            "type": "normal"
+          }
+        ]
+      ],
+      "html": "<p>Plain text</p>"
+    },
+    {
+      "input": "This is **bold** and *italic* text",
+      "lines": [
+        [
+          {
+            "content": "This",
+            "type": "normal"
+          },
+          {
+            "content": "is",
+            "type": "normal"
+          },
+          {
+            "content": "bold",
+            "type": "strong"
+          },
+          {
+            "content": "and",
+            "type": "normal"
+          },
+          {
+            "content": "italic",
+            "type": "em"
+          },
+          {
+            "content": "text",
+            "type": "normal"
+          }
+        ]
+      ],
+      "html": "<p>This is <strong>bold</strong> and <em>italic</em> text</p>"
+    },
+    {
+      "input": "A second markdown label",
+      "lines": [
+        [
+          {
+            "content": "A",
+            "type": "normal"
+          },
+          {
+            "content": "second",
+            "type": "normal"
+          },
+          {
+            "content": "markdown",
+            "type": "normal"
+          },
+          {
+            "content": "label",
+            "type": "normal"
+          }
+        ]
+      ],
+      "html": "<p>A second markdown label</p>"
+    },
+    {
+      "input": "**strong words**",
+      "lines": [
+        [
+          {
+            "content": "strong",
+            "type": "strong"
+          },
+          {
+            "content": "words",
+            "type": "strong"
+          }
+        ]
+      ],
+      "html": "<p><strong>strong words</strong></p>"
+    },
+    {
+      "input": "*italic words*",
+      "lines": [
+        [
+          {
+            "content": "italic",
+            "type": "em"
+          },
+          {
+            "content": "words",
+            "type": "em"
+          }
+        ]
+      ],
+      "html": "<p><em>italic words</em></p>"
+    },
+    {
+      "input": "before **inside *nested* more** after",
+      "lines": [
+        [
+          {
+            "content": "before",
+            "type": "normal"
+          },
+          {
+            "content": "inside",
+            "type": "strong"
+          },
+          {
+            "content": "nested",
+            "type": "em"
+          },
+          {
+            "content": "more",
+            "type": "strong"
+          },
+          {
+            "content": "after",
+            "type": "normal"
+          }
+        ]
+      ],
+      "html": "<p>before <strong>inside <em>nested</em> more</strong> after</p>"
+    },
+    {
+      "input": "First\nSecond",
+      "lines": [
+        [
+          {
+            "content": "First",
+            "type": "normal"
+          }
+        ],
+        [
+          {
+            "content": "Second",
+            "type": "normal"
+          }
+        ]
+      ],
+      "html": "<p>First<br/>Second</p>"
+    },
+    {
+      "input": "Fish &amp; chips",
+      "lines": [
+        [
+          {
+            "content": "Fish",
+            "type": "normal"
+          },
+          {
+            "content": "&amp;",
+            "type": "normal"
+          },
+          {
+            "content": "chips",
+            "type": "normal"
+          }
+        ]
+      ],
+      "html": "<p>Fish &amp; chips</p>"
+    },
+    {
+      "input": "An apostrophe isn't special",
+      "lines": [
+        [
+          {
+            "content": "An",
+            "type": "normal"
+          },
+          {
+            "content": "apostrophe",
+            "type": "normal"
+          },
+          {
+            "content": "isn't",
+            "type": "normal"
+          },
+          {
+            "content": "special",
+            "type": "normal"
+          }
+        ]
+      ],
+      "html": "<p>An apostrophe isn't special</p>"
+    }
+  ]
+}

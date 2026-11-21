@@ -1,0 +1,290 @@
+use zonks_flow::*;
+mod fixtures;
+
+fn flat() -> MeasuredGraph {
+    let mut g = MeasuredGraph::default();
+    for (i, (w, h)) in [(80.0, 35.0), (150.0, 50.0), (55.0, 65.0), (100.0, 40.0)].into_iter().enumerate() {
+        let mut m = NodeMeasurement::new(i as u32, w, h);
+        m.shape = match i {
+            1 => Shape::Diamond,
+            2 => Shape::Ellipse,
+            _ => Shape::Rectangle,
+        };
+        g.add_node(Node::new(i as u32), m);
+    }
+    for (i, (s, t)) in [(0, 1), (0, 2), (1, 3), (2, 3), (3, 0), (0, 1), (2, 2)].into_iter().enumerate() {
+        let mut e = Edge::new(i as u32, Endpoint::Node(NodeId(s)), Endpoint::Node(NodeId(t)));
+        let mut m = EdgeMeasurement::new(i as u32);
+        if i == 2 {
+            e.label = Some("long label".into());
+            m.label = Some(Size::new(190.0, 28.0));
+        }
+        if i == 0 {
+            m.target_marker = Marker {
+                length: 10.0,
+                width: 8.0,
+                stacks: false,
+            };
+        }
+        g.add_edge(e, m);
+    }
+    g
+}
+#[test]
+fn flat_layouts_preserve_arrows_loops_labels_and_parallel_edges() {
+    for direction in [Direction::Down, Direction::Up, Direction::Right, Direction::Left] {
+        let graph = flat();
+        let options = LayoutOptions {
+            direction,
+            ..Default::default()
+        };
+        let result = layout(LayoutRequest::new(&graph, &options)).unwrap_or_else(|e| panic!("{direction:?}: {e}"));
+        assert_eq!(result.scene.edges.len(), 7);
+        assert_eq!(result.scene.labels.len(), 1);
+        assert!(result.metrics.feedback_arcs > 0);
+        assert_ne!(result.scene.edges[0].points, result.scene.edges[5].points);
+        assert!(result.scene.edges[6].points.first().unwrap() != result.scene.edges[6].points.last().unwrap());
+        validate::scene(&graph, &options, &result.scene).unwrap();
+    }
+}
+#[test]
+fn repeated_requests_are_byte_deterministic() {
+    let graph = flat();
+    let options = LayoutOptions::default();
+    #[cfg_attr(not(feature = "attribution"), expect(unused_mut))]
+    let mut a = layout(LayoutRequest::new(&graph, &options)).unwrap();
+    #[cfg_attr(not(feature = "attribution"), expect(unused_mut))]
+    let mut b = layout(LayoutRequest::new(&graph, &options)).unwrap();
+    // Crossing attribution's phase timings are clock readings.
+    #[cfg(feature = "attribution")]
+    for r in a.attribution.iter_mut().chain(&mut b.attribution) {
+        r.timings.0.clear();
+    }
+    assert_eq!(serde_json::to_vec(&a).unwrap(), serde_json::to_vec(&b).unwrap());
+}
+#[test]
+fn invisible_links_influence_ranks_without_paint() {
+    let mut graph = MeasuredGraph::default();
+    for i in 0..2 {
+        graph.add_node(Node::new(i), NodeMeasurement::new(i, 30.0, 20.0));
+    }
+    let mut e = Edge::new(0, Endpoint::Node(NodeId(0)), Endpoint::Node(NodeId(1)));
+    e.visible = false;
+    e.min_span = 7;
+    graph.add_edge(e, EdgeMeasurement::new(0));
+    let result = layout(LayoutRequest::new(&graph, &LayoutOptions::default())).unwrap();
+    assert!(result.scene.edges.is_empty());
+    assert!(result.scene.nodes[1].rank - result.scene.nodes[0].rank >= 7);
+}
+#[test]
+fn huge_minimum_span_is_sparse() {
+    let mut graph = MeasuredGraph::default();
+    for i in 0..2 {
+        graph.add_node(Node::new(i), NodeMeasurement::new(i, 30.0, 20.0));
+    }
+    let mut e = Edge::new(0, Endpoint::Node(NodeId(0)), Endpoint::Node(NodeId(1)));
+    e.min_span = 100_000;
+    graph.add_edge(e, EdgeMeasurement::new(0));
+    let result = layout(LayoutRequest::new(&graph, &LayoutOptions::default())).unwrap();
+    assert_eq!(result.metrics.working_nodes, 2);
+    assert!(result.scene.nodes[1].rank >= 100_000);
+}
+#[test]
+fn span_beyond_the_supported_extent_is_invalid_input() {
+    let mut graph = MeasuredGraph::default();
+    for i in 0..2 {
+        graph.add_node(Node::new(i), NodeMeasurement::new(i, 30.0, 20.0));
+    }
+    let mut e = Edge::new(0, Endpoint::Node(NodeId(0)), Endpoint::Node(NodeId(1)));
+    e.min_span = 1_000_000;
+    graph.add_edge(e, EdgeMeasurement::new(0));
+    assert!(matches!(
+        layout(LayoutRequest::new(&graph, &LayoutOptions::default())),
+        Err(LayoutError::InvalidInput(_))
+    ));
+}
+#[test]
+fn exhausted_budget_is_an_error_not_partial_geometry() {
+    let graph = flat();
+    let options = LayoutOptions::default();
+    let mut request = LayoutRequest::new(&graph, &options);
+    request.budget.search_expansions = 0;
+    request.budget.search_expansions_per_edge = 0;
+    request.budget.retry_relaxed = false;
+    assert!(matches!(layout(request), Err(LayoutError::BudgetExhausted(_))));
+}
+#[test]
+fn an_exhausted_budget_is_retried_relaxed() {
+    let graph = flat();
+    let options = LayoutOptions::default();
+    let mut request = LayoutRequest::new(&graph, &options);
+    request.budget.search_expansions = 0;
+    request.budget.search_expansions_per_edge = 0;
+    let result = layout(request).unwrap();
+    validate::scene(&graph, &options, &result.scene).unwrap();
+    let relaxed = result
+        .diagnostics
+        .iter()
+        .find(|d| d.code == "budget-relaxed")
+        .expect("the retry is reported");
+    assert!(relaxed.message.contains("route-search-budget"), "{relaxed:?}");
+}
+#[test]
+fn empty_graph_is_valid() {
+    let graph = MeasuredGraph::default();
+    let result = layout(LayoutRequest::new(&graph, &LayoutOptions::default())).unwrap();
+    assert!(result.scene.nodes.is_empty());
+}
+
+/// A long connector's lane beside the widest member of its layer lies
+/// beyond every member. The scope spans it, a clearance beyond that member,
+/// so the connector takes its lane: outside the scope's region the lane
+/// could not be routed and the connector would be searched across the
+/// whole scope.
+#[test]
+fn a_lane_beyond_every_member_lies_in_the_scope() {
+    let mut g = MeasuredGraph::default();
+    for (i, (width, height)) in [(40.0, 30.0), (240.0, 120.0), (40.0, 30.0)].into_iter().enumerate() {
+        g.add_node(Node::new(i as u32), NodeMeasurement::new(i as u32, width, height));
+    }
+    for (i, (s, t)) in [(0, 1), (1, 2), (0, 2)].into_iter().enumerate() {
+        g.add_edge(
+            Edge::new(i as u32, Endpoint::Node(NodeId(s)), Endpoint::Node(NodeId(t))),
+            EdgeMeasurement::new(i as u32),
+        );
+    }
+    for direction in [Direction::Down, Direction::Right] {
+        let options = LayoutOptions {
+            direction,
+            ..LayoutOptions::default()
+        };
+        let result = layout(LayoutRequest::new(&g, &options)).unwrap();
+        validate::scene(&g, &options, &result.scene).unwrap();
+        let routing = result.metrics.routing;
+        assert_eq!(
+            (routing.lane, routing.lane_rejected, routing.search),
+            (1, 0, 0),
+            "{direction:?}: {routing:?}"
+        );
+        assert_eq!(result.metrics.crossings, 0, "{direction:?}");
+        // The lane runs a clearance beyond the widest member.
+        let wide = result.scene.nodes.iter().find(|n| n.id == NodeId(1)).unwrap();
+        let long = result.scene.edges.iter().find(|e| e.id == EdgeId(2)).unwrap();
+        let (member, lane) = if direction.horizontal() {
+            (wide.bounds.bottom(), long.points.iter().map(|p| p.y).fold(f64::MIN, f64::max))
+        } else {
+            (wide.bounds.right(), long.points.iter().map(|p| p.x).fold(f64::MIN, f64::max))
+        };
+        assert!(
+            (lane - member - options.edge_clearance).abs() < 1e-6,
+            "{direction:?}: the lane at {lane}, the member's edge at {member}"
+        );
+    }
+}
+
+#[test]
+fn a_complete_candidate_survives_later_quality_budget_exhaustion() {
+    // The candidates of this graph need different amounts of route search
+    // for the routes around its closed groups, so under a budget between
+    // their needs one runs out while another completes; which one runs out
+    // is not pinned. (Lanes and corridors route `dense-dag` and the labeled
+    // fixture without a search: only improvement probes search there, and
+    // those never run out.) The budget halves from the conservative first
+    // candidate's need until a candidate runs out. One more connector,
+    // from inside group 20 to inside group 30: ordered across the hierarchy,
+    // the fixture's own candidates route without a search.
+    let mut graph = fixtures::corpus()
+        .into_iter()
+        .find(|(name, _)| *name == "nested-mixed-directions")
+        .unwrap()
+        .1;
+    let id = graph.semantic.edges.len() as u32;
+    graph.add_edge(
+        Edge::new(id, Endpoint::Node(NodeId(0)), Endpoint::Node(NodeId(4))),
+        EdgeMeasurement::new(id),
+    );
+    let options = LayoutOptions::default();
+    let mut baseline = LayoutRequest::new(&graph, &options);
+    baseline.budget.candidates = 1;
+    baseline.budget.ordering_sweeps = 2;
+    baseline.budget.rank_pivots = 16;
+    let first = layout(baseline).unwrap();
+    assert!(first.metrics.search_expansions > 0);
+    // Each of the four alignments gets an equal share.
+    let mut share = first.metrics.search_expansions + 1;
+    loop {
+        let mut limited = LayoutRequest::new(&graph, &options);
+        limited.budget.search_expansions = 4 * share;
+        limited.budget.search_expansions_per_edge = 0;
+        let result = layout(limited).unwrap();
+        validate::scene(&graph, &options, &result.scene).unwrap();
+        assert!(result.metrics.search_expansions <= 4 * share);
+        if result.diagnostics.iter().any(|d| d.code == "route-search-budget") {
+            // The candidate that ran out was not the only one: another
+            // alignment completed.
+            assert!(result.metrics.candidates > 1);
+            break;
+        }
+        share /= 2;
+        assert!(share > 0, "no candidate ran out of its search budget");
+    }
+}
+
+#[test]
+fn every_component_keeps_its_per_connector_allowance() {
+    // Without a fixed budget, each component routes on its own allowance
+    // (per visible connector), whatever the components before it used.
+    let mut graph = flat();
+    for id in [10, 11] {
+        graph.add_node(Node::new(id), NodeMeasurement::new(id, 80.0, 40.0));
+    }
+    graph.add_edge(
+        Edge::new(20, Endpoint::Node(NodeId(10)), Endpoint::Node(NodeId(11))),
+        EdgeMeasurement::new(20),
+    );
+    let options = LayoutOptions::default();
+    let mut request = LayoutRequest::new(&graph, &options);
+    request.budget.search_expansions = 0;
+    request.budget.search_expansions_per_edge = 0;
+    request.budget.retry_relaxed = false;
+    assert!(matches!(layout(request), Err(LayoutError::BudgetExhausted(_))));
+    let mut request = LayoutRequest::new(&graph, &options);
+    request.budget.search_expansions = 0;
+    request.budget.search_expansions_per_edge = 1_000;
+    let result = layout(request).unwrap();
+    validate::scene(&graph, &options, &result.scene).unwrap();
+}
+
+/// Packed side by side, components start their first layers together, in
+/// upward and leftward flows too.
+#[test]
+fn packed_components_line_up_their_first_layers_in_every_direction() {
+    for direction in [Direction::Down, Direction::Up, Direction::Right, Direction::Left] {
+        let mut graph = MeasuredGraph::default();
+        for i in 0..4 {
+            graph.add_node(Node::new(i), NodeMeasurement::new(i, 60.0, 40.0));
+        }
+        for (id, (a, b)) in [(0, 1), (1, 2)].into_iter().enumerate() {
+            let id = id as u32;
+            graph.add_edge(
+                Edge::new(id, Endpoint::Node(NodeId(a)), Endpoint::Node(NodeId(b))),
+                EdgeMeasurement::new(id),
+            );
+        }
+        let options = LayoutOptions {
+            direction,
+            ..Default::default()
+        };
+        let result = layout(LayoutRequest::new(&graph, &options)).unwrap();
+        let bounds = |id: u32| result.scene.nodes.iter().find(|n| n.id.0 == id).unwrap().bounds;
+        let (first, alone) = (bounds(0), bounds(3));
+        let (start, across_apart) = match direction {
+            Direction::Down => ((first.y, alone.y), alone.x >= first.right() || alone.right() <= first.x),
+            Direction::Up => ((first.bottom(), alone.bottom()), alone.x >= first.right() || alone.right() <= first.x),
+            Direction::Right => ((first.x, alone.x), alone.y >= first.bottom() || alone.bottom() <= first.y),
+            Direction::Left => ((first.right(), alone.right()), alone.y >= first.bottom() || alone.bottom() <= first.y),
+        };
+        assert!(across_apart, "{direction:?}: {first:?} {alone:?}");
+        assert!((start.0 - start.1).abs() < 1e-6, "{direction:?}: {first:?} {alone:?}");
+    }
+}

@@ -1,0 +1,464 @@
+//! Label measurement: `labelHelper`, `createText`, cluster titles, edge
+//! labels and C4 labels.
+use super::style::{check_label_styles, label_align, label_bold, label_font_size, label_italic, label_nowrap, styles_to_strings};
+use super::{C4Sections, LabelBox, Measure, Rect};
+use crate::diagrams::graph::data::{LayoutEdge, LayoutNode};
+use crate::output::dom::Fragment;
+use crate::svg::common::number as n;
+use crate::text::fonts::Font;
+use crate::text::measure::TextStyle;
+use anyhow::{Context, Result, bail, ensure};
+use serde_json::Value;
+
+/// The deterministic shaping charge of a measured set of labels. Layout
+/// and painting each account for their use of a label, even when sharing
+/// its already measured box.
+pub(crate) struct LabelWork(u64);
+
+impl LabelWork {
+    pub(crate) fn measure<T>(meter: Option<&zonks_flow::meter::Meter>, measure: impl FnOnce() -> Result<T>) -> Result<(T, Self)> {
+        let before = meter.map_or(0, |m| m.spent());
+        let value = measure()?;
+        Ok((value, Self(meter.map_or(0, |m| m.spent() - before))))
+    }
+
+    pub(crate) fn replay(&self, measure: impl FnOnce() -> Result<()>) -> Result<()> {
+        if self.0 != 0
+            && let Some(meter) = zonks_flow::meter::current()
+        {
+            if self.0 > meter.limit().saturating_sub(meter.spent()) {
+                // At the limit, keep the exact failing label, diagnostic
+                // and spent units of the original sequence of charges.
+                return measure();
+            }
+            meter.charge(self.0, zonks_flow::meter::Stage::TextShaping)?;
+        }
+        Ok(())
+    }
+}
+
+pub(crate) struct TerminalLabel<'a> {
+    pub(crate) key: &'static str,
+    pub(crate) text: &'a str,
+    pub(crate) label: LabelBox,
+}
+
+pub(crate) struct MeasuredTerminals<'a> {
+    pub(crate) labels: Vec<TerminalLabel<'a>>,
+    pub(crate) work: LabelWork,
+}
+
+impl Measure<'_> {
+    /// The label font: `themeVariables.fontFamily` (`.label`) at
+    /// `themeVariables.fontSize` (inherited from the diagram root).
+    pub(crate) fn label_font(&self) -> Result<Font> {
+        let theme = &self.config["themeVariables"];
+        let family = theme["fontFamily"].as_str().context("themeVariables.fontFamily")?;
+        let size = theme["fontSize"].as_str().context("themeVariables.fontSize")?;
+        let size: f64 = size
+            .strip_suffix("px")
+            .and_then(|s| s.parse().ok())
+            .filter(|s: &f64| s.is_finite() && *s > 0.0)
+            .with_context(|| format!("unsupported font size {size:?}"))?;
+        self.fonts.font_or_standard(family, 400, false, size)
+    }
+
+    /// A markdown cluster title as `insertCluster` paints it: `createText`
+    /// at the cluster's `width`.
+    pub(crate) fn markdown_cluster_title(&self, node: &LayoutNode, width: f64) -> Result<Option<LabelBox>> {
+        if node.label.is_empty() {
+            return Ok(None);
+        }
+        ensure!(node.icon.is_none() && node.img.is_none(), "icon and image labels are not implemented");
+        // `createText` without its configuration argument: markdown keeps
+        // its default `markdownAutoWrap`.
+        let mut config = self.config.clone();
+        if let Some(object) = config.as_object_mut() {
+            object.remove("markdownAutoWrap");
+        }
+        let measure = Measure { config: &config, ..*self };
+        Ok(Some(measure.create_text(
+            &super::markdown::decode_entities(&node.label),
+            true,
+            true,
+            width,
+            0.0,
+        )?))
+    }
+
+    /// `insertTitle`'s `<text>` (`flowchartTitleText`: 18px in the
+    /// diagram font, `text-anchor: middle`) at `x = 0` with its baseline
+    /// at `baseline`: its `getBBox()`.
+    /// `size` is the title class's font size (`None`: inherited from the
+    /// diagram root, `themeVariables.fontSize`).
+    pub(crate) fn title_box(&self, title: &str, baseline: f64, size: Option<f64>) -> Result<Rect> {
+        ensure!(!title.contains(['<', '>', '&', '\n']), "flowchart titles with markup are not implemented");
+        // SVG text collapses and trims white space; measured verbatim, the
+        // title must not contain any to collapse.
+        ensure!(
+            !title.contains(['\t', '\r']) && !title.contains("  ") && !title.starts_with(' ') && !title.ends_with(' '),
+            "flowchart titles with collapsible white space are not implemented"
+        );
+        let family = self.config["themeVariables"]["fontFamily"]
+            .as_str()
+            .context("themeVariables.fontFamily")?;
+        let size = match size {
+            Some(size) => size,
+            None => self.label_font()?.size,
+        };
+        let font = self.fonts.font_or_standard(family, 400, false, size)?;
+        let b = crate::text::measure::svg_text_box_at(self.fonts, &[(font, title.to_owned())], baseline)?;
+        Ok(Rect {
+            x: b.x,
+            y: b.y,
+            w: b.width,
+            h: b.height,
+        })
+    }
+
+    /// `labelHelper(parent, node)`: the label's box, widened to the node's
+    /// `minWidth`.
+    pub(crate) fn label(&self, node: &LayoutNode, ignore_min_width: bool) -> Result<LabelBox> {
+        if let Some(c4) = &node.c4 {
+            return self.c4_label(node, c4);
+        }
+        ensure!(
+            node.img.is_none()
+                && (node.icon.is_none()
+                    || matches!(node.shape.as_str(), "icon" | "iconSquare" | "iconRounded" | "iconCircle")
+                    || node.node_type.is_some()),
+            "icon and image labels are not implemented"
+        );
+        let label = node.label.as_str();
+        // `icon` sets `node.width` before `labelHelper`: the label wraps at
+        // it and has no minimum width.
+        // Mindmap nodes (`node.type`) draw no icon: it only gives the label
+        // its background (`addBackground`).
+        let icon_width = icon_shape(node).then_some(48.0_f64);
+        let preset_width = node.preset.as_ref().and_then(|p| p.width).is_some_and(|w| w != 0.0 && !w.is_nan());
+        let min_width = if label.is_empty() || ignore_min_width || icon_width.is_some() || preset_width {
+            0.0
+        } else {
+            node.min_width.as_ref().and_then(Value::as_f64).unwrap_or(0.0)
+        };
+        let text = self.resolve_label(label)?;
+        // `node.width || node.wrappingWidth || flowchart.wrappingWidth`.
+        let preset_wrapping = node
+            .preset
+            .as_ref()
+            .map(|p| p.width.filter(|w| *w != 0.0 && !w.is_nan()).unwrap_or(p.wrapping));
+        let wrapping = node
+            .wrapping_width
+            .as_ref()
+            .filter(|v| crate::config::js::truthy(v))
+            .and_then(Value::as_f64)
+            .or_else(|| self.config.pointer("/flowchart/wrappingWidth").and_then(Value::as_f64))
+            .unwrap_or(200.0);
+        let wrapping = preset_wrapping.unwrap_or(wrapping);
+        let wrapping = match icon_width {
+            Some(size) => {
+                let configured = self.config.pointer("/flowchart/wrappingWidth").and_then(Value::as_f64).unwrap_or(0.0);
+                size.max(configured)
+            }
+            None => wrapping,
+        };
+        let base = TextStyle {
+            bold: label_bold(node)?,
+            heavy: false,
+            italic: label_italic(node)?,
+            ..TextStyle::default()
+        };
+        let size = label_font_size(node)?;
+        let markdown = node.label_type == "markdown";
+        // `.icon-shape p { padding: 2px }` (labels of icon shapes): the
+        // paragraph's text wraps 4px narrower than the `div`.
+        let padded = icon_width.is_some();
+        let text_width = if padded { wrapping - 2.0 * ICON_PARAGRAPH_PADDING } else { wrapping };
+        let mut label = self.create_styled_text(&text, markdown, true, text_width, min_width, base, size)?;
+        // A `white-space: nowrap` label style (class diagram notes) keeps
+        // the span's lines whole: a wrapped (`display: table`) div grows to
+        // the unwrapped lines.
+        if label_nowrap(node) && label.html.as_ref().is_some_and(|h| h.layout == crate::text::measure::HtmlLayout::Wrapped) {
+            let natural = self.create_styled_text(&text, markdown, true, f64::INFINITY, min_width, base, size)?;
+            ensure!(
+                natural.width >= label.width,
+                "nowrap labels narrower than their wrapping width are not implemented"
+            );
+            label.width = natural.width;
+            label.height = natural.height;
+            // The drawn lines are the unwrapped ones too.
+            if let (Some(markup), Some(whole)) = (&mut label.html, natural.html) {
+                markup.text = whole.text;
+            }
+        }
+        if node.label_type == "markdown"
+            && let Some(markup) = &mut label.html
+        {
+            markup.classes = "markdown-node-label";
+        }
+        // A `text-align: left` label style lines the label's lines up at its
+        // start (Mermaid 12.2.0, probed: plain and markdown labels alike).
+        // A math label ignores it (no lines, its marks centred).
+        if label.html.as_ref().is_some_and(|h| !h.text.lines.is_empty())
+            && let Some(align) = label_align(node)?
+            && let Some(markup) = &mut label.html
+        {
+            // The icon's paragraph padding moves only centred lines.
+            ensure!(
+                !padded || align == crate::output::svg_text::Align::Center,
+                "left-aligned icon shape labels are not implemented"
+            );
+            markup.text.align = align;
+        }
+        if padded {
+            let paragraphs = label.html.as_ref().map_or(0, |h| icon_paragraphs(&h.inner));
+            match paragraphs {
+                // An empty label has no `<p>`, nor does a KaTeX one (whose
+                // formula does not wrap).
+                0 => {}
+                // A wrapped label too (its connectors may end on the icon box
+                // inside the label outline).
+                1 => {
+                    pad_icon_paragraph(&mut label)?;
+                }
+                _ => bail!("multi-paragraph icon shape labels are not implemented"),
+            }
+        }
+        Ok(label)
+    }
+
+    /// `measureGroupLabel(nodesGroup, node, unwrap ? Infinity : undefined)`
+    /// for ELK (`unwrapGroupLabels`): the group's `labelBBox`. Non-markdown
+    /// titles are measured unwrapped; an empty title measures nothing.
+    pub(crate) fn group_label(&self, node: &LayoutNode) -> Result<Option<LabelBox>> {
+        ensure!(node.is_group, "not a group");
+        if node.label.is_empty() {
+            return Ok(None);
+        }
+        ensure!(node.icon.is_none() && node.img.is_none(), "icon and image labels are not implemented");
+        let markdown = node.label_type == "markdown";
+        let text = self.resolve_label(&node.label)?;
+        let (width, min_width) = if markdown {
+            let wrapping = self.config.pointer("/flowchart/wrappingWidth").and_then(Value::as_f64).unwrap_or(200.0);
+            (wrapping, node.min_width.as_ref().and_then(Value::as_f64).unwrap_or(0.0))
+        } else {
+            (f64::INFINITY, 0.0)
+        };
+        let mut label = self.create_text(&text, markdown, true, width, min_width)?;
+        if markdown && let Some(markup) = &mut label.html {
+            markup.classes = "markdown-node-label";
+        }
+        Ok(Some(label))
+    }
+
+    /// `insertEdgeLabel`'s label box (the `createText` result), `None`
+    /// without a label.
+    pub(crate) fn edge_label_box(&self, edge: &LayoutEdge) -> Result<Option<LabelBox>> {
+        if edge.label.is_empty() {
+            return Ok(None);
+        }
+        check_label_styles(edge.style.iter().chain(&edge.css_compiled_styles))?;
+        let mut b = self.create_styled_text(
+            &super::markdown::decode_entities(&edge.label),
+            edge.label_type == "markdown",
+            true,
+            200.0,
+            0.0,
+            TextStyle::default(),
+            edge.label_font_size,
+        )?;
+        b.width += edge.label_padding_x * 2.0;
+        Ok(Some(b))
+    }
+
+    /// `createLabel(el, node.label, labelStyle, undefined, true)`: a
+    /// cluster title as plain text, unbounded.
+    pub(crate) fn plain_title(&self, node: &LayoutNode) -> Result<LabelBox> {
+        let text = self.resolve_label(&node.label)?;
+        self.create_text(&text, false, true, f64::INFINITY, 0.0)
+    }
+
+    /// `insertEdgeLabel`'s terminal labels (`createLabel(inner, text, style,
+    /// false, false)`: plain text, unbounded), in insertion order with their
+    /// `terminalLabelSizes` key.
+    pub(crate) fn terminal_labels<'a>(&self, edge: &'a LayoutEdge, diagram_type: &str) -> Result<Vec<TerminalLabel<'a>>> {
+        // The class stylesheet's `.edgeTerminals { font-size: 11px }`.
+        let size = (diagram_type == "classDiagram").then_some(11.0);
+        let mut out = vec![];
+        for (key, text) in [("startRight", &edge.start_label_right), ("endLeft", &edge.end_label_left)] {
+            if text.is_empty() {
+                continue;
+            }
+            let label = self.create_styled_text(
+                &super::markdown::decode_entities(text),
+                false,
+                true,
+                f64::INFINITY,
+                0.0,
+                TextStyle::default(),
+                size,
+            )?;
+            out.push(TerminalLabel { key, text, label });
+        }
+        Ok(out)
+    }
+
+    /// The label `insertEdgeLabel` creates for an edge without text.
+    pub(crate) fn empty_edge_label(&self) -> Result<LabelBox> {
+        self.create_text("", false, true, 200.0, 0.0)
+    }
+
+    /// [`Self::create_text`] in a span (and `div`) whose inherited style is
+    /// `base` (`font-weight: bold`, `font-style: italic`) and whose
+    /// `font-size` is `size` pixels.
+    /// `c4LabelHelper`: the name, stereotype and description lines, each a
+    /// `createText` SVG section (wrapped with the inner tspans' `normal`
+    /// weight, measured in the section's CSS weight once those attributes
+    /// are removed), stacked and centred.
+    fn c4_label(&self, node: &LayoutNode, c4: &crate::diagrams::graph::data::C4Node) -> Result<LabelBox> {
+        const SECTION_GAP: f64 = 3.0;
+        let padding = node.padding.as_f64().unwrap_or(0.0);
+        let preset_width = node.preset.as_ref().and_then(|p| p.width).filter(|w| *w != 0.0 && !w.is_nan());
+        let wrap_width = match preset_width {
+            Some(w) => (w - 2.0 * padding).max(32.0),
+            None => self.config.pointer("/flowchart/wrappingWidth").and_then(Value::as_f64).unwrap_or(200.0),
+        };
+        let width = if c4.wrap { wrap_width } else { f64::INFINITY };
+        let mut sections: Vec<(&str, &'static str, f64, u16)> = vec![
+            (node.label.as_str(), "c4-name", c4.font_size, 700),
+            (c4.stereotype.as_str(), "c4-type", c4.font_size * 0.75, c4.font_weight),
+        ];
+        for line in &c4.description {
+            sections.push((line.as_str(), "c4-descr", c4.font_size * 0.82, c4.font_weight));
+        }
+        sections.retain(|(text, ..)| !text.is_empty());
+        let mut config = self.config.clone();
+        config["themeVariables"]["fontFamily"] = Value::from(c4.font_family.as_str());
+        let measure = Measure { config: &config, ..*self };
+        let (label_styles, _) = styles_to_strings(node);
+        let text_style = crate::diagrams::graph::paint::node_label_text_style(&label_styles);
+        let mut rendered = vec![];
+        for (text, class, size, weight) in sections {
+            // Sanitized with its entity placeholders, which the SVG words
+            // decode to their characters (`SvgWord::run_text`).
+            let text = crate::text::sanitize::sanitize_text(text, self.config).map_err(anyhow::Error::msg)?;
+            let glyph_size = size;
+            let label = measure.create_styled_text(&text, false, false, width, 0.0, TextStyle::default(), Some(glyph_size))?;
+            let font = self.fonts.font_or_standard(&c4.font_family, weight, false, glyph_size)?;
+            let mut union: Option<Rect> = None;
+            for (i, line) in label.svg_lines.iter().enumerate() {
+                ensure!(!line.is_empty(), "empty C4 label lines are not implemented");
+                let runs: Vec<(Font, String)> = line.iter().enumerate().map(|(j, w)| (font, w.run_text(j))).collect();
+                ensure!(
+                    line.iter().all(|w| w.style == TextStyle::default()),
+                    "styled C4 label words are not implemented"
+                );
+                let y_em = i as f64 * 1.1 - 0.1;
+                let baseline = y_em * size + 1.1 * size;
+                // The words' tspans share one font: shaped as one text.
+                let b = crate::text::measure::svg_text_box_at(self.fonts, &runs, baseline)?;
+                let r = Rect {
+                    x: b.x,
+                    y: b.y,
+                    w: b.width,
+                    h: b.height,
+                };
+                union = Some(match union {
+                    None => r,
+                    Some(u) => crate::svg::path::union(u, r),
+                });
+            }
+            let b = union.context("empty C4 label section")?;
+            rendered.push((class, b, label));
+        }
+        let total_width = rendered.iter().map(|(_, b, _)| b.w).fold(0.0, f64::max);
+        let mut y = 0.0;
+        let mut markup = Fragment::new();
+        let mut union: Option<Rect> = None;
+        for (class, b, label) in &rendered {
+            let (bx, by, bw, bh) = (b.x, b.y, b.w, b.h);
+            let (tx, ty) = (total_width / 2.0 - bx - bw / 2.0, y - by);
+            let section = markup.append_with(
+                Fragment::ROOT,
+                "g",
+                &[("class", class), ("transform", &format!("translate({}, {})", n(tx), n(ty)))],
+            );
+            let inner = markup.append(section, "g");
+            markup.append_with(inner, "rect", &[("class", "background"), ("style", "stroke: none")]);
+            // The section's `createText` output: centred lines, the words
+            // without their presentation attributes.
+            let text = crate::diagrams::graph::paint::append_svg_text_lines(&mut markup, inner, label, Some(&text_style));
+            for row in markup.children(text).to_vec() {
+                markup.attr(row, "text-anchor", "middle");
+                for word in markup.children(row).to_vec() {
+                    markup.remove_attr(word, "font-style");
+                    markup.remove_attr(word, "font-weight");
+                }
+            }
+            let moved = b.translated(tx, ty);
+            union = Some(match union {
+                None => moved,
+                Some(u) => crate::svg::path::union(u, moved),
+            });
+            y += bh + SECTION_GAP;
+        }
+        let total_height = if rendered.is_empty() { 0.0 } else { y - SECTION_GAP };
+        let svg_box = union.unwrap_or_default();
+        Ok(LabelBox {
+            width: svg_box.w,
+            height: svg_box.h,
+            svg: true,
+            svg_box,
+            svg_start_x: svg_box.x,
+            svg_lines: vec![],
+            c4: Some(Box::new(C4Sections {
+                markup,
+                translate: (-total_width / 2.0, -total_height / 2.0),
+            })),
+            html: None,
+        })
+    }
+}
+
+/// `.icon-shape p, .image-shape p { padding: 2px }` (flowchart, swimlane,
+/// agentflow).
+const ICON_PARAGRAPH_PADDING: f64 = 2.0;
+
+/// An icon shape (`icon`, `iconSquare`, ...): a node with an icon that is
+/// not a mindmap node (whose icon only gives the label its background).
+pub(crate) fn icon_shape(node: &LayoutNode) -> bool {
+    node.icon.is_some() && node.node_type.is_none()
+}
+
+/// The `<p>` elements of an HTML label's markup (`.icon-shape p` pads each).
+pub(crate) fn icon_paragraphs(inner: &str) -> usize {
+    inner.matches("<p>").count() + inner.matches("<p ").count()
+}
+
+/// An icon shape's label of one paragraph with its padding: the `div`
+/// (`getBoundingClientRect`, the label box) and the paragraph's box grow by
+/// the padding on every side, the text moves in by it, and a paragraph
+/// background covers the padding.
+fn pad_icon_paragraph(label: &mut LabelBox) -> Result<()> {
+    let pad = ICON_PARAGRAPH_PADDING;
+    let markup = label.html.as_mut().context("an HTML label")?;
+    ensure!(
+        markup.inner.starts_with("<p") && markup.inner.ends_with("</p>"),
+        "icon shape labels with content outside their paragraph are not implemented"
+    );
+    let text = &mut markup.text;
+    label.width += 2.0 * pad;
+    label.height += 2.0 * pad;
+    text.width += 2.0 * pad;
+    text.height += 2.0 * pad;
+    for line in &mut text.lines {
+        line.baseline += pad;
+    }
+    for fill in &mut text.fills {
+        fill.height += 2.0 * pad;
+    }
+    for mark in &mut text.marks {
+        *mark = mark.translated(pad, pad);
+    }
+    Ok(())
+}

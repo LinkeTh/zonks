@@ -1,0 +1,1275 @@
+//! Seeded fuzzer over random small contract-valid graphs (ignored; deterministic per seed):
+//! `FUZZ_FROM=0 FUZZ_TO=2000 cargo test -p zonks-flow --release --test fuzz -- fuzz --ignored --nocapture`.
+//! `FUZZ_FROM`/`FUZZ_TO` select seeds, `FUZZ_TIMEOUT` (seconds) flags slow cases,
+//! `FUZZ_EDIT=1` also lays out an edited graph (`edit`; `other`: another seed's graph),
+//! `FUZZ_ALL=1` lists every seed per outcome, `FUZZ_BUDGET=default` (or a
+//! JSON `WorkBudget`) replaces the random budgets, `FUZZ_TERMINALS=1` adds terminal
+//! labels to visible edges (drawn from a stream of their own, so the graphs are the
+//! plain fuzz's otherwise), `FUZZ_SIDES=1` requested sides on node ends (likewise),
+//! `FUZZ_LANES=1` lane mode: one to four lanes holding the top-level items (likewise),
+//! `FUZZ_WRAP=1` `LayoutOptions::wrap_isolated` (isolated members of groups with a
+//! direction wrap into rows; the graphs are the plain fuzz's),
+//! `FUZZ_SHARED=1` shared layers (`LayoutOptions::nested_groups` off: a linked group
+//! joins its parent's layering; the graphs are the plain fuzz's). Every other mode lays
+//! out the default, nested groups (lane mode keeps shared layers).
+//! `FUZZ_GRID=1` generates architecture grids with mixed sides, junctions, group ends,
+//! edge labels, nested titles and declared alignments.
+//! `FUZZ_HASH=1` prints a hash of each seed's result (`hash <seed>`, `hash-edit <seed>`).
+//! Ignored besides `fuzz`: the probe `shrink`. The other tests of this file run with
+//! `cargo test`, among them the property test
+//! `valid_inputs_never_yield_invalid_geometry` over a fixed seed range.
+use std::sync::{Mutex, mpsc};
+use std::time::{Duration, Instant};
+use zonks_flow::*;
+
+pub struct Rng(u64);
+impl Rng {
+    pub fn step(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+    pub fn below(&mut self, n: u64) -> u64 {
+        if n == 0 { 0 } else { self.step() % n }
+    }
+    pub fn chance(&mut self, percent: u64) -> bool {
+        self.below(100) < percent
+    }
+    pub fn f(&mut self, lo: f64, hi: f64) -> f64 {
+        lo + (self.step() % 1_000_000) as f64 / 1_000_000.0 * (hi - lo)
+    }
+}
+
+pub fn direction(r: &mut Rng) -> Direction {
+    [Direction::Down, Direction::Up, Direction::Right, Direction::Left][r.below(4) as usize]
+}
+
+/// A seed's graph, options and budget: in the default mode (nested groups),
+/// with shared layers under `FUZZ_SHARED`.
+pub fn generate(seed: u64) -> (MeasuredGraph, LayoutOptions, WorkBudget) {
+    let mut r = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+    if std::env::var("FUZZ_GRID").is_ok() {
+        return grid_case(seed, &mut r);
+    }
+    let mut g = MeasuredGraph::default();
+    let groups = r.below(6) as u32;
+    for i in 0..groups {
+        let mut group = Group::new(100 + i);
+        if i > 0 && r.chance(60) {
+            group.parent = Some(GroupId(100 + r.below(i as u64) as u32));
+        }
+        if r.chance(40) {
+            group.direction = Some(direction(&mut r));
+        }
+        let mut m = GroupMeasurement::new(100 + i);
+        if r.chance(60) {
+            m.title = Some(Size::new(r.f(5.0, 200.0), r.f(5.0, 30.0)));
+        }
+        if r.chance(20) {
+            m.padding = Insets::uniform(r.f(0.0, 40.0));
+        }
+        g.add_group(group, m);
+    }
+    let nodes = 1 + r.below(12) as u32;
+    for i in 0..nodes {
+        let mut node = Node::new(i);
+        if groups > 0 && r.chance(60) {
+            node.parent = Some(GroupId(100 + r.below(groups as u64) as u32));
+        }
+        let mut m = NodeMeasurement::new(i, r.f(1.0, 200.0), r.f(1.0, 120.0));
+        m.shape = match r.below(6) {
+            0 => Shape::Rectangle,
+            1 => Shape::Diamond,
+            2 => Shape::Ellipse,
+            3 => Shape::Cylinder { depth: r.f(0.01, 0.5) },
+            4 => Shape::HorizontalCylinder { depth: r.f(0.01, 0.5) },
+            _ => Shape::Polygon(vec![
+                Point::new(0.2, 0.0),
+                Point::new(1.0, 0.0),
+                Point::new(0.8, 1.0),
+                Point::new(0.0, 1.0),
+            ]),
+        };
+        if r.chance(20) {
+            m.margins = Insets::uniform(r.f(0.0, 10.0));
+        }
+        g.add_node(node, m);
+    }
+    let endpoint = |r: &mut Rng| {
+        if groups > 0 && r.chance(15) {
+            Endpoint::Group(GroupId(100 + r.below(groups as u64) as u32))
+        } else {
+            Endpoint::Node(NodeId(r.below(nodes as u64) as u32))
+        }
+    };
+    let edges = r.below(20);
+    for i in 0..edges as u32 {
+        let a = endpoint(&mut r);
+        let b = if r.chance(10) { a } else { endpoint(&mut r) };
+        let mut e = Edge::new(i, a, b);
+        if r.chance(20) {
+            e.min_span = 1 + r.below(4) as u32;
+        }
+        if r.chance(10) {
+            e.weight = 1 + r.below(5) as u32;
+        }
+        e.visible = r.chance(90);
+        let mut m = EdgeMeasurement::new(i);
+        if r.chance(30) {
+            e.label = Some("label".into());
+            m.label = Some(Size::new(r.f(5.0, 150.0), r.f(5.0, 40.0)));
+        }
+        if r.chance(70) {
+            m.target_marker = Marker {
+                length: r.f(0.0, 15.0),
+                width: r.f(0.0, 12.0),
+                // Half the seeds draw filled arrowheads (packed overlapping),
+                // without drawing from the generator.
+                stacks: seed.is_multiple_of(2),
+            };
+        }
+        if r.chance(20) {
+            m.source_marker = Marker {
+                length: r.f(0.0, 15.0),
+                width: r.f(0.0, 12.0),
+                // Half the seeds draw filled arrowheads (packed overlapping),
+                // without drawing from the generator.
+                stacks: seed.is_multiple_of(2),
+            };
+        }
+        g.add_edge(e, m);
+    }
+    // Constraints between immediate children of one scope.
+    let children = |g: &MeasuredGraph, parent: Option<GroupId>| -> Vec<Endpoint> {
+        g.semantic
+            .nodes
+            .iter()
+            .filter(|n| n.parent == parent)
+            .map(|n| Endpoint::Node(n.id))
+            .chain(g.semantic.groups.iter().filter(|x| x.parent == parent).map(|x| Endpoint::Group(x.id)))
+            .collect()
+    };
+    for _ in 0..r.below(3) {
+        let parent = if groups > 0 && r.chance(30) {
+            Some(GroupId(100 + r.below(groups as u64) as u32))
+        } else {
+            None
+        };
+        let c = children(&g, parent);
+        if c.len() < 2 {
+            continue;
+        }
+        let i = r.below(c.len() as u64) as usize;
+        let j = r.below(c.len() as u64) as usize;
+        if i == j {
+            continue;
+        }
+        if r.chance(50) {
+            g.semantic.rank_constraints.push(RankConstraint {
+                source: c[i],
+                target: c[j],
+                min_span: 1 + r.below(3) as u32,
+                provenance: None,
+            });
+        } else {
+            let (a, b) = (c[i.min(j)], c[i.max(j)]);
+            g.semantic.order_constraints.push(OrderConstraint {
+                before: a,
+                after: b,
+                provenance: None,
+            });
+        }
+    }
+    same_rank(seed, &mut g);
+    let mut o = LayoutOptions {
+        direction: direction(&mut r),
+        ..Default::default()
+    };
+    if r.chance(30) {
+        o.large_layout_connectors = r.below(3) as usize;
+    }
+    if r.chance(15) {
+        o.node_spacing = r.f(0.0, 5.0);
+        o.rank_spacing = r.f(0.0, 5.0);
+        o.edge_clearance = r.f(0.01, 2.0);
+    }
+    if r.chance(10) {
+        o.component_spacing = 0.0;
+    }
+    let mut budget = WorkBudget::default();
+    if r.chance(20) {
+        let drawn = WorkBudget {
+            ordering_sweeps: r.below(3) as u32,
+            rank_pivots: r.below(4) as u32,
+            search_expansions: r.below(5000) as usize,
+            search_expansions_per_edge: r.below(500) as usize,
+            grid_vertices: 1 + r.below(5000) as usize,
+            refinement_rounds: r.below(2) as u32,
+            candidates: 1 + r.below(4) as u32,
+            ..WorkBudget::default()
+        };
+        // An unused draw: every seed keeps its budget.
+        r.below(9);
+        budget = drawn;
+    }
+    if std::env::var("FUZZ_TERMINALS").is_ok() {
+        add_terminal_labels(seed, &mut g);
+    }
+    if std::env::var("FUZZ_SIDES").is_ok() {
+        add_requested_sides(seed, &mut g);
+    }
+    if std::env::var("FUZZ_LANES").is_ok() {
+        add_lanes(seed, &mut g, &mut o);
+    }
+    o.wrap_isolated = std::env::var("FUZZ_WRAP").is_ok();
+    o.nested_groups = std::env::var("FUZZ_SHARED").is_err();
+    (g, o, budget)
+}
+
+/// Architecture-like connected walks, with cardinal and mixed ports in every
+/// orientation. Some walks cross titled nested frames or finish on a group.
+fn grid_case(seed: u64, r: &mut Rng) -> (MeasuredGraph, LayoutOptions, WorkBudget) {
+    let mut graph = MeasuredGraph::default();
+    let count = 2 + r.below(9) as u32;
+    let nested = r.chance(50);
+    let group_end = nested && count >= 4 && r.chance(35);
+    if nested {
+        for id in 0..2 {
+            let mut group = Group::new(id);
+            group.parent = (id == 1).then_some(GroupId(0));
+            let mut measured = GroupMeasurement::new(id);
+            measured.title = Some(Size::new(r.f(30.0, 150.0), r.f(12.0, 30.0)));
+            graph.add_group(group, measured);
+        }
+    }
+    let node = |i| Endpoint::Node(NodeId(i));
+    for i in 0..count {
+        let mut n = Node::new(i);
+        if nested && i < count.div_ceil(2) {
+            n.parent = Some(GroupId(u32::from(i < count.div_ceil(3))));
+        }
+        let m = if i > 0 && i + 1 < count && r.chance(15) {
+            NodeMeasurement::new(i, 1.0, 1.0)
+        } else {
+            NodeMeasurement::new(i, r.f(30.0, 130.0), r.f(30.0, 130.0))
+        };
+        graph.add_node(n, m);
+    }
+    let horizontal = if seed.is_multiple_of(2) { Side::Right } else { Side::Left };
+    let vertical = if (seed / 2).is_multiple_of(2) { Side::Bottom } else { Side::Top };
+    for i in 1..count {
+        let a = if group_end && i == count.div_ceil(2) {
+            Endpoint::Group(GroupId(0))
+        } else {
+            node(i - 1)
+        };
+        let b = node(i);
+        let mut edge = Edge::new(i, a, b);
+        let (source, target) = match r.below(4) {
+            0 => (horizontal, vertical.opposite()),
+            1 => (vertical, horizontal.opposite()),
+            2 => (horizontal, horizontal.opposite()),
+            _ => (vertical, vertical.opposite()),
+        };
+        edge.source_side = Some(source);
+        edge.target_side = Some(target);
+        if source == target.opposite() && matches!(a, Endpoint::Node(_)) && r.chance(35) {
+            let (first, second) = match source {
+                Side::Right | Side::Bottom => (a, b),
+                Side::Left | Side::Top => (b, a),
+            };
+            graph.semantic.align_constraints.push(AlignConstraint {
+                first,
+                second,
+                row: source == horizontal,
+            });
+        }
+        let mut m = EdgeMeasurement::new(i);
+        if r.chance(25) {
+            m.label = Some(Size::new(r.f(10.0, 90.0), r.f(10.0, 25.0)));
+        }
+        if r.chance(65) {
+            m.target_marker = Marker {
+                length: 5.0,
+                width: 5.0,
+                stacks: false,
+            };
+        }
+        graph.add_edge(edge, m);
+    }
+    (
+        graph,
+        LayoutOptions {
+            placement: Placement::Grid,
+            ..Default::default()
+        },
+        WorkBudget::default(),
+    )
+}
+
+/// Lane mode: one to four lanes (some empty, most titled) holding the
+/// top-level items, from a stream of their own; items tied by a constraint
+/// share a lane (constraints join siblings).
+pub fn add_lanes(seed: u64, g: &mut MeasuredGraph, o: &mut LayoutOptions) {
+    let mut r = Rng(seed.wrapping_mul(0xE703_7ED1_A0B4_28DB) | 1);
+    o.lanes = true;
+    let count = 1 + r.below(4) as u32;
+    let top: Vec<Endpoint> = g
+        .semantic
+        .nodes
+        .iter()
+        .filter(|n| n.parent.is_none())
+        .map(|n| Endpoint::Node(n.id))
+        .chain(g.semantic.groups.iter().filter(|g| g.parent.is_none()).map(|g| Endpoint::Group(g.id)))
+        .collect();
+    // Constrained top-level items share one lane (the first one's).
+    let pairs: Vec<(Endpoint, Endpoint)> = g
+        .semantic
+        .rank_constraints
+        .iter()
+        .map(|c| (c.source, c.target))
+        .chain(g.semantic.order_constraints.iter().map(|c| (c.before, c.after)))
+        .chain(g.semantic.same_rank_constraints.iter().map(|c| (c.first, c.second)))
+        .collect();
+    let mut root: Vec<usize> = (0..top.len()).collect();
+    fn find(root: &mut [usize], mut i: usize) -> usize {
+        while root[i] != i {
+            i = root[i];
+        }
+        i
+    }
+    for (a, b) in pairs {
+        let (Some(a), Some(b)) = (top.iter().position(|&e| e == a), top.iter().position(|&e| e == b)) else {
+            continue;
+        };
+        let (a, b) = (find(&mut root, a), find(&mut root, b));
+        root[a.max(b)] = a.min(b);
+    }
+    let drawn: Vec<u32> = top.iter().map(|_| r.below(u64::from(count)) as u32).collect();
+    let lane_of: Vec<(Endpoint, u32)> = (0..top.len()).map(|i| (top[i], drawn[find(&mut root, i)])).collect();
+    for k in 0..count {
+        let id = 30_000 + k;
+        let mut m = GroupMeasurement::new(id);
+        m.padding = Insets::uniform(r.f(0.0, 24.0));
+        if r.chance(80) {
+            m.title = Some(Size::new(r.f(10.0, 120.0), r.f(8.0, 30.0)));
+        }
+        g.add_group(Group::new(id), m);
+    }
+    for (item, lane) in lane_of {
+        let parent = Some(GroupId(30_000 + lane));
+        match item {
+            Endpoint::Node(id) => {
+                for n in g.semantic.nodes.iter_mut().filter(|n| n.id == id) {
+                    n.parent = parent;
+                }
+            }
+            Endpoint::Group(id) => {
+                for gr in g.semantic.groups.iter_mut().filter(|gr| gr.id == id) {
+                    gr.parent = parent;
+                }
+            }
+        }
+    }
+}
+
+/// Requested sides (`Edge::source_side`, `Edge::target_side`) on a third of
+/// the node ends of visible edges that are no loops, from a stream of their
+/// own.
+pub fn add_requested_sides(seed: u64, g: &mut MeasuredGraph) {
+    let mut r = Rng(seed.wrapping_mul(0xA076_1D64_78BD_642F) | 1);
+    const SIDES: [Side; 4] = [Side::Top, Side::Right, Side::Bottom, Side::Left];
+    for e in &mut g.semantic.edges {
+        if !e.visible || e.source == e.target {
+            continue;
+        }
+        if matches!(e.source, Endpoint::Node(_)) && r.chance(33) {
+            e.source_side = Some(SIDES[r.below(4) as usize]);
+        }
+        if matches!(e.target, Endpoint::Node(_)) && r.chance(33) {
+            e.target_side = Some(SIDES[r.below(4) as usize]);
+        }
+    }
+}
+
+/// Terminal labels (a class relation's cardinalities) on the visible edges'
+/// ends, from a stream of their own (flat edges have none); a second stream
+/// makes one in ten tiny (below one unit) and, in some graphs, one collapsed
+/// (zero wide or high) or oversized (beyond the supported extent): invalid
+/// inputs (`invalid_terminal_label`).
+pub fn add_terminal_labels(seed: u64, g: &mut MeasuredGraph) {
+    let mut r = Rng(seed.wrapping_mul(0xD6E8_FEB8_6659_FD93) | 1);
+    let mut odd = Rng(seed.wrapping_mul(0x9FB2_1C65_1E98_DF25) | 1);
+    let mut sizes = vec![];
+    let pairs: Vec<[Endpoint; 2]> = g.semantic.same_rank_constraints.iter().map(|c| [c.first, c.second]).collect();
+    for (e, m) in g.semantic.edges.iter().zip(g.edges.iter_mut()) {
+        if !e.visible {
+            continue;
+        }
+        if pairs
+            .iter()
+            .any(|p| e.source != e.target && p.contains(&e.source) && p.contains(&e.target))
+        {
+            continue;
+        }
+        for label in [&mut m.source_label, &mut m.target_label] {
+            if r.chance(40) {
+                let size = Size::new(r.f(5.0, 60.0), r.f(10.0, 30.0));
+                *label = Some(if odd.chance(10) {
+                    Size::new(odd.f(0.01, 1.0), odd.f(0.01, 1.0))
+                } else {
+                    size
+                });
+                sizes.push(label);
+            }
+        }
+    }
+    if sizes.is_empty() {
+        return;
+    }
+    let i = odd.below(sizes.len() as u64) as usize;
+    if odd.chance(4) {
+        *sizes[i] = Some(Size::new(0.0, odd.f(10.0, 30.0)));
+    } else if odd.chance(3) {
+        *sizes[i] = Some(Size::new(odd.f(5.0, 60.0), 2e7));
+    }
+}
+
+/// Whether `g` has a terminal label the engine rejects: collapsed, or
+/// beyond the supported extent.
+pub fn invalid_terminal_label(g: &MeasuredGraph) -> bool {
+    g.edges
+        .iter()
+        .flat_map(|e| [e.source_label, e.target_label])
+        .flatten()
+        .any(|s| !s.valid() || s.width + s.height > validate::MAX_EXTENT)
+}
+
+/// A same-rank pair of sibling nodes for a quarter of the seeds, from a
+/// stream of its own (the other draws stay those of the seed): ordered like
+/// the other order constraints, and often joined by a flat edge (with a
+/// marker at times). A pair a rank constraint separates or a labeled edge
+/// joins is skipped.
+fn same_rank(seed: u64, g: &mut MeasuredGraph) {
+    let mut r = Rng(seed.wrapping_mul(0xD1B5_4A32_D192_ED03) | 1);
+    if !r.chance(25) {
+        return;
+    }
+    let groups: Vec<_> = g.semantic.groups.iter().map(|x| x.id).collect();
+    let parent = if !groups.is_empty() && r.chance(40) {
+        Some(groups[r.below(groups.len() as u64) as usize])
+    } else {
+        None
+    };
+    let c: Vec<Endpoint> = g
+        .semantic
+        .nodes
+        .iter()
+        .filter(|n| n.parent == parent)
+        .map(|n| Endpoint::Node(n.id))
+        .collect();
+    if c.len() < 2 {
+        return;
+    }
+    let i = r.below(c.len() as u64) as usize;
+    let j = r.below(c.len() as u64) as usize;
+    if i == j {
+        return;
+    }
+    let (a, b) = (c[i.min(j)], c[i.max(j)]);
+    let joins = |s: Endpoint, t: Endpoint| [s, t].contains(&a) && [s, t].contains(&b);
+    // A flat edge has no label.
+    if g.semantic.rank_constraints.iter().any(|x| joins(x.source, x.target))
+        || g.semantic
+            .edges
+            .iter()
+            .any(|e| e.visible && joins(e.source, e.target) && e.label.is_some())
+    {
+        return;
+    }
+    let (first, second) = if r.chance(50) { (a, b) } else { (b, a) };
+    g.semantic.same_rank_constraints.push(SameRankConstraint {
+        first,
+        second,
+        provenance: None,
+    });
+    g.semantic.order_constraints.push(OrderConstraint {
+        before: a,
+        after: b,
+        provenance: None,
+    });
+    if r.chance(70) {
+        let id = 20_000;
+        let (s, t) = if r.chance(50) { (a, b) } else { (b, a) };
+        let mut m = EdgeMeasurement::new(id);
+        if r.chance(50) {
+            m.target_marker = Marker {
+                length: r.f(0.0, 15.0),
+                width: r.f(0.0, 12.0),
+                // Half the seeds draw filled arrowheads (packed overlapping),
+                // without drawing from the generator.
+                stacks: seed.is_multiple_of(2),
+            };
+        }
+        g.add_edge(Edge::new(id, s, t), m);
+    }
+}
+
+/// A small edit: resize a node, drop an edge, add an edge.
+pub fn edit(seed: u64, g: &MeasuredGraph) -> MeasuredGraph {
+    let mut r = Rng(seed ^ 0xABCD_EF01);
+    let mut g = g.clone();
+    if !g.nodes.is_empty() {
+        let i = r.below(g.nodes.len() as u64) as usize;
+        g.nodes[i].size.width += 10.0;
+    }
+    if !g.semantic.edges.is_empty() && r.chance(50) {
+        let i = r.below(g.semantic.edges.len() as u64) as usize;
+        g.semantic.edges.remove(i);
+        g.edges.remove(i);
+    }
+    if r.chance(50) && g.semantic.nodes.len() > 1 {
+        let id = 10_000;
+        let a = Endpoint::Node(g.semantic.nodes[0].id);
+        let b = Endpoint::Node(g.semantic.nodes[g.semantic.nodes.len() - 1].id);
+        g.add_edge(Edge::new(id, a, b), EdgeMeasurement::new(id));
+    }
+    g
+}
+
+static PANIC: Mutex<Option<String>> = Mutex::new(None);
+
+fn run_case(seed: u64) -> (String, Option<String>) {
+    let (g, o, mut budget) = generate(seed);
+    match std::env::var("FUZZ_BUDGET").as_deref() {
+        Ok("default") => budget = WorkBudget::default(),
+        Ok(json) => budget = serde_json::from_str(json).expect("FUZZ_BUDGET: `default` or a budget"),
+        Err(_) => {}
+    }
+    let editing = std::env::var("FUZZ_EDIT").is_ok();
+    let result = std::panic::catch_unwind(|| {
+        let mut request = LayoutRequest::new(&g, &o);
+        request.budget = budget;
+        let first = layout(request);
+        let mut outcome = match &first {
+            Ok(r) if r.diagnostics.iter().any(|d| d.code == "budget-relaxed") => "ok(relaxed)".to_string(),
+            Ok(_) => "ok".to_string(),
+            Err(e) => format!("err:{}", code(e)),
+        };
+        if std::env::var("FUZZ_HASH").is_ok() {
+            use std::hash::{Hash, Hasher};
+            let text = match &first {
+                Ok(r) => serde_json::to_string(&(&r.scene, &r.metrics, &r.diagnostics)).unwrap(),
+                Err(e) => format!("{e:?}"),
+            };
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            text.hash(&mut h);
+            eprintln!("hash {seed} {:016x}", h.finish());
+        }
+        if editing && first.is_ok() {
+            let edited = if std::env::var("FUZZ_EDIT").as_deref() == Ok("other") {
+                generate(seed + 7).0
+            } else {
+                edit(seed, &g)
+            };
+            let mut request = LayoutRequest::new(&edited, &o);
+            request.budget = budget;
+            let second = layout(request);
+            if std::env::var("FUZZ_HASH").is_ok() {
+                use std::hash::{Hash, Hasher};
+                let text = match &second {
+                    Ok(r) => serde_json::to_string(&(&r.scene, &r.metrics, &r.diagnostics)).unwrap(),
+                    Err(e) => format!("{e:?}"),
+                };
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                text.hash(&mut h);
+                eprintln!("hash-edit {seed} {:016x}", h.finish());
+            }
+            outcome.push_str(&match second {
+                Ok(r) if r.diagnostics.iter().any(|d| d.code == "budget-relaxed") => " edit:ok(relaxed)".to_string(),
+                Ok(_) => " edit:ok".to_string(),
+                Err(e) => format!(" edit:err:{}", code(&e)),
+            });
+        }
+        outcome
+    });
+    match result {
+        Ok(s) => (s, None),
+        Err(_) => ("PANIC".into(), PANIC.lock().unwrap().take().or(Some("?".into()))),
+    }
+}
+fn code(e: &LayoutError) -> String {
+    match e {
+        LayoutError::InvalidInput(d) => format!("InvalidInput/{}", d[0].code),
+        LayoutError::ConstraintConflict(d) => format!("ConstraintConflict/{}", d.code),
+        LayoutError::SearchExhausted(d) => format!("SearchExhausted/{}", d.code),
+        LayoutError::BudgetExhausted(d) => format!("BudgetExhausted/{}", d.code),
+        LayoutError::InvalidGeometry(d) => format!("InvalidGeometry/{}", d[0].code),
+        LayoutError::Internal(d) => format!("Internal/{}", d.code),
+        LayoutError::WorkLimit(d) => format!("WorkLimit/{}", d.code),
+    }
+}
+
+fn outcome(g: &MeasuredGraph, o: &LayoutOptions, b: WorkBudget) -> String {
+    let r = std::panic::catch_unwind(|| {
+        let mut request = LayoutRequest::new(g, o);
+        request.budget = b;
+        let first = layout(request);
+        if let Ok(seed) = std::env::var("EDIT_SEED") {
+            // Edit mode: the original lays out, the edited graph's outcome.
+            if first.is_err() {
+                return "first failed".to_string();
+            }
+            let edited = edit(seed.parse().unwrap(), g);
+            let mut request = LayoutRequest::new(&edited, o);
+            request.budget = b;
+            return match layout(request) {
+                Ok(_) => "edit ok".to_string(),
+                Err(e) => format!("edit {}", code(&e)),
+            };
+        }
+        match first {
+            Ok(_) => "ok".to_string(),
+            Err(e) => code(&e),
+        }
+    });
+    r.unwrap_or_else(|_| "PANIC".into())
+}
+
+fn remove_node(g: &mut MeasuredGraph, id: NodeId) {
+    let e = Endpoint::Node(id);
+    g.semantic.nodes.retain(|n| n.id != id);
+    g.nodes.retain(|n| n.id != id);
+    let gone: Vec<_> = g.semantic.edges.iter().filter(|x| x.source == e || x.target == e).map(|x| x.id).collect();
+    g.semantic.edges.retain(|x| !gone.contains(&x.id));
+    g.edges.retain(|x| !gone.contains(&x.id));
+    g.semantic.rank_constraints.retain(|c| c.source != e && c.target != e);
+    g.semantic.order_constraints.retain(|c| c.before != e && c.after != e);
+    g.semantic.same_rank_constraints.retain(|c| c.first != e && c.second != e);
+}
+fn remove_group(g: &mut MeasuredGraph, id: GroupId) {
+    let e = Endpoint::Group(id);
+    let parent = g.semantic.groups.iter().find(|x| x.id == id).unwrap().parent;
+    for n in &mut g.semantic.nodes {
+        if n.parent == Some(id) {
+            n.parent = parent;
+        }
+    }
+    for x in &mut g.semantic.groups {
+        if x.parent == Some(id) {
+            x.parent = parent;
+        }
+    }
+    g.semantic.groups.retain(|x| x.id != id);
+    g.groups.retain(|x| x.id != id);
+    let gone: Vec<_> = g.semantic.edges.iter().filter(|x| x.source == e || x.target == e).map(|x| x.id).collect();
+    g.semantic.edges.retain(|x| !gone.contains(&x.id));
+    g.edges.retain(|x| !gone.contains(&x.id));
+    g.semantic.rank_constraints.clear();
+    g.semantic.order_constraints.clear();
+    g.semantic.same_rank_constraints.clear();
+}
+
+/// Greedily shrink `SEED`'s failing case while its error code stays the same.
+#[test]
+#[ignore = "review probe: run explicitly"]
+fn shrink() {
+    let seed: u64 = std::env::var("SEED").unwrap().parse().unwrap();
+    std::panic::set_hook(Box::new(|info| {
+        if let Some(l) = info.location() {
+            *PANIC.lock().unwrap() = Some(format!("{}:{}", l.file(), l.line()));
+        }
+    }));
+    let (mut g, mut o, mut b) = generate(seed);
+    let target = outcome(&g, &o, b);
+    eprintln!("target {target}");
+    // `SHRINK_BASE`: a `layout_json` binary of a base build (a relative
+    // path resolves against the current directory) that must keep
+    // rendering the shrunk case, in edit mode (`EDIT_SEED`) the edited
+    // graph too (default budget: the shrink then starts from it), so the
+    // shrink stays on what the change broke.
+    let base = std::env::var("SHRINK_BASE")
+        .ok()
+        .map(|p| std::path::absolute(&p).unwrap_or_else(|e| panic!("SHRINK_BASE {p}: {e}")));
+    let edit_seed: Option<u64> = std::env::var("EDIT_SEED").ok().map(|s| s.parse().unwrap());
+    let dir = std::env::temp_dir().join(format!("zonks-shrink-{}", std::process::id()));
+    // The base's result on `g` (and its edit): success, or its stderr.
+    let base_run = |g: &MeasuredGraph, o: &LayoutOptions| -> Result<(), String> {
+        let Some(exe) = &base else { return Ok(()) };
+        std::fs::create_dir_all(&dir).unwrap();
+        let graphs: Vec<MeasuredGraph> = std::iter::once(g.clone()).chain(edit_seed.map(|seed| edit(seed, g))).collect();
+        for g in &graphs {
+            let (gp, op) = (dir.join("g.json"), dir.join("o.json"));
+            std::fs::write(&gp, serde_json::to_string(g).unwrap()).unwrap();
+            std::fs::write(&op, serde_json::to_string(o).unwrap()).unwrap();
+            let out = std::process::Command::new(exe)
+                .args([&gp, &op])
+                .output()
+                .unwrap_or_else(|e| panic!("SHRINK_BASE {}: {e}", exe.display()));
+            if !out.status.success() {
+                return Err(String::from_utf8_lossy(&out.stderr).into_owned());
+            }
+        }
+        Ok(())
+    };
+    let base_renders = |g: &MeasuredGraph, o: &LayoutOptions| base_run(g, o).is_ok();
+    if base.is_some() {
+        b = WorkBudget::default();
+        assert_eq!(outcome(&g, &o, b), target, "the default budget keeps the outcome");
+        if let Err(stderr) = base_run(&g, &o) {
+            panic!("the base does not render the seed: {stderr}");
+        }
+    }
+    let keep = |g: &MeasuredGraph, o: &LayoutOptions, b: WorkBudget| outcome(g, o, b) == target && base_renders(g, o);
+    loop {
+        let mut changed = false;
+        if b != WorkBudget::default() && keep(&g, &o, WorkBudget::default()) {
+            b = WorkBudget::default();
+            changed = true;
+        }
+        let defaults = LayoutOptions {
+            direction: o.direction,
+            ..Default::default()
+        };
+        if o != defaults && keep(&g, &defaults, b) {
+            o = defaults;
+            changed = true;
+        }
+        if o.direction != Direction::Down {
+            let mut d = o.clone();
+            d.direction = Direction::Down;
+            if keep(&g, &d, b) {
+                o = d;
+                changed = true;
+            }
+        }
+        for i in (0..g.semantic.edges.len()).rev() {
+            let mut h = g.clone();
+            h.semantic.edges.remove(i);
+            h.edges.remove(i);
+            if keep(&h, &o, b) {
+                g = h;
+                changed = true;
+            }
+        }
+        for i in (0..g.semantic.rank_constraints.len()).rev() {
+            let mut h = g.clone();
+            h.semantic.rank_constraints.remove(i);
+            if keep(&h, &o, b) {
+                g = h;
+                changed = true;
+            }
+        }
+        for i in (0..g.semantic.order_constraints.len()).rev() {
+            let mut h = g.clone();
+            h.semantic.order_constraints.remove(i);
+            if keep(&h, &o, b) {
+                g = h;
+                changed = true;
+            }
+        }
+        for i in (0..g.semantic.same_rank_constraints.len()).rev() {
+            let mut h = g.clone();
+            h.semantic.same_rank_constraints.remove(i);
+            if keep(&h, &o, b) {
+                g = h;
+                changed = true;
+            }
+        }
+        let ids: Vec<_> = g.semantic.nodes.iter().map(|n| n.id).collect();
+        for id in ids.into_iter().rev() {
+            let mut h = g.clone();
+            remove_node(&mut h, id);
+            if keep(&h, &o, b) {
+                g = h;
+                changed = true;
+            }
+        }
+        let ids: Vec<_> = g.semantic.groups.iter().map(|n| n.id).collect();
+        for id in ids.into_iter().rev() {
+            let mut h = g.clone();
+            remove_group(&mut h, id);
+            if keep(&h, &o, b) {
+                g = h;
+                changed = true;
+            }
+        }
+        for i in 0..g.edges.len() {
+            let mut h = g.clone();
+            h.edges[i].label = None;
+            h.semantic.edges[i].label = None;
+            if h != g && keep(&h, &o, b) {
+                g = h;
+                changed = true;
+            }
+            let mut h = g.clone();
+            h.edges[i].source_marker = Marker::default();
+            h.edges[i].target_marker = Marker::default();
+            if h != g && keep(&h, &o, b) {
+                g = h;
+                changed = true;
+            }
+            let mut h = g.clone();
+            h.semantic.edges[i].min_span = 1;
+            h.semantic.edges[i].weight = 1;
+            h.semantic.edges[i].visible = true;
+            if h != g && keep(&h, &o, b) {
+                g = h;
+                changed = true;
+            }
+        }
+        for i in 0..g.nodes.len() {
+            let mut h = g.clone();
+            h.nodes[i].shape = Shape::Rectangle;
+            h.nodes[i].margins = Insets::default();
+            h.nodes[i].size = Size::new(60.0, 30.0);
+            if h != g && keep(&h, &o, b) {
+                g = h;
+                changed = true;
+            }
+        }
+        for i in 0..g.groups.len() {
+            let mut h = g.clone();
+            h.groups[i].title = None;
+            h.groups[i].padding = Insets::uniform(20.0);
+            h.semantic.groups[i].direction = None;
+            if h != g && keep(&h, &o, b) {
+                g = h;
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    let mut request = LayoutRequest::new(&g, &o);
+    request.budget = b;
+    if let Err(e) = layout(request) {
+        eprintln!("error: {e}");
+    }
+    if target == "PANIC" {
+        eprintln!("panic at {:?}", PANIC.lock().unwrap());
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    eprintln!("graph: {}", serde_json::to_string(&g).unwrap());
+    if let Ok(seed) = std::env::var("EDIT_SEED") {
+        let edited = edit(seed.parse().unwrap(), &g);
+        eprintln!("edited: {}", serde_json::to_string(&edited).unwrap());
+        let mut request = LayoutRequest::new(&edited, &o);
+        request.budget = b;
+        if let Err(e) = layout(request) {
+            eprintln!("edit error: {e}");
+        }
+    }
+    eprintln!("options: {}", serde_json::to_string(&o).unwrap());
+    eprintln!("budget: {}", serde_json::to_string(&b).unwrap());
+}
+
+#[test]
+#[ignore = "review probe: run explicitly"]
+fn fuzz() {
+    let from: u64 = std::env::var("FUZZ_FROM").ok().and_then(|s| s.parse().ok()).unwrap_or(0);
+    let to: u64 = std::env::var("FUZZ_TO").ok().and_then(|s| s.parse().ok()).unwrap_or(200);
+    let limit: u64 = std::env::var("FUZZ_TIMEOUT").ok().and_then(|s| s.parse().ok()).unwrap_or(20);
+    std::panic::set_hook(Box::new(|info| {
+        let msg = info
+            .payload()
+            .downcast_ref::<&str>()
+            .map(|s| s.to_string())
+            .or_else(|| info.payload().downcast_ref::<String>().cloned())
+            .unwrap_or_default();
+        let at = info.location().map(|l| format!("{}:{}", l.file(), l.line())).unwrap_or_default();
+        *PANIC.lock().unwrap() = Some(format!("{at} {msg}"));
+    }));
+    let mut summary = std::collections::BTreeMap::<String, Vec<u64>>::new();
+    for seed in from..to {
+        let (tx, rx) = mpsc::channel();
+        let start = Instant::now();
+        std::thread::Builder::new()
+            .stack_size(8 << 20)
+            .spawn(move || {
+                let _ = tx.send(run_case(seed));
+            })
+            .unwrap();
+        match rx.recv_timeout(Duration::from_secs(limit)) {
+            Ok((outcome, panic)) => {
+                let elapsed = start.elapsed().as_secs_f64();
+                if let Some(p) = panic {
+                    eprintln!("seed {seed}: PANIC {p}");
+                    summary.entry(format!("PANIC {p}")).or_default().push(seed);
+                } else {
+                    summary.entry(outcome).or_default().push(seed);
+                }
+                if elapsed > 2.0 {
+                    eprintln!("seed {seed}: slow {elapsed:.1}s");
+                }
+            }
+            Err(_) => {
+                eprintln!("seed {seed}: TIMEOUT > {limit}s");
+                summary.entry("TIMEOUT".into()).or_default().push(seed);
+                break;
+            }
+        }
+    }
+    for (k, v) in &summary {
+        let all = std::env::var("FUZZ_ALL").is_ok();
+        let shown: Vec<_> = v.iter().take(if all { usize::MAX } else { 8 }).collect();
+        eprintln!("{:5} {k}  e.g. {shown:?}", v.len());
+    }
+}
+
+/// Seeds of `generate` that the property test below covers.
+const PROPERTY_SEEDS: std::ops::Range<u64> = 0..PROPERTY_SEED_END;
+const PROPERTY_SEED_END: u64 = 160;
+/// Seeds in `PROPERTY_SEEDS` that still end in `InvalidGeometry`. A ratchet:
+/// the list may only shrink. Remove a seed
+/// once it lays out (or fails otherwise); never add one.
+const KNOWN_INVALID_GEOMETRY: &[u64] = &[];
+
+/// A component whose chosen order fails in every alignment of a round
+/// (requested sides leave a portal's stub blocked, `blocked-terminal`,
+/// `FUZZ_SIDES` seed 462) lays out
+/// within its budget through the other order of that round, which explores
+/// beyond the budgeted search: each round routes at most four alignments
+/// of each of its two orders.
+#[test]
+fn a_failed_order_hands_its_round_to_the_runners_up() {
+    let (mut g, o, budget) = generate(462);
+    if std::env::var("FUZZ_SIDES").is_err() {
+        add_requested_sides(462, &mut g);
+    }
+    assert_eq!(budget, WorkBudget::default());
+    let mut request = LayoutRequest::new(&g, &o);
+    request.budget = budget;
+    let r = layout(request).expect("a layout within the budget");
+    assert!(r.diagnostics.iter().all(|d| d.code != "budget-relaxed"));
+    validate::scene(&g, &o, &r.scene).unwrap();
+    let m = &r.metrics;
+    assert!(m.exploration_expansions > 0, "{m:?}");
+    let rounds = m.refinement_rounds + 1;
+    assert!(m.candidates > rounds && m.candidates <= 8 * rounds, "{}", m.candidates);
+}
+
+/// Seed 713 (nested groups whose repair rounds turn a linked child's
+/// portal off its border-port side) lays out without the relaxed retry.
+/// Its layout does not depend on taking the turned child's hierarchy out
+/// of the sweep; `engine::tests::a_turned_portal_takes_its_hierarchy_out_of_the_sweep`
+/// asserts that exclusion.
+#[test]
+fn a_turned_portal_leaves_its_hierarchy_to_the_placement() {
+    let (g, o, budget) = generate(713);
+    let mut request = LayoutRequest::new(&g, &o);
+    request.budget = budget;
+    request.budget.retry_relaxed = false;
+    let r = layout(request).expect("a layout on the first attempt");
+    validate::scene(&g, &o, &r.scene).unwrap();
+    assert!(r.metrics.refinement_rounds > 0);
+}
+
+/// Seed 1972 (four nested groups, parallel connectors through all their
+/// borders) lays out without the
+/// relaxed retry: the ends on its padded node's top side are spaced over
+/// the outline they dock on, not over the node's wider bounds, so no line
+/// runs through a neighbouring arrowhead (`route-marker`).
+#[test]
+fn ends_on_a_padded_outline_keep_out_of_each_others_markers() {
+    let (g, o, budget) = generate(1972);
+    let mut request = LayoutRequest::new(&g, &o);
+    request.budget = budget;
+    request.budget.retry_relaxed = false;
+    let r = layout(request).expect("a layout on the first attempt");
+    validate::scene(&g, &o, &r.scene).unwrap();
+}
+
+/// Closed groups' portals dock where their parents' port orders filed
+/// them, beside a group too (`attach::assign_portals` asserts it in debug
+/// builds, with the faces before placement against the placed ranks): a
+/// sample of seeds in both modes, whatever their outcome.
+#[test]
+fn closed_portals_dock_as_ordered_in_both_modes() {
+    for seed in 0..80 {
+        let (g, mut o, budget) = generate(seed);
+        for nested in [false, true] {
+            o.nested_groups = nested;
+            let mut request = LayoutRequest::new(&g, &o);
+            request.budget = budget;
+            let _ = layout(request);
+        }
+    }
+}
+
+/// Contract-valid input never yields `InvalidGeometry`: the engine must not
+/// build a scene its own validator rejects (search and budget failures are
+/// expected failure modes, an invalid scene is an engine bug). Both modes:
+/// nested and shared layers.
+#[test]
+fn valid_inputs_never_yield_invalid_geometry() {
+    let mut new = vec![];
+    let mut fixed = vec![];
+    for seed in PROPERTY_SEEDS {
+        let (g, mut o, budget) = generate(seed);
+        for nested in [true, false] {
+            o.nested_groups = nested;
+            let mut request = LayoutRequest::new(&g, &o);
+            request.budget = budget;
+            let invalid = match layout(request) {
+                Err(LayoutError::InvalidGeometry(ds)) => Some(ds[0].code.clone()),
+                _ => None,
+            };
+            match (invalid, KNOWN_INVALID_GEOMETRY.contains(&seed)) {
+                (Some(code), false) => new.push((seed, nested, code)),
+                (None, true) => fixed.push((seed, nested)),
+                _ => {}
+            }
+        }
+    }
+    assert!(new.is_empty(), "seeds newly ending in InvalidGeometry: {new:?}");
+    assert!(
+        fixed.is_empty(),
+        "seeds no longer ending in InvalidGeometry, remove them from KNOWN_INVALID_GEOMETRY: {fixed:?}"
+    );
+}
+
+/// With terminal labels, every success validates, a collapsed or oversized
+/// label is invalid input, and a graph that lays out without its terminal
+/// labels fails with them only for want of room for one.
+#[test]
+fn terminal_labels_never_yield_invalid_geometry() {
+    let mut unexpected = vec![];
+    let (mut rejected, mut laid_out) = (0, 0);
+    for seed in 0..150 {
+        let (plain, o, _) = generate(seed);
+        let mut g = plain.clone();
+        add_terminal_labels(seed, &mut g);
+        let result = layout(LayoutRequest::new(&g, &o));
+        if invalid_terminal_label(&g) {
+            rejected += 1;
+            if !matches!(result, Err(LayoutError::InvalidInput(_))) {
+                unexpected.push((seed, format!("{:?}", result.map(|_| ()))));
+            }
+            continue;
+        }
+        let plain_ok = layout(LayoutRequest::new(&plain, &o)).is_ok();
+        match result {
+            Ok(result) => {
+                validate::scene(&g, &o, &result.scene).expect("a success validates");
+                laid_out += 1;
+            }
+            Err(LayoutError::SearchExhausted(d)) if d.code == "terminal-label-room" => {}
+            Err(e) if !plain_ok && !matches!(e, LayoutError::InvalidGeometry(_)) => {}
+            Err(e) => unexpected.push((seed, code(&e))),
+        }
+    }
+    assert!(unexpected.is_empty(), "unexpected outcomes: {unexpected:?}");
+    assert!(rejected > 0 && laid_out > 100, "{rejected} rejected, {laid_out} laid out");
+}
+
+/// Seeds whose loops are crowded with terminal labels on members of tight
+/// groups: a loop's labels reserve their extent on the sides across its
+/// own, so each finds room (`terminal-label-room`).
+#[test]
+fn crowded_loop_terminal_labels_lay_out() {
+    for seed in [79, 1062, 1130, 1442] {
+        let (mut g, o, budget) = generate(seed);
+        add_terminal_labels(seed, &mut g);
+        let mut request = LayoutRequest::new(&g, &o);
+        request.budget = budget;
+        let result = layout(request).unwrap_or_else(|e| panic!("seed {seed}: {}", code(&e)));
+        validate::scene(&g, &o, &result.scene).expect("a success validates");
+    }
+}
+
+/// In lane seed 1203 two alignments could route every loop and identify the
+/// obstructing marker, while the other two failed to find a path. Repairing
+/// the marker lets a finished alignment validate on the next round.
+#[test]
+fn a_finished_alignment_guides_the_repair_for_crowded_loops() {
+    let (mut g, mut o, budget) = generate(1203);
+    if !o.lanes {
+        add_lanes(1203, &mut g, &mut o);
+    }
+    let mut request = LayoutRequest::new(&g, &o);
+    request.budget = budget;
+    let result = layout(request).unwrap();
+    validate::scene(&g, &o, &result.scene).unwrap();
+}
+
+/// Seed 1168 lays out without `route-marker`: closed groups order their
+/// portals by their inner ends.
+#[test]
+fn seed_1168_lays_out() {
+    let (g, o, budget) = generate(1168);
+    let mut request = LayoutRequest::new(&g, &o);
+    request.budget = budget;
+    let result = layout(request).unwrap_or_else(|e| panic!("seed 1168: {}", code(&e)));
+    validate::scene(&g, &o, &result.scene).expect("a success validates");
+}
+
+/// Seeds of `generate` (0..2400) that end in `hard-rank-cycle`: each one's
+/// rank constraints alone form a cycle in one scope (contradictory input,
+/// not an engine failure). Keep in step with the fuzz.
+const CONTRADICTORY_RANKS: &[u64] = &[111, 114, 196, 398, 493, 1368, 1704, 1802, 1806, 1856];
+
+#[test]
+fn hard_rank_cycles_are_contradictory_constraints() {
+    for &seed in CONTRADICTORY_RANKS {
+        let (g, o, budget) = generate(seed);
+        let constraints = &g.semantic.rank_constraints;
+        // Some constraint reaches its own source through constraints.
+        let cyclic = constraints.iter().any(|start| {
+            let mut seen = vec![start.target];
+            let mut at = 0;
+            while at < seen.len() {
+                let here = seen[at];
+                at += 1;
+                for c in constraints.iter().filter(|c| c.source == here) {
+                    if !seen.contains(&c.target) {
+                        seen.push(c.target);
+                    }
+                }
+            }
+            seen.contains(&start.source)
+        });
+        assert!(cyclic, "seed {seed}: no cycle among the rank constraints");
+        let mut request = LayoutRequest::new(&g, &o);
+        request.budget = budget;
+        match layout(request) {
+            Err(LayoutError::ConstraintConflict(d)) => assert_eq!(d.code, "hard-rank-cycle"),
+            other => panic!("seed {seed}: {:?}", other.map(|_| ())),
+        }
+    }
+}
+
+/// Seeds that lay out with the default budget, in shared layers: a group
+/// loop docked on its reserved side (1144), a stub that a label could block
+/// at the end the space demand does not name (713), arrowheads of anchors
+/// close to their markers (1988; tiny spacing), a candidate whose content
+/// could leave the root's box before the bounds take it (824), searches
+/// the trunks of their merged ports could seal off (445, 1754, 2336); 145
+/// lays out on the relaxed retry.
+#[test]
+fn default_budget_failures_lay_out() {
+    let relaxed = |seed: u64| {
+        let (g, mut o, _) = generate(seed);
+        o.nested_groups = false;
+        let result = layout(LayoutRequest::new(&g, &o)).unwrap_or_else(|e| panic!("{seed}: {e}"));
+        result.diagnostics.iter().any(|d| d.code == "budget-relaxed")
+    };
+    for seed in [445, 713, 824, 1144, 1754, 1988, 2336] {
+        assert!(!relaxed(seed), "seed {seed}");
+        // Nested, they lay out too.
+        let (g, o, _) = generate(seed);
+        layout(LayoutRequest::new(&g, &o)).unwrap_or_else(|e| panic!("{seed} nested: {e}"));
+    }
+    assert!(relaxed(145));
+}
+
+/// The relaxed retry's result counts the failed first attempt's work too:
+/// more candidates than the retry alone (the layout with the relaxed
+/// budget and no retry), with shared layers (`default_budget_failures_lay_out`).
+#[test]
+fn a_relaxed_retry_counts_the_failed_attempt() {
+    let (g, mut o, _) = generate(145);
+    o.nested_groups = false;
+    let both = layout(LayoutRequest::new(&g, &o)).unwrap();
+    assert!(both.diagnostics.iter().any(|d| d.code == "budget-relaxed"));
+    let mut request = LayoutRequest::new(&g, &o);
+    request.budget = WorkBudget::default().relaxed();
+    let retry = layout(request).unwrap();
+    let (m, r) = (&both.metrics, &retry.metrics);
+    assert!(m.candidates > r.candidates, "{m:?} {r:?}");
+}
+
+/// Seeds of `generate` with many loops on one small node that failed even
+/// on the relaxed retry: 268 (13 loops on a 43x36 ellipse), 278 (7 on a
+/// 10x20 diamond in a group) and 753 (11 on a 46x39 diamond) found no
+/// terminal (`blocked-terminal`); 1770 (9 on a 9x37 ellipse in a group
+/// that declares a direction) routed a loop through another's marker
+/// clearance (`route-marker`). They lay out with the default budget since a
+/// crowded node grows to its port demand (`grow`; a loop's ends take the
+/// full marker pitch even where they stack) and every loop end keeps a port
+/// of its own. In the default mode,
+/// nested, as every test
+/// here that calls `generate` without setting a mode.
+#[test]
+fn crowded_loop_seeds_lay_out() {
+    for seed in [268, 278, 753, 1770] {
+        let (g, o, _) = generate(seed);
+        let result = layout(LayoutRequest::new(&g, &o)).unwrap_or_else(|e| panic!("seed {seed}: {}", code(&e)));
+        validate::scene(&g, &o, &result.scene).expect("a success validates");
+        // With the default budget, not the relaxed retry.
+        assert!(!result.diagnostics.iter().any(|d| d.code == "budget-relaxed"), "seed {seed}");
+        let grown = result.scene.nodes.iter().any(|n| {
+            let m = g.node(n.id).size;
+            n.outline.width > m.width + 1e-9 || n.outline.height > m.height + 1e-9
+        });
+        assert!(grown, "seed {seed}: the crowded node keeps its measured size");
+        // Every loop end docks at a point of its own (none merges).
+        let mut docks: Vec<(f64, f64)> = result
+            .scene
+            .edges
+            .iter()
+            .filter(|e| g.semantic.edges.iter().any(|s| s.id == e.id && s.source == s.target))
+            .flat_map(|e| [e.points[0], e.points[e.points.len() - 1]])
+            .map(|p| (p.x, p.y))
+            .collect();
+        let ends = docks.len();
+        assert!(ends >= 14, "seed {seed}: {ends} loop ends");
+        docks.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+        docks.dedup_by(|a, b| (a.0 - b.0).abs() < 1e-9 && (a.1 - b.1).abs() < 1e-9);
+        assert_eq!(docks.len(), ends, "seed {seed}: loop ends share a port");
+    }
+}
+
+/// The fuzz covers same-rank pairs and flat edges between them.
+#[test]
+fn fuzz_covers_same_rank_pairs_and_flat_edges() {
+    let (mut pairs, mut flat) = (0, 0);
+    for seed in 0..2400 {
+        let (g, _, _) = generate(seed);
+        let Some(c) = g.semantic.same_rank_constraints.first() else {
+            continue;
+        };
+        pairs += 1;
+        let ends = [c.first, c.second];
+        if g.semantic
+            .edges
+            .iter()
+            .any(|e| e.visible && ends.contains(&e.source) && ends.contains(&e.target) && e.source != e.target)
+        {
+            flat += 1;
+        }
+    }
+    eprintln!("same-rank seeds {pairs}, with a flat edge {flat}");
+    assert!(pairs >= 200 && flat >= 150, "{pairs} pairs, {flat} flat");
+}
+
+/// In the large layout structure a labeled connector whose corridor
+/// changes column is a chain through its label's carrier: generated seeds
+/// whose single candidate routes such chains lay out validly, and every
+/// labeled route runs through its label (as
+/// `labeled_chains_follow_their_order_through_the_carrier` in
+/// `tests/regressions` checks without chains). With the chain exchange
+/// (`order/exchange.rs`) the first three seeds route no chain; the later
+/// three do.
+#[test]
+fn labeled_chains_run_through_their_labels() {
+    let mut chains = 0;
+    for seed in [1470, 1676, 1700, 4423, 4588, 6161] {
+        let (g, mut o, budget) = generate(seed);
+        o.large_layout_connectors = 1;
+        let mut request = LayoutRequest::new(&g, &o);
+        request.budget = budget;
+        request.budget.candidates = 1;
+        let r = layout(request).unwrap_or_else(|e| panic!("seed {seed}: {e}"));
+        validate::scene(&g, &o, &r.scene).unwrap();
+        chains += r.metrics.routing.label_chain;
+        for label in &r.scene.labels {
+            let route = r.scene.edges.iter().find(|e| e.id == label.edge).unwrap();
+            let through = (route.points.windows(2)).any(|p| label.bounds.intersects_segment(p[0], p[1]));
+            assert!(through, "seed {seed} edge {:?}", label.edge);
+        }
+    }
+    assert!(chains > 0, "no labeled chain exercised");
+}

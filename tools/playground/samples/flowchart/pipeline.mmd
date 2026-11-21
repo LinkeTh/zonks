@@ -1,0 +1,12 @@
+flowchart TB
+    Push([git push]) --> Lint
+    subgraph CI[Continuous integration]
+        Lint[Lint] --> Test[Unit tests]
+        Test --> Build[Build artifacts]
+    end
+    subgraph CD[Delivery]
+        Stage[Deploy to staging] --> Smoke{Smoke tests pass?}
+        Smoke -->|yes| Prod[Deploy to production]
+        Smoke -->|no| Rollback[Roll back]
+    end
+    Build --> Stage

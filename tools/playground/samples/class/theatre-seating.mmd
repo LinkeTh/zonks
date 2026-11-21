@@ -1,0 +1,25 @@
+classDiagram
+    class Performance {
+        +String title
+        +DateTime curtain
+        +availableSeats() int
+    }
+    class Seat {
+        +String row
+        +int number
+    }
+    class Ticket {
+        +String barcode
+        +price() Money
+    }
+    class Fare {
+        <<interface>>
+        +priceFor(Seat seat) Money
+    }
+    Auditorium "1" *-- "1..*" Seat : contains
+    Performance "*" --> "1" Auditorium : uses
+    Performance "1" -- "*" Ticket : issues
+    Ticket "*" --> "1" Seat : reserves
+    Ticket --> Fare : priced by
+    Fare <|.. StandardFare
+    Fare <|.. MatineeFare

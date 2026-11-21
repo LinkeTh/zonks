@@ -1,0 +1,16 @@
+sequenceDiagram
+    actor User
+    participant App@{ "type": "boundary" }
+    participant Auth@{ "type": "control" }
+    participant DB@{ "type": "database" }
+    User ->> App: Sign in
+    App ->> Auth: Verify credentials
+    Auth ->> DB: Look up account
+    DB -->> Auth: Account
+    alt Valid password
+        Auth -->> App: Session token
+        App -->> User: Welcome back
+    else Invalid password
+        Auth --x App: Rejected
+        App -->> User: Try again
+    end

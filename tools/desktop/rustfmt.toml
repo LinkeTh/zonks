@@ -1,0 +1,3 @@
+# Its own Cargo workspace, formatted with rustfmt defaults; this file stops
+# the repository root rustfmt.toml (max_width = 150) from applying here.
+edition = "2024"

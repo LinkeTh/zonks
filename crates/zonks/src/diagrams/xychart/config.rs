@@ -1,0 +1,144 @@
+//! The chart options (`xyChartConfig`) and theme (`themeVariables.xyChart`).
+
+use anyhow::{Context, Result, ensure};
+use serde_json::Value;
+
+/// `chartConfig.xAxis`/`yAxis`.
+#[derive(Clone, Debug)]
+pub(super) struct AxisConfig {
+    pub(super) show_label: bool,
+    pub(super) label_font_size: f64,
+    pub(super) label_padding: f64,
+    pub(super) show_title: bool,
+    pub(super) title_font_size: f64,
+    pub(super) title_padding: f64,
+    pub(super) show_tick: bool,
+    pub(super) tick_length: f64,
+    pub(super) tick_width: f64,
+    pub(super) show_axis_line: bool,
+    pub(super) axis_line_width: f64,
+    pub(super) label_rotation: f64,
+}
+
+/// `xyChartConfig`.
+pub(super) struct ChartConfig {
+    pub(super) width: f64,
+    pub(super) height: f64,
+    pub(super) title_font_size: f64,
+    pub(super) title_padding: f64,
+    pub(super) show_data_label: bool,
+    pub(super) show_data_label_outside_bar: bool,
+    pub(super) show_title: bool,
+    pub(super) show_legend: bool,
+    pub(super) legend_font_size: f64,
+    pub(super) legend_padding: f64,
+    pub(super) x_axis: AxisConfig,
+    pub(super) y_axis: AxisConfig,
+    pub(super) plot_reserved_space_percent: f64,
+}
+
+/// `chartThemeConfig` (`themeVariables.xyChart`).
+pub(super) struct Theme {
+    pub(super) background_color: String,
+    pub(super) title_color: String,
+    pub(super) x_axis: AxisTheme,
+    pub(super) y_axis: AxisTheme,
+    pub(super) legend_text_color: String,
+    pub(super) data_label_color: String,
+}
+
+#[derive(Clone)]
+pub(super) struct AxisTheme {
+    pub(super) title_color: String,
+    pub(super) label_color: String,
+    pub(super) tick_color: String,
+    pub(super) axis_line_color: String,
+}
+
+pub(super) fn number(v: &Value, key: &str) -> Result<f64> {
+    let n = match v.get(key) {
+        // Font sizes are only written as attributes and measured with: a
+        // numeric string (`"20"`) serves as the number.
+        // `legendFontSize` takes part in `+` (string concatenation).
+        Some(Value::String(s)) if key.ends_with("FontSize") && key != "legendFontSize" => {
+            s.parse::<f64>().ok().filter(|n| crate::output::dom::num(*n) == *s)
+        }
+        other => other.and_then(Value::as_f64),
+    }
+    .with_context(|| format!("numeric xyChart.{key}"))?;
+    ensure!(n.is_finite() && n.abs() <= 1e6, "xyChart.{key} outside the supported range");
+    Ok(n)
+}
+
+fn boolean(v: &Value, key: &str) -> Result<bool> {
+    v.get(key).and_then(Value::as_bool).with_context(|| format!("boolean xyChart.{key}"))
+}
+
+pub(super) fn string(v: &Value, key: &str) -> Result<String> {
+    Ok(v.get(key)
+        .and_then(Value::as_str)
+        .with_context(|| format!("themeVariables.xyChart.{key}"))?
+        .to_owned())
+}
+
+impl AxisConfig {
+    fn from(v: &Value) -> Result<Self> {
+        Ok(Self {
+            show_label: boolean(v, "showLabel")?,
+            label_font_size: number(v, "labelFontSize")?,
+            label_padding: number(v, "labelPadding")?,
+            show_title: boolean(v, "showTitle")?,
+            title_font_size: number(v, "titleFontSize")?,
+            title_padding: number(v, "titlePadding")?,
+            show_tick: boolean(v, "showTick")?,
+            tick_length: number(v, "tickLength")?,
+            tick_width: number(v, "tickWidth")?,
+            show_axis_line: boolean(v, "showAxisLine")?,
+            axis_line_width: number(v, "axisLineWidth")?,
+            label_rotation: number(v, "labelRotation")?,
+        })
+    }
+}
+
+impl ChartConfig {
+    /// `xyChart` of the configuration.
+    pub(super) fn from_config(xc: &Value) -> Result<Self> {
+        Ok(Self {
+            width: number(xc, "width")?,
+            height: number(xc, "height")?,
+            title_font_size: number(xc, "titleFontSize")?,
+            title_padding: number(xc, "titlePadding")?,
+            show_data_label: boolean(xc, "showDataLabel")?,
+            show_data_label_outside_bar: boolean(xc, "showDataLabelOutsideBar")?,
+            show_title: boolean(xc, "showTitle")?,
+            show_legend: boolean(xc, "showLegend")?,
+            legend_font_size: number(xc, "legendFontSize")?,
+            legend_padding: number(xc, "legendPadding")?,
+            x_axis: AxisConfig::from(&xc["xAxis"])?,
+            y_axis: AxisConfig::from(&xc["yAxis"])?,
+            plot_reserved_space_percent: number(xc, "plotReservedSpacePercent")?,
+        })
+    }
+}
+
+impl Theme {
+    /// `themeVariables.xyChart`.
+    pub(super) fn from_config(tc: &Value) -> Result<Self> {
+        let axis_theme = |prefix: &str| -> Result<AxisTheme> {
+            Ok(AxisTheme {
+                title_color: string(tc, &format!("{prefix}AxisTitleColor"))?,
+                label_color: string(tc, &format!("{prefix}AxisLabelColor"))?,
+                tick_color: string(tc, &format!("{prefix}AxisTickColor"))?,
+                axis_line_color: string(tc, &format!("{prefix}AxisLineColor"))?,
+            })
+        };
+        Ok(Self {
+            background_color: string(tc, "backgroundColor")?,
+            title_color: string(tc, "titleColor")?,
+            x_axis: axis_theme("x")?,
+            y_axis: axis_theme("y")?,
+            legend_text_color: string(tc, "legendTextColor")?,
+            data_label_color: string(tc, "dataLabelColor")?,
+        })
+    }
+}

@@ -1,0 +1,6 @@
+<defs>
+    <marker id="MERMAID_NATIVE_ID_stateDiagram-barbEnd" refX="19" refY="7" markerWidth="20" markerHeight="14" markerUnits="userSpaceOnUse"
+            orient="auto">
+        <path d="M 19,7 L9,13 L14,7 L9,1 Z"></path>
+    </marker>
+</defs>

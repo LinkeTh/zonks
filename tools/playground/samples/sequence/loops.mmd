@@ -1,0 +1,19 @@
+sequenceDiagram
+    box rgb(220,235,250) Client
+    actor Customer
+    participant Shop
+    end
+    box rgb(230,250,220) Backend
+    participant Orders@{ "type": "control" }
+    participant Queue@{ "type": "queue" }
+    end
+    Customer ->> Shop: Place order
+    Shop ->> Orders: Create order
+    par Notify
+        Orders ->> Queue: Publish event
+    and Confirm
+        Orders -->> Shop: Order id
+    end
+    loop Until shipped
+        Shop -->> Customer: Status update
+    end

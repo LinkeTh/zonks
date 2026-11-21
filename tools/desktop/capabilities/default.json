@@ -1,0 +1,22 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "The main window: core APIs, window title and close, message dialogs, the app's commands. File dialogs run natively (choose_diagram, choose_destination).",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    "core:window:allow-set-title",
+    "core:window:allow-destroy",
+    "dialog:allow-message",
+    "allow-engine-message",
+    "allow-stop-worker",
+    "allow-choose-diagram",
+    "allow-choose-destination",
+    "allow-export",
+    "allow-cancel-export",
+    "allow-read-file",
+    "allow-write-file",
+    "allow-load-session",
+    "allow-save-session"
+  ]
+}

@@ -1,0 +1,12 @@
+C4Dynamic
+    title Collecting a parcel from a locker
+    Person(recipient, "Recipient", "Has a pickup code")
+    Container(panel, "Locker panel", "Kiosk")
+    Container(door, "Door controller", "Firmware")
+    Container(booking, "Collection service", "API")
+    Rel(recipient, panel, "Enters code")
+    Rel(panel, booking, "Redeems code")
+    Rel(booking, door, "Releases latch")
+    Rel(door, recipient, "Lights pickup bay")
+    UpdateRelStyle(booking, door, $offsetX="-45", $offsetY="-15")
+    UpdateLayoutConfig($c4ShapeInRow="2")

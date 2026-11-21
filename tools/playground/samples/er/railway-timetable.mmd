@@ -1,0 +1,25 @@
+erDiagram
+    ROUTE ||--|{ TRIP : schedules
+    TRIP ||--|{ STOP_TIME : calls
+    STATION ||--o{ STOP_TIME : hosts
+    ROUTE {
+        string route_id PK
+        string public_name
+    }
+    TRIP {
+        int trip_id PK
+        string route_id FK
+        string operating_days
+    }
+    STOP_TIME {
+        int trip_id PK, FK
+        int stop_sequence PK
+        string station_code FK
+        time arrival
+        time departure
+    }
+    STATION {
+        string station_code PK
+        string name
+        int platforms
+    }

@@ -1,0 +1,614 @@
+//! Native MathML geometry, over the parsed DOM and fonts.
+use crate::output::svg_text::Mark;
+use crate::{
+    math::labels as math_labels,
+    math::metrics::{MathFonts, Token},
+};
+use anyhow::{Context, Result, ensure};
+use formel::mathmlparser::Form;
+mod operator {
+    pub use formel::mathmlparser::{Flags, Form};
+}
+#[expect(dead_code)]
+#[path = "../../assets/mathml-core/operator_dict.rs"]
+mod dictionary;
+use crate::text::html_tree::{ElementRef, Tree};
+use dictionary::DICTIONARY;
+
+fn half(x: f64) -> f64 {
+    x / 2.0
+}
+
+#[derive(Clone, Debug)]
+struct Operator {
+    left: f64,
+    right: f64,
+    large: bool,
+    horizontal: bool,
+}
+#[derive(Debug)]
+struct Box {
+    #[cfg(test)]
+    tag: String,
+    width: f64,
+    ascent: f64,
+    descent: f64,
+    operator: Option<Operator>,
+    children: Vec<(f64, f64, Box)>,
+    /// What draws the box itself (glyphs, rules), from its top left.
+    marks: Vec<Mark>,
+}
+impl Box {
+    fn new(_tag: &str, width: f64, ascent: f64, descent: f64) -> Self {
+        Self {
+            #[cfg(test)]
+            tag: _tag.to_owned(),
+            width,
+            ascent,
+            descent,
+            operator: None,
+            children: vec![],
+            marks: vec![],
+        }
+    }
+    fn height(&self) -> f64 {
+        self.ascent + self.descent
+    }
+    /// `color` on every mark of the subtree without its own.
+    fn colour(&mut self, color: &str) {
+        for mark in &mut self.marks {
+            mark.colour_unset(color);
+        }
+        for (_, _, child) in &mut self.children {
+            child.colour(color);
+        }
+    }
+}
+#[derive(Clone, Copy)]
+struct Style {
+    size: f64,
+    display: bool,
+}
+
+fn row(tag: &str, children: Vec<Box>, force_spacing: bool) -> Box {
+    let operator = if children.len() == 1 { children[0].operator.clone() } else { None };
+    let spacing = force_spacing || operator.is_none();
+    let mut out = Box::new(tag, 0.0, 0.0, 0.0);
+    for child in &children {
+        out.ascent = out.ascent.max(child.ascent);
+        out.descent = out.descent.max(child.descent);
+    }
+    for child in children {
+        if spacing && let Some(op) = &child.operator {
+            out.width += op.left;
+        }
+        let x = out.width;
+        out.width += child.width;
+        if spacing && let Some(op) = &child.operator {
+            out.width += op.right;
+        }
+        out.children.push((x, out.ascent - child.ascent, child));
+    }
+    out.operator = operator;
+    out
+}
+fn elements(el: ElementRef<'_>) -> Vec<ElementRef<'_>> {
+    el.child_elements().filter(|e| e.name() != "annotation").collect()
+}
+
+/// What an element's layout reads: its style and inherited operator form,
+/// the fonts and its depth, and the font's x-height, rule thickness and
+/// math axis at its size.
+struct Env<'f, 'a> {
+    style: Style,
+    inherited_form: Form,
+    fonts: &'f MathFonts<'a>,
+    depth: usize,
+    xh: f64,
+    thickness: f64,
+    axis: f64,
+}
+
+impl Env<'_, '_> {
+    /// A child's layout, one level deeper.
+    fn layout(&self, el: ElementRef<'_>, style: Style, form: Form) -> Result<Box> {
+        layout(el, style, form, self.fonts, self.depth + 1)
+    }
+}
+
+/// The box of `el` and its descendants.
+fn layout(el: ElementRef<'_>, mut style: Style, inherited_form: Form, fonts: &MathFonts<'_>, depth: usize) -> Result<Box> {
+    if depth > 64 {
+        return Err(crate::diagnostics::input_limit("math layout", "math layout depth exceeds native bound"));
+    }
+    let tag = el.name();
+    if let Some(display) = el.attr("displaystyle") {
+        style.display = match display {
+            "true" => true,
+            "false" => false,
+            _ => anyhow::bail!("unsupported math displaystyle"),
+        };
+    }
+    ensure!(
+        el.attr("mathsize").is_none() && el.attr("scriptlevel").is_none_or(|v| v == "0"),
+        "explicit math size/depth needs its own adapter"
+    );
+    // The attributes map to CSS `color` and `background-color`.
+    let colour = |attr: &str, property: &str| {
+        el.attr(attr)
+            .map(|v| crate::output::svg_text::css_paint(property, v))
+            .transpose()
+            .map(Option::flatten)
+    };
+    let (color, background) = (colour("mathcolor", "color")?, colour("mathbackground", "background-color")?);
+    let (xh, thickness) = fonts.constants(style.size)?;
+    let axis = xh / 2.0;
+    let cx = Env {
+        style,
+        inherited_form,
+        fonts,
+        depth,
+        xh,
+        thickness,
+        axis,
+    };
+    let mut out = match tag {
+        "mi" | "mn" | "mtext" => mtoken(el, tag, &cx),
+        "mo" => mo(el, tag, &cx),
+        "mspace" => mspace(el, tag, &cx),
+        "mfrac" => mfrac(el, tag, &cx),
+        "mover" | "munder" | "munderover" => munderover(el, tag, &cx),
+        "msqrt" => msqrt(el, tag, &cx),
+        "msup" | "msub" | "msubsup" => mscripts(el, tag, &cx),
+        "mtable" => mtable(el, tag, &cx),
+        "math" | "semantics" | "mrow" | "mstyle" | "mtd" | "menclose" => mrow(el, tag, &cx),
+        _ => anyhow::bail!("math layout for {tag} is not implemented"),
+    }?;
+    // `mathcolor` reaches every mark inside without its own colour;
+    // `mathbackground` fills the box behind them.
+    if let Some(color) = &color {
+        out.colour(color);
+    }
+    if let Some(background) = background {
+        out.marks.insert(
+            0,
+            Mark::Rule {
+                x: 0.0,
+                y: 0.0,
+                width: out.width,
+                height: out.height(),
+                color: Some(background),
+            },
+        );
+    }
+    Ok(out)
+}
+
+/// A token element (`mi`, `mn`, `mtext`).
+fn mtoken(el: ElementRef<'_>, tag: &str, cx: &Env<'_, '_>) -> Result<Box> {
+    let Env { style, fonts, .. } = *cx;
+    // As in Chromium (MathML Core), `mathvariant` values other than
+    // `normal` are ignored.
+    let token = fonts.token(tag, &el.text(), el.attr("mathvariant") == Some("normal"), style.size)?;
+    let mut out = Box::new(tag, token.width, token.ascent, token.descent);
+    out.marks = glyphs(fonts, &token, style.size, token.ascent, 1.0)?;
+    Ok(out)
+}
+
+/// The glyph marks of `token` at `size` with their baseline `y` below the
+/// box top, stretched vertically by `scale` around the box top.
+fn glyphs(fonts: &MathFonts<'_>, token: &Token, size: f64, y: f64, scale: f64) -> Result<Vec<Mark>> {
+    token
+        .runs
+        .iter()
+        .map(|run| {
+            let (family, weight, italic) = fonts.style(run.face)?;
+            Ok(Mark::Glyphs {
+                x: run.x,
+                y,
+                scale,
+                family,
+                weight,
+                italic,
+                size,
+                text: run.text.clone(),
+                color: None,
+            })
+        })
+        .collect()
+}
+
+/// An operator (`mo`): its dictionary entry, stretching and spacing.
+fn mo(el: ElementRef<'_>, tag: &str, cx: &Env<'_, '_>) -> Result<Box> {
+    let Env {
+        style,
+        inherited_form,
+        fonts,
+        axis,
+        ..
+    } = *cx;
+    let text = el.text();
+    ensure!(text.chars().count() == 1, "bounded single-scalar operator required");
+    let ch = text.chars().next().unwrap();
+    let form = el
+        .attr("form")
+        .map(str::parse::<Form>)
+        .transpose()
+        .map_err(|e| anyhow::anyhow!(e))?
+        .unwrap_or(inherited_form);
+    let entry = DICTIONARY
+        .iter()
+        .find(|e| e.character == ch && e.form == form)
+        .or_else(|| DICTIONARY.iter().find(|e| e.character == ch && e.form == Form::Infix))
+        .or_else(|| DICTIONARY.iter().find(|e| e.character == ch && e.form == Form::Prefix))
+        .or_else(|| DICTIONARY.iter().find(|e| e.character == ch && e.form == Form::Postfix));
+    let flags = entry.map_or(0, |e| e.flags);
+    let stretch = el.attr("stretchy").map_or(flags & 4 != 0, |v| v == "true");
+    let special = stretch || flags & 32 != 0 && style.display;
+    ensure!(!stretch || "()[]{}|^⏞→".contains(ch), "inline/other math stretching is not implemented");
+    let token = if special {
+        fonts.operator(&text, style.size)?
+    } else {
+        fonts.token("mtext", &text, true, style.size)?
+    };
+    let (mut ascent, mut descent) = (token.ascent, token.descent);
+    if special && flags & 1 != 0 {
+        let h = ascent + descent;
+        ascent = half(h) + axis;
+        descent = h - ascent;
+    }
+    let em = (style.size + 0.5).floor();
+    let space = |attr: &str, default: u8| -> Result<f64> {
+        if let Some(value) = el.attr(attr) {
+            Ok(value.strip_suffix("em").context("math operator spacing in em required")?.parse::<f64>()? * style.size)
+        } else {
+            Ok(f64::from(default) * em / 18.0)
+        }
+    };
+    let mut out = Box::new(tag, token.width, ascent, descent);
+    // The glyph's ink top on the box top.
+    out.marks = glyphs(fonts, &token, style.size, token.ascent, 1.0)?;
+    out.operator = Some(Operator {
+        left: space("lspace", entry.map_or(5, |e| e.lspace))?,
+        right: space("rspace", entry.map_or(5, |e| e.rspace))?,
+        large: flags & 32 != 0,
+        horizontal: stretch && "^⏞→".contains(ch),
+    });
+    Ok(out)
+}
+
+/// An `mspace` of an `em` width.
+fn mspace(el: ElementRef<'_>, tag: &str, cx: &Env<'_, '_>) -> Result<Box> {
+    let Env { style, .. } = *cx;
+    let width = el.attr("width").unwrap_or("0em");
+    Ok(Box::new(
+        tag,
+        width.strip_suffix("em").context("math space em required")?.parse::<f64>()? * style.size,
+        0.0,
+        0.0,
+    ))
+}
+
+/// A fraction (`mfrac`) with the default bar.
+fn mfrac(el: ElementRef<'_>, tag: &str, cx: &Env<'_, '_>) -> Result<Box> {
+    let Env { style, thickness, axis, .. } = *cx;
+    ensure!(el.attr("linethickness").is_none(), "custom fraction bar is not implemented");
+    let children = elements(el);
+    ensure!(children.len() == 2, "fraction requires two children");
+    let child_style = Style {
+        size: if style.display { style.size } else { style.size * 0.71 },
+        display: false,
+    };
+    let a = cx.layout(children[0], child_style, Form::Infix)?;
+    let b = cx.layout(children[1], child_style, Form::Infix)?;
+    let gap = thickness * if style.display { 3.0 } else { 1.0 };
+    let up = (axis + half(thickness) + gap + a.descent).max(0.0);
+    let down = (half(thickness) + gap + b.ascent - axis).max(0.0);
+    let ascent = (up + a.ascent).max(-down + b.ascent).max(0.0);
+    let descent = (-up + a.descent).max(down + b.descent).max(0.0);
+    let width = a.width.max(b.width);
+    let ax = 1.0 + half(width - a.width);
+    let bx = 1.0 + half(width - b.width);
+    let ay = ascent - up - a.ascent;
+    let by = ascent + down - b.ascent;
+    let mut out = Box::new(tag, width + 2.0, ascent, descent);
+    out.children = vec![(ax, ay, a), (bx, by, b)];
+    // The bar on the math axis, across the content.
+    out.marks = vec![Mark::Rule {
+        x: 1.0,
+        y: ascent - axis - half(thickness),
+        width,
+        height: thickness,
+        color: None,
+    }];
+    Ok(out)
+}
+
+/// `mover`, `munder` and `munderover`.
+fn munderover(el: ElementRef<'_>, tag: &str, cx: &Env<'_, '_>) -> Result<Box> {
+    let Env {
+        style,
+        inherited_form,
+        thickness,
+        axis,
+        ..
+    } = *cx;
+    let children = elements(el);
+    let both = tag == "munderover";
+    ensure!(children.len() == if both { 3 } else { 2 }, "under/over child count is invalid");
+    let base = cx.layout(children[0], style, inherited_form)?;
+    let fallback = base.operator.as_ref().is_none_or(|op| !op.large && !op.horizontal);
+    let extra = if fallback { thickness } else { 0.0 };
+    let gap = if fallback { 3.0 * thickness } else { 0.0 };
+    let accent = el.attr("accent") == Some("true");
+    let accent_under = el.attr("accentunder") == Some("true");
+    let child_style = |accent| Style {
+        size: if accent { style.size } else { style.size * 0.71 },
+        display: false,
+    };
+    let under = if tag != "mover" {
+        Some(cx.layout(children[1], child_style(accent_under), Form::Postfix)?)
+    } else {
+        None
+    };
+    let over = if tag != "munder" {
+        Some(cx.layout(children[if both { 2 } else { 1 }], child_style(accent), Form::Postfix)?)
+    } else {
+        None
+    };
+    let width = base
+        .width
+        .max(under.as_ref().map_or(0.0, |n| n.width))
+        .max(over.as_ref().map_or(0.0, |n| n.width));
+    let top = over.as_ref().map_or(0.0, |n| {
+        extra + n.height() + if fallback && accent { (axis - base.ascent).max(0.0) } else { gap }
+    });
+    let ascent = (top + base.ascent).max(0.0);
+    let under_y = ascent + base.descent + if fallback && accent_under { 0.0 } else { gap };
+    let descent = (base.descent
+        + under
+            .as_ref()
+            .map_or(0.0, |n| n.height() + extra + if fallback && accent_under { 0.0 } else { gap }))
+    .max(0.0);
+    let mut out = Box::new(tag, width, ascent, descent);
+    out.operator = base.operator.clone();
+    out.children.push((half(width - base.width), top, base));
+    if let Some(under) = under {
+        out.children.push((half(width - under.width), under_y, under));
+    }
+    if let Some(over) = over {
+        out.children.push((half(width - over.width), extra, over));
+    }
+    Ok(out)
+}
+
+/// A square root (`msqrt`) over the row of its children.
+fn msqrt(el: ElementRef<'_>, tag: &str, cx: &Env<'_, '_>) -> Result<Box> {
+    let Env {
+        style, fonts, xh, thickness, ..
+    } = *cx;
+    let mut boxes = vec![];
+    let children = elements(el);
+    for (i, child) in children.iter().enumerate() {
+        let form = if i == 0 {
+            Form::Prefix
+        } else if i + 1 == children.len() {
+            Form::Postfix
+        } else {
+            Form::Infix
+        };
+        boxes.push(cx.layout(*child, style, form)?);
+    }
+    let base = row("anonymous", boxes, false);
+    let surd = fonts.operator("√", style.size)?;
+    let extra = thickness;
+    let rule = thickness;
+    let gap = if style.display { thickness + xh / 4.0 } else { 5.0 * thickness / 4.0 };
+    let ascent = base.ascent + extra + rule + gap;
+    let descent = base.descent.max(surd.ascent + surd.descent + extra - ascent);
+    let mut out = Box::new(tag, surd.width + base.width, ascent, descent);
+    // The radical sign from below the gap to the box bottom (its glyph
+    // stretched vertically to that height), the overbar above the gap.
+    let ink = surd.ascent + surd.descent;
+    ensure!(ink > 0.0, "a radical glyph without ink");
+    let scale = ((ascent + descent - extra) / ink).max(1.0);
+    out.marks = glyphs(fonts, &surd, style.size, extra + surd.ascent * scale, scale)?;
+    out.marks.push(Mark::Rule {
+        x: surd.width,
+        y: extra,
+        width: base.width,
+        height: rule,
+        color: None,
+    });
+    // The source anonymous row is absent from the DOM box trace.
+    for (x, y, child) in base.children {
+        out.children.push((x + surd.width, y + ascent - base.ascent, child));
+    }
+    Ok(out)
+}
+
+/// `msup`, `msub` and `msubsup`.
+fn mscripts(el: ElementRef<'_>, tag: &str, cx: &Env<'_, '_>) -> Result<Box> {
+    let Env {
+        style, inherited_form, xh, ..
+    } = *cx;
+    let children = elements(el);
+    let both = tag == "msubsup";
+    ensure!(children.len() == if both { 3 } else { 2 }, "script child count is invalid");
+    let base = cx.layout(children[0], style, inherited_form)?;
+    let script_style = Style {
+        size: style.size * 0.71,
+        display: false,
+    };
+    let sub = if tag != "msup" {
+        Some(cx.layout(children[1], script_style, Form::Infix)?)
+    } else {
+        None
+    };
+    let sup = if tag != "msub" {
+        Some(cx.layout(children[if both { 2 } else { 1 }], script_style, Form::Infix)?)
+    } else {
+        None
+    };
+    let mut down = sub
+        .as_ref()
+        .map_or(0.0, |s| (xh / 3.0).max(base.descent + (xh / 2.0)).max(s.ascent - (4.0 * xh / 5.0)));
+    let mut up = sup
+        .as_ref()
+        .map_or(0.0, |s| (xh).max(base.ascent - (xh / 2.0)).max((xh / 4.0) + s.descent));
+    let space = ((style.size + 0.5).floor() / 5.0).floor();
+    if let (Some(sub), Some(sup)) = (&sub, &sup) {
+        let mut gap = (down - sub.ascent) + (up - sup.descent);
+        if gap < space {
+            let delta = ((4.0 * xh / 5.0) - (up - sup.descent)).max(0.0).min(space - gap);
+            up += delta;
+            gap += delta;
+            if gap < space {
+                down += space - gap;
+            }
+        }
+    }
+    let ascent = base.ascent.max(sup.as_ref().map_or(0.0, |s| s.ascent + up)).max(0.0);
+    let descent = base.descent.max(sub.as_ref().map_or(0.0, |s| s.descent + down)).max(0.0);
+    let width = base.width + space + sub.as_ref().map_or(0.0, |s| s.width).max(sup.as_ref().map_or(0.0, |s| s.width));
+    let mut out = Box::new(tag, width, ascent, descent);
+    out.operator = base.operator.clone();
+    let x = base.width;
+    let y = ascent - base.ascent;
+    out.children.push((0.0, y, base));
+    if let Some(sub) = sub {
+        out.children.push((x, ascent + down - sub.ascent, sub));
+    }
+    if let Some(sup) = sup {
+        out.children.push((x, ascent - up - sup.ascent, sup));
+    }
+    Ok(out)
+}
+
+/// A bounded `mtable` of `mtr` rows and `mtd` cells. A short row (KaTeX's
+/// `\\\\` gives a one-cell empty row) leaves its missing cells empty, as
+/// MathML table layout does.
+fn mtable(el: ElementRef<'_>, tag: &str, cx: &Env<'_, '_>) -> Result<Box> {
+    let Env { style, xh, axis, .. } = *cx;
+    let rows = elements(el);
+    ensure!(!rows.is_empty() && rows.len() <= 32, "bounded math table rows required");
+    let mut cells = vec![];
+    let mut columns = vec![];
+    for row in rows {
+        ensure!(row.name() == "mtr", "math table row required");
+        let mut boxes = vec![];
+        for (i, cell) in elements(row).into_iter().enumerate() {
+            ensure!(cell.name() == "mtd" && i < 32, "bounded math table cell required");
+            let node = cx.layout(cell, style, Form::Infix)?;
+            if columns.len() <= i {
+                columns.push(0.0_f64);
+            }
+            columns[i] = columns[i].max(node.width);
+            boxes.push(node);
+        }
+        ensure!(!boxes.is_empty(), "nonempty math table row required");
+        cells.push(boxes);
+    }
+    let (px, py) = ((style.size * 0.4), (xh * 0.5));
+    let width = columns.iter().map(|c| c + 2.0 * px).sum();
+    let mut children = vec![];
+    let mut top = 0.0;
+    for cells in cells {
+        let ascent = cells.iter().map(|c| c.ascent).fold(0.0_f64, f64::max) + py;
+        let descent = cells.iter().map(|c| c.descent).fold(0.0_f64, f64::max) + py;
+        let mut row = Box::new("mtr", width, ascent, descent);
+        let mut left = 0.0;
+        for (mut cell, col) in cells.into_iter().zip(&columns) {
+            let offset_x = px + half(col - cell.width);
+            let offset_y = ascent - cell.ascent;
+            for (x, y, _) in &mut cell.children {
+                *x += offset_x;
+                *y += offset_y;
+            }
+            cell.width = col + 2.0 * px;
+            cell.ascent = ascent;
+            cell.descent = descent;
+            let w = cell.width;
+            row.children.push((left, 0.0, cell));
+            left += w;
+        }
+        let h = row.height();
+        children.push((0.0, top, row));
+        top += h;
+    }
+    let ascent = half(top) + axis;
+    let mut out = Box::new(tag, width, ascent, top - ascent);
+    out.children = children;
+    Ok(out)
+}
+
+/// A row of children, with operator forms by position.
+fn mrow(el: ElementRef<'_>, tag: &str, cx: &Env<'_, '_>) -> Result<Box> {
+    let Env { style, inherited_form, .. } = *cx;
+    let children = elements(el);
+    if children.len() > 512 {
+        return Err(crate::diagnostics::input_limit("math layout", "math row exceeds native bound"));
+    }
+    let mut boxes = vec![];
+    for (i, child) in children.iter().enumerate() {
+        let form = if children.len() == 1 {
+            inherited_form
+        } else if i == 0 {
+            Form::Prefix
+        } else if i + 1 == children.len() {
+            Form::Postfix
+        } else {
+            Form::Infix
+        };
+        boxes.push(cx.layout(*child, style, form)?);
+    }
+    Ok(row(tag, boxes, tag == "math"))
+}
+#[cfg(test)]
+fn measure(tex: &str, fonts: &MathFonts<'_>) -> Result<Box> {
+    measure_at(tex, fonts, 14.0)
+}
+
+fn measure_at(tex: &str, fonts: &MathFonts<'_>, size: f64) -> Result<Box> {
+    let raw = math_labels::render(tex)?;
+    let html = Tree::parse_fragment_scripting(&raw, "body");
+    let root = html
+        .node(html.fragment_root())
+        .descendants()
+        .filter_map(|n| n.element())
+        .find(|e| e.name() == "math")
+        .context("native MathML root")?;
+    layout(root, Style { size, display: true }, Form::Infix, fonts, 0)
+}
+
+/// A laid-out formula: its box and the marks that draw it, from the box's
+/// top left.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Drawing {
+    pub width: f64,
+    pub height: f64,
+    pub marks: Vec<Mark>,
+}
+
+/// The display-mode layout of `tex` at `size` px, drawn.
+pub(crate) fn draw(tex: &str, fonts: &MathFonts<'_>, size: f64) -> Result<Drawing> {
+    fn flatten(node: &Box, x: f64, y: f64, out: &mut Vec<Mark>) {
+        for mark in &node.marks {
+            out.push(mark.translated(x, y));
+        }
+        for (cx, cy, child) in &node.children {
+            flatten(child, x + cx, y + cy, out);
+        }
+    }
+    let node = measure_at(tex, fonts, size)?;
+    let mut marks = vec![];
+    flatten(&node, 0.0, 0.0, &mut marks);
+    Ok(Drawing {
+        width: node.width,
+        height: node.height(),
+        marks,
+    })
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,488 @@
+//! Mermaid's sequence `svgDraw.js` (with `svgDrawCommon.ts` and
+//! `actorBands.ts`): the participant shapes, text, loops, activations,
+//! boxes, popups and the static definitions, drawn into [`Dom`].
+use super::conf::{Conf, FontConf};
+use crate::output::dom::{Dom, NodeId, num};
+use crate::text::fonts::FontBook;
+use anyhow::{Context, Result, ensure};
+use serde_json::{Map, Value};
+use std::cell::RefCell;
+use std::collections::HashMap;
+
+mod actor;
+mod blocks;
+mod boxed_actors;
+mod defs;
+mod figure_actors;
+mod popup;
+
+pub(crate) const ACTOR_TYPE_WIDTH: f64 = 18.0 * 2.0;
+const ACTOR_GLYPH_TOP: f64 = -5.0;
+const ACTOR_GLYPH_BOTTOM: f64 = 60.0;
+const ACTOR_GLYPH_HEIGHT: f64 = ACTOR_GLYPH_BOTTOM - ACTOR_GLYPH_TOP;
+pub(crate) const GLYPH_BAND_HEIGHT: f64 = 44.0;
+const GLYPH_LABEL_GAP: f64 = 6.0;
+const LABEL_LIFELINE_GAP: f64 = 6.0;
+const ZERO_WIDTH_SPACE: &str = "\u{200b}";
+
+/// `actorStackHeight(textHeight)`.
+pub(crate) fn actor_stack_height(text_height: f64) -> f64 {
+    GLYPH_BAND_HEIGHT + GLYPH_LABEL_GAP + text_height + LABEL_LIFELINE_GAP
+}
+
+/// An actor with its rendering data.
+#[derive(Clone, Debug)]
+pub(crate) struct RActor {
+    pub(crate) name: String,
+    pub(crate) description: String,
+    pub(crate) wrap: bool,
+    pub(crate) kind: String,
+    pub(crate) seq_box: Option<usize>,
+    pub(crate) prev_actor: Option<String>,
+    pub(crate) next_actor: Option<String>,
+    pub(crate) links: super::db::Links,
+    pub(crate) properties: Map<String, Value>,
+    pub(crate) x: f64,
+    pub(crate) width: f64,
+    pub(crate) height: f64,
+    pub(crate) margin: Option<f64>,
+    pub(crate) starty: f64,
+    pub(crate) stopy: Option<f64>,
+    pub(crate) actor_cnt: Option<i64>,
+    pub(crate) rect_data: Option<Rect>,
+    pub(crate) actor_text_height: Option<f64>,
+}
+
+/// `getNoteRect()` with the fields the shapes set.
+#[derive(Clone, Debug)]
+pub(crate) struct Rect {
+    pub(crate) x: f64,
+    pub(crate) y: f64,
+    pub(crate) width: f64,
+    pub(crate) height: f64,
+    pub(crate) fill: Option<String>,
+    pub(crate) stroke: Option<String>,
+    pub(crate) rx: f64,
+    pub(crate) ry: f64,
+    pub(crate) name: Option<String>,
+    pub(crate) class: Option<String>,
+}
+
+impl Rect {
+    pub(crate) fn note() -> Self {
+        Self {
+            x: 0.0,
+            y: 0.0,
+            width: 100.0,
+            height: 100.0,
+            fill: Some("#EDF2AE".into()),
+            stroke: Some("#666".into()),
+            rx: 0.0,
+            ry: 0.0,
+            name: None,
+            class: None,
+        }
+    }
+}
+
+/// A `textObj` for `drawText`.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct TextData {
+    pub(crate) x: f64,
+    pub(crate) y: f64,
+    pub(crate) width: Option<f64>,
+    pub(crate) height: Option<f64>,
+    pub(crate) text: String,
+    pub(crate) class: Option<String>,
+    pub(crate) dy: Option<String>,
+    pub(crate) fill: Option<String>,
+    pub(crate) font: Option<FontConf>,
+    pub(crate) anchor: Option<String>,
+    pub(crate) valign: Option<String>,
+    pub(crate) text_margin: f64,
+    pub(crate) tspan: bool,
+    pub(crate) dominant_baseline: Option<String>,
+    pub(crate) alignment_baseline: Option<String>,
+}
+
+/// The header or footer band geometry (`actorBands.ts`).
+#[derive(Clone, Copy, Debug)]
+struct Bands {
+    lifeline_start_y: f64,
+    glyph_bottom_y: f64,
+    label_center_y: f64,
+}
+
+/// A [`Draw::dims`] measurement's inputs: text, family, size and weight.
+type DimsKey = (String, String, u64, u16);
+
+pub(crate) struct Draw<'a> {
+    pub(crate) dom: Dom,
+    pub(crate) conf: &'a Conf,
+    pub(crate) book: &'a FontBook<'a>,
+    /// This render's measurements, so each text is measured once per font.
+    pub(crate) dims_memo: RefCell<HashMap<DimsKey, (f64, f64, f64)>>,
+    pub(crate) id: String,
+    /// The lifelines drawn so far, less one (Mermaid's `actorCnt`).
+    pub(crate) actor_cnt: i64,
+}
+
+const COLOR_THEMES: [&str; 2] = ["redux-color", "redux-dark-color"];
+
+/// `paletteColor(palette, index)`.
+fn palette_color(palette: &Value, index: usize) -> Option<String> {
+    let a = palette.as_array().filter(|a| !a.is_empty())?;
+    a[index % a.len()].as_str().map(str::to_owned)
+}
+
+/// `common.lineBreakRegex` splits.
+pub(crate) fn split_breaks(text: &str) -> Vec<&str> {
+    crate::text::measure::split_line_breaks(text)
+}
+
+impl Draw<'_> {
+    /// The id of the element `name` of lifeline `cnt`: the diagram's id
+    /// first, so ids stay unique on a page with several diagrams.
+    pub(crate) fn actor_id(&self, name: &str, cnt: i64) -> String {
+        format!("{}-{name}{cnt}", self.id)
+    }
+
+    /// The id of a shape part of actor `a`, `-bottom` on its footer copy.
+    fn actor_part_id(&self, name: &str, a: &RActor, footer: bool) -> Result<String> {
+        let cnt = a.actor_cnt.context("an actor part before its lifeline")?;
+        let bottom = if footer { "-bottom" } else { "" };
+        Ok(format!("{}{bottom}", self.actor_id(name, cnt)))
+    }
+
+    pub(crate) fn root(&self) -> NodeId {
+        Dom::ROOT
+    }
+
+    fn color_theme(&self) -> bool {
+        COLOR_THEMES.contains(&self.conf.theme.as_str())
+    }
+
+    fn neo(&self) -> bool {
+        self.conf.look == "neo"
+    }
+
+    fn drop_shadow(&self) -> String {
+        format!("url(#{}-drop-shadow)", self.id)
+    }
+
+    /// `calculateTextDimensions(text, font)`: `(width, height, lineHeight)`.
+    pub(crate) fn dims(&self, text: &str, font: &FontConf) -> Result<(f64, f64, f64)> {
+        let (size, css) = font.size()?;
+        ensure!(css.ends_with("px"), "font size {css} is not implemented");
+        ensure!(!font.family.is_empty(), "sequence fonts without a family");
+        let weight = font.weight()?;
+        let key = (text.to_owned(), font.family.clone(), size.to_bits(), weight);
+        if let Some(dims) = self.dims_memo.borrow().get(&key) {
+            return Ok(*dims);
+        }
+        let dims = crate::text::measure::calculate_text_dimensions(self.book, text, &font.family, size, weight)?;
+        self.dims_memo.borrow_mut().insert(key, dims);
+        Ok(dims)
+    }
+
+    /// `utils.wrapLabel(label, maxWidth, font)`.
+    pub(crate) fn wrap_label(&self, label: &str, max_width: f64, font: &FontConf) -> Result<String> {
+        crate::text::measure::wrap_label(label, max_width, &|t: &str| Ok(self.dims(t, font)?.0))
+    }
+
+    /// The SVG text box height of `text` in `font` (`getBBox().height`).
+    fn text_bbox_height(&self, text: &str, font: &FontConf) -> Result<f64> {
+        let (size, _) = font.size()?;
+        // A dropped declaration inherits the diagram root's family: the
+        // theme's `fontFamily` up to the `;` that ends it in the stylesheet.
+        let family = if crate::text::fonts::dropped_family(&font.family) {
+            let root = self
+                .conf
+                .theme_variables
+                .get("fontFamily")
+                .and_then(serde_json::Value::as_str)
+                .context("sequence text without a family")?;
+            root.split(';').next().unwrap_or(root).to_owned()
+        } else {
+            font.family.clone()
+        };
+        let f = self.book.font(&family, font.weight()?, false, size)?;
+        let b = crate::text::measure::svg_text_box_at(self.book, &[(f, text.to_owned())], 0.0)?;
+        Ok(b.height)
+    }
+
+    /// `svgDrawCommon.drawRect` (and `svgDraw.drawRect`'s neo `data-look`).
+    pub(crate) fn draw_rect(&mut self, elem: NodeId, r: &Rect) -> NodeId {
+        let neo = self.neo();
+        self.draw_rect_look(elem, r, neo)
+    }
+
+    /// `svgDrawCommon.drawRect`, with the neo `data-look` when `neo`.
+    fn draw_rect_look(&mut self, elem: NodeId, r: &Rect, neo: bool) -> NodeId {
+        let d = &mut self.dom;
+        let rect = d.append(elem, "rect");
+        d.attr_num(rect, "x", r.x);
+        d.attr_num(rect, "y", r.y);
+        match &r.fill {
+            Some(f) => d.attr(rect, "fill", f.as_str()),
+            None => d.remove_attr(rect, "fill"),
+        }
+        match &r.stroke {
+            Some(s) => d.attr(rect, "stroke", s.as_str()),
+            None => d.remove_attr(rect, "stroke"),
+        }
+        d.attr_num(rect, "width", r.width);
+        d.attr_num(rect, "height", r.height);
+        if let Some(n) = r.name.as_ref().filter(|n| !n.is_empty()) {
+            d.attr(rect, "name", n.as_str());
+        }
+        if r.rx != 0.0 && !r.rx.is_nan() {
+            d.attr_num(rect, "rx", r.rx);
+        }
+        if r.ry != 0.0 && !r.ry.is_nan() {
+            d.attr_num(rect, "ry", r.ry);
+        }
+        if let Some(c) = r.class.as_ref().filter(|c| !c.is_empty()) {
+            d.attr(rect, "class", c.as_str());
+        }
+        if neo {
+            self.dom.attr(rect, "data-look", "neo");
+        }
+        rect
+    }
+
+    /// `svgDrawCommon.drawBackgroundRect(elem, bounds)`.
+    #[expect(clippy::too_many_arguments)]
+    pub(crate) fn draw_background_rect(
+        &mut self,
+        elem: NodeId,
+        startx: f64,
+        starty: f64,
+        stopx: f64,
+        stopy: f64,
+        fill: Option<String>,
+        stroke: Option<String>,
+    ) {
+        let r = Rect {
+            x: startx,
+            y: starty,
+            width: stopx - startx,
+            height: stopy - starty,
+            fill,
+            stroke,
+            rx: 0.0,
+            ry: 0.0,
+            name: None,
+            class: Some("rect".into()),
+        };
+        // `svgDrawCommon.drawRect`: without the neo `data-look`.
+        let rect = self.draw_rect_look(elem, &r, false);
+        self.dom.lower(rect);
+    }
+
+    /// `drawText(elem, textData)`: one `<text>` per line.
+    pub(crate) fn draw_text(&mut self, elem: NodeId, t: &mut TextData) -> Result<Vec<(NodeId, f64)>> {
+        let lines: Vec<String> = split_breaks(&t.text).iter().map(|s| (*s).to_owned()).collect();
+        let (font_size, font_px) = match &t.font {
+            Some(f) => {
+                let (n, css) = f.size()?;
+                (Some(n), Some(css))
+            }
+            None => (None, None),
+        };
+        let mut prev_text_height = 0.0;
+        let mut text_height = 0.0;
+        let valigned = t.valign.is_some() && t.text_margin > 0.0;
+        let (y0, margin, valign) = (t.y, t.text_margin, t.valign.clone());
+        let yfunc = move |prev: f64, height: f64| -> f64 {
+            if !valigned {
+                return y0;
+            }
+            match valign.as_deref() {
+                Some("top" | "start") => (y0 + margin + 0.5).floor(),
+                Some("middle" | "center") => (y0 + (prev + height + margin) / 2.0 + 0.5).floor(),
+                Some("bottom" | "end") => (y0 + (prev + height + 2.0 * margin) - margin + 0.5).floor(),
+                _ => y0,
+            }
+        };
+        align_anchor(t);
+        let mut out = vec![];
+        for (i, line) in lines.iter().enumerate() {
+            let mut dy = 0.0;
+            if t.text_margin == 0.0
+                && let Some(size) = font_size
+            {
+                dy = i as f64 * size;
+            }
+            let d = &mut self.dom;
+            let text = d.append(elem, "text");
+            d.attr_num(text, "x", t.x);
+            d.attr_num(text, "y", yfunc(prev_text_height, text_height));
+            text_line_attrs(d, text, t, font_px.as_deref(), dy)?;
+            let line = crate::text::sanitize::text_value(line);
+            let content = if line.is_empty() { ZERO_WIDTH_SPACE } else { line.as_str() };
+            // d3's `text()`: markup stays text (escaped on output).
+            if t.tspan {
+                let span = d.append(text, "tspan");
+                d.attr_num(span, "x", t.x);
+                if let Some(fill) = &t.fill {
+                    d.attr(span, "fill", fill.as_str());
+                }
+                d.text(span, content);
+            } else {
+                d.text(text, content);
+            }
+            let mut height = 0.0;
+            if valigned || t.class.as_deref() == Some("noteText") || t.class.as_deref() == Some("loopText") {
+                let font = t.font.clone().context("measured text without a font")?;
+                height = self.text_bbox_height(content, &font)?;
+            }
+            if valigned {
+                text_height += height;
+                prev_text_height = text_height;
+            }
+            out.push((text, height));
+        }
+        Ok(out)
+    }
+
+    /// `drawLabel(elem, txtObject)`: the label box polygon and its text.
+    fn draw_label(&mut self, elem: NodeId, t: &mut TextData) -> Result<NodeId> {
+        let (x, y) = (t.x, t.y);
+        let (w, h) = (t.width.unwrap_or(f64::NAN), t.height.unwrap_or(f64::NAN));
+        let cut = 7.0;
+        let points = format!(
+            "{},{} {},{} {},{} {},{} {},{}",
+            num(x),
+            num(y),
+            num(x + w),
+            num(y),
+            num(x + w),
+            num(y + h - cut),
+            num(x + w - cut * 1.2),
+            num(y + h),
+            num(x),
+            num(y + h)
+        );
+        let polygon = self.dom.append(elem, "polygon");
+        self.dom.attr(polygon, "points", points);
+        self.dom.attr(polygon, "class", "labelBox");
+        t.y += h / 2.0;
+        self.draw_text(elem, t)?;
+        Ok(polygon)
+    }
+
+    /// `_drawTextCandidateFunc(conf)` (`byTspan`): one text per line,
+    /// centred in the box.
+    #[expect(clippy::too_many_arguments)]
+    fn text_candidate(&mut self, content: &str, g: NodeId, x: f64, y: f64, width: f64, height: f64, class: &str) -> Result<()> {
+        ensure!(
+            self.conf.text_placement.is_empty() || self.conf.text_placement == "tspan",
+            "sequence textPlacement {} is not implemented",
+            self.conf.text_placement
+        );
+        ensure!(!has_katex(content), "KaTeX in sequence labels is not implemented");
+        let (size, px) = self.conf.actor_font.size()?;
+        let weight = self.conf.actor_font.weight_css();
+        let family = self.conf.actor_font.family.clone();
+        let lines = split_breaks(content);
+        let count = lines.len() as f64;
+        for (i, line) in lines.iter().enumerate() {
+            let dy = i as f64 * size - (size * (count - 1.0)) / 2.0;
+            let d = &mut self.dom;
+            let text = d.append(g, "text");
+            d.attr_num(text, "x", x + width / 2.0);
+            d.attr_num(text, "y", y);
+            d.style(text, "text-anchor", Some("middle"))?;
+            d.style(text, "font-size", Some(&px))?;
+            d.style(text, "font-weight", Some(&weight))?;
+            d.style(text, "font-family", Some(&family))?;
+            let span = d.append(text, "tspan");
+            d.attr_num(span, "x", x + width / 2.0);
+            d.attr_num(span, "dy", dy);
+            d.text(span, &crate::text::sanitize::text_value(line));
+            d.attr_num(text, "y", y + height / 2.0);
+            d.attr(text, "dominant-baseline", "central");
+            d.attr(text, "alignment-baseline", "central");
+            d.attr(text, "class", class);
+        }
+        Ok(())
+    }
+}
+
+/// `drawText`'s anchor handling: moves `x` to the anchor and sets the
+/// middle baselines when the text has an anchor and a width.
+fn align_anchor(t: &mut TextData) {
+    let (Some(anchor), Some(width)) = (t.anchor.clone(), t.width) else {
+        return;
+    };
+    let (x, a) = match anchor.as_str() {
+        "left" | "start" => ((t.x + t.text_margin + 0.5).floor(), "start"),
+        "middle" | "center" => ((t.x + width / 2.0 + 0.5).floor(), "middle"),
+        "right" | "end" => ((t.x + width - t.text_margin + 0.5).floor(), "end"),
+        _ => return,
+    };
+    t.x = x;
+    t.anchor = Some(a.into());
+    t.dominant_baseline = Some("middle".into());
+    t.alignment_baseline = Some("middle".into());
+}
+
+/// The anchor, font, fill, class and `dy` attributes of one `drawText` line.
+fn text_line_attrs(d: &mut Dom, text: NodeId, t: &TextData, font_px: Option<&str>, dy: f64) -> Result<()> {
+    if let Some(a) = &t.anchor {
+        d.attr(text, "text-anchor", a.as_str());
+        if let Some(b) = &t.dominant_baseline {
+            d.attr(text, "dominant-baseline", b.as_str());
+        }
+        if let Some(b) = &t.alignment_baseline {
+            d.attr(text, "alignment-baseline", b.as_str());
+        }
+    }
+    if let Some(f) = &t.font {
+        d.style(text, "font-family", Some(&f.family))?;
+    }
+    if let Some(px) = font_px {
+        d.style(text, "font-size", Some(px))?;
+    }
+    if let Some(f) = &t.font {
+        d.style(text, "font-weight", Some(&f.weight_css()))?;
+    }
+    if let Some(fill) = &t.fill {
+        d.attr(text, "fill", fill.as_str());
+    }
+    if let Some(c) = &t.class {
+        d.attr(text, "class", c.as_str());
+    }
+    if let Some(dy_attr) = &t.dy {
+        d.attr(text, "dy", dy_attr.as_str());
+    } else if dy != 0.0 {
+        d.attr_num(text, "dy", dy);
+    }
+    Ok(())
+}
+
+/// A loop model (`createLoop`).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct LoopModel {
+    pub(crate) startx: Option<f64>,
+    pub(crate) starty: f64,
+    pub(crate) stopx: Option<f64>,
+    pub(crate) stopy: Option<f64>,
+    pub(crate) title: Option<String>,
+    pub(crate) height: f64,
+    pub(crate) fill: Option<String>,
+    pub(crate) sections: Option<Vec<Section>>,
+    pub(crate) section_titles: Option<Vec<Option<String>>>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Section {
+    pub(crate) y: f64,
+    pub(crate) height: f64,
+}
+
+/// `hasKatex(text)`: `$$…$$`.
+pub(crate) fn has_katex(text: &str) -> bool {
+    text.find("$$").is_some_and(|i| text[i + 2..].contains("$$"))
+}

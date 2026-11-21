@@ -1,0 +1,348 @@
+//! Failure categories, messages and sites.
+use super::*;
+
+#[test]
+fn flowchart_inputs_outside_the_verified_subset_fail_or_stay_escaped() {
+    let render = |config: Value, source: &str| {
+        let mut session = EngineSession::new(crate::fonts::default());
+        session.initialize(Some(&config));
+        session.render_svg(source, "e").map_err(|e| e.message)
+    };
+    // An animation name cannot leave the class attribute.
+    let svg = render(
+        json!({}),
+        "flowchart TD\n  A e1@--> B\n  e1@{ animation: \"slow\\\" onmouseover=\\\"x\" }\n",
+    )
+    .unwrap();
+    assert!(!svg.contains("\" onmouseover"), "{svg}");
+    assert!(svg.contains("edge-animation-slow&quot; onmouseover=&quot;x"), "{svg}");
+    // A classDef border changes no label size (labels are SVG text).
+    assert!(render(json!({}), "flowchart TD\n  A[Hello]:::x\n  classDef x border:5px solid red\n").is_ok());
+    // Fractional font sizes need Blink's line-height rounding.
+    assert!(render(json!({}), "flowchart TD\n  A[Hello]:::x\n  classDef x font-size:16.1px\n").is_err());
+    // JavaScript number literals roughjs would read differently.
+    assert!(
+        render(
+            json!({"look": "handDrawn", "handDrawnSeed": 1}),
+            "flowchart TD\n  A[Hello]\n  style A stroke-dasharray:0b10 0o10\n"
+        )
+        .is_err()
+    );
+    // An icon shape without an icon paints no fallback icon upstream.
+    assert!(render(json!({}), "flowchart TB\n  A@{ shape: icon, label: \"Hi\" }\n").is_err());
+    // themeCSS comments need CSS tokenization.
+    assert!(render(json!({"themeCSS": "/* } */ .node rect { fill:red }"}), "flowchart TD\n  A --> B\n").is_err());
+}
+
+/// Class ids count per render: a failed render before does not shift them
+/// (Mermaid's module-level `classCounter` would).
+#[test]
+fn class_ids_do_not_count_earlier_renders() {
+    let mut session = EngineSession::new(crate::fonts::default());
+    session.initialize(Some(&json!({"fontFamily": "courier", "handDrawnSeed": 1})));
+    // `addAnnotation` on a class that does not exist fails after `class A`
+    // took id 0.
+    assert!(session.render_svg("classDiagram\nclass A\n<<interface>> Missing\n", "a").is_err());
+    let svg = session.render_svg("classDiagram\nclass B\n", "b").unwrap();
+    assert!(svg.contains("b-classId-B-0"), "{svg}");
+}
+
+#[test]
+fn errors_name_the_cause_and_where_it_happened() {
+    let render = |config: Value, source: &str| {
+        let mut session = EngineSession::new(crate::fonts::default());
+        session.initialize(Some(&config));
+        session.render_svg(source, "e").unwrap_err()
+    };
+    // An unsupported node style: the node's id, position and stage.
+    let e = render(
+        json!({}),
+        "flowchart TD\n  A[Start] --> B\n  B --> C@{ shape: bow-rect, label: \"x\" }\n  style C stroke-dasharray:0x5\n",
+    );
+    assert_eq!(e.category, ErrorCategory::Unsupported);
+    // The message is the cause; the sites are fields, and `Display`
+    // writes them all.
+    assert!(!e.message.contains("node `C`"), "{}", e.message);
+    assert!(e.to_string().contains("node `C`"), "{e}");
+    assert_eq!(e.sites.node.as_deref(), Some("C"));
+    assert_eq!(e.location, Some(Location { line: 3, column: 9 }));
+    assert_eq!(e.sites.stage.as_deref(), Some("flowchart measurement"));
+    assert_eq!(e.sites.diagram.as_deref(), Some("flowchart"));
+    // A syntax error, positioned in the source (after the front matter).
+    let e = render(json!({}), "---\ntitle: T\n---\nflowchart TD\n  A --> B)\n");
+    assert!(e.is_parse_diagnostic(), "{e:?}");
+    assert!(
+        e.message.starts_with("Parse error on line 5, column 10: unexpected `)` in a flowchart"),
+        "{}",
+        e.message
+    );
+    assert_eq!(e.location.unwrap().line, 5);
+    // Architecture too: its parser reads the render's preprocessing of the
+    // source (front matter and comment lines before the error count).
+    let e = render(
+        json!({}),
+        "---\ntitle: T\n---\n%% c\narchitecture-beta\n  service a(db)[A]\n  junk here\n",
+    );
+    assert!(e.message.starts_with("Parse error on line 7, column 8:"), "{}", e.message);
+    assert_eq!(e.location, Some(Location { line: 7, column: 8 }));
+    // Before configuring the diagram, errors report the source and session as given.
+    let source = "---\nconfig:\n  theme: forest\n---\nflowchart TD\n  A --> B\n";
+    let e = render(json!({"maxTextSize": "invalid"}), source);
+    assert_eq!(e.category, ErrorCategory::Unsupported);
+    assert_eq!(e.sites.diagram.as_deref(), Some("---"));
+    assert_eq!(e.sites.configured, ["maxTextSize"]);
+    // Once configured, errors report the processed diagram and all user settings.
+    let e = render(json!({"securityLevel": "sandbox"}), source);
+    assert_eq!(e.category, ErrorCategory::Unsupported);
+    assert_eq!(e.sites.config.as_deref(), Some("securityLevel"));
+    assert_eq!(e.sites.diagram.as_deref(), Some("flowchart"));
+    assert_eq!(e.sites.configured, ["securityLevel", "theme"]);
+    // A renderer profile gate: the family and the configured keys.
+    let e = render(json!({"theme": "forest"}), "classDiagram\n  A <|-- B\n  style A padding:4px\n");
+    assert_eq!(e.sites.diagram.as_deref(), Some("classDiagram"));
+    assert!(e.sites.configured.contains(&"theme".to_owned()), "{e:?}");
+    assert!(e.to_string().contains("configured: theme"), "{e}");
+    let at = |e: &RenderError| e.location.map(|l| (l.line, l.column));
+    // Positions come from the parse, not text search: the comment and
+    // the label naming `B` do not move them.
+    let e = render(
+        json!({}),
+        "flowchart TD\n  %% B is special\n  A[\"B\"] --> C\n  C --> B@{ shape: bow-rect }\n  style B stroke-dasharray:0x5\n",
+    );
+    assert_eq!(at(&e), Some((4, 9)), "{e:?}");
+    // The failing one of two edges between the same nodes.
+    let e = render(json!({}), "flowchart TD\n  A --> B\n  A e1@--> B\n  e1@{ animation: [slow] }\n");
+    assert_eq!(e.sites.edge.as_ref().map(|e| e.id.as_str()), Some("e1"), "{e:?}");
+    assert_eq!(at(&e).map(|l| l.0), Some(3), "{e:?}");
+    // A failing statement: its own position.
+    let e = render(json!({}), "flowchart TD\n  A --> B\n  linkStyle 9 stroke:red\n");
+    assert_eq!(e.location.unwrap().line, 3, "{e}");
+    // Rewritten parser input (entities): no position rather than a
+    // wrong one.
+    let e = render(json!({}), "flowchart TD\n  A[\"#35;\"] --> B)\n");
+    assert!(e.is_parse_diagnostic() || e.location.is_none(), "{e:?}");
+    if let Some(l) = &e.location {
+        assert_eq!(l.column, 16, "{e:?}");
+    }
+    // The dagre path names the element too.
+    let e = render(
+        json!({"layout": "dagre"}),
+        "flowchart TD\n  A --> B@{ shape: bow-rect }\n  style B stroke-dasharray:0x5\n",
+    );
+    assert_eq!(e.sites.node.as_deref(), Some("B"));
+    // Ids are unique per element kind: edge `e1` is not node `e1`.
+    let e = render(json!({}), "flowchart TD\n  e1\n  A e1@--> B\n  e1@{ animation: [slow] }\n");
+    assert_eq!(at(&e).map(|l| l.0), Some(3), "{e}");
+    // A syntax error at the end of the input.
+    for source in ["flowchart TD\nA[", "flowchart TD\nA[\n"] {
+        let e = render(json!({}), source);
+        assert!(e.is_parse_diagnostic(), "{e:?}");
+        assert_eq!(e.location.unwrap().line, 2, "{source:?}");
+        assert!(e.message.contains("error on line 2"), "{e:?}");
+    }
+    // Parse diagnostics stay parse diagnostics without a position.
+    let e = render(json!({}), "flowchart TD\n  A[\"#35;\"] --> B)\n");
+    assert!(e.is_parse_diagnostic(), "{e:?}");
+    // Inputs a parser rewrites further (lines joined or dropped) report
+    // the right line or none; a dropped declaration semicolon does not
+    // shift the column.
+    for (source, expected) in [
+        ("flowchart TD\nA{B}\n\n)\n", 4),
+        ("treeView-beta\nroot\n├── good\n│\n:::invalid\n", 5),
+        ("flowchart TD\nstyle A fill:#fff;)\n", 2),
+    ] {
+        let e = render(json!({}), source);
+        if let Some(l) = e.location {
+            assert_eq!(l.line, expected, "{source:?}: {e}");
+        }
+        if source.contains(";)") {
+            assert_ne!(at(&e), Some((2, 18)), "{e}");
+        }
+    }
+}
+
+#[test]
+fn front_matter_failures_come_from_the_one_preprocessing() {
+    let render = |source: &str| {
+        EngineSession::new(crate::fonts::default())
+            .render_svg(source, "e")
+            .map_err(|e| (e.category, e.message))
+    };
+    let preprocess = |source: &str| match render(source) {
+        Err((ErrorCategory::Preprocess, message)) => message,
+        other => panic!("{source:?}: {other:?}"),
+    };
+    assert!(preprocess("---\nfoo: [\n---\npie\n\"A\": 1\n").starts_with("invalid YAML frontmatter: "));
+    assert_eq!(preprocess("---\nconfig: 5\n---\npie\n\"A\": 1\n"), "frontmatter config must be an object");
+    assert_eq!(
+        preprocess("---\ntitle: {a: 1}\n---\npie\n\"A\": 1\n"),
+        "frontmatter title must be text, not a mapping or a sequence"
+    );
+    let big = format!("---\nk: {}\n---\npie\n\"A\": 1\n", "x".repeat(17 * 1024));
+    assert_eq!(preprocess(&big), "frontmatter exceeds 16 KiB");
+    // Front matter Mermaid does not recognize: unclosed, after a blank
+    // line, or closed at another indentation.
+    assert!(preprocess("---\ntitle: T\npie\n\"A\": 1\n").starts_with("unterminated YAML frontmatter: frontmatter not recognized"));
+    for source in ["\n---\ntitle: T\n---\npie\n\"A\": 1\n", "  ---\ntitle: T\n---\npie\n\"A\": 1\n"] {
+        assert!(preprocess(source).starts_with("frontmatter not recognized"), "{source:?}");
+    }
+    // Detection without rendering fails alike.
+    for source in ["---\ntitle: T\npie\n", "---\nconfig: 5\n---\npie\n"] {
+        assert_eq!(
+            crate::detect_checked(source).unwrap_err().category,
+            ErrorCategory::Preprocess,
+            "{source:?}"
+        );
+    }
+    // Falsy values are absent, as in Mermaid; scalar titles are text.
+    assert!(render("---\nconfig: null\ntitle: \"\"\n---\nsequenceDiagram\nA->>B: hi\n").is_ok());
+    let svg = render("---\ntitle: 2024\n---\npie\n\"A\": 1\n").unwrap();
+    assert!(svg.contains(">2024</text>"), "{svg}");
+}
+
+#[test]
+fn failed_theme_derivation_is_an_explicit_error() {
+    // Mermaid's `getThemeVariables` throws on a colour it cannot parse; the
+    // render fails with that reason instead of an empty variable map.
+    let source = "flowchart TD\n  A --> B\n";
+    let mut s = EngineSession::new(crate::fonts::default());
+    s.initialize(Some(&json!({"theme": "base", "themeVariables": {"primaryColor": "nocolour"}})));
+    let e = format!("{:?}", s.render_svg(source, "a").unwrap_err());
+    assert!(e.contains("theme's variables"), "{e}");
+    // The same override in the front matter fails that render only.
+    let mut s = EngineSession::new(crate::fonts::default());
+    let front = "---\nconfig:\n  theme: base\n  themeVariables:\n    primaryColor: nocolour\n---\n";
+    let e = format!("{:?}", s.render_svg(&format!("{front}{source}"), "a").unwrap_err());
+    assert!(e.contains("theme's variables"), "{e}");
+    assert!(s.render_svg(source, "a").is_ok());
+}
+
+#[test]
+fn input_limits_report_their_own_stage() {
+    let mut s = EngineSession::new(crate::fonts::default());
+    let nest = |open: &str, inner: &str, close: &str, n: usize| format!("{}{inner}{}", open.repeat(n), close.repeat(n));
+    for (source, stage) in [
+        (format!("flowchart TD\n a[\"$${}$$\"]\n", nest("{", "x", "}", 100)), "math labels"),
+        (format!("railroad-abnf-beta\nr = {} ;\n", nest("(", "\"a\"", ")", 60)), "railroad parsing"),
+        (format!("zenuml\n{}", nest("if(x) {\n", "A.m()\n", "}\n", 20)), "ZenUML parsing"),
+    ] {
+        let e = s.render_svg(&source, "a").unwrap_err();
+        assert_eq!(e.category, ErrorCategory::LimitExceeded, "{e}");
+        assert_eq!(e.sites.stage.as_deref(), Some(stage), "{e}");
+    }
+}
+
+#[test]
+fn numeric_settings_beyond_the_magnitude_bound_fail_as_configuration() {
+    let mut s = EngineSession::new(crate::fonts::default());
+    for (directive, key) in [
+        (r#"{"flowchart":{"diagramPadding":1.7e308}}"#, "flowchart.diagramPadding"),
+        (r#"{"mindmap":{"padding":-1e300}}"#, "mindmap.padding"),
+        (r#"{"themeVariables":{"fontSize":1e10}}"#, "themeVariables.fontSize"),
+        // Strings count as their readers read them.
+        (r#"{"themeVariables":{"fontSize":"1.7e308px"}}"#, "themeVariables.fontSize"),
+        (r#"{"railroad":{"padding":" 1e300"}}"#, "railroad.padding"),
+        (
+            r#"{"themeVariables":{"railroad":{"strokeWidth":"1e300"}}}"#,
+            "themeVariables.railroad.strokeWidth",
+        ),
+        (r#"{"flowchart":{"padding":"Infinity"}}"#, "flowchart.padding"),
+        (r#"{"flowchart":{"padding":"NaN"}}"#, "flowchart.padding"),
+        // Exemptions are key paths, not key names, and exempt settings are
+        // still finite.
+        (r#"{"flowchart":{"seed":1e10}}"#, "flowchart.seed"),
+        (r#"{"cynefin":{"seed":"Infinity"}}"#, "cynefin.seed"),
+    ] {
+        let source = format!("%%{{init:{directive}}}%%\nflowchart TD\na-->b\n");
+        let e = s.render_svg(&source, "a").unwrap_err();
+        assert_eq!(e.category, ErrorCategory::Configuration, "{e}");
+        assert!(e.to_string().contains(&format!("`{key}`")), "{e}");
+    }
+    // The bound itself, and the settings that are counts or seeds, render;
+    // so do the non-finite values railroad's `sanitizeNumberValue` replaces
+    // by its default.
+    let flowchart = "flowchart TD\na-->b\n";
+    let railroad = "railroad-ebnf-beta\nr = \"a\" | \"b\" ;\n";
+    for (directive, body) in [
+        (r#"{"flowchart":{"diagramPadding":1e9}}"#, flowchart),
+        (r#"{"maxTextSize":1e300,"handDrawnSeed":12345678901}"#, flowchart),
+        (r#"{"deterministicIds":true,"deterministicIDSeed":12345678901}"#, flowchart),
+        (r#"{"railroad":{"padding":"1e999"}}"#, railroad),
+        (r#"{"railroad":{"padding":"Infinity"}}"#, railroad),
+        (r#"{"themeVariables":{"railroad":{"strokeWidth":"1e999"}}}"#, railroad),
+    ] {
+        let source = format!("%%{{init:{directive}}}%%\n{body}");
+        if let Err(e) = s.render_svg(&source, "a") {
+            panic!("{directive}: {e}");
+        }
+    }
+}
+
+#[test]
+fn text_settings_that_read_as_numbers_stay_text() {
+    let mut s = EngineSession::new(crate::fonts::default());
+    let flowchart = "flowchart TD\na-->b\n";
+    for (directive, body) in [
+        (r#"{"deterministicIDSeed":"12345678901"}"#, flowchart),
+        (r#"{"gitGraph":{"mainBranchName":"20240101123"}}"#, "gitGraph\ncommit\n"),
+        (r#"{"gitGraph":{"mainBranchName":"inf"}}"#, "gitGraph\ncommit\n"),
+        (r#"{"pie":{"highlightSlice":"Infinity"}}"#, "pie\n\"a\": 1\n\"b\": 2\n"),
+        (r#"{"sankey":{"suffix":" 1e12"}}"#, "sankey-beta\na,b,1\n"),
+        (
+            r#"{"kanban":{"ticketBaseUrl":"1e999.example/#TICKET#"}}"#,
+            "kanban\n  todo\n    t[Task]@{ ticket: 1 }\n",
+        ),
+        (r#"{"fontFamily":"Infinity"}"#, flowchart),
+        (r#"{"fontFamily":"inf"}"#, flowchart),
+        (r#"{"themeVariables":{"fontFamily":"NaN"}}"#, flowchart),
+    ] {
+        let source = format!("%%{{init:{directive}}}%%\n{body}");
+        if let Err(e) = s.render_svg(&source, "a") {
+            panic!("{directive}: {e}");
+        }
+    }
+    // A stylesheet is text too: it fails for its own reason.
+    let source = "%%{init:{\"themeCSS\":\"1e999 .node rect{fill:red}\"}}%%\nflowchart TD\na-->b\n";
+    let e = s.render_svg(source, "a").unwrap_err();
+    assert!(e.to_string().contains("unsupported themeCSS selector"), "{e}");
+}
+
+#[test]
+fn negative_spacing_and_ignored_settings_render() {
+    let render = |config: Value, source: &str| {
+        let mut session = EngineSession::new(crate::fonts::default());
+        session.initialize(Some(&config));
+        session.render_svg(source, "e").map_err(|e| e.message)
+    };
+    // A negative spacing is none (other renderers accept it): every negative
+    // value lays out alike, closer than the default. (A `0` is unset under
+    // Mermaid's `||` and takes the default.)
+    let source = "flowchart TD; A --> B";
+    for key in ["nodeSpacing", "rankSpacing"] {
+        let small = render(json!({"flowchart": {key: -1}}), source).unwrap();
+        assert_eq!(render(json!({"flowchart": {key: -1000}}), source).unwrap(), small, "{key}");
+    }
+    let default = render(json!({}), source).unwrap();
+    assert_ne!(render(json!({"flowchart": {"rankSpacing": -1}}), source).unwrap(), default);
+    // The top-level setting, read by every family.
+    assert!(render(json!({"nodeSpacing": -2}), "stateDiagram-v2\n  A --> B\n").is_ok());
+    assert!(render(json!({"er": {"rankSpacing": -5}}), "erDiagram\n  A ||--o{ B : has\n").is_ok());
+    // Sequence diagram settings do not apply to ZenUML: ignored.
+    let sequence = json!({"sequence": {"mirrorActors": false, "height": 40, "actorMargin": 80}});
+    let zenuml = "zenuml\n Client.checkout() { Cart.validate() { verify() { return Ok } } }";
+    assert!(render(sequence, zenuml).is_ok());
+}
+
+#[test]
+fn architecture_settings_off_the_default_name_themselves() {
+    let source = "architecture-beta\n  service a(server)[A]\n";
+    for (config, setting) in [
+        (json!({"architecture": {"padding": 10}}), "architecture.padding = 10 is not implemented"),
+        (json!({"architecture": {"iconSize": 60}}), "architecture.iconSize = 60 is not implemented"),
+    ] {
+        let mut session = EngineSession::new(crate::fonts::default());
+        session.initialize(Some(&config));
+        let e = session.render_svg(source, "a").unwrap_err();
+        assert!(e.message.starts_with(setting), "{e}");
+    }
+}

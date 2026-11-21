@@ -1,0 +1,519 @@
+{
+  "semantic": {
+    "nodes": [
+      {
+        "id": 0,
+        "parent": 100,
+        "label": "",
+        "source": null
+      },
+      {
+        "id": 1,
+        "parent": 100,
+        "label": "",
+        "source": null
+      },
+      {
+        "id": 2,
+        "parent": 100,
+        "label": "",
+        "source": null
+      }
+    ],
+    "groups": [
+      {
+        "id": 100,
+        "parent": null,
+        "label": "",
+        "direction": "Right",
+        "source": null
+      }
+    ],
+    "edges": [
+      {
+        "id": 0,
+        "source": {
+          "Node": 1
+        },
+        "target": {
+          "Group": 100
+        },
+        "min_span": 1,
+        "weight": 1,
+        "visible": true,
+        "label": null,
+        "source_span": null
+      },
+      {
+        "id": 1,
+        "source": {
+          "Node": 2
+        },
+        "target": {
+          "Node": 1
+        },
+        "min_span": 1,
+        "weight": 1,
+        "visible": true,
+        "label": null,
+        "source_span": null
+      },
+      {
+        "id": 2,
+        "source": {
+          "Node": 0
+        },
+        "target": {
+          "Node": 1
+        },
+        "min_span": 1,
+        "weight": 1,
+        "visible": true,
+        "label": null,
+        "source_span": null
+      },
+      {
+        "id": 3,
+        "source": {
+          "Group": 100
+        },
+        "target": {
+          "Node": 0
+        },
+        "min_span": 1,
+        "weight": 1,
+        "visible": true,
+        "label": null,
+        "source_span": null
+      },
+      {
+        "id": 4,
+        "source": {
+          "Group": 100
+        },
+        "target": {
+          "Node": 0
+        },
+        "min_span": 1,
+        "weight": 2,
+        "visible": false,
+        "label": null,
+        "source_span": null
+      },
+      {
+        "id": 5,
+        "source": {
+          "Node": 2
+        },
+        "target": {
+          "Node": 2
+        },
+        "min_span": 4,
+        "weight": 1,
+        "visible": true,
+        "label": null,
+        "source_span": null
+      },
+      {
+        "id": 6,
+        "source": {
+          "Node": 1
+        },
+        "target": {
+          "Node": 1
+        },
+        "min_span": 1,
+        "weight": 1,
+        "visible": true,
+        "label": "label",
+        "source_span": null
+      },
+      {
+        "id": 7,
+        "source": {
+          "Node": 0
+        },
+        "target": {
+          "Node": 0
+        },
+        "min_span": 3,
+        "weight": 1,
+        "visible": true,
+        "label": null,
+        "source_span": null
+      },
+      {
+        "id": 8,
+        "source": {
+          "Node": 1
+        },
+        "target": {
+          "Node": 2
+        },
+        "min_span": 1,
+        "weight": 1,
+        "visible": false,
+        "label": null,
+        "source_span": null
+      },
+      {
+        "id": 9,
+        "source": {
+          "Node": 1
+        },
+        "target": {
+          "Node": 2
+        },
+        "min_span": 1,
+        "weight": 1,
+        "visible": true,
+        "label": "label",
+        "source_span": null
+      },
+      {
+        "id": 10,
+        "source": {
+          "Node": 2
+        },
+        "target": {
+          "Node": 0
+        },
+        "min_span": 1,
+        "weight": 1,
+        "visible": true,
+        "label": null,
+        "source_span": null
+      },
+      {
+        "id": 11,
+        "source": {
+          "Node": 2
+        },
+        "target": {
+          "Node": 2
+        },
+        "min_span": 1,
+        "weight": 1,
+        "visible": true,
+        "label": "label",
+        "source_span": null
+      },
+      {
+        "id": 12,
+        "source": {
+          "Group": 100
+        },
+        "target": {
+          "Group": 100
+        },
+        "min_span": 1,
+        "weight": 1,
+        "visible": true,
+        "label": null,
+        "source_span": null
+      },
+      {
+        "id": 13,
+        "source": {
+          "Node": 1
+        },
+        "target": {
+          "Node": 0
+        },
+        "min_span": 1,
+        "weight": 1,
+        "visible": true,
+        "label": "label",
+        "source_span": null
+      },
+      {
+        "id": 10000,
+        "source": {
+          "Node": 0
+        },
+        "target": {
+          "Node": 2
+        },
+        "min_span": 1,
+        "weight": 1,
+        "visible": true,
+        "label": null,
+        "source_span": null
+      }
+    ],
+    "rank_constraints": [],
+    "order_constraints": []
+  },
+  "nodes": [
+    {
+      "id": 0,
+      "size": {
+        "width": 145.68195500000002,
+        "height": 20.566337
+      },
+      "shape": {
+        "Polygon": [
+          {
+            "x": 0.2,
+            "y": 0.0
+          },
+          {
+            "x": 1.0,
+            "y": 0.0
+          },
+          {
+            "x": 0.8,
+            "y": 1.0
+          },
+          {
+            "x": 0.0,
+            "y": 1.0
+          }
+        ]
+      },
+      "margins": {
+        "top": 8.27951,
+        "right": 8.27951,
+        "bottom": 8.27951,
+        "left": 8.27951
+      }
+    },
+    {
+      "id": 1,
+      "size": {
+        "width": 98.959541,
+        "height": 109.167311
+      },
+      "shape": "Diamond",
+      "margins": {
+        "top": 0.0,
+        "right": 0.0,
+        "bottom": 0.0,
+        "left": 0.0
+      }
+    },
+    {
+      "id": 2,
+      "size": {
+        "width": 56.084246,
+        "height": 87.868691
+      },
+      "shape": "Rectangle",
+      "margins": {
+        "top": 0.0,
+        "right": 0.0,
+        "bottom": 0.0,
+        "left": 0.0
+      }
+    }
+  ],
+  "groups": [
+    {
+      "id": 100,
+      "title": {
+        "width": 40.504625,
+        "height": 14.021875
+      },
+      "padding": {
+        "top": 20.0,
+        "right": 20.0,
+        "bottom": 20.0,
+        "left": 20.0
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": 0,
+      "label": null,
+      "source_marker": {
+        "length": 0.0,
+        "width": 0.0
+      },
+      "target_marker": {
+        "length": 0.0,
+        "width": 0.0
+      }
+    },
+    {
+      "id": 1,
+      "label": null,
+      "source_marker": {
+        "length": 8.953904999999999,
+        "width": 2.5112759999999996
+      },
+      "target_marker": {
+        "length": 5.200424999999999,
+        "width": 11.822064000000001
+      }
+    },
+    {
+      "id": 2,
+      "label": null,
+      "source_marker": {
+        "length": 8.447295,
+        "width": 5.913456
+      },
+      "target_marker": {
+        "length": 0.0,
+        "width": 0.0
+      }
+    },
+    {
+      "id": 3,
+      "label": null,
+      "source_marker": {
+        "length": 7.7119349999999995,
+        "width": 7.92582
+      },
+      "target_marker": {
+        "length": 1.7468700000000001,
+        "width": 8.294784
+      }
+    },
+    {
+      "id": 4,
+      "label": null,
+      "source_marker": {
+        "length": 12.98589,
+        "width": 9.927624
+      },
+      "target_marker": {
+        "length": 12.730545,
+        "width": 8.162939999999999
+      }
+    },
+    {
+      "id": 5,
+      "label": null,
+      "source_marker": {
+        "length": 0.0,
+        "width": 0.0
+      },
+      "target_marker": {
+        "length": 8.231580000000001,
+        "width": 4.293108
+      }
+    },
+    {
+      "id": 6,
+      "label": {
+        "width": 148.681515,
+        "height": 10.08389
+      },
+      "source_marker": {
+        "length": 0.0,
+        "width": 0.0
+      },
+      "target_marker": {
+        "length": 0.0,
+        "width": 0.0
+      }
+    },
+    {
+      "id": 7,
+      "label": null,
+      "source_marker": {
+        "length": 0.0,
+        "width": 0.0
+      },
+      "target_marker": {
+        "length": 10.781385,
+        "width": 11.824692
+      }
+    },
+    {
+      "id": 8,
+      "label": null,
+      "source_marker": {
+        "length": 0.0,
+        "width": 0.0
+      },
+      "target_marker": {
+        "length": 11.447865,
+        "width": 10.423212
+      }
+    },
+    {
+      "id": 9,
+      "label": {
+        "width": 147.99841999999998,
+        "height": 31.73447
+      },
+      "source_marker": {
+        "length": 14.30541,
+        "width": 0.899052
+      },
+      "target_marker": {
+        "length": 0.0,
+        "width": 0.0
+      }
+    },
+    {
+      "id": 10,
+      "label": null,
+      "source_marker": {
+        "length": 13.6161,
+        "width": 6.8574839999999995
+      },
+      "target_marker": {
+        "length": 6.004275,
+        "width": 10.03824
+      }
+    },
+    {
+      "id": 11,
+      "label": {
+        "width": 136.301705,
+        "height": 7.587935
+      },
+      "source_marker": {
+        "length": 0.0,
+        "width": 0.0
+      },
+      "target_marker": {
+        "length": 1.019415,
+        "width": 11.804891999999999
+      }
+    },
+    {
+      "id": 12,
+      "label": null,
+      "source_marker": {
+        "length": 6.526275,
+        "width": 6.5047440000000005
+      },
+      "target_marker": {
+        "length": 8.931675,
+        "width": 3.5848439999999995
+      }
+    },
+    {
+      "id": 13,
+      "label": {
+        "width": 88.16692499999999,
+        "height": 24.758025
+      },
+      "source_marker": {
+        "length": 0.0,
+        "width": 0.0
+      },
+      "target_marker": {
+        "length": 12.180390000000001,
+        "width": 11.454180000000001
+      }
+    },
+    {
+      "id": 10000,
+      "label": null,
+      "source_marker": {
+        "length": 0.0,
+        "width": 0.0
+      },
+      "target_marker": {
+        "length": 0.0,
+        "width": 0.0
+      }
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+gitGraph
+    commit id: "Release baseline" tag: "v1.0"
+    branch maintenance
+    checkout main
+    branch captions
+    commit id: "Read caption files"
+    commit id: "Add language picker"
+    checkout main
+    merge captions id: "Land captions"
+    commit id: "Fix blank titles"
+    checkout maintenance
+    cherry-pick id: "Fix blank titles" tag: "v1.0.1"
+    checkout main
+    commit id: "Ship" tag: "v1.1"

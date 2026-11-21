@@ -1,0 +1,65 @@
+# zonks (command line)
+
+The `zonks` binary renders Mermaid diagrams to SVG with the `zonks` library: it loads the inputs into
+`zonks::Options`, calls `render_with` once and writes the result, or rasterizes it to PNG. It runs no browser or
+JavaScript.
+
+```sh
+cargo build -p zonks-cli --profile dist   # the shipped binary (LTO): target/dist/zonks
+zonks render diagram.mmd -o diagram.svg
+zonks render diagram.mmd -o diagram.png --scale 2
+printf 'flowchart LR; A --> B' | zonks render > diagram.svg
+zonks detect diagram.mmd                  # prints e.g. flowchart-v2
+```
+
+The bundled fonts are Liberation Sans, Serif and Mono. Built with `--features noto`, the binary also bundles Noto
+coverage fallbacks (math symbols, emoji, symbols, wider Latin/Greek/Cyrillic and a CJK subset; 5.2 MiB, see
+`crates/zonks/assets/fonts/noto/README.md`); without them such characters fail explicitly unless `--font`
+supplies a font covering them.
+
+## `zonks render [INPUT]`
+
+`INPUT` is a Mermaid source file, `-` (the default) reads stdin. Front matter and `%%{init}%%` directives work as in
+Mermaid.
+
+| Option                    | Meaning                                                                                                                                                                                                                                                                                                                                                                                                 |
+|---------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `-o, --output FILE`       | Output file; `-` (the default) writes stdout. Files are replaced atomically. On Unix, an existing regular file keeps its mode bits. A failed render writes nothing.                                                                                                                                                                                                                                |
+| `-f, --format svg\|png`   | Output format; by default PNG for an output file ending in `.png` (any case), else SVG (also on stdout)                                                                                                                                                                                                                                                                                                 |
+| `--scale FACTOR`          | PNG pixels per SVG pixel, above 0 and at most 16 (default 1); PNG output only                                                                                                                                                                                                                                                                                                                           |
+| `-c, --config FILE`       | Mermaid configuration, a JSON object as `mermaid.initialize` takes it                                                                                                                                                                                                                                                                                                                                   |
+| `-t, --theme NAME`        | Native palettes include `zonks`, `yeti`, `nord`, `dracula`, `tokyo-night`, and `catppuccin`. Append `-dark` for the dark variant. Overrides the configuration file's `theme`                                                                                                                                                                                                                            |
+| `-b, --background COLOR`  | Background colour (a CSS colour: name, `transparent`, `#` hex, `rgb()`/`rgba()`/`hsl()`/`hsla()`); defaults to the palette canvas for native themes and transparent for Mermaid themes                                                                                                                                                                                                                  |
+| `--font FILE`             | TrueType/OpenType font file, repeatable; replaces the bundled fonts entirely                                                                                                                                                                                                                                                                                                                            |
+| `--id ID`                 | The SVG's `id` and the prefix of its generated ids (default `mermaid`): an XML name of ASCII letters, digits, `_-.:`                                                                                                                                                                                                                                                                                    |
+| `--width PX`              | Layout width where a diagram needs one: gantt charts without `gantt.useWidth` (default 1200), C4 wrapping (default 1440)                                                                                                                                                                                                                                                                                |
+| `--embed-fonts`           | Embed the font files the text uses as `@font-face` rules, so viewers without them draw the text as laid out                                                                                                                                                                                                                                                                                             |
+| `--icon-pack [NAME=]FILE` | An Iconify JSON icon set (e.g. an `@iconify-json/*` package's `icons.json`), registered under `NAME` (lowercase letters, digits, `-`) or else the set's `prefix`; repeatable. No icons are bundled: Font Awesome labels (`fa:fa-user`, `fab:fa-github`) need Font Awesome Free's `fa7-solid`, `fa7-regular`, `fa7-brands` sets or a set named by the label's prefix, Icon packs |
+
+`SOURCE_DATE_EPOCH` (seconds since the Unix epoch) pins the clock that date-relative output reads (gantt's today
+marker); unset or empty, the system clock is used. Sources and configuration files are read up to 1 MiB, font
+files up to 64 MiB, icon sets up to 16 MiB together (at most 64, their expanded icon data up to 16 MiB; a pack name given twice fails) (also from
+pipes and devices).
+
+### PNG output
+
+PNG output rasterizes the rendered SVG with [resvg](https://github.com/linebender/resvg) (cargo feature `png`, on
+by default; without it `--format png` fails). The text is drawn with the render's own fonts (the bundled set, the
+`noto` fallbacks when built with them, or the `--font` files) and never with system fonts, so a character those
+fonts lack draws as a missing glyph, where a browser showing the SVG would fall back to a system font. Before
+rasterizing, the stylesheet is resolved into each element's `style` attribute (`zonks::inline_styles`; resvg
+matches only part of CSS's selectors), and a filter that references no `<filter>` element is dropped, as browsers
+ignore it. Images are not loaded: a diagram with any image (an `<img>` in a label, an image shape, a `data:` URI too) fails for PNG output. The root's
+background colour (`--background`, or the native palette's canvas) fills the image; without one it is
+transparent. Images above 67,108,864 pixels (256 MiB in memory) fail: lower `--scale`.
+
+## `zonks detect [INPUT]`
+
+Prints the diagram type Mermaid's detectors assign (`flowchart-v2`, `sequence`, `stateDiagram`, …) without rendering.
+Malformed front matter or directives fail as in a render. Detection does not mean the diagram renders.
+
+## Exit status and errors
+
+0 on success, 1 when the input fails (a parse error, an unsupported feature, unreadable files; the message is the
+library's `RenderError` text after `error: `), 2 for usage errors. Inputs the engine does not implement fail
+explicitly; no fallback renderer is used.

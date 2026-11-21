@@ -1,0 +1,42 @@
+[package]
+name = "zonks-cli"
+description = "Command line of the native Rust Mermaid renderer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+homepage.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+keywords = ["mermaid", "diagram", "svg", "cli"]
+categories = ["command-line-utilities", "visualization"]
+readme = "README.md"
+
+[[bin]]
+name = "zonks"
+path = "src/main.rs"
+# The library crate `zonks` documents the API; the binary's docs would collide with it.
+doc = false
+
+[dependencies]
+zonks = { workspace = true }
+anyhow = { workspace = true }
+serde_json = { workspace = true }
+clap = { workspace = true }
+# PNG output: rasterizes the finished SVG with the render's own fonts (no
+# system fonts, no raster-image decoders).
+resvg = { version = "=0.50.0", default-features = false, features = ["text"], optional = true }
+svgtypes = { workspace = true, optional = true }
+
+[features]
+default = ["png"]
+# Bundles the Noto coverage fallbacks of the library's `noto` feature.
+noto = ["zonks/noto"]
+# `--format png`: the rendered SVG rasterized with resvg.
+png = ["dep:resvg", "dep:svgtypes"]
+
+[dev-dependencies]
+tempfile = "=3.27.0"
+
+[lints]
+workspace = true

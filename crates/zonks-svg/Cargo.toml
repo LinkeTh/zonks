@@ -1,0 +1,23 @@
+[package]
+name = "zonks-svg"
+description = "Shared SVG building blocks (attributes, values, path bounds and lengths, curves, Rough.js primitives) for zonks"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+homepage.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+exclude = ["fixtures"]
+
+[dependencies]
+zonks-num = { workspace = true }
+anyhow = { workspace = true }
+svgtypes = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+roxmltree = { workspace = true }
+
+[lints]
+workspace = true

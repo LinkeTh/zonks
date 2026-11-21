@@ -1,0 +1,15 @@
+wardley-beta
+title Buying a ferry ticket
+anchor Passenger [0.96, 0.65]
+component Ticket purchase [0.82, 0.52] (build)
+component Sailing times [0.64, 0.30]
+component Seat inventory [0.49, 0.42] (inertia)
+component Card payments [0.56, 0.78] (buy)
+component Hosting [0.18, 0.88]
+Passenger -> Ticket purchase
+Ticket purchase -> Sailing times
+Ticket purchase -> Seat inventory
+Ticket purchase -> Card payments
+Seat inventory -> Hosting
+Sailing times -> Hosting
+evolve Seat inventory 0.69

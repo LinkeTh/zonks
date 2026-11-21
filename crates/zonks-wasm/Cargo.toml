@@ -1,0 +1,42 @@
+[package]
+name = "zonks-wasm"
+description = "zonks as WebAssembly: render, detect and version for JavaScript hosts"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+homepage.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lib]
+# `cdylib`: the module wasm-bindgen turns into the JavaScript package;
+# `rlib`: the native side of `cargo xtask wasm parity` and the tests.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# Path, not the workspace entry: the WebAssembly build turns `bundled-fonts`
+# off, and an inherited dependency ignores `default-features = false`.
+zonks = { path = "../zonks", default-features = false }
+serde = { workspace = true }
+serde_json = { workspace = true }
+# Must equal the `wasm-bindgen` command's version (`cargo xtask wasm build`
+# checks it).
+wasm-bindgen = "=0.2.130"
+js-sys = "=0.3.107"
+
+[features]
+# The Liberation default set compiled in (`zonks/bundled-fonts`, about
+# 3.9 MiB); without it the host passes fonts in (`setFonts`).
+bundled-fonts = ["zonks/bundled-fonts"]
+# The bundled Noto fallbacks (`zonks/noto`, about 5.2 MiB more; implies
+# `bundled-fonts`).
+noto = ["zonks/noto"]
+
+[dev-dependencies]
+# The tests render with the bundled set.
+zonks = { path = "../zonks", default-features = false, features = ["bundled-fonts"] }
+
+[lints]
+workspace = true

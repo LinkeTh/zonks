@@ -1,0 +1,7 @@
+# Keep bundled sample bytes identical to the review corpus.
+tools/playground/samples/**/*.mmd -text
+# Test fixtures captured once from the pinned upstream: exact bytes.
+crates/*/fixtures/** -text
+crates/*/tests/fixtures/** -text
+# Bundled fonts and their license texts: exact bytes.
+crates/*/assets/fonts/** -text

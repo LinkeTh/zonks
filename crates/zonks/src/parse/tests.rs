@@ -1,0 +1,86 @@
+use super::*;
+
+#[test]
+fn js_space_class_is_js_space() {
+    let class = regex::Regex::new(&format!("^{JS_SPACE_CLASS}$")).expect("class");
+    for c in (0..=0x10FFFF_u32).filter_map(char::from_u32) {
+        let mut buf = [0; 4];
+        let matched = class.is_match(c.encode_utf8(&mut buf));
+        assert_eq!(matched, js_space(c), "{:#X}", c as u32);
+    }
+}
+
+#[test]
+fn hidden_tokens() {
+    let mut s = Scanner::new("  %% note\n");
+    s.skip_hidden();
+    assert_eq!(s.rest(), "\n");
+    let mut s = Scanner::new("%%{init: {}}%%\nx");
+    s.skip_hidden();
+    assert_eq!(s.rest(), "x");
+    let mut s = Scanner::new("---\na: 1\n---\nx");
+    s.skip_hidden();
+    assert_eq!(s.rest(), "x");
+}
+
+#[test]
+fn strings_and_keywords() {
+    assert_eq!(string_len(r#""a\"b" c"#), Some(6));
+    assert_eq!(string_len("'a\nb'"), Some(5));
+    assert_eq!(string_len("\"a\\\nb\""), None);
+    assert_eq!(convert_string(r#""a\tb\q""#), "a\tbq");
+    let mut s = Scanner::new("pie%%x");
+    assert!(s.keyword("pie"));
+    assert!(!Scanner::new("pies").keyword("pie"));
+}
+
+#[test]
+fn common_tokens() {
+    use common::{Kind, token, value};
+    assert_eq!(token("  title  A  b \n"), Some((Kind::Title, 14)));
+    assert_eq!(token("titlex"), Some((Kind::Title, 5)));
+    assert_eq!(token("title a %% c"), Some((Kind::Title, 8)));
+    assert_eq!(token("accTitle : x\n"), Some((Kind::AccTitle, 12)));
+    assert_eq!(token("accDescr {\n a\n b\n}\n"), Some((Kind::AccDescr, 18)));
+    assert_eq!(token("accDescr x"), None);
+    assert_eq!(value(Kind::Title, "  title  A  b "), "A b");
+    assert_eq!(value(Kind::AccDescr, "accDescr {\n a\n\n b\n}"), "a\nb");
+}
+
+#[test]
+fn parse_int_follows_javascript() {
+    assert_eq!(parse_int("0x10", None), 16.0);
+    assert_eq!(parse_int(" -0X1f", None), -31.0);
+    assert_eq!(parse_int("12px", None), 12.0);
+    assert_eq!(parse_int("0x10", Some(10)), 0.0);
+    assert!(parse_int("x", None).is_nan());
+    assert!(parse_int("0x", None).is_nan());
+}
+
+/// `parse_float`'s scanner matches what the regular expression of
+/// `parseFloat`'s grammar it replaces matched.
+#[test]
+fn float_prefixes_match_the_grammar() {
+    let grammar = regex::Regex::new(r"^[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?").unwrap();
+    let parts = ["+", "-", "1", "12", ".", "5", "e", "E", "x", " ", "0", "e5", "é"];
+    let mut samples = vec![String::new()];
+    for _ in 0..4 {
+        samples = samples.iter().flat_map(|s| parts.iter().map(move |p| format!("{s}{p}"))).collect();
+        for text in &samples {
+            let expected = grammar.find(text).map(|m| m.end());
+            assert_eq!(super::float_prefix(text.as_bytes()), expected, "{text:?}");
+        }
+    }
+    for (text, value) in [
+        ("  3.5px", Some(3.5)),
+        ("-.5e2", Some(-50.0)),
+        ("1e", Some(1.0)),
+        ("1.", Some(1.0)),
+        ("abc", None),
+        ("+", None),
+        ("1e+", Some(1.0)),
+        ("1e400", Some(f64::INFINITY)),
+    ] {
+        assert_eq!(super::parse_float(text), value, "{text:?}");
+    }
+}

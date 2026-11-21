@@ -1,0 +1,30 @@
+requirementDiagram
+    requirement cold_storage {
+        id: CR1
+        text: Stored samples shall remain within the specified range.
+        risk: high
+        verifymethod: inspection
+    }
+    performanceRequirement warn_operator {
+        id: CR2
+        text: An excursion shall raise an alarm within sixty seconds.
+        risk: high
+        verifymethod: test
+    }
+    functionalRequirement log_alarm {
+        id: CR3
+        text: Each alarm shall record the time and measured temperature.
+        risk: medium
+        verifymethod: test
+    }
+    element monitor {
+        type: controller
+    }
+    element chamber_trial {
+        type: chamber test rig
+    }
+    cold_storage - contains -> warn_operator
+    cold_storage - contains -> log_alarm
+    monitor - satisfies -> warn_operator
+    monitor - satisfies -> log_alarm
+    chamber_trial - verifies -> warn_operator

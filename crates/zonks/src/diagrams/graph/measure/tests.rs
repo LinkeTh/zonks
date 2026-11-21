@@ -1,0 +1,274 @@
+/// `html_lines` with the default style and no stylesheet.
+fn test_blocks(html: &str, config: &Value) -> Result<Vec<HtmlBlock>> {
+    html_lines(html, config, &crate::engine::NO_ICON_PACKS, TextStyle::default(), None, 16.0).map(|(_, b)| b)
+}
+
+/// The lines of [`test_blocks`], without empty anonymous blocks.
+fn test_lines(html: &str, config: &Value) -> Result<(String, Vec<HtmlLine>)> {
+    let (inner, blocks) = html_lines(html, config, &crate::engine::NO_ICON_PACKS, TextStyle::default(), None, 16.0)?;
+    let lines = blocks
+        .into_iter()
+        .filter(|b| !(b.line_height == LineHeight::Inherited && b.lines.len() == 1 && b.lines[0].runs.is_empty()))
+        .flat_map(|b| b.lines)
+        .collect();
+    Ok((inner, lines))
+}
+
+/// The line boxes of the blocks at their natural width.
+fn line_boxes(blocks: &[HtmlBlock]) -> usize {
+    blocks
+        .iter()
+        .map(|b| b.lines.len() - usize::from(b.lines.last().is_some_and(|l| l.runs.is_empty())))
+        .sum()
+}
+
+use super::geometry::resolve_node_dir;
+use super::html::html_lines;
+use super::markdown::{
+    SvgWord, decode_html_entities, dedent, markdown_to_html, non_markdown_lines, replace_br_tags, replace_icons, split_line_to_fit_width,
+    svg_markdown_lines,
+};
+use super::style::check_label_styles;
+use super::*;
+use crate::diagrams::flowchart::db::FlowDb;
+use crate::text::measure::{HtmlBlock, HtmlLine, LineHeight, TextStyle};
+use anyhow::Result;
+
+fn words(lines: &[Vec<SvgWord>]) -> Vec<Vec<(String, bool, bool)>> {
+    lines
+        .iter()
+        .map(|l| l.iter().map(|w| (w.content.clone(), w.style.bold, w.style.italic)).collect())
+        .collect()
+}
+
+#[test]
+fn svg_lines_follow_mermaids_line_splitting() {
+    let plain = |t: &str| -> Vec<Vec<String>> {
+        non_markdown_lines(t)
+            .into_iter()
+            .map(|l| l.into_iter().map(|w| w.content).collect())
+            .collect()
+    };
+    // `<[^>]+>|[^\s<>]+`: tags are words, other angle brackets go.
+    assert_eq!(plain(">= v11"), [["=", "v11"]]);
+    assert_eq!(plain("<strong>Haiya</strong>"), [["<strong>", "Haiya", "</strong>"]]);
+    assert_eq!(plain("a\\n b<BR/>c\n\td"), [vec!["a"], vec!["b"], vec!["c"], vec!["d"]]);
+    assert_eq!(dedent("**M**:\n 5 &gt; 3"), "**M**:\n5 &gt; 3");
+    // ts-dedent results (Node).
+    assert_eq!(dedent("\na\n  b\n c\n  "), "a\n  b\n c");
+    assert_eq!(dedent("x\n  b\n c\n  "), "x\n b\nc");
+    assert_eq!(dedent("a\n\n  b"), "a\n\nb");
+    assert_eq!(
+        words(&svg_markdown_lines("Words **strong** then *slanted*:\nnext").unwrap()),
+        [
+            vec![
+                ("Words".into(), false, false),
+                ("strong".into(), true, false),
+                ("then".into(), false, false),
+                ("slanted".into(), false, true),
+                (":".into(), false, false),
+            ],
+            vec![("next".into(), false, false)],
+        ]
+    );
+    assert_eq!(plain("a\\Nb"), [["a"], ["b"]]);
+    // HTML tokens inside emphasis are words of their own (normal);
+    // escapes vanish.
+    assert_eq!(
+        words(&svg_markdown_lines("**a <em>b</em> c**").unwrap()),
+        [vec![
+            ("a".into(), true, false),
+            ("<em>".into(), false, false),
+            ("b".into(), true, false),
+            ("</em>".into(), false, false),
+            ("c".into(), true, false),
+        ]]
+    );
+    assert_eq!(
+        words(&svg_markdown_lines("a\\+b").unwrap()),
+        [vec![("a".into(), false, false), ("b".into(), false, false)]]
+    );
+    // marked 16: a `**` closer before a letter or digit is right-flanking;
+    // after punctuation it must precede white space or punctuation.
+    assert_eq!(markdown_to_html("&lt;**1**1", &Value::Null).unwrap(), "<p>&lt;<strong>1</strong>1</p>");
+    assert_eq!(markdown_to_html("a **b**c", &Value::Null).unwrap(), "<p>a <strong>b</strong>c</p>");
+    assert_eq!(markdown_to_html("**b.**c", &Value::Null).unwrap(), "<p>**b.**c</p>");
+    // A list is output as its raw text.
+    assert_eq!(markdown_to_html("1.", &Value::Null).unwrap(), "1.");
+    // A single indented paragraph too, with or without auto wrap.
+    assert_eq!(markdown_to_html("  Hi", &Value::Null).unwrap(), "<p>  Hi</p>");
+    assert_eq!(
+        markdown_to_html("  Hi", &serde_json::json!({"markdownAutoWrap": false})).unwrap(),
+        "<p>&nbsp;&nbsp;Hi</p>"
+    );
+    // Paragraphs keep the indentation of their first line as text.
+    assert_eq!(
+        markdown_to_html("a *b*\n  c\n\n  d e", &Value::Null).unwrap(),
+        "<p>a <em>b</em><br/>c</p><p>  d e</p>"
+    );
+    // Intraword `_` and shortcut references without definitions are
+    // literal (marked 16).
+    assert_eq!(
+        markdown_to_html("**a_b** [c, d]", &Value::Null).unwrap(),
+        "<p><strong>a_b</strong> [c, d]</p>"
+    );
+    assert_eq!(markdown_to_html("- x", &Value::Null).unwrap(), "- x");
+    // A list's raw text is one word.
+    assert_eq!(words(&svg_markdown_lines("- x").unwrap()), [vec![("- x".into(), false, false)]]);
+    assert_eq!(decode_html_entities("&amp;lt; &quot; &gt;"), "&lt; &quot; >");
+    assert_eq!(replace_br_tags("a<br >b<BR>", false, "|"), "a|b<BR>");
+}
+
+#[test]
+fn node_dirs_fall_back_to_the_diagram_direction() {
+    let input = crate::diagrams::flowchart::parser::Dialect::Flowchart
+        .parser_input("flowchart LR\n  a@{ shape: fork }\n  subgraph s\n    b\n  end\n  subgraph t\n    direction TB\n    c\n  end");
+    let db = FlowDb::from_input(&input, None, std::borrow::Cow::Owned(serde_json::json!({}))).unwrap();
+    let data = db.data().unwrap();
+    let dir = |id: &str| {
+        let node = data.nodes.iter().find(|n| n.id == id).unwrap();
+        resolve_node_dir(&data, node, db.direction())
+    };
+    assert_eq!((dir("a"), dir("b"), dir("c")), (Some("LR"), Some("LR"), Some("TB")));
+}
+
+#[test]
+fn svg_lines_split_like_split_line_to_fit_width() {
+    let word = |c: &str| SvgWord {
+        content: c.into(),
+        style: TextStyle::default(),
+    };
+    // One unit per character, spaces included; fits within 5.
+    let fits = |line: &[SvgWord]| -> Result<bool> {
+        let len: usize = line.iter().enumerate().map(|(i, w)| w.run_text(i).chars().count()).sum();
+        Ok(len <= 5)
+    };
+    let lines = split_line_to_fit_width(vec![word("ab"), word("cd"), word("abcdefgh"), word("x")], &fits).unwrap();
+    let text: Vec<Vec<String>> = lines.iter().map(|l| l.iter().map(|w| w.content.clone()).collect()).collect();
+    assert_eq!(text, [vec!["ab", "cd"], vec!["abcde"], vec!["fgh", "x"]]);
+}
+
+#[test]
+fn replaces_icons_like_replace_icon_substring() {
+    assert_eq!(replace_icons("<p>fa:fa-car Car</p>"), "<p><i class='fa fa-car'></i> Car</p>");
+    assert_eq!(
+        replace_icons("xfab:fa-git-x y far:fa- fa:fa"),
+        "x<i class='fab fa-git-x'></i> y far:fa- fa:fa"
+    );
+    assert_eq!(replace_icons("plain"), "plain");
+}
+
+#[test]
+fn rejects_inputs_outside_the_measured_subset() {
+    let styles = |s: &[&str]| {
+        let v: Vec<String> = s.iter().map(|s| (*s).to_owned()).collect();
+        check_label_styles(v.iter())
+    };
+    assert!(styles(&["fill:#f9f", "stroke-width:4px", "color:red"]).is_ok());
+    assert!(styles(&["width:300px"]).is_err());
+    assert!(styles(&["font-weight:bold"]).is_err());
+    let config = serde_json::json!({"securityLevel": "strict"});
+    assert!(test_lines("<p>A<br />B</p>", &config).is_ok());
+    // A final `<br>` leaves an empty last line (`html_label_box` gives it
+    // no line box).
+    let (_, lines) = test_lines("<p>A<br /></p>", &config).unwrap();
+    assert_eq!(lines.len(), 2);
+    assert!(lines[1].runs.is_empty());
+    // Inline styles that cannot change the metrics; a font size can.
+    assert!(test_lines("<p><span style=\"--x:\">a</span><br style=\"color: red\">b</p>", &config).is_ok());
+    // A span closing at the start of a line (after a `<br>`), and an empty
+    // span at a line's end.
+    for html in ["<p><span>a<br></span>b</p>", "<p>a b<span></span></p>"] {
+        assert!(test_lines(html, &config).is_ok(), "{html}");
+    }
+    // A comment could hide a declaration from the split.
+    let hidden = "<p><span style=\"/*;color:*/font-size:100px\">a</span></p>";
+    assert!(test_lines(hidden, &config).is_err());
+    // A final `<br>` and an empty paragraph take no line box; paragraphs
+    // are blocks of their own.
+    for html in ["<p>a<br></p><p>b</p>", "<p>a</p><p></p><p>b</p>"] {
+        assert_eq!(line_boxes(&test_blocks(html, &config).unwrap()), 2, "{html}");
+    }
+    // A non-breaking space is no collapsible white space: its line stays.
+    assert_eq!(line_boxes(&test_blocks("<p>&nbsp;</p><p>x</p>", &config).unwrap()), 2);
+    // Spaces after a final `<br>` collapse away.
+    let blocks = test_blocks("<p>a<br>   </p><p>x</p>", &config).unwrap();
+    assert_eq!(line_boxes(&blocks), 2);
+    assert!(test_lines("<p><span style=\"font-size: 20px\">a</span></p>", &config).is_err());
+    let (_, lines) = test_lines("<p>a   b</p>", &config).unwrap();
+    assert_eq!(lines[0].text(), "a b");
+    // `font-weight: bolder` steps 400 -> 700 -> 900, also from a bold
+    // label base.
+    let weights = |base: TextStyle| {
+        let (_, blocks) = html_lines(
+            "<p>a<b>b<strong>c</strong></b></p>",
+            &config,
+            &crate::engine::NO_ICON_PACKS,
+            base,
+            None,
+            16.0,
+        )
+        .unwrap();
+        blocks
+            .iter()
+            .flat_map(|b| &b.lines)
+            .flat_map(|l| &l.runs)
+            .map(|(_, s)| s.weight())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(weights(TextStyle::default()), [400, 700, 900]);
+    let bold = TextStyle {
+        bold: true,
+        ..TextStyle::default()
+    };
+    // Runs of one style merge.
+    assert_eq!(weights(bold), [700, 900]);
+    // Expectations from marked 16.3.0 with Mermaid's markdownToHTML.
+    let no_wrap = serde_json::json!({"markdownAutoWrap": false});
+    // Backslash escapes of inert punctuation are literal; placeholders
+    // never collide with the text, lists keep their raw text, and
+    // underscore thematic breaks are block structure.
+    assert_eq!(markdown_to_html("\\+String name", &config).unwrap(), "<p>+String name</p>");
+    assert_eq!(markdown_to_html("int[] id", &config).unwrap(), "<p>int[] id</p>");
+    assert_eq!(markdown_to_html("a _ b", &config).unwrap(), "<p>a _ b</p>");
+    // Tokens other than paragraphs, text and emphasis are raw text.
+    assert_eq!(markdown_to_html("- \\+x", &config).unwrap(), "- \\+x");
+    assert_eq!(markdown_to_html("___", &config).unwrap(), "___");
+    assert_eq!(markdown_to_html("# a", &config).unwrap(), "# a");
+    assert_eq!(markdown_to_html("~a~", &config).unwrap(), "<p>~a~</p>");
+    assert_eq!(markdown_to_html("a `c` [l](u)", &config).unwrap(), "<p>a `c` [l](u)</p>");
+    assert_eq!(markdown_to_html("#int a", &config).unwrap(), "<p>#int a</p>");
+    assert_eq!(markdown_to_html("**bold**", &config).unwrap(), "<p><strong>bold</strong></p>");
+    assert_eq!(markdown_to_html("**bold**", &no_wrap).unwrap(), "<p><strong>bold</strong></p>");
+    assert_eq!(
+        markdown_to_html("The **cat**\n  in the hat", &config).unwrap(),
+        "<p>The <strong>cat</strong><br/>in the hat</p>"
+    );
+    assert_eq!(
+        markdown_to_html("The **cat**\n  in the hat", &no_wrap).unwrap(),
+        "<p>The&nbsp;<strong>cat</strong><br/>in&nbsp;the&nbsp;hat</p>"
+    );
+    assert_eq!(markdown_to_html("A *b* c", &config).unwrap(), "<p>A <em>b</em> c</p>");
+    assert_eq!(markdown_to_html("A *b* c", &no_wrap).unwrap(), "<p>A&nbsp;<em>b</em>&nbsp;c</p>");
+    assert_eq!(
+        markdown_to_html("First line<br/>Second line", &config).unwrap(),
+        "<p>First line<br/>Second line</p>"
+    );
+    assert_eq!(
+        markdown_to_html("First line<br/>Second line", &no_wrap).unwrap(),
+        "<p>First&nbsp;line<br/>Second&nbsp;line</p>"
+    );
+    assert_eq!(markdown_to_html("x-y (1).", &config).unwrap(), "<p>x-y (1).</p>");
+    assert_eq!(markdown_to_html("x-y (1).", &no_wrap).unwrap(), "<p>x-y&nbsp;(1).</p>");
+    assert_eq!(markdown_to_html("a &lt; b", &config).unwrap(), "<p>a &lt; b</p>");
+    assert_eq!(markdown_to_html("a &lt; b", &no_wrap).unwrap(), "<p>a&nbsp;&lt;&nbsp;b</p>");
+    assert_eq!(
+        markdown_to_html("One two **three** four *five* six", &config).unwrap(),
+        "<p>One two <strong>three</strong> four <em>five</em> six</p>"
+    );
+    assert_eq!(
+        markdown_to_html("One two **three** four *five* six", &no_wrap).unwrap(),
+        "<p>One&nbsp;two&nbsp;<strong>three</strong>&nbsp;four&nbsp;<em>five</em>&nbsp;six</p>"
+    );
+    assert_eq!(markdown_to_html("plain text", &config).unwrap(), "<p>plain text</p>");
+}
