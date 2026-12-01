@@ -2,6 +2,10 @@
   <img src="https://raw.githubusercontent.com/LinkeTh/zonks/main/tools/assets/zonks_hero.png" alt="zonks: a sleepy dragon drawing a flowchart on a map" width="100%">
 </p>
 
+<p align="center">
+  <a href="https://linketh.github.io/zonks/"><img src="https://img.shields.io/badge/%E2%96%B6%20Try%20it%20out-in%20your%20browser-E8590C?style=for-the-badge" alt="Try it out in your browser" height="40"></a>
+</p>
+
 # zonks
 
 [![crates.io](https://img.shields.io/crates/v/zonks.svg)](https://crates.io/crates/zonks)
@@ -18,7 +22,7 @@ access and no host fonts. Syntax follows the pinned Mermaid 12.2.0. One engine s
 command line `zonks`, a WebAssembly build, the browser playground and the desktop app, and every graph family is laid
 out by zonks' own layout engine, [zonks-flow](https://github.com/LinkeTh/zonks/blob/main/crates/zonks-flow/README.md).
 
-[Website](https://derzonk.de) · [Library docs](https://docs.rs/zonks) ·
+[Playground](https://linketh.github.io/zonks/) · [Website](https://derzonk.de) · [Library docs](https://docs.rs/zonks) ·
 [Command line](https://github.com/LinkeTh/zonks/blob/main/crates/zonks-cli/README.md) ·
 [IDE plugin](https://plugins.jetbrains.com/plugin/36656-zonks-mermaid) ·
 [Changelog](https://github.com/LinkeTh/zonks/blob/main/CHANGELOG.md)
@@ -90,10 +94,12 @@ The package is ESM and also works in browsers, bundlers and Web Workers, where t
 
 ## Playground and desktop app
 
-The [browser playground](https://github.com/LinkeTh/zonks/blob/main/tools/playground/README.md) and
+The browser playground ([try it](https://linketh.github.io/zonks/),
+[source](https://github.com/LinkeTh/zonks/blob/main/tools/playground/README.md)) and
 [Zonks Desktop](https://github.com/LinkeTh/zonks/blob/main/tools/desktop/README.md) (Linux, Windows, macOS) share one
 editor: Mermaid highlighting and diagnostics, a zoom and pan preview, palettes, and SVG or PNG export. The desktop
-app adds native files and draft recovery. Both are built from source for now.
+app adds native files and draft recovery. The playground runs entirely in your browser (nothing is uploaded); the
+desktop app is built from source for now.
 
 ## IDE plugin
 
