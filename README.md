@@ -98,11 +98,11 @@ app adds native files and draft recovery. Both are built from source for now.
 ## IDE plugin
 
 [zonks Mermaid](https://plugins.jetbrains.com/plugin/36656-zonks-mermaid) brings the same engine to RustRover,
-IntelliJ IDEA and the other IntelliJ-based IDEs (2026.3 and later). It previews `.mmd` and `.mermaid` files beside
+IntelliJ IDEA and the other IntelliJ-based IDEs with JCEF (2026.3 and later). It previews `.mmd` and `.mermaid` files beside
 their source, renders every `mermaid` and `zonks` fence of a Markdown document inline as you type, and exports PNGs.
-It works offline: the WebAssembly engine and its fonts are bundled. Install it from the JetBrains Marketplace
-(**Settings → Plugins → Marketplace**, search for "zonks Mermaid"); the source is in
-[zonks-intellij](https://github.com/LinkeTh/zonks-intellij).
+It works offline: the WebAssembly engine and its fonts are bundled. The plugin is in review at the JetBrains
+Marketplace; once it is listed, install it from **Settings → Plugins → Marketplace** (search for "zonks Mermaid").
+The source and build instructions are in [zonks-intellij](https://github.com/LinkeTh/zonks-intellij).
 
 ## Supported diagrams
 
