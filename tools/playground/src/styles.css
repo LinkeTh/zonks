@@ -751,3 +751,32 @@ html[data-dark="false"] .when-dark {
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+
+/* The split editor also runs in narrow embedded and phone viewports. */
+@media (max-width: 850px) {
+  .app-header, .toolbar, .app-footer { flex-wrap: wrap; }
+  .app-header { padding: 6px 8px; }
+  .app-header > .spacer, .app-header > .separator { display: none; }
+  .toolbar { width: 100%; gap: 2px; }
+  .toolbar button { padding: 5px; }
+  .toolbar .separator { display: none; }
+  .app-footer { padding: 4px 8px; gap: 4px; }
+  .app-footer .spacer, #engine-metrics, .app-footer > span.muted:not([id]) { display: none; }
+  .app-footer #status { flex: 1 1 100%; }
+  .app-footer .attribution { flex: 1 1 9rem; }
+  .workspace { padding: 4px; }
+  .workspace wa-split-panel {
+    /* Keep the saved desktop ratio while stacking two full-width panes. */
+    --source-min-width: 0px;
+    --preview-min-width: 0px;
+    --divider-width: 0px;
+    grid-template-columns: minmax(0, 1fr) !important;
+    grid-template-rows: repeat(2, minmax(0, 1fr)) !important;
+    row-gap: 4px;
+  }
+  .workspace wa-split-panel.source-hidden { grid-template-rows: minmax(0, 1fr) !important; }
+  .workspace wa-split-panel::part(divider) { display: none; }
+  .pane-header { gap: 2px; padding-inline: 5px; }
+  .pane-header .compact { padding-inline: 4px; }
+  .sample-list { max-height: min(80px, 10vh); }
+}

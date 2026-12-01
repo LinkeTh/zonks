@@ -47,6 +47,16 @@ test('renders the default diagram with the fonts passed in and registered', asyn
   await expect(page.locator('#engine-info')).toContainText(/fonts 9\.2 MiB \(18 files/);
 });
 
+test('a phone stacks source above preview without sideways scrolling', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await start(page);
+  const source = (await page.getByRole('region', { name: 'Source', exact: true }).boundingBox())!;
+  const preview = (await page.getByRole('region', { name: 'Preview', exact: true }).boundingBox())!;
+  expect(preview.y).toBeGreaterThanOrEqual(source.y + source.height - 1);
+  expect(preview.width).toBeGreaterThan(300);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});
+
 test('every sample renders', async ({ page }) => {
   test.setTimeout(240_000);
   await start(page);
