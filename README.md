@@ -4,6 +4,13 @@
 
 # zonks
 
+[![crates.io](https://img.shields.io/crates/v/zonks.svg)](https://crates.io/crates/zonks)
+[![zonks-cli on crates.io](https://img.shields.io/crates/v/zonks-cli.svg?label=zonks-cli)](https://crates.io/crates/zonks-cli)
+[![docs.rs](https://img.shields.io/docsrs/zonks)](https://docs.rs/zonks)
+[![npm](https://img.shields.io/npm/v/@zonks/wasm.svg?label=%40zonks%2Fwasm)](https://www.npmjs.com/package/@zonks/wasm)
+[![JetBrains Marketplace](https://img.shields.io/badge/JetBrains-Marketplace-000000?logo=jetbrains)](https://plugins.jetbrains.com/plugin/36656-zonks-mermaid)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/LinkeTh/zonks/blob/main/LICENSE)
+
 **Another Mermaid renderer. Sorry about that.**
 
 zonks renders [Mermaid](https://mermaid.js.org) diagrams to SVG in native Rust: no JavaScript, no browser, no network
@@ -13,6 +20,7 @@ out by zonks' own layout engine, [zonks-flow](https://github.com/LinkeTh/zonks/b
 
 [Website](https://derzonk.de) · [Library docs](https://docs.rs/zonks) ·
 [Command line](https://github.com/LinkeTh/zonks/blob/main/crates/zonks-cli/README.md) ·
+[IDE plugin](https://plugins.jetbrains.com/plugin/36656-zonks-mermaid) ·
 [Changelog](https://github.com/LinkeTh/zonks/blob/main/CHANGELOG.md)
 
 > **Pre-alpha (0.1.0).** Expect bugs. Output, the library API and the command line may still change.
@@ -86,6 +94,15 @@ The [browser playground](https://github.com/LinkeTh/zonks/blob/main/tools/playgr
 [Zonks Desktop](https://github.com/LinkeTh/zonks/blob/main/tools/desktop/README.md) (Linux, Windows, macOS) share one
 editor: Mermaid highlighting and diagnostics, a zoom and pan preview, palettes, and SVG or PNG export. The desktop
 app adds native files and draft recovery. Both are built from source for now.
+
+## IDE plugin
+
+[zonks Mermaid](https://plugins.jetbrains.com/plugin/36656-zonks-mermaid) brings the same engine to RustRover,
+IntelliJ IDEA and the other IntelliJ-based IDEs (2026.3 and later). It previews `.mmd` and `.mermaid` files beside
+their source, renders every `mermaid` and `zonks` fence of a Markdown document inline as you type, and exports PNGs.
+It works offline: the WebAssembly engine and its fonts are bundled. Install it from the JetBrains Marketplace
+(**Settings → Plugins → Marketplace**, search for "zonks Mermaid"); the source is in
+[zonks-intellij](https://github.com/LinkeTh/zonks-intellij).
 
 ## Supported diagrams
 
