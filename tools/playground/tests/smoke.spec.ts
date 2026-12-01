@@ -7,9 +7,15 @@ const previewSvg = (page: Page) =>
 
 async function start(page: Page) {
   page.on('dialog', (dialog) => void dialog.accept());
-  await page.goto('/');
+  await page.goto('./'); // relative to baseURL, which may carry a base path
   await expect(page.locator('#workspace')).toBeVisible({ timeout: 30_000 });
   await expect.poll(() => previewSvg(page), { timeout: 30_000 }).toContain('<svg');
+}
+
+/** Expands the sample list, which starts collapsed. */
+async function openSamples(page: Page) {
+  await page.getByRole('button', { name: 'Sample Diagrams' }).click();
+  await expect(page.locator('#sample-list')).toBeVisible();
 }
 
 /** Replaces the editor's text (CodeMirror). */
@@ -47,6 +53,7 @@ test('every sample renders', async ({ page }) => {
   await openSettings(page);
   await page.getByLabel(/Lift Mermaid's size limits/).uncheck();
   await page.getByRole('button', { name: 'Close settings' }).click();
+  await openSamples(page);
   const families = page.locator('#sample-list > .chip, #sample-list > .sample-menu');
   const count = await families.count();
   expect(count).toBeGreaterThan(25);
@@ -91,6 +98,7 @@ test('the page loads with no failed request (favicon included)', async ({ page }
 
 test('sample buttons: text on the left, the chevron on the right, ER shortened', async ({ page }) => {
   await start(page);
+  await openSamples(page);
   const list = page.locator('#sample-list');
   const trigger = list.getByRole('button', { name: 'ER', exact: true });
   await expect(trigger).toBeVisible();
@@ -437,10 +445,10 @@ test('the production build ships every license with its fonts and icons', async 
   ];
   expect(licenses).toContain('licenses/Font-Awesome-Free-LICENSE');
   for (const license of licenses) {
-    const response = await page.request.get(`/${license}`);
+    const response = await page.request.get(license);
     expect(response.ok(), license).toBe(true);
   }
-  expect(await (await page.request.get('/licenses/Font-Awesome-Free-LICENSE')).text()).toContain('Creative Commons Attribution 4.0 International Public License');
+  expect(await (await page.request.get('licenses/Font-Awesome-Free-LICENSE')).text()).toContain('Creative Commons Attribution 4.0 International Public License');
 });
 
 test('toggling Font Awesome quickly ends in the last state', async ({ page }) => {

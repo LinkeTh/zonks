@@ -1,0 +1,77 @@
+# Builds the browser playground and publishes it to GitHub Pages
+# (https://linketh.github.io/zonks/). Runs on release tags and on demand.
+# Repository setting: Settings → Pages → Source: GitHub Actions.
+name: Playground on GitHub Pages
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  WASM_BINDGEN: 0.2.130 # must equal Cargo.lock's wasm-bindgen (cargo xtask checks it)
+  BINARYEN: '133'
+  BINARYEN_SHA256: 2dc9c7813f5375db93d96ead4b78222fcc3e2677bbb832297af4797782a37489
+  BUN: 1.4.4
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Rust with the wasm32 target
+        run: rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown && rustup default stable
+
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+        with:
+          tool: wasm-bindgen@${{ env.WASM_BINDGEN }}
+
+      - name: binaryen (wasm-opt)
+        run: |
+          curl -fsSL -o binaryen.tar.gz "https://github.com/WebAssembly/binaryen/releases/download/version_${BINARYEN}/binaryen-version_${BINARYEN}-x86_64-linux.tar.gz"
+          echo "${BINARYEN_SHA256}  binaryen.tar.gz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/binaryen" && tar -xzf binaryen.tar.gz -C "$RUNNER_TEMP/binaryen" --strip-components=1 && rm binaryen.tar.gz
+          echo "$RUNNER_TEMP/binaryen/bin" >> "$GITHUB_PATH"
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN }}
+
+      - name: WebAssembly package
+        run: cargo xtask wasm build
+
+      - name: Playground dependencies and browser
+        working-directory: tools/playground
+        run: bun install --frozen-lockfile && bunx playwright install --with-deps chromium
+
+      # Builds under /zonks/ and runs the smoke tests against that build.
+      - name: Build and test under the Pages path
+        working-directory: tools/playground
+        run: bun test src && PLAYGROUND_DIST=1 PLAYGROUND_BASE=/zonks/ bunx playwright test
+
+      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: tools/playground/dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
