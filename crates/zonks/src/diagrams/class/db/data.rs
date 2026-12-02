@@ -2,6 +2,7 @@
 use super::{ClassDb, Note, Relation, Res};
 use crate::diagrams::graph::data::{LayoutData, LayoutEdge, LayoutNode};
 use serde_json::Value;
+use std::collections::{HashMap, HashSet};
 
 impl ClassDb<'_> {
     /// `getClasses()` as the stylesheet reads it (the class nodes): the
@@ -33,6 +34,30 @@ impl ClassDb<'_> {
         None
     }
 
+    /// `getNamespaceLayoutIds` (Mermaid 12.4.1): the layout id of each
+    /// namespace whose id a class, note or interface also has,
+    /// `<id>-namespace` or the first free `<id>-namespace-<n>`.
+    fn namespace_layout_ids(&self) -> HashMap<String, String> {
+        let interfaces: HashSet<String> = (0..self.interfaces.len()).map(|i| format!("interface{i}")).collect();
+        let notes: HashSet<&str> = self.notes.iter().map(|n| n.id.as_str()).collect();
+        let clashes = |id: &str| self.class_index.contains_key(id) || notes.contains(id) || interfaces.contains(id);
+        let mut assigned: HashSet<String> = HashSet::new();
+        let mut ids = HashMap::new();
+        for ns in self.namespaces.iter().filter(|ns| clashes(&ns.id)) {
+            let taken = |id: &str| clashes(id) || self.namespace_index.contains_key(id) || assigned.contains(id);
+            let mut layout_id = format!("{}-namespace", ns.id);
+            for n in 1.. {
+                if !taken(&layout_id) {
+                    break;
+                }
+                layout_id = format!("{}-namespace-{n}", ns.id);
+            }
+            assigned.insert(layout_id.clone());
+            ids.insert(ns.id.clone(), layout_id);
+        }
+        ids
+    }
+
     /// `class.padding`, or `default` when unset.
     fn class_padding(&self, default: i64) -> Value {
         self.config
@@ -52,13 +77,15 @@ impl ClassDb<'_> {
             .filter(|v| !v.is_null())
             .is_none_or(crate::config::js::truthy);
         let look = self.config.get("look").filter(|v| !v.is_null()).cloned();
+        let group_ids = self.namespace_layout_ids();
+        let group_id_of = |id: Option<String>| id.map(|id| group_ids.get(&id).cloned().unwrap_or(id));
         let mut nodes = vec![];
         for ns in &self.namespaces {
             if !hierarchical && !ns.explicit {
                 continue;
             }
             nodes.push(LayoutNode {
-                id: ns.id.clone(),
+                id: group_ids.get(&ns.id).unwrap_or(&ns.id).clone(),
                 label: if hierarchical { ns.label.clone() } else { ns.id.clone() },
                 is_group: true,
                 // `cssClasses` is undefined: `cluster ${node.cssClasses}`.
@@ -67,16 +94,16 @@ impl ClassDb<'_> {
                 shape: "rect".into(),
                 css_styles: Some(vec![]),
                 look: look.clone(),
-                parent_id: if hierarchical { ns.parent.clone() } else { None },
+                parent_id: if hierarchical { group_id_of(ns.parent.clone()) } else { None },
                 ..LayoutNode::default()
             });
         }
         for (color, class) in self.classes.iter().enumerate() {
-            let parent_id = if hierarchical {
+            let parent_id = group_id_of(if hierarchical {
                 class.body.parent.clone()
             } else {
                 self.explicit_ancestor(class.body.parent.as_deref())
-            };
+            });
             nodes.push(LayoutNode {
                 id: class.id.clone(),
                 label: class.label.clone(),
@@ -97,11 +124,11 @@ impl ClassDb<'_> {
         }
         let mut edges = vec![];
         for note in &self.notes {
-            let parent_id = if hierarchical {
+            let parent_id = group_id_of(if hierarchical {
                 note.parent.clone()
             } else {
                 self.explicit_ancestor(note.parent.as_deref())
-            };
+            });
             nodes.push(self.note_node(note, parent_id, &look));
             if let Some(edge) = self.note_edge(note, &look) {
                 edges.push(edge);

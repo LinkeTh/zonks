@@ -1,6 +1,7 @@
 //! The actor link popup menus (`drawPopup`) with their link sanitization.
-use super::{Draw, RActor, split_breaks};
+use super::{Draw, RActor};
 use crate::output::dom::{NodeId, num};
+use crate::text::measure::split_line_breaks;
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::Value;
 
@@ -83,7 +84,7 @@ impl Draw<'_> {
         let size_number = crate::diagrams::sequence::conf::parse_font_size(size)?.0;
         let weight = self.conf.actor_font.weight_css();
         let family = self.conf.actor_font.family.clone();
-        let lines = split_breaks(content);
+        let lines = split_line_breaks(content);
         let count = lines.len() as f64;
         for (i, line) in lines.iter().enumerate() {
             let dy = i as f64 * size_number - (size_number * (count - 1.0)) / 2.0;

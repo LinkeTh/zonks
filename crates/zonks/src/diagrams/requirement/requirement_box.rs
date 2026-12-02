@@ -167,11 +167,7 @@ impl Measure<'_> {
         // translations.
         let mut shape_box: Option<Bounds> = None;
         for t in &texts {
-            let b = t.bounds();
-            shape_box = Some(match shape_box {
-                None => b,
-                Some(a) => crate::svg::path::union(a, b),
-            });
+            crate::output::dom::bbox::grow(&mut shape_box, t.bounds());
         }
         let shape_box = shape_box.unwrap_or_default();
         let w = shape_box.w + PADDING;

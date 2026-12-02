@@ -3,6 +3,7 @@
 
 use super::Renderer;
 use crate::output::dom::NodeId;
+use crate::output::dom::bbox::bounds_of_points;
 use crate::svg::Bounds;
 use anyhow::{Context, Result, bail, ensure};
 
@@ -25,10 +26,7 @@ impl<'a> Renderer<'a> {
                 let mut out: Option<Bounds> = None;
                 for &c in self.dom.children(node) {
                     if let Some(b) = self.mapped(c)? {
-                        out = Some(match out {
-                            None => b,
-                            Some(a) => crate::svg::path::union(a, b),
-                        });
+                        crate::output::dom::bbox::grow(&mut out, b);
                     }
                 }
                 Ok(out)
@@ -51,11 +49,7 @@ impl<'a> Renderer<'a> {
                     .collect::<Result<_, _>>()
                     .context("polygon points")?;
                 ensure!(!numbers.is_empty() && numbers.len().is_multiple_of(2), "polygon points");
-                let xs = numbers.iter().step_by(2);
-                let ys = numbers.iter().skip(1).step_by(2);
-                let (x0, x1) = xs.fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &v| (a.min(v), b.max(v)));
-                let (y0, y1) = ys.fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &v| (a.min(v), b.max(v)));
-                rect(x0, y0, x1 - x0, y1 - y0)
+                Ok(Some(bounds_of_points(numbers.chunks_exact(2).map(|p| (p[0], p[1])))))
             }
             "text" => {
                 let info = self.texts.get(&node).context("unmeasured git text")?;
@@ -112,16 +106,7 @@ impl<'a> Renderer<'a> {
         }
         let (x, y, w, h) = (b.x, b.y, b.w, b.h);
         let pts = [(x, y), (x + w, y), (x, y + h), (x + w, y + h)].map(|(px, py)| ((m[0] * px + m[2] * py + m[4]), (m[1] * px + m[3] * py + m[5])));
-        let x0 = pts.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
-        let y0 = pts.iter().map(|p| p.1).fold(f64::INFINITY, f64::min);
-        let x1 = pts.iter().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max);
-        let y1 = pts.iter().map(|p| p.1).fold(f64::NEG_INFINITY, f64::max);
-        Ok(Some(Bounds {
-            x: x0,
-            y: y0,
-            w: x1 - x0,
-            h: y1 - y0,
-        }))
+        Ok(Some(bounds_of_points(pts)))
     }
 }
 

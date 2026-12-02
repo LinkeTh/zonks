@@ -4,6 +4,7 @@
 //! states. The grammars are `case-insensitive`: keywords compare ASCII
 //! letters without case (JavaScript's non-Unicode `/i` folds no other
 //! character to ASCII).
+use super::jison_lex::{line_len, spaces_len};
 use super::js_space;
 
 /// What the leading rules make of the input at a position.
@@ -15,25 +16,16 @@ pub(crate) enum Lead {
     Newline(usize),
 }
 
-fn to_line_end(rest: &str) -> usize {
-    rest.find('\n').unwrap_or(rest.len())
-}
-
-/// The `\s*` run at the start of `rest`.
-pub(crate) fn spaces_len(rest: &str) -> usize {
-    rest.find(|c| !js_space(c)).unwrap_or(rest.len())
-}
-
 /// `%(?!\{)[^\n]*`, `[^\}]%%[^\n]*`, `[\n]+`, `\s+`, `#[^\n]*`.
 pub(crate) fn lead(rest: &str) -> Option<Lead> {
     let first = rest.chars().next()?;
     let after = &rest[first.len_utf8()..];
     if first == '%' && !after.starts_with('{') {
-        return Some(Lead::Skip(to_line_end(rest)));
+        return Some(Lead::Skip(line_len(rest)));
     }
     if first != '}' && after.starts_with("%%") {
         let start = first.len_utf8() + 2;
-        return Some(Lead::Skip(start + to_line_end(&rest[start..])));
+        return Some(Lead::Skip(start + line_len(&rest[start..])));
     }
     if first == '\n' {
         return Some(Lead::Newline(rest.len() - rest.trim_start_matches('\n').len()));
@@ -41,7 +33,7 @@ pub(crate) fn lead(rest: &str) -> Option<Lead> {
     if js_space(first) {
         return Some(Lead::Skip(spaces_len(rest)));
     }
-    (first == '#').then(|| Lead::Skip(to_line_end(rest)))
+    (first == '#').then(|| Lead::Skip(line_len(rest)))
 }
 
 /// Whether `rest` starts with keyword `kw` (ASCII case-insensitively).
@@ -76,7 +68,7 @@ pub(crate) fn acc(rest: &str) -> Option<(Acc<'_>, usize)> {
         let tail = &rest[gap..];
         if let Some(after) = tail.strip_prefix(':') {
             let start = gap + 1 + spaces_len(after);
-            let end = start + to_line_end(&rest[start..]);
+            let end = start + line_len(&rest[start..]);
             let value = &rest[start..end];
             return Some((if title { Acc::Title(value) } else { Acc::Descr(Some(value)) }, end));
         }

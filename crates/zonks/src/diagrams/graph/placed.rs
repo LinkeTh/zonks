@@ -50,6 +50,8 @@ pub(crate) struct PlacedEdge {
     pub(crate) x: Option<f64>,
     pub(crate) y: Option<f64>,
     pub(crate) curve: &'static str,
+    /// The corner radius of a `rounded` curve.
+    pub(crate) radius: f64,
     /// The points `data-points` records when they differ from `points`.
     pub(crate) data_points: Option<Vec<P>>,
     /// `terminalLabelCenters`, by `terminalLabelSizes` key, in insertion

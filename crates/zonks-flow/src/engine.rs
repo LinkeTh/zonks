@@ -82,7 +82,7 @@ fn component(request: LayoutRequest<'_>, hierarchy: &Hierarchy, work: &mut Work)
         h: hierarchy,
         structure: match request.options.placement {
             Placement::Layered => Structure::of(&request, hierarchy),
-            Placement::Grid => Structure::Sparse,
+            Placement::Grid | Placement::Cells => Structure::Sparse,
         },
         scratch: Default::default(),
     };
@@ -98,7 +98,7 @@ fn component(request: LayoutRequest<'_>, hierarchy: &Hierarchy, work: &mut Work)
     let internal = selection.internal().to_vec();
     *work = selection.work;
     let (best, records) = selection.finish(|candidate, reserve| {
-        if request.options.placement == Placement::Grid {
+        if request.options.placement.is_grid() {
             return Ok(());
         }
         compact::compact(request.graph, request.options, candidate, reserve)?;
@@ -125,7 +125,7 @@ fn component(request: LayoutRequest<'_>, hierarchy: &Hierarchy, work: &mut Work)
 /// otherwise.
 fn rounds(cx: &Component<'_>, selection: &mut Selection<'_>, feedback: &mut Vec<LayoutFeedback>) -> Result<Option<LayoutError>, LayoutError> {
     let request = cx.request;
-    let grid = request.options.placement == Placement::Grid;
+    let grid = request.options.placement.is_grid();
     let single = grid || request.budget.candidates == 1;
     let mut repairs = Repairs::new(request.options.placement);
     let mut last_error = None;

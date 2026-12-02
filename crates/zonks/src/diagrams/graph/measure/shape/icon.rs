@@ -150,7 +150,7 @@ impl Measure<'_> {
             rough_size,
             ..
         } = state;
-        // `getIconSVG`: the registered pack's icon, else `unknownIcon`.
+        // `getIconSVG`: the registered pack's icon, else the built-in unknown icon.
         let icon = node.icon.as_deref().context("icon shapes without an icon are not implemented")?;
         let registered = icon.split_once(':').filter(|(prefix, name)| self.icons.resolves(prefix, name));
         ensure!(
@@ -453,7 +453,7 @@ impl Measure<'_> {
 
 /// `getIconSVG`'s `<svg>` (Iconify's `iconToHTML`) `size` pixels square,
 /// appended to `parent`: a registered icon's body (`width`, `height`, the
-/// pack's markup, inserted as written), else Mermaid's `unknownIcon`.
+/// pack's markup, inserted as written), else the built-in unknown icon.
 pub(crate) fn append_icon_svg(dom: &mut Dom, parent: NodeId, size: &str, registered: Option<(u32, u32, &str)>) {
     let view_box = match registered {
         Some((w, h, _)) => format!("0 0 {w} {h}"),
@@ -475,20 +475,5 @@ pub(crate) fn append_icon_svg(dom: &mut Dom, parent: NodeId, size: &str, registe
         dom.append_raw(svg, body.to_owned());
         return;
     }
-    let g = dom.append(svg, "g");
-    dom.append_with(
-        g,
-        "rect",
-        &[("width", "80"), ("height", "80"), ("style", "fill: #087ebf; stroke-width: 0px;")],
-    );
-    let text = dom.append_with(
-        g,
-        "text",
-        &[
-            ("transform", "translate(21.16 64.67)"),
-            ("style", "fill: #fff; font-family: ArialMT, Arial; font-size: 67.75px;"),
-        ],
-    );
-    let tspan = dom.append_with(text, "tspan", &[("x", "0"), ("y", "0")]);
-    dom.append_text(tspan, "?");
+    dom.append_raw(svg, crate::icons::builtin::builtin_icon("unknown"));
 }

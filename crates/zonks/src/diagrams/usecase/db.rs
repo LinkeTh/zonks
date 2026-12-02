@@ -397,7 +397,7 @@ impl DataBuilder<'_> {
 /// A relationship's start and end markers, pattern, label and label type.
 fn edge_style(r: &Relationship) -> (&'static str, &'static str, &'static str, Option<String>, Option<&'static str>) {
     match r.kind {
-        RelationType::Include | RelationType::Extend => ("none", "arrow_point", "dotted", Some(r.kind.name().into()), Some("text")),
+        RelationType::Include | RelationType::Extend => ("none", "arrow_point", "dotted", Some(format!("«{}»", r.kind.name())), Some("text")),
         RelationType::Generalization => ("none", "extension", "solid", None, None),
         RelationType::Association => {
             let (s, e) = match r.arrow_type {

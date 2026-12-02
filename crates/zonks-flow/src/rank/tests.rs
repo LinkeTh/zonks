@@ -388,3 +388,60 @@ fn lists_keep_each_vertex_items_in_their_order() {
         assert_eq!(&lists[v], *items);
     }
 }
+
+/// The scan `feasible_tree` replaced: every crossing arc, every step.
+fn feasible_tree_reference(n: usize, arcs: &[Arc], ranks: &mut [i64]) -> Vec<bool> {
+    let mut tree = vec![false; arcs.len()];
+    let mut assigned = vec![false; n];
+    for root in 0..n {
+        if assigned[root] {
+            continue;
+        }
+        let mut inside = vec![false; n];
+        inside[root] = true;
+        loop {
+            let candidate = arcs
+                .iter()
+                .enumerate()
+                .filter(|(_, a)| inside[a.source] != inside[a.target])
+                .min_by_key(|(i, a)| (ranks[a.target] - ranks[a.source] - a.span, *i));
+            let Some((i, a)) = candidate else {
+                break;
+            };
+            let slack = ranks[a.target] - ranks[a.source] - a.span;
+            let shift = if inside[a.source] { slack } else { -slack };
+            for v in 0..n {
+                if inside[v] {
+                    ranks[v] += shift;
+                }
+            }
+            tree[i] = true;
+            inside[a.source] = true;
+            inside[a.target] = true;
+        }
+        for v in 0..n {
+            assigned[v] |= inside[v];
+        }
+    }
+    tree
+}
+#[test]
+fn feasible_tree_matches_reference() {
+    let mut state = 0x2545_f491_4f6c_dd1du64;
+    let mut below = |n: u64| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state % n
+    };
+    for _ in 0..500 {
+        let n = 1 + below(12) as usize;
+        let arcs: Vec<Arc> = (0..below(20))
+            .map(|_| arc(below(n as u64) as usize, below(n as u64) as usize, below(3) as i64, 1))
+            .collect();
+        let start: Vec<i64> = (0..n).map(|_| below(9) as i64 - 4).collect();
+        let (mut fast, mut slow) = (start.clone(), start);
+        assert_eq!(feasible_tree(n, &arcs, &mut fast), feasible_tree_reference(n, &arcs, &mut slow));
+        assert_eq!(fast, slow);
+    }
+}

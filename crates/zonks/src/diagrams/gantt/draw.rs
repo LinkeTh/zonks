@@ -68,35 +68,6 @@ pub(super) fn conf(gc: &Value) -> Result<Conf> {
     })
 }
 
-/// `lineBreakRegex` (`/<br\s*\/?>/gi`) splitting.
-fn split_breaks(text: &str) -> Vec<String> {
-    let lower: Vec<char> = text.chars().map(|c| c.to_ascii_lowercase()).collect();
-    let chars: Vec<char> = text.chars().collect();
-    let mut out = vec![];
-    let mut current = String::new();
-    let mut i = 0;
-    while i < chars.len() {
-        if lower[i..].starts_with(&['<', 'b', 'r']) {
-            let mut j = i + 3;
-            while j < chars.len() && crate::parse::js_space(chars[j]) {
-                j += 1;
-            }
-            if chars.get(j) == Some(&'/') {
-                j += 1;
-            }
-            if chars.get(j) == Some(&'>') {
-                out.push(std::mem::take(&mut current));
-                i = j + 1;
-                continue;
-            }
-        }
-        current.push(chars[i]);
-        i += 1;
-    }
-    out.push(current);
-    out
-}
-
 /// The geometry `ganttRenderer.draw` shares between its drawing steps.
 pub(super) struct Chart<'c> {
     pub(super) id: &'c str,
@@ -413,7 +384,7 @@ impl Chart<'_> {
         let labels = dom.append(self.svg, "g");
         let mut prev_gap = 0.0;
         for (i, (category, height)) in heights.iter().enumerate() {
-            let rows = split_breaks(category);
+            let rows = crate::text::measure::split_line_breaks(category);
             let text = dom.append(labels, "text");
             let dy = -(rows.len() as f64 - 1.0) / 2.0;
             dom.attr(text, "dy", format!("{}em", num(dy)));

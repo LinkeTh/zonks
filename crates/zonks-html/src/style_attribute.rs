@@ -3,7 +3,8 @@
 //! browser (comments, escapes, strings, blocks) and hands out own types
 //! only: each declaration's lower-case property name, its value as simple
 //! components and as source text, and its `!important` flag. Computing
-//! styles (precedence, validity, units) is the caller's.
+//! styles (precedence, validity, units) is the caller's; [`is_colour`]
+//! checks one colour value.
 use cssparser::{Delimiter, Parser, Token};
 
 /// A component of a declaration value.
@@ -118,6 +119,249 @@ pub fn declarations(style: &str) -> Result<Vec<Declaration>, String> {
     }
     Ok(out)
 }
+
+/// Whether `value` is one CSS colour as browsers read it: a named colour,
+/// `transparent`, `currentcolor`, `#rgb`, `#rgba`, `#rrggbb`,
+/// `#rrggbbaa`, or an `rgb()`/`rgba()`/`hsl()`/`hsla()` call with
+/// numeric arguments as CSS Color 4 reads them (the comma form takes three
+/// numbers or three percentages for `rgb` and percentage saturation and
+/// lightness for `hsl`); whitespace around it is allowed. Other colour
+/// functions, `none` channels and relative colours fail.
+pub fn is_colour(value: &str) -> bool {
+    // shortcut: escapes and comments fail though browsers read them (callers write the value as
+    // is, and some split on `;`); read them once a real diagram needs one. A form feed, CSS
+    // whitespace, becomes U+FFFD in XML output.
+    if value.contains(['\\', '\x0c']) || value.contains("/*") {
+        return false;
+    }
+    let mut p = Parser::new(value);
+    let start = p.position();
+    let Ok(token) = p.next().cloned() else {
+        return false;
+    };
+    let colour = component(&mut p, start, &token, true);
+    p.is_exhausted()
+        && match colour {
+            Component::Ident(name) => matches!(name.as_str(), "transparent" | "currentcolor") || is_named_colour(&name),
+            Component::Hash(hex) => matches!(hex.len(), 3 | 4 | 6 | 8) && hex.bytes().all(|b| b.is_ascii_hexdigit()),
+            // cssparser closes a function at the end of the input; a written value must close it.
+            Component::Function(name, arguments) => value.trim_end().ends_with(')') && colour_function(&name, &arguments),
+            _ => false,
+        }
+}
+
+/// Whether `lower` (lower case) is a CSS Color 4 named colour.
+pub fn is_named_colour(lower: &str) -> bool {
+    NAMED_COLOURS.contains(&lower)
+}
+
+/// A colour function call whose arguments follow its grammar: `rgb`/`rgba`
+/// with three numbers or three percentages separated by commas, or three
+/// numbers or percentages separated by spaces; `hsl`/`hsla` with a hue (a
+/// number or an angle) and two percentages separated by commas, or a hue
+/// and two numbers or percentages separated by spaces; an optional alpha
+/// (a number or percentage) after a fourth comma or a `/`. Identifiers
+/// (`none`, relative colours), nested functions, strings and blocks fail.
+pub(crate) fn colour_function(name: &str, arguments: &[Component]) -> bool {
+    let finite = |c: &Component| match c {
+        Component::Number(n) | Component::Percentage(n) | Component::Dimension(n, _) => n.is_finite(),
+        _ => false,
+    };
+    let number = |c: &Component| matches!(c, Component::Number(_)) && finite(c);
+    let percentage = |c: &Component| matches!(c, Component::Percentage(_)) && finite(c);
+    let number_or_percentage = |c: &Component| number(c) || percentage(c);
+    let hue = |c: &Component| {
+        number(c)
+            || matches!(c, Component::Dimension(_, unit)
+                if matches!(unit.as_str(), "deg" | "grad" | "rad" | "turn"))
+                && finite(c)
+    };
+    let hsl = match name {
+        "rgb" | "rgba" => false,
+        "hsl" | "hsla" => true,
+        _ => return false,
+    };
+    let (channels, alpha) = if arguments.contains(&Component::Comma) {
+        // Legacy syntax: `a, b, c[, alpha]`.
+        let items: Vec<&[Component]> = arguments.split(|c| *c == Component::Comma).collect();
+        if !matches!(items.len(), 3 | 4) || items.iter().any(|i| i.len() != 1) {
+            return false;
+        }
+        let values: Vec<&Component> = items.iter().map(|i| &i[0]).collect();
+        let channels_ok = if hsl {
+            hue(values[0]) && percentage(values[1]) && percentage(values[2])
+        } else {
+            values[..3].iter().all(|c| number(c)) || values[..3].iter().all(|c| percentage(c))
+        };
+        (channels_ok, values.get(3).copied())
+    } else {
+        // Modern syntax: `a b c[ / alpha]`.
+        let (channels, alpha) = match arguments {
+            [a, b, c] => ([a, b, c], None),
+            [a, b, c, Component::Delim('/'), alpha] => ([a, b, c], Some(alpha)),
+            _ => return false,
+        };
+        let channels_ok = if hsl {
+            hue(channels[0]) && channels[1..].iter().all(|c| number_or_percentage(c))
+        } else {
+            channels.iter().all(|c| number_or_percentage(c))
+        };
+        (channels_ok, alpha)
+    };
+    channels && alpha.is_none_or(number_or_percentage)
+}
+
+/// CSS Color 4 named colours.
+const NAMED_COLOURS: [&str; 148] = [
+    "aliceblue",
+    "antiquewhite",
+    "aqua",
+    "aquamarine",
+    "azure",
+    "beige",
+    "bisque",
+    "black",
+    "blanchedalmond",
+    "blue",
+    "blueviolet",
+    "brown",
+    "burlywood",
+    "cadetblue",
+    "chartreuse",
+    "chocolate",
+    "coral",
+    "cornflowerblue",
+    "cornsilk",
+    "crimson",
+    "cyan",
+    "darkblue",
+    "darkcyan",
+    "darkgoldenrod",
+    "darkgray",
+    "darkgreen",
+    "darkgrey",
+    "darkkhaki",
+    "darkmagenta",
+    "darkolivegreen",
+    "darkorange",
+    "darkorchid",
+    "darkred",
+    "darksalmon",
+    "darkseagreen",
+    "darkslateblue",
+    "darkslategray",
+    "darkslategrey",
+    "darkturquoise",
+    "darkviolet",
+    "deeppink",
+    "deepskyblue",
+    "dimgray",
+    "dimgrey",
+    "dodgerblue",
+    "firebrick",
+    "floralwhite",
+    "forestgreen",
+    "fuchsia",
+    "gainsboro",
+    "ghostwhite",
+    "gold",
+    "goldenrod",
+    "gray",
+    "green",
+    "greenyellow",
+    "grey",
+    "honeydew",
+    "hotpink",
+    "indianred",
+    "indigo",
+    "ivory",
+    "khaki",
+    "lavender",
+    "lavenderblush",
+    "lawngreen",
+    "lemonchiffon",
+    "lightblue",
+    "lightcoral",
+    "lightcyan",
+    "lightgoldenrodyellow",
+    "lightgray",
+    "lightgreen",
+    "lightgrey",
+    "lightpink",
+    "lightsalmon",
+    "lightseagreen",
+    "lightskyblue",
+    "lightslategray",
+    "lightslategrey",
+    "lightsteelblue",
+    "lightyellow",
+    "lime",
+    "limegreen",
+    "linen",
+    "magenta",
+    "maroon",
+    "mediumaquamarine",
+    "mediumblue",
+    "mediumorchid",
+    "mediumpurple",
+    "mediumseagreen",
+    "mediumslateblue",
+    "mediumspringgreen",
+    "mediumturquoise",
+    "mediumvioletred",
+    "midnightblue",
+    "mintcream",
+    "mistyrose",
+    "moccasin",
+    "navajowhite",
+    "navy",
+    "oldlace",
+    "olive",
+    "olivedrab",
+    "orange",
+    "orangered",
+    "orchid",
+    "palegoldenrod",
+    "palegreen",
+    "paleturquoise",
+    "palevioletred",
+    "papayawhip",
+    "peachpuff",
+    "peru",
+    "pink",
+    "plum",
+    "powderblue",
+    "purple",
+    "rebeccapurple",
+    "red",
+    "rosybrown",
+    "royalblue",
+    "saddlebrown",
+    "salmon",
+    "sandybrown",
+    "seagreen",
+    "seashell",
+    "sienna",
+    "silver",
+    "skyblue",
+    "slateblue",
+    "slategray",
+    "slategrey",
+    "snow",
+    "springgreen",
+    "steelblue",
+    "tan",
+    "teal",
+    "thistle",
+    "tomato",
+    "turquoise",
+    "violet",
+    "wheat",
+    "white",
+    "whitesmoke",
+    "yellow",
+    "yellowgreen",
+];
 
 /// The component of `token`, which started at `start`. At the top level
 /// (`top`), a function's arguments are read; inside a function, a nested

@@ -43,6 +43,7 @@ pub(super) fn scene(graph: &MeasuredGraph, hierarchy: &Hierarchy, clearance: f64
         issue("terminal-label-coverage", "Each terminal label of a visible edge must appear once".into());
         return;
     }
+    let parents = crate::terminals::parents(graph);
     for (i, label) in scene.terminal_labels.iter().enumerate() {
         let r = label.bounds;
         let size = graph.edge(label.edge).terminal_label(label.end);
@@ -71,8 +72,8 @@ pub(super) fn scene(graph: &MeasuredGraph, hierarchy: &Hierarchy, clearance: f64
             Endpoint::Node(n) => graph.semantic.nodes.iter().find(|x| x.id == n).and_then(|x| x.parent),
             Endpoint::Group(g) => Some(g),
         };
-        let required = crate::terminals::ancestors(graph, owner);
-        let allowed = crate::terminals::ancestors(graph, end_group);
+        let required = crate::terminals::ancestors(&parents, owner);
+        let allowed = crate::terminals::ancestors(&parents, end_group);
         if scene.nodes.iter().any(|n| n.bounds.overlaps(r)) {
             fail("overlaps a node");
         }

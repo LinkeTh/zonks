@@ -140,13 +140,83 @@ pub(super) fn place(
         .collect();
     let mut labels: Vec<LabelReservation> = Vec::with_capacity(segments.len());
     let mut shelf_y = tracks.shelves.get(&id).map(|height| frame.bottom() - height);
+    // A loop's label sits beside its item on the loop's side, as layered
+    // scopes place it, where the tracks reserved its room (`spacing::plan`
+    // for derived cells, `authored::boxes` for authored ones).
+    let terms: Vec<_> = children.iter().copied().map(Terminal::Item).collect();
+    let ranks: Vec<_> = children.iter().map(|e| grid.cells[e].0).collect();
+    let space = segments
+        .iter()
+        .any(|s| grid.h.project(id, s.source).is_some_and(|a| Some(a) == grid.h.project(id, s.target)))
+        .then(|| {
+            spacing::plan(
+                grid.req.graph,
+                grid.h,
+                id,
+                &terms,
+                &ranks,
+                &BTreeMap::new(),
+                clear,
+                grid.repairs,
+                grid.faces,
+            )
+        });
     for &seg in segments {
         let size = grid.req.graph.edge(seg.edge).label.expect("measured label");
         let approaches = legs(end(grid, tracks, seg, true), end(grid, tracks, seg, false));
         // Each candidate tests at most every child, title and earlier label.
         crate::meter::charge((children.len() + labels.len() + 1) as u64, crate::meter::Stage::Placement)?;
         let mut found = None;
+        if let Some(space) = &space
+            && let Some(item) = grid.h.project(id, seg.source).filter(|&a| Some(a) == grid.h.project(id, seg.target))
+            && let Some(side) = space.loops.side(seg.edge)
+            && let Some(index) = children.iter().position(|&c| c == item)
+            // Another end on the side would have to turn past the label.
+            && grid.h[id].segments.iter().all(|s| {
+                s.edge == seg.edge
+                    || [true, false]
+                        .into_iter()
+                        .all(|source| grid.h.project(id, s.terminal(source)) != Some(item) || space.loops.end(s.edge, source) != Some(side))
+            })
+        {
+            let r = tracks.item(item);
+            let reach = spacing::get(space.arrowheads[index], side) + 3.0 * clear;
+            let c = r.center();
+            let (rect, d) = match side {
+                Side::Right => (
+                    Rect::new(r.right() + reach, c.y - size.height / 2.0, size.width, size.height),
+                    Direction::Right,
+                ),
+                Side::Left => (
+                    Rect::new(r.x - reach - size.width, c.y - size.height / 2.0, size.width, size.height),
+                    Direction::Left,
+                ),
+                Side::Bottom => (
+                    Rect::new(c.x - size.width / 2.0, r.bottom() + reach, size.width, size.height),
+                    Direction::Down,
+                ),
+                Side::Top => (
+                    Rect::new(c.x - size.width / 2.0, r.y - reach - size.height, size.width, size.height),
+                    Direction::Up,
+                ),
+            };
+            let halo = rect.inflate(2.0 * clear);
+            // The tests the leg candidates below pass, the loop's own item
+            // aside (the label clears its stubs by `reach`).
+            let path_clearance = rect.inflate(clear);
+            if usable.contains_rect(path_clearance)
+                && frame.contains_rect(halo)
+                && title.is_none_or(|t| !t.overlaps(halo))
+                && (children.iter().zip(&obstacles)).all(|(&e, o)| e == item || !o.overlaps(path_clearance))
+                && labels.iter().all(|l| !l.envelope.overlaps(halo))
+            {
+                found = Some((rect, d));
+            }
+        }
         for fraction in [0.5, 0.0, 1.0, 0.25, 0.75] {
+            if found.is_some() {
+                break;
+            }
             for leg in &approaches {
                 let Some((r, d)) = leg.candidate(fraction, size, clear) else {
                     continue;

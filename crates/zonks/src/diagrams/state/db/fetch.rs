@@ -1,7 +1,7 @@
 //! `dataFetcher` (`dataFetcher.ts`): the layout nodes and edges of the
 //! translated documents, and `getData()`.
 use super::{Description, FetchedNode, NodeData, Note, Res, StateDb, StateStmt, Stmt, doc_dir};
-use crate::diagrams::graph::data::{LayoutData, LayoutEdge, LayoutNode};
+use crate::diagrams::graph::data::{LayoutData, LayoutEdge, LayoutNode, would_create_containment_cycle};
 use serde_json::Value;
 use std::collections::{HashMap, hash_map::Entry};
 
@@ -108,7 +108,14 @@ impl StateDb<'_> {
         if id != "root" {
             let fetched = self.fetch_node(parent, item, alt, node_db)?;
             let count = self.graph_item_count;
-            let data = Self::node_data(id, fetched, parent, look, count);
+            let mut data = Self::node_data(id, fetched, parent, look, count);
+            // Mermaid 12.4.1: a parent that is the state itself or one of its
+            // descendants is dropped (an existing `parentId` then stays).
+            if let Some(p) = data.node.parent_id.as_deref()
+                && would_create_containment_cycle(id, p, |n| self.node_index.get(n).and_then(|&i| self.nodes[i].node.parent_id.as_deref()))
+            {
+                data.node.parent_id = None;
+            }
             match &item.note {
                 Some(note) => self.insert_with_note(id, note, fetched, data, look, count),
                 None => self.insert_or_update(data),

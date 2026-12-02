@@ -170,10 +170,8 @@ impl Unchecked {
     }
     /// The candidate once its scene passes `validate::built` (a violated
     /// engine invariant is `LayoutError::Internal`).
-    pub fn check(self, request: &LayoutRequest<'_>) -> Result<Candidate, LayoutError> {
-        if !self.checked {
-            crate::validate::built(request.graph, request.options, &self.candidate.scene)?;
-        }
+    pub fn check(mut self, request: &LayoutRequest<'_>) -> Result<Candidate, LayoutError> {
+        self.validate(request)?;
         Ok(self.candidate)
     }
 }
@@ -402,7 +400,7 @@ impl<'a> Selection<'a> {
                 break;
             };
             let state = match states[i].take().expect("a state") {
-                State::Solved(u) => match self.validate(u) {
+                State::Solved(u) => match self.validated(u.check(self.request)) {
                     Ok(c) => State::Valid(c),
                     Err(e) => State::Failed(e),
                 },
@@ -425,11 +423,9 @@ impl<'a> Selection<'a> {
         errors
     }
 
-    /// `u`'s candidate once its scene is valid (`Unchecked::check`); a
-    /// violated engine invariant is kept like a solve's
-    /// (`invariant_failed`).
-    fn validate(&mut self, u: Unchecked) -> Result<Candidate, LayoutError> {
-        let result = u.check(self.request);
+    /// The `result` of a validation; a violated engine invariant is kept
+    /// like a solve's (`invariant_failed`).
+    fn validated<T>(&mut self, result: Result<T, LayoutError>) -> Result<T, LayoutError> {
         if let Err(LayoutError::Internal(d)) = &result {
             self.invariant_failed(d);
         }
@@ -463,10 +459,7 @@ impl<'a> Selection<'a> {
             return valid;
         }
         let result = crate::validate::built(request.graph, request.options, &self.contenders[i].0.scene);
-        if let Err(LayoutError::Internal(d)) = &result {
-            self.invariant_failed(d);
-        }
-        let valid = result.is_ok();
+        let valid = self.validated(result).is_ok();
         self.contenders[i].1 = Some(valid);
         valid
     }

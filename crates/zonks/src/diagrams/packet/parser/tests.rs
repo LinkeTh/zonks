@@ -23,6 +23,7 @@ fn invalid_blocks_fail() {
         ("packet\n0-5: \"a\"\n4-9: \"b\"\n", "not contiguous"),
         ("packet\n5-3: \"a\"\n", "End must be greater"),
         ("packet\n+0: \"a\"\n", "zero bit field"),
+        ("packet\n0-18446744073709551615: \"x\"\n", "size out of range"),
     ] {
         let e = words(input, 32).unwrap_err();
         assert!(format!("{e}").contains(message), "{input:?}: {e}");

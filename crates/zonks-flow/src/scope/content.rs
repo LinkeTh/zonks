@@ -121,9 +121,10 @@ pub(super) fn content(cx: &Scope<'_>, l: &Layering, x: &IxVec<VertexIx, f64>, a:
     // before and after it across the flow (on its loop's side): its reach
     // beyond the dock (`labels`), the label, and the loop's turn a clearance
     // beyond the carrier's end, as `spacing::reservations` reserves it.
+    let loops = self_loops(graph);
     let loop_label = |v: VertexIx| -> (f64, f64) {
         match layered.nodes[v].original.and_then(|i| Some((i, terms.get(i)?))) {
-            Some((index, Terminal::Item(item))) => loop_label_room(cx, reservations, index, *item),
+            Some((index, Terminal::Item(item))) => loop_label_room(cx, reservations, &loops, index, *item),
             _ => (0.0, 0.0),
         }
     };
@@ -185,10 +186,10 @@ pub(super) fn content(cx: &Scope<'_>, l: &Layering, x: &IxVec<VertexIx, f64>, a:
             narrow[c.index()].push(v);
         }
     }
-    // Members with a loop label beside them, in layer order.
-    let labeled: Vec<(VertexIx, (f64, f64))> = layered
-        .layers
-        .iter()
+    // Members with a loop label beside them, in layer order (only the
+    // clusters read them).
+    let labeled: Vec<(VertexIx, (f64, f64))> = (layered.layers.iter())
+        .filter(|_| !spans.is_empty())
         .flatten()
         .filter(|&&v| layered.border[v].is_none())
         .map(|&v| (v, loop_label(v)))
@@ -382,12 +383,17 @@ pub(super) fn content(cx: &Scope<'_>, l: &Layering, x: &IxVec<VertexIx, f64>, a:
     })
 }
 
+/// The visible loops, in edge order (`loop_label_room` reads them).
+pub(super) fn self_loops(graph: &MeasuredGraph) -> Vec<&Edge> {
+    graph.semantic.edges.iter().filter(|e| e.visible && e.source == e.target).collect()
+}
+
 /// The room a visible loop's label on item `item` (term `index`) takes
 /// beside it, before and after it across the flow (on its loop's side): its
 /// reach beyond the dock (`labels`), the label, and the loop's turn a
 /// clearance beyond the carrier's end, as `spacing::reservations` reserves
 /// it.
-pub(super) fn loop_label_room(cx: &Scope<'_>, reservations: &spacing::Reservations, index: usize, item: Endpoint) -> (f64, f64) {
+pub(super) fn loop_label_room(cx: &Scope<'_>, reservations: &spacing::Reservations, loops: &[&Edge], index: usize, item: Endpoint) -> (f64, f64) {
     let Scope {
         id,
         graph,
@@ -397,7 +403,7 @@ pub(super) fn loop_label_room(cx: &Scope<'_>, reservations: &spacing::Reservatio
         ..
     } = *cx;
     let mut room = (0.0f64, 0.0f64);
-    for e in graph.semantic.edges.iter().filter(|e| e.visible && e.source == item && e.target == item) {
+    for e in loops.iter().filter(|e| e.source == item) {
         let m = graph.edge(e.id);
         let Some(label) = m.label else { continue };
         let side = reservations

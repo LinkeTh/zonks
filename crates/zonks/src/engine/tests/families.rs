@@ -824,6 +824,56 @@ fn agentflow_flow_containers_keep_their_exact_label_class() {
     assert!(svg.contains("class=\"cluster-label\""), "{svg}");
     assert!(!svg.contains("class=\"cluster-label \""), "{svg}");
 }
+
+/// Mermaid 12.4: `agentflow` is the header keyword, `agentflow-beta` its
+/// alias; after the header `agentflow` is an ordinary node id.
+#[test]
+fn agentflow_keyword_and_its_beta_alias_render_alike() {
+    let mut s = EngineSession::new(crate::fonts::default());
+    let body = "  agentflow[\"A\"] --> b[\"B\"]\n";
+    let new = s.render_svg(&format!("agentflow LR\n{body}"), "a").unwrap();
+    let beta = s.render_svg(&format!("agentflow-beta LR\n{body}"), "a").unwrap();
+    assert_eq!(new, beta);
+    assert!(new.contains("data-id=\"L_agentflow_b_0\""), "{new}");
+    // A bare `agentflow` after the header is the keyword rule's `NODE_STRING`.
+    let bare = s.render_svg("agentflow LR\n  agentflow --> b\n", "a").unwrap();
+    assert!(bare.contains("data-id=\"L_agentflow_b_0\""), "{bare}");
+    assert!(s.render_svg("agentflowx\n  a --> b\n", "a").is_err());
+}
+
+/// Mermaid 12.4: `node SPACE shapeData`, a space or tab (not a line break)
+/// before `@{`, in flowcharts.
+#[test]
+fn flowchart_shape_data_may_follow_a_space() {
+    let mut s = EngineSession::new(crate::fonts::default());
+    let mut svg = |src: &str| s.render_svg(&format!("flowchart TB\n  {src}\n"), "a");
+    for (spaced, tight) in [
+        ("D @{ shape: circle }", "D@{ shape: circle }"),
+        ("D\t@{ shape: circle }", "D@{ shape: circle }"),
+        ("A --> B @{ shape: circle }", "A --> B@{ shape: circle }"),
+        (
+            "D @{ shape: rounded } & E @{ shape: circle }",
+            "D@{ shape: rounded } & E@{ shape: circle }",
+        ),
+    ] {
+        assert_eq!(svg(spaced).unwrap(), svg(tight).unwrap(), "{spaced}");
+    }
+    assert!(svg("D\n@{ shape: rounded }").is_err());
+}
+
+/// Mermaid 12.3: include and extend relationships are labelled `«include»`
+/// and `«extend»`; their accessible names keep the bare type.
+#[test]
+fn usecase_include_and_extend_labels_carry_guillemets() {
+    let mut s = EngineSession::new(crate::fonts::default());
+    let svg = s
+        .render_svg("usecase-beta\nCheckout ..> : include Browse\nCheckout ..> : extend Coupon\n", "a")
+        .unwrap();
+    for kind in ["include", "extend"] {
+        assert!(svg.contains(&format!("«{kind}»")), "{svg}");
+        assert!(svg.contains(&format!("aria-label=\"{kind} from Checkout")), "{svg}");
+    }
+}
 #[test]
 fn architecture_edge_cases_follow_mermaid() {
     let render = |config: Value, source: &str| {
@@ -1364,4 +1414,49 @@ fn event_models_draw_their_title_above_the_lanes() {
     assert!(top(&svg) < top(&plain) - 20.0, "{svg}");
     let front = render("---\ntitle: From front matter\n---\neventmodeling\ntf 01 ui Cart\n");
     assert!(front.contains(">From front matter</text>"), "{front}");
+}
+
+/// Mermaid 12.4.1: a container listed inside itself, directly or through a
+/// nested one, loses the nesting that would close the loop (class
+/// diagrams: a namespace sharing a class's id is laid out as
+/// `<id>-namespace`), and the diagram renders.
+#[test]
+fn containment_cycles_drop_the_closing_nesting() {
+    let parents = |source: &str| {
+        let (svg, inspection) = crate::inspect::capture(|| crate::render(source, "a"));
+        svg.unwrap();
+        let mut parents: Vec<String> = inspection.graphs[0]
+            .nodes
+            .iter()
+            .filter_map(|n| n.parent.as_ref().map(|p| format!("{}<{p}", n.id)))
+            .collect();
+        parents.sort();
+        parents
+    };
+    let groups = "  subgraph A\n    subgraph B\n      A\n    end\n  end\n  subgraph C\n    D\n  end\n  subgraph D\n    C\n  end\n";
+    assert_eq!(parents(&format!("flowchart TD\n{groups}")), ["B<A", "C<D"]);
+    // A collapsed subgraph hides its members but not the expanded
+    // subgraph whose nesting under it was dropped.
+    assert_eq!(
+        parents("flowchart TD\nsubgraph C\n  D\n  x\nend\nsubgraph D\n  C\n  y\nend\nC@{ view: collapsed }"),
+        ["C<D", "y<D"]
+    );
+    assert_eq!(
+        parents("flowchart TD\nsubgraph A\n  a1\n  subgraph B\n    A\n    b1\n  end\nend\nB@{ view: collapsed }"),
+        ["B<A", "a1<A"]
+    );
+    assert_eq!(parents(&format!("erDiagram\n{groups}  E ||--o{{ F : has\n")), ["B<A", "C<D"]);
+    assert_eq!(
+        parents("stateDiagram-v2\n  state Test {\n    [*] --> Thing\n    Test\n  }\n  state A {\n    state B {\n      A\n    }\n  }\n")
+            .iter()
+            .filter(|p| !p.contains("start"))
+            .collect::<Vec<_>>(),
+        ["B<A", "Thing<Test"]
+    );
+    assert_eq!(
+        parents(
+            "classDiagram\n  namespace A {\n    class A\n    class B\n  }\n  namespace C {\n    namespace D {\n      class C\n    }\n  }\n  A --> B\n"
+        ),
+        ["A<A-namespace", "B<A-namespace", "C.D<C-namespace", "C<C.D"]
+    );
 }

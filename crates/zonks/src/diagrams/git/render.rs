@@ -337,11 +337,7 @@ impl<'a> Renderer<'a> {
                 let mut out: Option<Bounds> = None;
                 for (i, row) in rows.iter().enumerate() {
                     ensure!(!row.is_empty(), "empty git label rows are not implemented");
-                    let b = measure(row, y + (i + 1) as f64 * info.size)?;
-                    out = Some(match out {
-                        None => b,
-                        Some(a) => crate::svg::path::union(a, b),
-                    });
+                    crate::output::dom::bbox::grow(&mut out, measure(row, y + (i + 1) as f64 * info.size)?);
                 }
                 out.context("empty git label")
             }

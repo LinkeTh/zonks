@@ -107,11 +107,39 @@ impl<'d> Container<'d> {
     }
 
     fn add(&mut self, b: Rect) {
-        self.union = Some(match self.union {
-            None => b,
-            Some(a) => union(a, b),
-        });
+        grow(&mut self.union, b);
     }
+}
+
+/// Grows the union `acc` (`None`: empty so far) by `b`.
+pub(crate) fn grow(acc: &mut Option<Rect>, b: Rect) {
+    *acc = Some(match *acc {
+        None => b,
+        Some(a) => union(a, b),
+    });
+}
+
+/// The box of a point set: each side the `f64::min`/`f64::max` fold over
+/// the points (an empty set folds to the infinities).
+pub(crate) fn bounds_of_points(points: impl IntoIterator<Item = (f64, f64)>) -> Rect {
+    let (mut x0, mut y0, mut x1, mut y1) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+    for (x, y) in points {
+        x0 = x0.min(x);
+        y0 = y0.min(y);
+        x1 = x1.max(x);
+        y1 = y1.max(y);
+    }
+    Rect {
+        x: x0,
+        y: y0,
+        w: x1 - x0,
+        h: y1 - y0,
+    }
+}
+
+/// A box at `(x, y)` of extent `w` by `h`.
+pub(crate) fn rect(x: f64, y: f64, w: f64, h: f64) -> Rect {
+    Rect { x, y, w, h }
 }
 
 /// The box of a line between two points (zero-sized sides allowed).

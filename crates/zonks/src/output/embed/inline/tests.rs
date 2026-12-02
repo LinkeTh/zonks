@@ -54,3 +54,22 @@ fn a_selector_outside_the_subset_fails_and_names_it() {
     assert!(message.contains(":is(rect)"), "{message}");
     assert!(matches!(inline_styles("<svg"), Err(InlineStylesError::Xml(_))));
 }
+
+#[test]
+fn deep_documents_do_not_overflow_the_stack() {
+    let depth = 100_000;
+    let svg = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg"><style>g{{fill:red}}</style>{}<rect id="r"/>{}</svg>"#,
+        "<g>".repeat(depth),
+        "</g>".repeat(depth)
+    );
+    let out = inline_styles(&svg).unwrap();
+    assert_eq!(out.matches(r#"<g style="fill: red">"#).count(), depth);
+}
+
+#[test]
+fn rewritten_styles_keep_character_references_for_white_space() {
+    let svg = r#"<svg xmlns="http://www.w3.org/2000/svg"><style>rect{fill:red}</style><rect id="r" style="stroke-dasharray:1&#10;&#9;2"/></svg>"#;
+    let out = inline_styles(svg).unwrap();
+    assert_eq!(style_of(&out, "r").unwrap(), "fill: red; stroke-dasharray: 1\n\t2");
+}

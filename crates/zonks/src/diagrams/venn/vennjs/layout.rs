@@ -31,7 +31,7 @@ fn add_missing_areas(areas: &[Area]) -> Vec<Area> {
             pairs.insert(key(&[area.sets[1].clone(), area.sets[0].clone()]));
         }
     }
-    ids.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
+    crate::parse::js_sort(&mut ids);
     for i in 0..ids.len() {
         for j in i + 1..ids.len() {
             if !pairs.contains(&key(&[ids[i].clone(), ids[j].clone()])) {

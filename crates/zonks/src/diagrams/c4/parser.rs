@@ -20,7 +20,7 @@
 use super::db::{Attr, C4Db};
 use crate::diagnostics::ParseFailure;
 use crate::parse::jison_lex::{Lexer, Rule, Token, Tokens, line_len, run, spaces_len, word};
-use crate::parse::{failure_at, js_space};
+use crate::parse::{failure_at, js_space, substring, trim};
 
 /// The statements that take an attribute list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -316,16 +316,6 @@ fn state_rules<'a>(lx: &mut Lexer<'a, S>, state: S, rest: &'a str) -> Rule<K> {
     }
 }
 
-fn trim(s: &str) -> String {
-    s.trim_matches(js_space).to_owned()
-}
-
-/// `s.substring(n)` in UTF-16 units.
-fn substring(s: &str, n: usize) -> String {
-    let units: Vec<u16> = s.encode_utf16().collect();
-    String::from_utf16_lossy(&units[n.min(units.len())..])
-}
-
 /// What preceded the next statement.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Prev {
@@ -432,17 +422,17 @@ impl<'a> Parser<'a, '_> {
     fn other(&mut self) -> Result<(), ParseFailure> {
         let t = self.bump()?;
         match t.kind {
-            K::Title => Self::at(&t, self.db.set_title(&substring(t.text, 6))),
-            K::AccDescription => Self::at(&t, self.db.set_acc_description(&substring(t.text, 15))),
+            K::Title => Self::at(&t, self.db.set_title(&substring(t.text, 6, None))),
+            K::AccDescription => Self::at(&t, self.db.set_acc_description(&substring(t.text, 15, None))),
             K::AccTitle => {
                 let v = self.expect(K::AccTitleValue, "the accessibility title")?;
-                Self::at(&v, self.db.set_title(&trim(v.text)))
+                Self::at(&v, self.db.set_title(trim(v.text)))
             }
             K::AccDescr => {
                 let v = self.expect(K::AccDescrValue, "the accessibility description")?;
-                Self::at(&v, self.db.set_acc_description(&trim(v.text)))
+                Self::at(&v, self.db.set_acc_description(trim(v.text)))
             }
-            _ => Self::at(&t, self.db.set_acc_description(&trim(t.text))),
+            _ => Self::at(&t, self.db.set_acc_description(trim(t.text))),
         }
     }
 
@@ -452,7 +442,7 @@ impl<'a> Parser<'a, '_> {
         loop {
             let t = self.peek()?;
             attrs.push(match t.kind {
-                K::Str => Attr::Str(trim(self.bump()?.text)),
+                K::Str => Attr::Str(trim(self.bump()?.text).to_owned()),
                 K::AttributeEmpty => {
                     self.bump()?;
                     Attr::Str(String::new())
@@ -460,7 +450,7 @@ impl<'a> Parser<'a, '_> {
                 K::StrKey => {
                     self.bump()?;
                     let v = self.expect(K::StrValue, "a quoted value")?;
-                    Attr::Kv(trim(t.text), trim(v.text))
+                    Attr::Kv(trim(t.text).to_owned(), trim(v.text).to_owned())
                 }
                 _ if attrs.is_empty() => return Err(self.unexpected(&t, "an attribute")),
                 _ => return Ok(attrs),

@@ -35,6 +35,7 @@ It owns:
   characters they stand for, as HTML decodes character references (the WHATWG named table, numeric references,
   legacy names without `;`), with characters XML rejects as U+FFFD. The renderer decodes plain text with it once its
   line breaks and label markup are read, and links before they are checked.
-- `style_attribute`: inline `style` declarations. The only module that uses `cssparser` (MPL-2.0).
+- `style_attribute`: inline `style` declarations and the CSS colour grammar (`is_colour`, `is_named_colour`). The only
+  module that uses `cssparser` (MPL-2.0).
 
 The renderer supplies what depends on its output (attribute serialization).

@@ -11,7 +11,7 @@ pub(crate) const DECLARATION_ORDER_WEIGHT: f64 = 0.05;
 mod cache;
 mod exchange;
 mod hierarchy;
-pub(crate) use hierarchy::{Nest, hierarchy};
+pub(crate) use hierarchy::{Nest, hierarchy, subtree};
 mod reduce;
 mod rules;
 mod score;
@@ -398,6 +398,27 @@ impl Layered {
             )));
         }
         Ok(result)
+    }
+    /// Each vertex's layer (`LayerIx::new(usize::MAX)` for a vertex in
+    /// none).
+    pub fn layer_index(&self) -> IxVec<VertexIx, LayerIx> {
+        let mut layer_of = IxVec::filled(self.nodes.len(), LayerIx::new(usize::MAX));
+        for (li, layer) in self.layers.iter_enumerated() {
+            for &v in layer {
+                layer_of[v] = li;
+            }
+        }
+        layer_of
+    }
+    /// The width of each vertex's layer (1 for a vertex in none).
+    pub fn widths(&self) -> IxVec<VertexIx, usize> {
+        let mut width = IxVec::filled(self.nodes.len(), 1);
+        for layer in &self.layers {
+            for &v in layer {
+                width[v] = layer.len();
+            }
+        }
+        width
     }
     /// Each vertex's position in its layer.
     pub fn positions(&self) -> IxVec<VertexIx, usize> {

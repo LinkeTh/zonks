@@ -36,6 +36,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
+use super::dom::escape_attribute;
 use crate::fonts::FontSet;
 
 mod css;
@@ -286,11 +287,7 @@ pub(crate) fn embed_fonts<'a>(svg: &'a str, fonts: &FontSet) -> Result<Cow<'a, s
                 let value = style.value().trim_end();
                 let separator = if value.is_empty() || value.ends_with(';') { "" } else { ";" };
                 let range = style.range_value();
-                let mut escaped = escape(&format!("{value}{separator} {declaration}"));
-                if svg.as_bytes()[range.start - 1] == b'\'' && escaped.contains('\'') {
-                    escaped = escaped.replace('\'', "&apos;");
-                }
-                (range, escaped)
+                (range, escape_attribute(&format!("{value}{separator} {declaration}")))
             }
             None => {
                 let open = node.range().start + 1;
@@ -298,7 +295,7 @@ pub(crate) fn embed_fonts<'a>(svg: &'a str, fonts: &FontSet) -> Result<Cow<'a, s
                     + svg[open..]
                         .find(|c: char| c.is_whitespace() || c == '/' || c == '>')
                         .context("unterminated tag")?;
-                (name_end..name_end, format!(" style=\"{}\"", escape(&declaration)))
+                (name_end..name_end, format!(" style=\"{}\"", escape_attribute(&declaration)))
             }
         };
         // text_uses visits elements in document order.
@@ -382,17 +379,12 @@ fn unicode_range(chars: &BTreeSet<char>) -> String {
         .join(",")
 }
 
-/// `text` escaped for a double-quoted XML attribute.
-fn escape(text: &str) -> String {
-    text.replace('&', "&amp;").replace('<', "&lt;").replace('"', "&quot;")
-}
-
 /// The text elements of `doc` that draw characters, in document order, with
 /// their computed family list, weight and italic; elements whose family is
 /// the viewer's default are left out.
 fn text_uses(doc: &roxmltree::Document) -> Result<Vec<TextUse>> {
     let referenced = css::var_references(doc.input_text());
-    let sheet = css::Sheet::parse(doc, &referenced)?;
+    let sheet = css::Sheet::parse(doc, css::Keep::Fonts(&referenced))?;
     let mut out = vec![];
     visit(&sheet, doc.root_element(), &css::Computed::initial(), &mut out)?;
     Ok(out)

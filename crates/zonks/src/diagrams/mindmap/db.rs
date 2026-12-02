@@ -18,8 +18,7 @@ const MAX_SECTIONS: usize = 12;
 #[derive(Clone, Debug)]
 pub(crate) struct MindmapNode {
     pub(crate) id: usize,
-    /// Read by the layout-data oracle only.
-    #[cfg_attr(not(test), expect(dead_code))]
+    /// The authored id (`placementId` in the grid's placement map).
     pub(crate) node_id: String,
     pub(crate) level: usize,
     pub(crate) descr: String,
@@ -196,6 +195,7 @@ impl<'c> MindmapDb<'c> {
         }
         out.push(LayoutNode {
             id: n.id.to_string(),
+            placement_id: Some(n.node_id.clone()),
             dom_id: Some(format!("node_{}", n.id)),
             label: n.descr.clone(),
             label_type: "markdown".into(),

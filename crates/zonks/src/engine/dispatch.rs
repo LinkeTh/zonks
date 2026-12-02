@@ -30,7 +30,12 @@ impl EngineSession {
             .max_text_size()
             .map_err(|e| error(ErrorCategory::Unsupported, e))
             .and_then(|limit| crate::config::check_text_size(&code.cleaned, limit).map_err(|e| failure(ErrorCategory::Unsupported, &e)))
-            .map_err(|e| unsupported_context(e, source, &self.configuration))?;
+            .map_err(|e| unsupported_context(e, &preprocess::body(&code), &crate::config::user_config(&self.configuration, &code)))?;
+        // `addDirective` (before detection and parsing): `sanitizeGridPlacements`
+        // throws on a directive's invalid grid coordinate whatever the layout.
+        let mut directive = code.config.clone();
+        crate::config::sanitize_directive_config(&mut directive);
+        crate::diagrams::graph::layout::check_placements(&directive).map_err(|e| failure(ErrorCategory::Preprocess, &e))?;
         let processed = preprocess::body(&code);
         if code.detected.is_none() {
             return Err(error(
@@ -76,8 +81,18 @@ impl EngineSession {
         if render_id == "id" && native_theme.is_some() {
             crate::output::restore_scope_id(&mut svg).map_err(|e| failure(ErrorCategory::Render, &e))?;
         }
-        let background = self.background.as_deref().or_else(|| native_theme?["background"].as_str());
-        if let Some(color) = background {
+        // The session's background was checked when it was set; a native
+        // theme's comes from the configuration.
+        let theme_background = native_theme.and_then(|v| v["background"].as_str()).filter(|_| self.background.is_none());
+        if let Some(color) = theme_background {
+            use crate::diagnostics::{At, Site};
+            crate::output::check_background(color)
+                .at(Site::Config {
+                    path: "themeVariables.background".to_owned(),
+                })
+                .map_err(|e| failure(ErrorCategory::Configuration, &e))?;
+        }
+        if let Some(color) = self.background.as_deref().or(theme_background) {
             svg = crate::output::background(&svg, color).map_err(|e| failure(ErrorCategory::Render, &e))?;
         }
         // Characters XML rejects become U+FFFD; attribute names must be
@@ -165,7 +180,7 @@ const FAMILIES: &[Family] = &[
         render: |r, _| unsupported(diagrams::venn::render(r.source, r.render_id, r.config, r.fonts)),
     },
     Family {
-        heads: Heads::List(&["agentflow-beta"]),
+        heads: Heads::List(&["agentflow", "agentflow-beta"]),
         titles: Titles::Own,
         render: |r, _| unsupported(diagrams::agentflow::general::render(r.source, r.render_id, r.config, r.fonts, r.icons)),
     },
@@ -340,7 +355,7 @@ const FAMILIES: &[Family] = &[
         heads: Heads::List(&["graph", "flowchart", "flowchart-elk"]),
         // The general renderer paints the title.
         titles: Titles::Painted,
-        render: |r, _| r.flowchart(),
+        render: |r, _| unsupported(diagrams::flowchart::general::render(r.source, r.render_id, r.config, r.fonts, r.icons)),
     },
 ];
 
@@ -384,12 +399,5 @@ impl Render<'_> {
                 now,
             },
         ))
-    }
-
-    /// The general flowchart renderer; what it does not support fails
-    /// explicitly.
-    fn flowchart(&self) -> Svg {
-        diagrams::flowchart::general::render(self.source, self.render_id, self.config, self.fonts, self.icons)
-            .map_err(|e| failure(ErrorCategory::Unsupported, &e))
     }
 }

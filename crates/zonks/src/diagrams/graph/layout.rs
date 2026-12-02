@@ -13,6 +13,8 @@ use serde_json::Value;
 use zonks_flow::{self as flow, Direction, Insets, Size};
 
 mod entry;
+mod grid;
+pub(crate) use grid::check_placements;
 mod markers;
 
 /// A data node as the engine sees it.
@@ -76,6 +78,12 @@ pub(crate) fn place(data: &LayoutData, settings: &LayoutSettings, direction: Opt
         .pointer("/flowchart/subGraphTitleMargin/top")
         .and_then(Value::as_f64)
         .unwrap_or(0.0);
+    // Mermaid's `layout: grid`: authored cells instead of layers.
+    let grid = (settings.layout_algorithm == "grid").then(|| grid::settings(config));
+    if grid.is_some() {
+        ensure!(diagram_type != "swimlane", "the grid layout for swimlane diagrams is not implemented");
+        grid::check_placements(config)?;
+    }
     let mut items = Vec::with_capacity(data.nodes.len());
     for (n, input) in data.nodes.iter().zip(inputs) {
         let parent = match n.parent_id.as_deref() {
@@ -92,7 +100,8 @@ pub(crate) fn place(data: &LayoutData, settings: &LayoutSettings, direction: Opt
             // Groups keep at least 24px around their members, the title
             // band at least the configured title margin.
             let padding = n.padding.as_f64().unwrap_or(8.0);
-            let mut insets = Insets::uniform(padding.max(24.0));
+            // The grid keeps Mermaid's padding (at least `grid.containerPadding`).
+            let mut insets = Insets::uniform(if grid.is_some() { padding } else { padding.max(24.0) });
             insets.top = title_margin.max(padding);
             ItemKind::Group {
                 // A state's note group and concurrency regions paint no
@@ -122,13 +131,18 @@ pub(crate) fn place(data: &LayoutData, settings: &LayoutSettings, direction: Opt
         .collect::<Result<Vec<_>>>()?;
     // Mermaid's `elk.keepEntryNodeOnTop` (`applyCyclicEntryConstraint`), on
     // the data's containers (before notes move to their states' scopes).
-    let pins = if js::truthy_opt(config.pointer("/elk/keepEntryNodeOnTop")) {
+    let pins = if grid.is_none() && js::truthy_opt(config.pointer("/elk/keepEntryNodeOnTop")) {
         let parents: Vec<_> = items.iter().map(|i| i.parent).collect();
         entry::pins(&parents, &ends)?
     } else {
         vec![]
     };
-    let (order, same_rank) = notes_beside(data, &mut items, &ends);
+    // The grid places a state's note group as Mermaid's data has it.
+    let (order, same_rank) = if grid.is_some() {
+        (vec![], vec![])
+    } else {
+        notes_beside(data, &mut items, &ends)
+    };
     let lanes = if diagram_type == "swimlane" {
         lanes(data, inputs, &mut items, direction_of(direction))
     } else {
@@ -158,7 +172,8 @@ pub(crate) fn place(data: &LayoutData, settings: &LayoutSettings, direction: Opt
         let (source, target) = ends[i];
         let id = i as u32;
         let mut edge = flow::Edge::new(id, endpoint(&items, source), endpoint(&items, target));
-        edge.min_span = span.ceil() as u32;
+        // The grid has no ranks to span.
+        edge.min_span = if grid.is_some() { 1 } else { span.ceil() as u32 };
         edge.visible = e.thickness.as_deref() != Some("invisible");
         edge.label = Some(e.label.clone());
         let mut m = flow::EdgeMeasurement::new(id);
@@ -190,7 +205,7 @@ pub(crate) fn place(data: &LayoutData, settings: &LayoutSettings, direction: Opt
             provenance: None,
         })
         .collect();
-    let options = flow::LayoutOptions {
+    let mut options = flow::LayoutOptions {
         direction: direction_of(direction),
         node_spacing: spacing(&settings.node_spacing, "nodeSpacing"),
         rank_spacing: spacing(&settings.rank_spacing, "rankSpacing"),
@@ -201,7 +216,12 @@ pub(crate) fn place(data: &LayoutData, settings: &LayoutSettings, direction: Opt
         nested_groups: crate::inspect::nested_groups(),
         ..Default::default()
     };
-    super::flow::apply(&graph, &options, data, &items, &ends, &end_labels)
+    if let Some(grid) = &grid {
+        graph.semantic.cells = grid.cells(data, &items)?;
+        options = grid::options(grid, options);
+    }
+    let curve = grid.as_ref().map(|g| (g.curve, g.corner_radius));
+    super::flow::apply(&graph, &options, data, &items, &ends, &end_labels, curve)
 }
 
 /// Item `i` as an edge or constraint end (a wrapper is neither).

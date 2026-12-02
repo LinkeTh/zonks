@@ -7,6 +7,7 @@ mod parser;
 use crate::diagrams::graph::data::LayoutNode;
 use crate::diagrams::graph::measure::{LabelBox, Measure};
 use crate::diagrams::graph::paint::{append_html_label, append_sketch, document, style_sketch_paths};
+use crate::output::dom::bbox::{grow, rect};
 use crate::output::dom::{Dom, NodeId};
 use crate::svg::Bounds as Rect;
 use crate::svg::{common::number as n, path::union};
@@ -16,18 +17,6 @@ use serde_json::Value;
 
 /// The section and item gap (`const padding = 10`).
 const PADDING: f64 = 10.0;
-
-fn rect(x: f64, y: f64, w: f64, h: f64) -> Rect {
-    Rect { x, y, w, h }
-}
-
-/// `Rect` union that starts empty (Blink skips empty containers).
-fn grow(acc: &mut Option<Rect>, b: Rect) {
-    *acc = Some(match *acc {
-        None => b,
-        Some(a) => union(a, b),
-    });
-}
 
 /// `colorFromPriority(priority)`: `None` writes no `stroke`.
 fn priority_color(priority: &Value) -> Option<&'static str> {

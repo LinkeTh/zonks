@@ -385,6 +385,7 @@ fn insert_edges(db: &BlockDb, blocks: &InsertedBlocks, measure: &Measure<'_>, cf
             x: Some(mid.x),
             y: Some(mid.y),
             curve,
+            radius: 5.0,
             data_points: Some(points),
             terminal_centers: vec![],
         });
@@ -394,7 +395,7 @@ fn insert_edges(db: &BlockDb, blocks: &InsertedBlocks, measure: &Measure<'_>, cf
 }
 
 /// `fixCorners(lineData)`.
-fn fix_corners(line: &[P]) -> Vec<P> {
+pub(crate) fn fix_corners(line: &[P]) -> Vec<P> {
     let mut corners = vec![];
     for i in 1..line.len().saturating_sub(1) {
         let (prev, curr, next) = (line[i - 1], line[i], line[i + 1]);

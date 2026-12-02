@@ -162,6 +162,10 @@ fn backgrounds_are_css_colors() {
         "rgb(100% 0% 0% / 50%)",
         "hsl(120deg 50% 50%)",
         "hsla(-1.5, 10%, 20%, .3)",
+        "rgb(10 20% 30)",
+        "rgb(10 20 30 / 50%)",
+        "hsl(120 50 50)",
+        "hsl(1turn, 2%, 3%)",
     ] {
         assert!(super::check_background(color).is_ok(), "{color:?}");
     }
@@ -177,6 +181,13 @@ fn backgrounds_are_css_colors() {
         "lab(1 2 3)",
         "rgb(1, 2, 3",
         "currentColor",
+        // Forms browsers drop: mixed legacy `rgb`, unitless legacy `hsl`
+        // saturation and lightness, a percentage hue, `5.`.
+        "rgb(10,20%,30)",
+        "hsl(1,2,3)",
+        "hsl(10%, 2%, 3%)",
+        "rgb(5., 1, 2)",
+        "rgb(.5 1 2 / 1.)",
     ] {
         assert!(super::check_background(color).is_err(), "{color:?}");
     }

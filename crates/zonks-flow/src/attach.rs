@@ -94,10 +94,10 @@ pub(crate) fn assign_portals(attach: &Attach<'_>, placement: &mut Placement, ali
         let parent = h.outer(portal.group);
         // Every other rank gave the portal a face before placement
         // (`scope::portal_faces`), as the placed ranks give it.
-        if request.options.placement == crate::model::Placement::Grid {
+        if request.options.placement.is_grid() {
             debug_assert!(
                 portal.kind == PortalKind::Transit || {
-                    let plan = h.edges.iter().find(|p| p.edge == portal.edge).unwrap();
+                    let plan = h.edge_plan(portal.edge).unwrap();
                     let edge = request.graph.semantic_edge(portal.edge).unwrap();
                     crate::scope::grid::requested_face(edge, portal, plan).is_none_or(|side| faces.get(&portal.id) == Some(&side))
                 },
@@ -589,7 +589,7 @@ fn inner_dock(
 ) -> Option<Point> {
     let scope = h.scope(Some(portal.group));
     let at = Terminal::Boundary(portal.id);
-    let segment = (h[scope].segments.iter()).find(|s| s.source == at || s.target == at)?;
+    let segment = boundary_segment(h, scope, portal.id)?;
     let source = segment.target == at;
     let Terminal::Item(inner @ Endpoint::Node(_)) = segment.terminal(source) else {
         return None;
@@ -617,7 +617,7 @@ fn outer_dock(
 ) -> Option<(Point, bool, Endpoint)> {
     let parent = h.outer(portal.group);
     let at = Terminal::Boundary(portal.id);
-    let segment = (h[parent].segments.iter()).find(|s| s.source == at || s.target == at)?;
+    let segment = boundary_segment(h, parent, portal.id)?;
     let source = segment.target == at;
     let term = segment.terminal(source);
     let item = h.project(parent, term)?;
@@ -629,28 +629,30 @@ fn outer_dock(
     Some((point, matches!(term, Terminal::Item(_)), item))
 }
 
+/// The segment of `scope` that ends at `portal`.
+fn boundary_segment(h: &Hierarchy, scope: ScopeId, portal: PortalId) -> Option<&ScopeSegment> {
+    let at = Terminal::Boundary(portal);
+    h[scope].segments.iter().find(|s| s.source == at || s.target == at)
+}
 /// The center of the item a closed group's portal's outer end is in its
 /// parent's scope, or `None`.
 fn outer_end(h: &Hierarchy, index: Option<&SceneIndex>, portal: &Portal) -> Option<Point> {
     let parent = h.outer(portal.group);
     let at = Terminal::Boundary(portal.id);
-    let segment = (h[parent].segments.iter()).find(|s| s.source == at || s.target == at)?;
+    let segment = boundary_segment(h, parent, portal.id)?;
     let other = if segment.source == at { segment.target } else { segment.source };
     let item = h.project(parent, other)?;
     Some(index?.rect(item).center())
 }
 /// Prefer the interior endpoint's departure/arrival lane over the group's center.
 fn portal_anchor(request: &LayoutRequest<'_>, h: &Hierarchy, scene: &LayoutScene, portal: &Portal, interior: Option<&Docks>) -> Option<Point> {
-    if !request.graph.semantic.edges.iter().find(|e| e.id == portal.edge)?.visible {
+    if !request.graph.semantic_edge(portal.edge)?.visible {
         return None;
     }
     let scope = h.scope(Some(portal.group));
-    let segment = h[scope]
-        .segments
-        .iter()
-        .find(|s| s.source == Terminal::Boundary(portal.id) || s.target == Terminal::Boundary(portal.id))?;
+    let segment = boundary_segment(h, scope, portal.id)?;
     let source = segment.target == Terminal::Boundary(portal.id);
-    let edge = h.edges.iter().find(|e| e.edge == portal.edge)?;
+    let edge = h.edge_plan(portal.edge)?;
     let endpoint = if source { edge.segments.first()? } else { edge.segments.last()? };
     let term = if source { endpoint.source } else { endpoint.target };
     if matches!(term, Terminal::Item(Endpoint::Node(_))) {
@@ -680,6 +682,10 @@ pub(crate) fn align_labels(attach: &Attach<'_>, placement: &mut Placement, docks
     // label moves.
     let mut sketches: BTreeMap<ScopeId, Sketches> = BTreeMap::new();
     for edge in order {
+        // An invisible edge's label keeps its label vertex: it has no docks.
+        if !facts.visible(edge) {
+            continue;
+        }
         let label = reservations[&edge].clone();
         let Some(segment) = h
             .edges
@@ -717,7 +723,7 @@ pub(crate) fn align_labels(attach: &Attach<'_>, placement: &mut Placement, docks
         // is weighed against them.
         let mut score = (None, blocked(&label), crate::alignment::label_cost(&label, a, b, c));
         // The label stays in its owner's box and out of other boxes.
-        let owner = h.edges.iter().find(|e| e.edge == edge).unwrap().owner;
+        let owner = h.edge_plan(edge).unwrap().owner;
         let hosts = crate::border::LabelHosts::new(h, owner);
         for point in [a.stub, b.stub] {
             let delta = if horizontal {
@@ -1097,7 +1103,7 @@ pub(crate) fn record_open_portals(
             }
             // An invisible edge has no route: its portal faces along the flow.
             None => {
-                let semantic = request.graph.semantic.edges.iter().find(|e| e.id == portal.edge).unwrap();
+                let semantic = request.graph.semantic_edge(portal.edge).unwrap();
                 let leaving = encloses(request.graph, portal.group, semantic.source);
                 let direction = h[scope.layout].direction;
                 let side = if leaving { direction.outgoing() } else { direction.incoming() };

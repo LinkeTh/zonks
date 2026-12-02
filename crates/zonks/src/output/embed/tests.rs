@@ -321,3 +321,20 @@ fn noto_fallbacks_are_embedded_once_for_emoji_and_cjk() {
     let sequence = fonts.drawn_faces("arial", 400, false, "\u{1f468}\u{200d}\u{1f469}\u{fe0f}").unwrap();
     assert!(sequence.iter().all(|&(_, f)| f == sequence[0].1));
 }
+
+#[test]
+fn rewritten_styles_keep_character_references_for_white_space() {
+    let fonts = crate::fonts::default();
+    // The second list is renamed (`Foo 2`), so its style is rewritten.
+    let svg = format!("{SVG}<text style=\"font-family: Foo, serif\">a</text><text style=\"--x:a&#10;b;font-family: Foo, sans-serif\">b</text></svg>");
+    let out = embed_fonts(&svg, &fonts).unwrap();
+    let doc = roxmltree::Document::parse(&out).unwrap();
+    let style = doc
+        .descendants()
+        .filter(|n| n.has_tag_name("text"))
+        .nth(1)
+        .unwrap()
+        .attribute("style")
+        .unwrap();
+    assert!(style.starts_with("--x:a\nb;"), "{style:?}");
+}

@@ -462,8 +462,11 @@ fn reroute_crossed_twice(
         for &(i, k) in &list {
             let edge = routed[i].0;
             for (other, n) in space.crossed(&routed[i].1[k].2) {
-                if n > 1 && other.is_some_and(|o| o > edge) {
-                    pairs.push((edge, other.unwrap()));
+                if let Some(o) = other
+                    && n > 1
+                    && o > edge
+                {
+                    pairs.push((edge, o));
                 }
             }
         }

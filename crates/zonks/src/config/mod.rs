@@ -34,6 +34,11 @@ const INITIALIZE_ONLY: [&str; 6] = [
     "maxEdges",
 ];
 
+/// `sanitizeDirective` of a directive or front matter configuration.
+pub(crate) fn sanitize_directive_config(config: &mut Value) {
+    sanitize::sanitize_directive(config, &is_config_key);
+}
+
 /// The user configuration of a render (what renderer gates check): the
 /// session's `site` configuration with the render's front matter and
 /// directive configuration merged over it, sanitized as `addDirective`
@@ -51,10 +56,9 @@ pub(crate) fn user_config(site: &Value, code: &Preprocessed) -> Value {
     config
 }
 
-/// The bundled default configuration (`defaultConfig`).
-static DEFAULT_CONFIG: LazyLock<Value> = LazyLock::new(|| {
-    serde_json::from_str(include_str!("../../assets/mermaid-config/default-config.json")).expect("bundled default configuration is valid JSON")
-});
+/// zonks's default configuration, compiled in from `defaults.json`.
+static DEFAULT_CONFIG: LazyLock<Value> =
+    LazyLock::new(|| serde_json::from_str(include_str!("defaults.json")).expect("bundled default configuration is valid JSON"));
 
 /// `assign({}, defaultConfig)`: the site configuration before `initialize`.
 static DEFAULT_SITE: LazyLock<Value> = LazyLock::new(|| assign(json!({}), &DEFAULT_CONFIG));
@@ -118,10 +122,11 @@ const UNBOUNDED_NUMBERS: [&str; 6] = [
 
 /// Settings the default configuration has no numeric value for whose readers
 /// still take numbers from strings: railroad's `sanitizeNumberValue` (over
-/// `config.railroad` and the `themeVariables.railroad` overrides). It falls
-/// back to its default on a non-finite value, as Mermaid's does, so only a
-/// finite value beyond the bound is refused there.
-const NUMERIC_STRING_PATHS: [&str; 9] = [
+/// `config.railroad` and the `themeVariables.railroad` overrides), and the
+/// treeView label size. Railroad falls back to its default on a non-finite
+/// value, as Mermaid's does, and treeView refuses one itself, so only a
+/// finite value beyond the bound is refused here.
+const NUMERIC_STRING_PATHS: [&str; 10] = [
     "railroad.fontSize",
     "railroad.padding",
     "railroad.verticalSeparation",
@@ -131,6 +136,7 @@ const NUMERIC_STRING_PATHS: [&str; 9] = [
     "railroad.strokeWidth",
     "themeVariables.railroad.fontSize",
     "themeVariables.railroad.strokeWidth",
+    "themeVariables.treeView.labelFontSize",
 ];
 
 /// Why `config` is refused for one of its numbers, if it is: the first
@@ -674,11 +680,6 @@ impl<'a> Resolved<'a> {
         }
         .map_err(anyhow::Error::msg)
     }
-
-    /// [`Self::stylesheet_with`] for a diagram without class definitions.
-    pub(crate) fn stylesheet(&self, svg_id: &str) -> anyhow::Result<String> {
-        self.stylesheet_with(svg_id, &[])
-    }
 }
 
 /// The layout the user configured for a `diagram_type` render, which
@@ -728,9 +729,9 @@ impl RenderConfig<'_> {
         self.resolved.code_for(source).map_err(anyhow::Error::msg)
     }
 
-    /// See [`Resolved::stylesheet`].
+    /// [`Resolved::stylesheet_with`] for a diagram without class definitions.
     pub(crate) fn stylesheet(&self, svg_id: &str) -> anyhow::Result<String> {
-        self.resolved.stylesheet(svg_id)
+        self.resolved.stylesheet_with(svg_id, &[])
     }
 }
 

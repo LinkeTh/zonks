@@ -1,0 +1,19 @@
+---
+config:
+  layout: grid
+  grid:
+    columnGap: 110
+    rowGap: 70
+    placements:
+      Draft: { row: 1, column: 1 }
+      Review: { row: 1, column: 2 }
+      Published: { row: 1, column: 3 }
+      Rework: { row: 2, column: 1 }
+      Archived: { row: 2, column: 3 }
+---
+stateDiagram-v2
+    Draft --> Review : submit
+    Review --> Rework : changes requested
+    Rework --> Draft
+    Review --> Published : approve
+    Published --> Archived : retire

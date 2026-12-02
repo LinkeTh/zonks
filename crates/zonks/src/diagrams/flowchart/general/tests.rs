@@ -129,8 +129,9 @@ fn styles_follow_upstream_or_fail() {
 
 #[test]
 fn rejects_unsupported_subgraphs() {
-    // Cyclic containment would never terminate upstream's walks.
-    assert!(render(json!({}), "flowchart TD\nsubgraph A\n  B\nend\nsubgraph B\n  A\nend\nA --> X").is_err());
+    // Cyclic containment: Mermaid 12.4.1 drops the nesting that closes the
+    // loop and renders.
+    assert!(render(json!({}), "flowchart TD\nsubgraph A\n  B\nend\nsubgraph B\n  A\nend\nA --> X").is_ok());
     let plain = "flowchart TD\nsubgraph G\n  A\nend";
     assert!(render(json!({}), plain).is_ok());
     assert!(render(json!({}), &format!("{plain}\nstyle G width:1000px")).is_err());

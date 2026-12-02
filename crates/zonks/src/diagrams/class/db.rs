@@ -3,7 +3,7 @@
 //! renderer draws (`classRenderer-v3-unified`).
 use crate::diagrams::graph::data::{ClassBox, ClassMember};
 use crate::parse::common::collapse_newline_space;
-use crate::parse::js_space;
+use crate::parse::{js_space, trim};
 use crate::text::sanitize::{format_url, sanitize_text};
 use serde_json::Value;
 use std::borrow::Cow;
@@ -114,11 +114,6 @@ fn undefined_read(property: &str) -> String {
 
 fn undefined_write(property: &str) -> String {
     format!("Cannot set properties of undefined (setting '{property}')")
-}
-
-/// `String.prototype.trim`.
-fn trim(text: &str) -> &str {
-    text.trim_matches(js_space)
 }
 
 /// `/\d/.exec(s[0])`.

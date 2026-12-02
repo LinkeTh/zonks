@@ -12,7 +12,9 @@ const LIST: [string, [string, string][]][] = [
         ['CI/CD Pipeline', 'flowchart/pipeline'],
         ['Node Shapes', 'flowchart/shapes'],
         ['Parcel Sorting', 'flowchart/parcel-sorting'],
-        ['Offline Notebook Sync', 'flowchart/notebook-sync']
+        ['Offline Notebook Sync', 'flowchart/notebook-sync'],
+        ['Grid Layout', 'flowchart/grid-layout'],
+        ['BPMN Room Booking', 'flowchart/bpmn-process']
     ]],
     ['Class', [
         ['Animals', 'class/animals'],
@@ -35,7 +37,8 @@ const LIST: [string, [string, string][]][] = [
     ['State', [
         ['Nested States', 'state/nested'],
         ['Order Lifecycle', 'state/order'],
-        ['Recorder Transport', 'state/recorder']
+        ['Recorder Transport', 'state/recorder'],
+        ['Review on a Grid', 'state/grid-placement']
     ]],
     ['Mindmap', [
         ['Release', 'mindmap/tidy'],

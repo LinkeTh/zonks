@@ -85,12 +85,16 @@ fn errors_name_the_cause_and_where_it_happened() {
     );
     assert!(e.message.starts_with("Parse error on line 7, column 8:"), "{}", e.message);
     assert_eq!(e.location, Some(Location { line: 7, column: 8 }));
-    // Before configuring the diagram, errors report the source and session as given.
+    // The text size check reports the processed diagram and the settings
+    // with the front matter's.
     let source = "---\nconfig:\n  theme: forest\n---\nflowchart TD\n  A --> B\n";
     let e = render(json!({"maxTextSize": "invalid"}), source);
     assert_eq!(e.category, ErrorCategory::Unsupported);
-    assert_eq!(e.sites.diagram.as_deref(), Some("---"));
-    assert_eq!(e.sites.configured, ["maxTextSize"]);
+    assert_eq!(e.sites.diagram.as_deref(), Some("flowchart"));
+    assert_eq!(e.sites.configured, ["maxTextSize", "theme"]);
+    let e = render(json!({"maxTextSize": 5}), "%%{init: {\"theme\": \"dark\"}}%%\npie\n");
+    assert_eq!(e.sites.diagram.as_deref(), Some("pie"), "{e:?}");
+    assert_eq!(e.sites.configured, ["maxTextSize", "theme"]);
     // Once configured, errors report the processed diagram and all user settings.
     let e = render(json!({"securityLevel": "sandbox"}), source);
     assert_eq!(e.category, ErrorCategory::Unsupported);
@@ -246,6 +250,10 @@ fn numeric_settings_beyond_the_magnitude_bound_fail_as_configuration() {
             r#"{"themeVariables":{"railroad":{"strokeWidth":"1e300"}}}"#,
             "themeVariables.railroad.strokeWidth",
         ),
+        (
+            r#"{"themeVariables":{"treeView":{"labelFontSize":"1e308px"}}}"#,
+            "themeVariables.treeView.labelFontSize",
+        ),
         (r#"{"flowchart":{"padding":"Infinity"}}"#, "flowchart.padding"),
         (r#"{"flowchart":{"padding":"NaN"}}"#, "flowchart.padding"),
         // Exemptions are key paths, not key names, and exempt settings are
@@ -345,4 +353,13 @@ fn architecture_settings_off_the_default_name_themselves() {
         let e = session.render_svg(source, "a").unwrap_err();
         assert!(e.message.starts_with(setting), "{e}");
     }
+}
+
+#[test]
+fn an_invalid_native_theme_background_is_a_configuration_error() {
+    let mut session = EngineSession::new(crate::fonts::default());
+    session.initialize(Some(&json!({"theme": "nord", "themeVariables": {"background": "rgb(1 2 3 4)"}})));
+    let e = session.render_svg("pie\n  \"a\": 1\n", "e").unwrap_err();
+    assert_eq!(e.category, ErrorCategory::Configuration, "{e:?}");
+    assert_eq!(e.sites.config.as_deref(), Some("themeVariables.background"), "{e:?}");
 }

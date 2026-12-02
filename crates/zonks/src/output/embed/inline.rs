@@ -4,7 +4,8 @@
 //! own `style` (`var()`s substituted), and the `<style>` elements go.
 //! Presentation attributes, inheritance and everything else stay as
 //! written; the text is edited in place.
-use super::css::{Sheet, Specified, Vars};
+use super::css::{Keep, Sheet, Specified, Vars};
+use crate::output::dom::escape_attribute;
 use roxmltree::Node;
 
 /// Why [`inline_styles`] fails.
@@ -34,10 +35,10 @@ impl std::error::Error for InlineStylesError {}
 /// cascade's subset (`css` module) fails, as does malformed CSS.
 pub fn inline_styles(svg: &str) -> Result<String, InlineStylesError> {
     let doc = roxmltree::Document::parse(svg).map_err(|e| InlineStylesError::Xml(e.to_string()))?;
-    let sheet = Sheet::parse_all(&doc).map_err(|e| InlineStylesError::Css(format!("{e:#}")))?;
+    let sheet = Sheet::parse(&doc, Keep::All).map_err(|e| InlineStylesError::Css(format!("{e:#}")))?;
     // Byte ranges of the source and their replacements, in document order.
     let mut edits: Vec<(std::ops::Range<usize>, String)> = vec![];
-    visit(svg, doc.root_element(), &sheet, &Vars::default(), &mut edits);
+    visit(svg, doc.root_element(), &sheet, &mut edits);
     let mut out = String::with_capacity(svg.len());
     let mut at = 0;
     for (range, text) in edits {
@@ -49,55 +50,47 @@ pub fn inline_styles(svg: &str) -> Result<String, InlineStylesError> {
     Ok(out)
 }
 
-fn visit(svg: &str, node: Node, sheet: &Sheet, vars: &Vars, edits: &mut Vec<(std::ops::Range<usize>, String)>) {
-    if node.tag_name().name() == "style" {
-        edits.push((node.range(), String::new()));
-        return;
-    }
-    let Specified {
-        declarations,
-        vars,
-        from_rule,
-    } = sheet.specified(node, vars);
-    let inline = node.attributes().find(|a| a.name() == "style");
-    // Only elements a rule styles change, or whose own style reads a var().
-    if from_rule || inline.is_some_and(|a| a.value().contains("var(")) {
-        let style = declarations
-            .iter()
-            .map(|(name, value)| format!("{name}: {value}"))
-            .collect::<Vec<_>>()
-            .join("; ");
-        let style = escape(&style);
-        match inline {
-            Some(a) => edits.push((a.range_value(), style)),
-            None => {
-                // Right after the tag's qualified name as written.
-                let start = node.range().start + 1;
-                let name_len = svg[start..].find(|c: char| c.is_whitespace() || c == '/' || c == '>').unwrap_or(0);
-                let at = start + name_len;
-                edits.push((at..at, format!(" style=\"{style}\"")));
+/// The edits of `root` and its descendants, in document order (an explicit
+/// stack: documents nest deeper than the call stack allows).
+fn visit(svg: &str, root: Node, sheet: &Sheet, edits: &mut Vec<(std::ops::Range<usize>, String)>) {
+    // Custom properties of visited elements; the stack refers to them by index.
+    let mut scopes: Vec<Vars> = vec![Vars::default()];
+    let mut stack: Vec<(Node, usize)> = vec![(root, 0)];
+    while let Some((node, parent)) = stack.pop() {
+        if node.tag_name().name() == "style" {
+            edits.push((node.range(), String::new()));
+            continue;
+        }
+        let Specified {
+            declarations,
+            vars,
+            from_rule,
+        } = sheet.specified(node, &scopes[parent]);
+        let inline = node.attributes().find(|a| a.name() == "style");
+        // Only elements a rule styles change, or whose own style reads a var().
+        if from_rule || inline.is_some_and(|a| a.value().contains("var(")) {
+            let style = declarations
+                .iter()
+                .map(|(name, value)| format!("{name}: {value}"))
+                .collect::<Vec<_>>()
+                .join("; ");
+            let style = escape_attribute(&style);
+            match inline {
+                Some(a) => edits.push((a.range_value(), style)),
+                None => {
+                    // Right after the tag's qualified name as written.
+                    let start = node.range().start + 1;
+                    let name_len = svg[start..].find(|c: char| c.is_whitespace() || c == '/' || c == '>').unwrap_or(0);
+                    let at = start + name_len;
+                    edits.push((at..at, format!(" style=\"{style}\"")));
+                }
             }
         }
+        let index = scopes.len();
+        scopes.push(vars);
+        let children: Vec<Node> = node.children().filter(Node::is_element).collect();
+        stack.extend(children.into_iter().rev().map(|c| (c, index)));
     }
-    for child in node.children().filter(Node::is_element) {
-        visit(svg, child, sheet, &vars, edits);
-    }
-}
-
-/// `text` as an attribute value in either quote (an existing `style` keeps
-/// its quotes).
-fn escape(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&apos;"),
-            c => out.push(c),
-        }
-    }
-    out
 }
 
 #[cfg(test)]

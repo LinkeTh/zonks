@@ -2,8 +2,9 @@
 //! circles and intersections.
 
 use super::vennjs::{self, Circle};
-use super::{Db, StyleEntry, Subset, TextNode, as_area, js_sort, theme};
+use super::{Db, StyleEntry, Subset, TextNode, as_area, theme};
 use crate::output::dom::{Dom, NodeId, num};
+use crate::parse::js_sort;
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::Value;
 

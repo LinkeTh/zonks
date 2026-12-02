@@ -58,12 +58,7 @@ pub(crate) fn hierarchy(nests: &mut [Nest], budget: WorkBudget) -> Result<Vec<us
     for nest in nests.iter() {
         let scorer = Scorer::new(&nest.g)?;
         let st = SweepState::new(&scorer, &nest.g);
-        let mut layer_of = IxVec::filled(nest.g.nodes.len(), LayerIx::new(usize::MAX));
-        for (li, layer) in nest.g.layers.iter_enumerated() {
-            for &v in layer {
-                layer_of[v] = li;
-            }
-        }
+        let layer_of = nest.g.layer_index();
         states.push(State { scorer, st, layer_of });
     }
     let original: Vec<Layers> = nests.iter().map(|n| n.g.layers.clone()).collect();
@@ -101,7 +96,7 @@ pub(crate) fn hierarchy(nests: &mut [Nest], budget: WorkBudget) -> Result<Vec<us
 }
 
 /// Nest `root` and its linked children, recursively (breadth first).
-fn subtree(nests: &[Nest], root: usize) -> Vec<usize> {
+pub(crate) fn subtree(nests: &[Nest], root: usize) -> Vec<usize> {
     let mut members = vec![root];
     let mut k = 0;
     while k < members.len() {
@@ -488,6 +483,12 @@ fn enter(nests: &mut [Nest], states: &mut [State], c: usize, downward: bool) {
     st.cache.invalidate(scorer, li);
 }
 
+/// A border port's fraction of its closed child's extent: the centre of
+/// position `pos` in a layer of `width`.
+pub(super) fn port_fraction(pos: usize, width: usize) -> f64 {
+    (pos as f64 + 0.5) / width as f64
+}
+
 /// Nest `i`'s links at its linked children's border ports placed by the
 /// children's current port orders; whether any moved.
 fn child_ports(nests: &mut [Nest], states: &[State], i: usize) -> bool {
@@ -498,7 +499,7 @@ fn child_ports(nests: &mut [Nest], states: &[State], i: usize) -> bool {
             let (v, link, at_source) = nests[c].outer[o];
             let s = &states[c];
             let width = nests[c].g.layers[s.layer_of[v]].len();
-            let at = Some((s.st.pos[v] as f64 + 0.5) / width as f64);
+            let at = Some(port_fraction(s.st.pos[v], width));
             let l = &mut nests[i].g.links[link];
             let port = if at_source { &mut l.source_port } else { &mut l.target_port };
             moved |= *port != at;
@@ -516,15 +517,10 @@ fn set_ports(nests: &mut [Nest]) {
             continue;
         };
         let pos = nests[c].g.positions();
-        let mut width = IxVec::filled(nests[c].g.nodes.len(), 1usize);
-        for layer in &nests[c].g.layers {
-            for &v in layer {
-                width[v] = layer.len();
-            }
-        }
+        let width = nests[c].g.widths();
         for o in 0..nests[c].outer.len() {
             let (v, link, at_source) = nests[c].outer[o];
-            let at = Some((pos[v] as f64 + 0.5) / width[v] as f64);
+            let at = Some(port_fraction(pos[v], width[v]));
             let l = &mut nests[p].g.links[link];
             if at_source {
                 l.source_port = at;

@@ -95,17 +95,7 @@ impl Draw<'_> {
                 "timeline texts with tabs or line feeds are not implemented"
             );
             if let Some(e) = crate::text::measure::svg_line_edges(self.book, self.font, line, shift)? {
-                let (top, bottom) = (y + e.top, y + e.bottom);
-                let r = Rect {
-                    x: e.left("middle"),
-                    y: top,
-                    w: e.width,
-                    h: bottom - top,
-                };
-                out = Some(match out {
-                    None => r,
-                    Some(a) => crate::svg::path::union(a, r),
-                });
+                crate::output::dom::bbox::grow(&mut out, e.bounds(0.0, y, "middle"));
             }
         }
         Ok((t, out))
@@ -283,16 +273,7 @@ pub(super) fn title(d: &mut Draw, text: &str, x: f64) -> Result<()> {
     let bold = d.book.font_or_standard(&d.family, 700, false, size)?;
     d.title = Some(t);
     if let Some(e) = crate::text::measure::svg_line_edges(d.book, bold, text, 0.0)? {
-        let (top, bottom) = (20.0 + e.top, 20.0 + e.bottom);
-        d.boxes.leaf(
-            t,
-            Rect {
-                x: x + e.start_x,
-                y: top,
-                w: e.width,
-                h: bottom - top,
-            },
-        );
+        d.boxes.leaf(t, e.bounds(x, 20.0, "start"));
     }
     Ok(())
 }

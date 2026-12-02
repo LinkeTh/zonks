@@ -546,7 +546,7 @@ pub(super) fn paint_block(p: &Painting, dom: &mut Dom, content: &[NodeId], bbox:
         p.title.is_empty() && p.acc_title.is_empty() && p.acc_description.is_empty(),
         "block titles are not implemented"
     );
-    let markers = super::markers::marker_assets(include_str!("../../../../assets/mermaid-default/block-markers.svg"), p.config, id, None)?;
+    let markers = super::markers::marker_assets(super::marker_shapes::BLOCK, p.config, id, None)?;
     let colored = clones
         .iter()
         .map(|c| super::markers::clone_marker(&markers, c))

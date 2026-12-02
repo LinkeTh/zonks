@@ -10,12 +10,13 @@ mod draw;
 mod models;
 mod render;
 
-/// `common.getMax(...values)`: the maximum of the values that are numbers.
+/// `common.getMax(...values)`: the maximum of the values that are numbers
+/// (`f64::max`/`f64::min` skip NaN).
 fn get_max(values: &[f64]) -> f64 {
-    values.iter().copied().filter(|v| !v.is_nan()).fold(f64::NEG_INFINITY, f64::max)
+    values.iter().copied().fold(f64::NEG_INFINITY, f64::max)
 }
 fn get_min(values: &[f64]) -> f64 {
-    values.iter().copied().filter(|v| !v.is_nan()).fold(f64::INFINITY, f64::min)
+    values.iter().copied().fold(f64::INFINITY, f64::min)
 }
 
 fn round(v: f64) -> f64 {

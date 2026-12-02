@@ -364,12 +364,7 @@ fn port_offsets(
         })
         .collect();
     let positions = layered.positions();
-    let mut width = IxVec::filled(layered.nodes.len(), 1usize);
-    for layer in &layered.layers {
-        for &v in layer {
-            width[v] = layer.len();
-        }
-    }
+    let width = layered.widths();
     // Across the flow: the placed coordinate when known, else the position
     // normalized by the layer's width (exact only within one layer).
     let across_key = |v: VertexIx| across.map_or((positions[v] as f64 + 0.5) / width[v] as f64, |x| x[v]);
@@ -422,16 +417,7 @@ fn port_offsets(
             return None;
         };
         let c = clusters.of_scope(h.scope(Some(g)))?;
-        let inside = |v: VertexIx| {
-            let mut at = layered.cluster[v];
-            while let Some(k) = at {
-                if k == c {
-                    return true;
-                }
-                at = clusters.parent[k.index()];
-            }
-            false
-        };
+        let inside = |v: VertexIx| layered.within(v, c);
         let layer = layered.layers.iter().find(|layer| layer.contains(&own));
         layer
             .and_then(|layer| layer.iter().copied().find(|&v| inside(v)))

@@ -133,17 +133,7 @@ impl Texts<'_> {
             };
             // Each line's `y` accumulates the `dy`s.
             let line_y = (0..i).fold(y, |acc, _| acc + lh);
-            let (t, b) = (line_y + e.top, line_y + e.bottom);
-            let r = Rect {
-                x: x + e.left(style.css_anchor),
-                y: t,
-                w: e.width,
-                h: b - t,
-            };
-            out = Some(match out {
-                None => r,
-                Some(a) => union(a, r),
-            });
+            crate::output::dom::bbox::grow(&mut out, e.bounds(x, line_y, style.css_anchor));
         }
         Ok(out)
     }

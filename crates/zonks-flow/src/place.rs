@@ -63,12 +63,7 @@ fn passes(g: &Layered, gap: f64, only: Option<usize>) -> Option<Vec<(IxVec<Verte
     let positions = g.positions();
     // Long links join non-adjacent layers: order and conflicts are judged on
     // normalized layer coordinates, interpolated along links where needed.
-    let mut width = IxVec::filled(n, 1usize);
-    for layer in &g.layers {
-        for &v in layer {
-            width[v] = layer.len();
-        }
-    }
+    let width = g.widths();
     let coordinate = |v: VertexIx| (positions[v] as f64 + 0.5) / width[v] as f64;
     let along = |e: &Link, rank: i64| {
         let (rs, rt) = (g.nodes[e.source].rank, g.nodes[e.target].rank);
@@ -404,28 +399,8 @@ fn compact_blocks(
 ) -> Option<IxVec<VertexIx, f64>> {
     let n = g.nodes.len();
     let mut constraints = Vec::new();
-    for layer in &g.layers {
-        for pair in layer.windows(2) {
-            let gap = pair_gap(g, pair[0], pair[1], gap);
-            let (a, b) = if right { (pair[1], pair[0]) } else { (pair[0], pair[1]) };
-            let local_gap = if right {
-                g.cross_clearance[a].0 + g.cross_clearance[b].1
-            } else {
-                g.cross_clearance[a].1 + g.cross_clearance[b].0
-            };
-            let distance = (g.nodes[a].size.width + g.nodes[b].size.width) / 2.0 + gap + local_gap + offset[a] - offset[b];
-            if root[a] == root[b] {
-                if distance > EPSILON {
-                    return None;
-                }
-            } else {
-                constraints.push((root[a], root[b], distance));
-            }
-        }
-    }
-    for &Separation { before, after, distance } in &g.separation {
-        let (a, b) = if right { (after, before) } else { (before, after) };
-        let distance = distance + offset[a] - offset[b];
+    for (a, b, base) in separations(g, gap, right) {
+        let distance = base + offset[a] - offset[b];
         if root[a] == root[b] {
             if distance > EPSILON {
                 return None;

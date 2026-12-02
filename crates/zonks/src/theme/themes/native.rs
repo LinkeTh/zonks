@@ -202,6 +202,37 @@ pub(super) const CATPPUCCIN_DARK: Palette = Palette {
     ],
 };
 
+pub(super) const HORNET: Palette = Palette {
+    canvas: "#ffffff",
+    panel: "#efefef",
+    text: "#000000",
+    node: "#fce383",
+    line: "#8a6c00",
+    note: "#fff3bf",
+    note_text: "#000000",
+    note_border: "#b38d00",
+    critical: "#f5d3d5",
+    series: [
+        "#8a6c00", "#0969da", "#1a7f37", "#cf222e", "#8250df", "#1b7c83", "#bc4c00", "#bf3989", "#57606a", "#3a5f9e", "#7d4e24", "#5f6a1a",
+    ],
+};
+
+pub(super) const HORNET_DARK: Palette = Palette {
+    canvas: "#161a20",
+    panel: "#1c2128",
+    text: "#e6e9ef",
+    node: "#4e4518",
+    line: "#f8c500",
+    note: "#fce383",
+    note_text: "#161a20",
+    note_border: "#fce383",
+    critical: "#5a2a2c",
+    series: [
+        "#f8c500", "#58a6ff", "#3fb950", "#f85149", "#bc8cff", "#39c5cf", "#db6d28", "#db61a2", "#8b94a3", "#a8b9f0", "#d6a77a", "#c6c76a",
+    ],
+};
+
+
 pub(super) fn initialize(t: &mut ThemeVars, p: &Palette, dark: bool) -> Res<()> {
     base::constructor(t)?;
     t.set(K::DARK_MODE, b(dark));

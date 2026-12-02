@@ -32,7 +32,7 @@
 //! # Ok::<(), zonks::RenderError>(())
 //! ```
 //!
-//! Native themes are `zonks`, `yeti`, `nord`, `dracula`, `tokyo-night` and
+//! Native themes are `zonks`, `yeti`, `nord`, `dracula`, `tokyo-night`,`hornet` and
 //! `catppuccin`, each with a `-dark` variant; Mermaid's own themes work too.
 //!
 //! # Many renders: keep a session

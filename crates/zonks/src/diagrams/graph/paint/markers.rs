@@ -1,5 +1,5 @@
 //! The marker assets (`insertMarkers`) as tree fragments, and the coloured
-//! clones `addEdgeMarker` appends. The assets stay hand-editable SVG
+//! clones `addEdgeMarker` appends. The assets (`marker_shapes.rs`) stay SVG
 //! source; each is parsed once per process, its placeholders filled per
 //! render.
 use super::edges::ColoredMarker;

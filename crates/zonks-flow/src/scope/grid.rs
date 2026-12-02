@@ -2,9 +2,12 @@
 //! centres as its descendants and neighbours, including across portal chains.
 use super::*;
 
+mod authored;
 pub(crate) mod cells;
 mod labels;
 mod tracks;
+
+pub(crate) use authored::{GROUP_GUTTER, MAX_COORDINATE, sided};
 
 type Cells = BTreeMap<Endpoint, (i64, i64)>;
 
@@ -131,6 +134,7 @@ fn on_border(frame: Rect, side: Side, anchor: Point) -> Point {
 struct Grid<'a> {
     req: &'a LayoutRequest<'a>,
     h: &'a Hierarchy,
+    repairs: &'a Repairs,
     cells: Cells,
     anchors: BTreeMap<PortalId, Endpoint>,
     faces: &'a BTreeMap<PortalId, Side>,
@@ -143,7 +147,16 @@ pub(crate) fn place(
     h: &Hierarchy,
     repairs: &Repairs,
 ) -> Result<(BTreeMap<ScopeId, ScopeGeometry>, PortalSides), LayoutError> {
-    let cells = cells::derive(req.graph, h, req.budget.grid_vertices)?;
+    // Authored cells are placed boxes; their first placement gives the
+    // portal faces.
+    let mut placed = None;
+    let cells = if req.options.placement == Placement::Cells {
+        let (cells, tracks) = authored::place(req, h, repairs, &BTreeSet::new())?;
+        placed = Some(tracks);
+        cells
+    } else {
+        cells::derive(req.graph, h, req.budget.grid_vertices)?
+    };
     let faces = faces(req.graph, h, &cells, repairs);
     let mut portals = BTreeMap::<_, Vec<_>>::new();
     for p in &h.portals {
@@ -159,9 +172,10 @@ pub(crate) fn place(
             labelled.entry(owner).or_default().push(seg);
         }
     }
-    let grid = Grid {
+    let mut grid = Grid {
         req,
         h,
+        repairs,
         cells,
         anchors: anchors(req.graph, h),
         faces: &faces,
@@ -171,7 +185,15 @@ pub(crate) fn place(
     let mut shelves = BTreeSet::new();
     loop {
         let before = shelves.len();
-        let tracks = tracks::build(&grid, repairs, &shelves)?;
+        let tracks = match placed.take() {
+            Some(tracks) => tracks,
+            None if req.options.placement == Placement::Cells => {
+                let (cells, tracks) = authored::place(req, h, repairs, &shelves)?;
+                grid.cells = cells;
+                tracks
+            }
+            None => tracks::build(&grid, repairs, &shelves)?,
+        };
         let placed = grid.geometry(&tracks, &mut shelves)?;
         if before == shelves.len() {
             return Ok((placed, faces));

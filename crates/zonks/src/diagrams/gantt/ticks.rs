@@ -108,6 +108,12 @@ impl Interval {
                 calendar::month_start(y.div_euclid(k) * k, 1)
             }
             unit if k == 1 => unit.floor(t),
+            // Weeks count linearly from the epoch: step back to the multiple
+            // directly rather than one week at a time.
+            unit @ Unit::Week(_) => {
+                let t = unit.floor(t)?;
+                unit.offset(t, -unit.field(t)?.rem_euclid(k))
+            }
             unit => {
                 let mut t = unit.floor(t)?;
                 for _ in 0..=k {
@@ -127,6 +133,7 @@ impl Interval {
         match self.unit {
             Unit::Millisecond | Unit::Year => self.unit.offset(t, k),
             unit if k == 1 => unit.offset(t, 1),
+            unit @ Unit::Week(_) => unit.offset(t, k - unit.field(t)?.rem_euclid(k)),
             unit => {
                 let mut t = t;
                 for _ in 0..=k {

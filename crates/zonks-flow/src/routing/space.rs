@@ -6,6 +6,7 @@ use crate::{
     model::*,
     route::{self, RoutingSpace, Tag},
 };
+use rustc_hash::FxHashSet;
 use std::collections::BTreeMap;
 
 /// Each closed scope's obstacles, indexed once: its children, its title
@@ -54,8 +55,10 @@ pub(super) fn build(cx: &Inputs<'_>, markers: &[(EdgeId, Rect)]) -> BTreeMap<Sco
         // An open group's box keeps out edges without an end inside it, the
         // space around it keeps in edges with both ends inside it, and its
         // title band blocks everyone.
+        let mut borders = FxHashSet::default();
         for open in h.scopes.iter().filter(|s| s.open && s.layout == scope.id) {
             let group = h.group_of(open.id);
+            borders.insert(group);
             let item = index.items[&Endpoint::Group(group)];
             let r = item.bounds;
             obstacles.push((r.inflate(c), Tag::Open(group)));
@@ -86,7 +89,14 @@ pub(super) fn build(cx: &Inputs<'_>, markers: &[(EdgeId, Rect)]) -> BTreeMap<Sco
                 .map(|&(owner, rect)| (rect, Tag::Edge(owner)))
                 .filter(|(rect, _)| rect.overlaps(region)),
         );
-        spaces.insert(scope.id, RoutingSpace::tagged(region, obstacles, inside.clone()));
+        spaces.insert(
+            scope.id,
+            RoutingSpace::tagged(
+                region,
+                obstacles,
+                inside.iter().filter(|((_, g), _)| borders.contains(g)).map(|(&k, &v)| (k, v)).collect(),
+            ),
+        );
     }
     spaces
 }

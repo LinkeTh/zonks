@@ -14,7 +14,7 @@ pub(crate) mod lines;
 pub(crate) mod tokens;
 
 use crate::diagnostics::{ParseFailure, SourceMap};
-pub(crate) use zonks_num::string::is_whitespace as js_space;
+pub(crate) use zonks_num::string::{is_whitespace as js_space, trim};
 
 /// JavaScript's `\s` as a `regex` character class: exactly [`js_space`]
 /// (the `regex` crate's `\s` is Unicode `White_Space`, which adds U+0085 and
@@ -124,6 +124,22 @@ impl<'a> Scanner<'a> {
 /// or before `%%`.
 pub(crate) fn keyword_end(rest: &str) -> bool {
     rest.starts_with("%%") || rest.chars().next().is_none_or(js_space)
+}
+
+/// `String.prototype.substring(start, end?)` in UTF-16 units (negative
+/// bounds clamp to 0, swapped when `start > end`).
+pub(crate) fn substring(s: &str, start: i64, end: Option<i64>) -> String {
+    let units: Vec<u16> = s.encode_utf16().collect();
+    let len = units.len() as i64;
+    let a = start.clamp(0, len) as usize;
+    let b = end.unwrap_or(len).clamp(0, len) as usize;
+    let (a, b) = if a > b { (b, a) } else { (a, b) };
+    String::from_utf16_lossy(&units[a..b])
+}
+
+/// `Array.prototype.sort()` (UTF-16 code units).
+pub(crate) fn js_sort(v: &mut [String]) {
+    v.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
 }
 
 /// A failure at byte `offset` of the parser input.

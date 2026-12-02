@@ -58,7 +58,7 @@ pub(super) fn place(
     replay: Option<&BTreeMap<ScopeId, OrderTrace>>,
 ) -> Result<Placed, LayoutError> {
     let (request, h) = (cx.request, cx.h);
-    if request.options.placement == crate::model::Placement::Grid {
+    if request.options.placement.is_grid() {
         let start = Stamp::now();
         let size = h
             .scopes
@@ -144,7 +144,7 @@ pub(super) fn place(
         // segment, with a weight for those passes.
         let size = crate::meter::count_units([h[id].items.len(), h[id].segments.len()]);
         crate::meter::charge(SCOPE_WEIGHT.saturating_mul(size), crate::meter::Stage::Placement)?;
-        let ordered = (replay.or(swept.as_ref().map(|s| &s.traces))).and_then(|r| r.get(&id));
+        let ordered = replay.or(swept.as_ref()).and_then(|r| r.get(&id));
         let mut trace = None;
         let placement = placements.entry(id).or_default();
         let geom = crate::scope::place(
@@ -369,7 +369,7 @@ fn assemble(request: &LayoutRequest<'_>, h: &Hierarchy, geometries: BTreeMap<Sco
                 edge: label.edge,
                 // Labels belong to their edge's containment owner; the
                 // reservation keeps the layout scope that routes it.
-                scope: h.edges.iter().find(|e| e.edge == label.edge).unwrap().owner,
+                scope: h.edge_plan(label.edge).unwrap().owner,
                 bounds: label.envelope,
             });
             reservations.insert(label.edge, label);

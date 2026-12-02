@@ -1,0 +1,16 @@
+flowchart LR
+    start@{ shape: bpmn-start, label: "Request received" }
+    check@{ shape: bpmn-activity, label: "Check availability" }
+    gw@{ shape: bpmn-gateway, label: "Available?" }
+    book@{ shape: bpmn-activity, label: "Book the room" }
+    wait@{ shape: bpmn-intermediate, label: "Room frees up" }
+    done@{ shape: bpmn-end, label: "Confirmed" }
+    form@{ shape: bpmn-data, label: "Request form" }
+    rooms@{ shape: bpmn-data-store, label: "Room calendar" }
+    note@{ shape: bpmn-annotation, label: "Waiting requests expire after a week" }
+    start --> check --> gw
+    gw -->|yes| book --> done
+    gw -->|no| wait --> check
+    form -.-> check
+    check -.-> rooms
+    note -.- wait

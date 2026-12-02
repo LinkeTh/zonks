@@ -31,3 +31,11 @@ fn errors_have_positions() {
         assert_eq!(failure.position, Some((line, column)), "{source:?}: {e}");
     }
 }
+
+#[test]
+fn legend_line_breaks_take_javascript_whitespace() {
+    // U+FEFF is `\s` in JavaScript, not in Rust's Unicode `\s`.
+    let mut s = crate::engine::EngineSession::new(crate::fonts::default());
+    let svg = s.render_svg("journey\nsection S\n  T: 3: a<br\u{feff}>b\n", "m").unwrap();
+    assert!(svg.contains(r#"<tspan x="50">a b</tspan>"#), "{svg}");
+}

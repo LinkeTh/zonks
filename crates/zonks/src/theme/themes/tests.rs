@@ -78,6 +78,8 @@ fn playground_palettes_use_the_ui_canvas_and_text() {
         ("tokyo-night-dark", "#1a1b26", "#c0caf5"),
         ("catppuccin", "#eff1f5", "#4c4f69"),
         ("catppuccin-dark", "#1e1e2e", "#cdd6f4"),
+        ("hornet", "#ffffff", "#000000"),
+        ("hornet-dark", "#161a20", "#e6e9ef"),
     ] {
         let vars = theme(name, json!({}));
         assert_eq!(vars["background"], canvas, "{name}");

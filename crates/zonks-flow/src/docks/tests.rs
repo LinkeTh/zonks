@@ -326,3 +326,36 @@ fn mixed_sides_keep_each_pair_its_pitch() {
         }
     }
 }
+
+/// A border end and a member's end facing each other across a gap shorter
+/// than their stubs: the shorter stub ends where the longer one does, so
+/// the route runs straight (a grid group's padding).
+#[test]
+fn facing_stubs_meet_instead_of_crossing() {
+    let end = |point: Point, stub: Point| End {
+        dock: Dock { point, stub },
+        side: Side::Right,
+        item: None,
+    };
+    let (edge, scope) = (EdgeId(0), ScopeId(1));
+    let mut ends = BTreeMap::from([
+        ((edge, scope, true), end(Point::new(264.0, 120.0), Point::new(248.0, 120.0))),
+        ((edge, scope, false), end(Point::new(220.0, 120.0), Point::new(250.5, 120.0))),
+    ]);
+    meet_facing_stubs(&mut ends);
+    assert_eq!(ends[&(edge, scope, true)].dock.stub, Point::new(250.5, 120.0));
+    assert_eq!(ends[&(edge, scope, false)].dock.stub, Point::new(250.5, 120.0));
+    // Stubs that fit, or ends off one line, stay as they are.
+    let mut apart = BTreeMap::from([
+        ((edge, scope, true), end(Point::new(264.0, 120.0), Point::new(248.0, 120.0))),
+        ((edge, scope, false), end(Point::new(200.0, 120.0), Point::new(230.5, 120.0))),
+    ]);
+    meet_facing_stubs(&mut apart);
+    assert_eq!(apart[&(edge, scope, true)].dock.stub, Point::new(248.0, 120.0));
+    let mut offset = BTreeMap::from([
+        ((edge, scope, true), end(Point::new(264.0, 120.0), Point::new(248.0, 120.0))),
+        ((edge, scope, false), end(Point::new(220.0, 100.0), Point::new(250.5, 100.0))),
+    ]);
+    meet_facing_stubs(&mut offset);
+    assert_eq!(offset[&(edge, scope, true)].dock.stub, Point::new(248.0, 120.0));
+}

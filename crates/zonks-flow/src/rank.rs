@@ -346,38 +346,65 @@ pub(crate) fn solve(n: usize, arcs: &[Arc], budget: u32) -> Result<(Vec<i64>, us
     normalize(n, arcs, &mut ranks);
     Ok((ranks, pivots, exhausted))
 }
-/// Grow one tight spanning tree per weak component.
+/// Grow one tight spanning tree per weak component: from each unassigned
+/// root, repeatedly take the crossing arc of least slack (the lowest index
+/// on a tie) and shift the tree onto it. The tree's ranks are kept as
+/// offsets from a common shift, so each crossing arc's slack is its key
+/// less (leaving the tree) or plus (entering it) that shift.
 fn feasible_tree(n: usize, arcs: &[Arc], ranks: &mut [i64]) -> Vec<bool> {
+    use std::cmp::Reverse;
+    use std::collections::BinaryHeap;
+    let mut incident = vec![Vec::new(); n];
+    for (i, a) in arcs.iter().enumerate() {
+        incident[a.source].push(i);
+        if a.target != a.source {
+            incident[a.target].push(i);
+        }
+    }
     let mut tree = vec![false; arcs.len()];
-    let mut assigned = vec![false; n];
+    let mut inside = vec![false; n];
     for root in 0..n {
-        if assigned[root] {
+        if inside[root] {
             continue;
         }
-        let mut inside = vec![false; n];
-        inside[root] = true;
-        loop {
-            let candidate = arcs
-                .iter()
-                .enumerate()
-                .filter(|(_, a)| inside[a.source] != inside[a.target])
-                .min_by_key(|(i, a)| (ranks[a.target] - ranks[a.source] - a.span, *i));
-            let Some((i, a)) = candidate else {
-                break;
-            };
-            let slack = ranks[a.target] - ranks[a.source] - a.span;
-            let shift = if inside[a.source] { slack } else { -slack };
-            for v in 0..n {
-                if inside[v] {
-                    ranks[v] += shift;
+        // The tree's ranks are `ranks[v] + shift` while it grows.
+        let mut shift = 0i64;
+        let mut members = vec![];
+        let (mut leaving, mut entering) = (BinaryHeap::new(), BinaryHeap::new());
+        let mut join = |v: usize, shift: i64, ranks: &mut [i64], inside: &mut [bool], leaving: &mut BinaryHeap<_>, entering: &mut BinaryHeap<_>| {
+            inside[v] = true;
+            ranks[v] -= shift;
+            members.push(v);
+            for &i in &incident[v] {
+                let a = &arcs[i];
+                if a.source == v && !inside[a.target] {
+                    leaving.push(Reverse((ranks[a.target] - ranks[v] - a.span, i)));
+                } else if a.target == v && !inside[a.source] {
+                    entering.push(Reverse((ranks[v] - ranks[a.source] - a.span, i)));
                 }
             }
+        };
+        join(root, shift, ranks, &mut inside, &mut leaving, &mut entering);
+        loop {
+            let crossing = |a: &Arc| inside[a.source] != inside[a.target];
+            while leaving.peek().is_some_and(|&Reverse((_, i))| !crossing(&arcs[i])) {
+                leaving.pop();
+            }
+            while entering.peek().is_some_and(|&Reverse((_, i))| !crossing(&arcs[i])) {
+                entering.pop();
+            }
+            let out = leaving.peek().map(|&Reverse((key, i))| (key - shift, i, true));
+            let into = entering.peek().map(|&Reverse((key, i))| (key + shift, i, false));
+            let Some((slack, i, source_inside)) = out.into_iter().chain(into).min_by_key(|c| (c.0, c.1)) else {
+                break;
+            };
+            shift += if source_inside { slack } else { -slack };
             tree[i] = true;
-            inside[a.source] = true;
-            inside[a.target] = true;
+            let v = if source_inside { arcs[i].target } else { arcs[i].source };
+            join(v, shift, ranks, &mut inside, &mut leaving, &mut entering);
         }
-        for v in 0..n {
-            assigned[v] |= inside[v];
+        for v in members {
+            ranks[v] += shift;
         }
     }
     tree

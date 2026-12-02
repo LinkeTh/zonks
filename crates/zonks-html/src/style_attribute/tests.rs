@@ -119,3 +119,47 @@ fn names_hashes_and_functions() {
     let deep = format!("color: {}", "rgb(".repeat(100_000));
     assert_eq!(values(&deep).len(), 1);
 }
+
+#[test]
+fn colours_as_browsers_read_them() {
+    use super::{is_colour, is_named_colour};
+    for colour in [
+        "red",
+        " RebeccaPurple ",
+        "transparent",
+        "currentColor",
+        "#abc",
+        "#aabbcc80",
+        "rgb(1, 2, 3)",
+        "RGBA(1,2,3,0.5)",
+        "rgb(10 20% 30 / 50%)",
+        "hsl(120 50 50)",
+        "hsla(-1.5, 10%, 20%, .3)",
+        "rgb(1e2 0 0)",
+    ] {
+        assert!(is_colour(colour), "{colour:?}");
+    }
+    for colour in [
+        "",
+        "foo",
+        "none",
+        "#12345",
+        "red blue",
+        "red;x",
+        "red !important",
+        "rgb(1, 2, 3",
+        "rgb(10,20%,30)",
+        "hsl(1,2,3)",
+        "rgb(none 2 3)",
+        "rgb(var(--x), 2, 3)",
+        "lab(1 2 3)",
+        "r\\65 d",
+        "red/**/",
+        "red\x0c",
+        "rgb(1\x0c2 3)",
+        "\"red\"",
+    ] {
+        assert!(!is_colour(colour), "{colour:?}");
+    }
+    assert!(is_named_colour("rebeccapurple") && !is_named_colour("transparent"));
+}

@@ -14,7 +14,7 @@ use super::Db;
 use crate::diagnostics::ParseFailure;
 use crate::parse::jison_lex::{Lexer, Rule, Token, Tokens, line_len, spaces_len as js_spaces, word};
 use crate::parse::lines::keyword;
-use crate::parse::{failure_at, found, js_space};
+use crate::parse::{failure_at, found, js_space, trim};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum K {
@@ -347,10 +347,6 @@ struct Parser<'a> {
 }
 
 type Tok<'a> = Token<'a, K>;
-
-fn trim(s: &str) -> &str {
-    s.trim_matches(js_space)
-}
 
 /// How an error names a token.
 fn describe(t: &Tok<'_>, input: &str) -> String {

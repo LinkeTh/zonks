@@ -14,8 +14,6 @@ const PREFIX: &str = "mermaid-treeview";
 const FOLDER: &str =
     "<path fill=\"currentColor\" d=\"M10.59 4.59A2 2 0 0 0 9.17 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.17z\"></path>";
 const FILE: &str = "<path fill=\"currentColor\" fill-rule=\"evenodd\" d=\"M6 2a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8.83a2 2 0 0 0-.59-1.42l-4.82-4.82A2 2 0 0 0 13.17 2H6Zm7.5 1.9l4.6 4.6h-3.6a1 1 0 0 1-1-1V3.9Z\" clip-rule=\"evenodd\"></path>";
-/// `unknownIcon` (80×80), as the purified markup serializes.
-const UNKNOWN: &str = "<g><rect width=\"80\" height=\"80\" style=\"fill: #087ebf; stroke-width: 0px;\"></rect><text transform=\"translate(21.16 64.67)\" style=\"fill: #fff; font-family: ArialMT, Arial; font-size: 67.75px;\"><tspan x=\"0\" y=\"0\">?</tspan></text></g>";
 
 struct Node {
     name: String,
@@ -115,12 +113,12 @@ impl Draw<'_> {
     fn icon_svg(&self, icon: &str) -> Result<String> {
         let (prefix, name) = icon.split_once(':').unwrap_or(("", icon));
         let (body, size) = match (prefix, name) {
-            (PREFIX, "folder") => (FOLDER, 24),
-            (PREFIX, "file") => (FILE, 24),
+            (PREFIX, "folder") => (FOLDER.to_owned(), 24),
+            (PREFIX, "file") => (FILE.to_owned(), 24),
             _ if self.icons.resolves(prefix, name) => {
                 bail!("icons from registered icon packs in tree views are not implemented")
             }
-            _ => (UNKNOWN, 80),
+            _ => (crate::icons::builtin::unknown_icon_small(), 80),
         };
         Ok(format!(
             "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"14\" height=\"14\" viewBox=\"0 0 {size} {size}\">{body}</svg>"

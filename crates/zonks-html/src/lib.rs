@@ -10,8 +10,8 @@
 //!   of other attribute values.
 //! - [`entities`]: Mermaid's entity placeholders decoded to the
 //!   characters they stand for (the WHATWG named table from `html5ever`).
-//! - [`style_attribute`]: inline `style` declarations; the only user of
-//!   `cssparser`.
+//! - [`style_attribute`]: inline `style` declarations and CSS colours; the
+//!   only user of `cssparser`.
 pub mod entities;
 pub mod html_tree;
 pub mod label;

@@ -3,6 +3,21 @@
 use crate::model::*;
 use std::collections::BTreeMap;
 
+/// The root of `v`'s set in the union-find forest `parent`, halving the path.
+pub(crate) fn root(parent: &mut [usize], mut v: usize) -> usize {
+    while parent[v] != v {
+        parent[v] = parent[parent[v]];
+        v = parent[v];
+    }
+    v
+}
+/// Join the sets of `a` and `b`; the smaller root names the union, so a
+/// set's root stays its first item.
+pub(crate) fn join(parent: &mut [usize], a: usize, b: usize) {
+    let (a, b) = (root(parent, a), root(parent, b));
+    parent[a.max(b)] = a.min(b);
+}
+
 /// The classes of items that share a rank: the transitive closure of the
 /// same-rank constraints.
 #[derive(Default)]
@@ -21,19 +36,11 @@ impl SameRank {
                 parent.len() - 1
             })
         };
-        fn root(parent: &mut [usize], mut v: usize) -> usize {
-            while parent[v] != v {
-                parent[v] = parent[parent[v]];
-                v = parent[v];
-            }
-            v
-        }
         for c in &sem.same_rank_constraints {
             let a = id(c.first, &mut items, &mut parent);
             let b = id(c.second, &mut items, &mut parent);
-            let (ra, rb) = (root(&mut parent, a), root(&mut parent, b));
             // The earlier item names the class, so classes follow declaration.
-            parent[ra.max(rb)] = ra.min(rb);
+            join(&mut parent, a, b);
         }
         let class = (0..items.len()).map(|v| (items[v], root(&mut parent, v))).collect();
         Self { class }

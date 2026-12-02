@@ -245,9 +245,6 @@ pub struct RoutingMethods {
     pub label: usize,
     /// Segments found by unrestricted search.
     pub search: usize,
-    /// Track-lane retries recorded by older layouts. The current router includes lanes in its first search.
-    #[serde(default)]
-    pub lean_retry: usize,
     /// Segments searched again after routing because they crossed another
     /// route in their scope more than once, and replaced (fewer routes
     /// crossed twice, then fewer crossings, then fewer bends).
@@ -271,7 +268,6 @@ impl RoutingMethods {
         self.corridor += other.corridor;
         self.label += other.label;
         self.search += other.search;
-        self.lean_retry += other.lean_retry;
         self.rerouted += other.rerouted;
     }
 }

@@ -1,4 +1,5 @@
-use super::{Grid, flatten, touches};
+use super::{Grid, flatten};
+use crate::spatial::touches;
 use crate::{geometry::*, model::*};
 
 fn node(id: u32, x: f64, y: f64) -> NodePlacement {

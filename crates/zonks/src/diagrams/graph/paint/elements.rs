@@ -1,13 +1,14 @@
 //! The element groups of a `root` (`createLayoutElementGroups`): clusters,
 //! edge paths, edge labels and nodes with their bounding box.
+use super::Painting;
 use super::clusters::cluster;
 use super::edges::{ColoredMarker, edge_path, edge_site};
 use super::labels::{append_html_label, edge_labels};
 use super::nodes::paint_node;
-use super::{Painting, translated, unite};
 use crate::diagnostics::{At, Site};
 use crate::diagrams::graph::data::LayoutNode;
 use crate::diagrams::graph::measure::Painted;
+use crate::output::dom::bbox::grow;
 use crate::output::dom::{Dom, NodeId};
 use crate::svg::Bounds as Rect;
 use crate::svg::common::number as n;
@@ -50,7 +51,7 @@ fn root_elements(p: &Painting, dom: &mut Dom, current: &std::cell::RefCell<Optio
     }
     *current.borrow_mut() = None;
     for (_, b) in &paths {
-        unite(&mut paths_box, *b);
+        grow(&mut paths_box, *b);
     }
 
     let labels = edge_labels(p, dom, current, title_margin, &mut labels_box)?;
@@ -65,7 +66,7 @@ fn root_elements(p: &Painting, dom: &mut Dom, current: &std::cell::RefCell<Optio
     let mut bbox: Option<Rect> = None;
     *current.borrow_mut() = None;
     for group in [clusters_box, paths_box, labels_box, nodes_box].into_iter().flatten() {
-        unite(&mut bbox, group);
+        grow(&mut bbox, group);
     }
     // `createLayoutElementGroups`; the tidy-tree renderer inserts its own
     // groups.
@@ -169,7 +170,7 @@ fn node_elements(
             dom.attr(label, "transform", format!("translate({}, {})", n(tx), n(ty)));
             dom.append(label, "rect");
             append_html_label(dom, label, &measured.label, "nodeLabel", crate::output::svg_text::Background::None, "")?;
-            unite(nodes_box, translated(measured.bbox, placed.x, placed.y));
+            grow(nodes_box, measured.bbox.translated(placed.x, placed.y));
             continue;
         }
         let element = paint_node(dom, p.config, id, node, measured, placed, background, false)?;
@@ -184,7 +185,7 @@ fn node_elements(
                 h: bbox.h * sy,
             };
         }
-        unite(nodes_box, translated(bbox, placed.x, placed.y));
+        grow(nodes_box, bbox.translated(placed.x, placed.y));
     }
     Ok(nodes)
 }
@@ -209,12 +210,12 @@ fn block_content(
         }
         let measured = p.measured[i].as_ref().context("node measurement")?;
         ensure!(data.nodes[i].link.is_none(), "linked block nodes are not implemented");
-        unite(&mut bbox, translated(measured.bbox, p.nodes[i].x, p.nodes[i].y));
+        grow(&mut bbox, measured.bbox.translated(p.nodes[i].x, p.nodes[i].y));
     }
     ensure!(labels.len() == paths.len(), "one label slot per block edge");
     for (&(path, path_box), (k, elements)) in paths.iter().zip(labels) {
         dom.adopt(content, path);
-        unite(&mut bbox, path_box);
+        grow(&mut bbox, path_box);
         for &element in elements {
             dom.adopt(content, element);
         }
@@ -227,7 +228,7 @@ fn block_content(
                 w: label.width,
                 h: label.height,
             };
-            unite(&mut bbox, translated(translated(local, -label.width / 2.0, -label.height / 2.0), x, y));
+            grow(&mut bbox, local.translated(-label.width / 2.0, -label.height / 2.0).translated(x, y));
         }
     }
     Ok((content, bbox))

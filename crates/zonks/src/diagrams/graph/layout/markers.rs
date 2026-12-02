@@ -2,7 +2,7 @@
 //! edge and the width across it that each marker the family's painter draws
 //! needs at its end. A name a family's table lacks fails explicitly.
 //!
-//! Point, circle and cross markers (`markers.svg`, shared by flowcharts,
+//! Point, circle and cross markers (`marker_shapes`, shared by flowcharts,
 //! agentflow and use cases) keep the flowchart adapter's envelopes. The
 //! others take their drawn extent from the family's marker
 //! definitions: along the edge the part outside the end point (an end
@@ -36,8 +36,8 @@ const fn stacked(length: f64, width: f64) -> Marker {
 /// No marker.
 const NONE: Marker = marker(0.0, 0.0);
 
-/// `markers.svg`: no marker, point, circle and cross. The point's neo
-/// `-margin` variants reach furthest: the start's 11.5 × 14 triangle
+/// `marker_shapes::FLOWCHART`: no marker, point, circle and cross. The
+/// point's neo `-margin` variants reach furthest: the start's 11.5 × 14 box
 /// (`refX` 1) beyond the painter's 4 pull-back, 14.5 along and 14 across.
 const SHARED: &[(&str, Marker)] = &[
     ("", NONE),
@@ -51,19 +51,19 @@ const SHARED: &[(&str, Marker)] = &[
 /// The flowchart's barbs (the point's plain envelope).
 const BARBS: &[(&str, Marker)] = &[("arrow_barb", stacked(12.0, 12.0)), ("arrow_barb_neo", stacked(12.0, 12.0))];
 
-/// `agentflow-markers.svg`: the hierarchy arrow (`refX` 10 of 12, 10 high;
-/// its stroked miter tips 10.3 along and 10.8 across).
+/// `marker_shapes::AGENTFLOW`: the hierarchy arrow (`refX` 10 of 12, 10
+/// high), its stroked tips included.
 const AGENTFLOW: &[(&str, Marker)] = &[("arrow_hierarchy", marker(10.5, 11.0))];
 
-/// `usecase-markers.svg`: the generalization triangle. The painter pulls the
+/// `marker_shapes::USECASE`: the generalization triangle. The painter pulls the
 /// line back by `markerOffsets`' 17.25 and the triangle (`refX` 18, tip at
 /// x 1) fills that gap up to the node, so it reaches the pull-back plus about
-/// one unit along the edge; the neo `-margin` variant's 2-wide stroke takes
-/// 18.25 along and 16 across (its 20 × 14 `viewBox` fits its 20 × 28 box at
+/// one unit along the edge; the neo `-margin` variant's 2-wide stroke stays
+/// within 18.25 along and 16 across (its 20 × 14 `viewBox` fits its 20 × 28 box at
 /// scale 1).
 const USECASE: &[(&str, Marker)] = &[("extension", marker(18.5, 16.0))];
 
-/// `er-markers.svg` / `er-markers-neo.svg` (the same geometry); `md_parent`
+/// `marker_shapes::ER` / `ER_NEO` (the same geometry); `md_parent`
 /// draws no marker.
 const ER: &[(&str, Marker)] = &[
     ("", NONE),
@@ -74,25 +74,24 @@ const ER: &[(&str, Marker)] = &[
     ("zero_or_more", marker(39.0, 36.0)),
 ];
 
-/// `requirement-markers.svg` / `requirement-markers-neo.svg`: contains
-/// (start, `refX` 0 of 20) and the arrow (end, `refX` 20), 20 high; the
-/// arrow's stroked tip reaches 20.2 along and 20.9 across.
+/// `marker_shapes::REQUIREMENT` / `REQUIREMENT_NEO`: contains (start,
+/// `refX` 0 of 20) and the arrow (end, `refX` 20), 20 high; the arrow's
+/// strokes stay within 20.5 along and 21 across.
 const REQUIREMENT: &[(&str, Marker)] = &[
     ("", NONE),
     ("requirement_contains", marker(20.0, 20.0)),
     ("requirement_arrow", marker(20.5, 21.0)),
 ];
 
-/// `class-markers.svg`, in user units (`markerUnits="userSpaceOnUse"`).
+/// `marker_shapes::CLASS`, in user units (`markerUnits="userSpaceOnUse"`).
 /// The painter pulls the line back by `markerOffsets` (aggregation,
 /// extension, composition 17.25, dependency 6, lollipop 13.5) and the marker
 /// reaches from there toward the node. Each envelope holds the largest of
 /// both ends and both looks, strokes and miter joins included
 /// (`envelopes_hold_the_painted_markers`): the neo look's `-margin`
 /// variants reach furthest (the aggregation start, `refX` 15 of a 1-18
-/// diamond stroked 2 wide, 22.05 from the dock; the composition start 20.25;
-/// the extension's 2-wide triangle 16 across; the lollipop's 2-wide circle
-/// 14.5 along).
+/// diamond stroked 2 wide, its miter tip included; the extension's 2-wide
+/// triangle across; the lollipop's 2-wide ring along).
 const CLASS: &[(&str, Marker)] = &[
     ("", NONE),
     ("none", NONE),
@@ -103,7 +102,7 @@ const CLASS: &[(&str, Marker)] = &[
     ("lollipop", marker(14.5, 14.0)),
 ];
 
-/// `state-markers.svg` / `state-markers-neo.svg`: the barb end marker
+/// `marker_shapes::STATE` / `STATE_NEO`: the barb end marker
 /// (`refX` 19 of 20, 14 high); a note's edge has none.
 const STATE: &[(&str, Marker)] = &[("", NONE), ("arrow_barb", stacked(19.0, 14.0)), ("arrow_barb_neo", stacked(19.0, 14.0))];
 
@@ -117,6 +116,8 @@ pub(super) fn table(diagram_type: &str) -> Option<Table> {
         "requirement" => Some(&[REQUIREMENT]),
         "classDiagram" => Some(&[CLASS]),
         "stateDiagram" => Some(&[STATE]),
+        // A mindmap's edges have no markers (`layout: grid`).
+        "mindmap" => Some(&[SHARED]),
         _ => None,
     }
 }
@@ -142,6 +143,7 @@ mod tests {
                 &["none", "aggregation", "extension", "composition", "dependency", "lollipop"],
             ),
             ("stateDiagram", &["", "arrow_barb", "arrow_barb_neo"]),
+            ("mindmap", &[""]),
         ];
         for (family, names) in cases {
             let table = super::table(family).expect(family);
@@ -149,7 +151,7 @@ mod tests {
                 assert!(super::size(table, name).is_some(), "{family} {name}");
             }
         }
-        assert!(super::table("mindmap").is_none());
+        assert!(super::table("c4").is_none());
     }
 
     type Pt = (f64, f64);
@@ -440,16 +442,13 @@ mod tests {
 
     /// Every envelope holds what the painter draws at its end, at both ends
     /// and in both looks (the neo look's `-margin` variants and marker
-    /// files), strokes included.
+    /// definitions), strokes included.
     #[test]
     fn envelopes_hold_the_painted_markers() {
         use crate::diagrams::graph::paint::{chrome, marker_id, marker_offset};
         let neo: &[(&str, &str)] = &[
-            ("er", include_str!("../../../../assets/mermaid-default/er-markers-neo.svg")),
-            (
-                "requirement",
-                include_str!("../../../../assets/mermaid-default/requirement-markers-neo.svg"),
-            ),
+            ("er", crate::diagrams::graph::paint::marker_shapes::ER_NEO),
+            ("requirement", crate::diagrams::graph::paint::marker_shapes::REQUIREMENT_NEO),
         ];
         let mut checked = 0;
         let mut failures = vec![];

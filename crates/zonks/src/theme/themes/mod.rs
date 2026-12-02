@@ -40,6 +40,8 @@ const THEMES: &[(&str, Preset)] = &[
     ("tokyo-night-dark", Native(&native::TOKYO_NIGHT_DARK)),
     ("catppuccin", Native(&native::CATPPUCCIN)),
     ("catppuccin-dark", Native(&native::CATPPUCCIN_DARK)),
+    ("hornet", Native(&native::HORNET)),
+    ("hornet-dark", Native(&native::HORNET_DARK)),
     ("base", Mermaid(base::constructor, base::update_colors)),
     ("dark", Mermaid(dark::constructor, dark::update_colors)),
     ("default", Mermaid(default::constructor, default::update_colors)),

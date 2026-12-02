@@ -3,6 +3,7 @@
 
 use super::{Ctx, WLink, attrs};
 use crate::output::dom::{Dom, NodeId, num};
+use anyhow::{Result, ensure};
 use std::f64::consts::PI;
 
 /// The pipeline boxes and their evolution links; returns the node
@@ -89,7 +90,7 @@ pub(super) fn draw_pipelines(dom: &mut Dom, root: NodeId, ctx: &Ctx) -> Vec<(f64
 }
 
 /// The links between components and their labels.
-pub(super) fn draw_links(dom: &mut Dom, root: NodeId, ctx: &Ctx, pos: &[(f64, f64)]) {
+pub(super) fn draw_links(dom: &mut Dom, root: NodeId, ctx: &Ctx, pos: &[(f64, f64)]) -> Result<()> {
     let conf = ctx.conf;
     let node_radius = conf.node_radius;
     let label_font_size = conf.label_font_size;
@@ -130,6 +131,12 @@ pub(super) fn draw_links(dom: &mut Dom, root: NodeId, ctx: &Ctx, pos: &[(f64, f6
         let (rs, rt) = (radius_of(si), radius_of(ti));
         let (bx, by) = (sp.0 - tp.0, sp.1 - tp.1);
         let back = (bx * bx + by * by).sqrt();
+        ensure!(
+            dist > 0.0,
+            "a link from {} to {} whose components share a position (where Mermaid writes NaN) is not implemented",
+            l.source,
+            l.target
+        );
         let line = dom.append(links_g, "line");
         let class = if l.dashed { "wardley-link wardley-link--dashed" } else { "wardley-link" };
         attrs(
@@ -183,6 +190,7 @@ pub(super) fn draw_links(dom: &mut Dom, root: NodeId, ctx: &Ctx, pos: &[(f64, f6
         );
         dom.text(t, l.label.as_deref().unwrap_or(""));
     }
+    Ok(())
 }
 
 /// The evolution trends of components.

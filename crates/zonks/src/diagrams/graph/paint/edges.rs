@@ -72,7 +72,7 @@ fn apply_marker_offsets(points: &[P], start: &str, end: &str) -> Vec<P> {
 }
 
 /// `generateRoundedPath(points, 5)` and its `getTotalLength()`.
-fn rounded_path(points: &[P], need_length: bool) -> Result<(String, Option<f64>)> {
+fn rounded_path(points: &[P], radius: f64, need_length: bool) -> Result<(String, Option<f64>)> {
     fn line_to(d: &mut String, measure: &mut Option<Measure>, point: P) -> std::fmt::Result {
         write!(d, "L{},{}", n(point.x), n(point.y))?;
         if let Some(measure) = measure {
@@ -81,7 +81,6 @@ fn rounded_path(points: &[P], need_length: bool) -> Result<(String, Option<f64>)
         Ok(())
     }
 
-    let radius = 5.0;
     let epsilon = 1e-5;
     ensure!(points.len() >= 2, "edges need two points");
     let mut d = String::new();
@@ -197,7 +196,7 @@ pub(super) fn edge_path(
 ) -> Result<(NodeId, Rect)> {
     let id = p.id;
     ensure!(
-        matches!(placed.curve, "rounded" | "basis" | "linear"),
+        matches!(placed.curve, "rounded" | "linear") || crate::svg::curves::named(placed.curve, &[(0.0, 0.0), (1.0, 0.0)]).is_some(),
         "edge curve {} is not implemented",
         placed.curve
     );
@@ -341,10 +340,15 @@ fn edge_path_d(edge: &crate::diagrams::graph::data::LayoutEdge, placed: &PlacedE
         }
         (d, length)
     } else if placed.curve == "rounded" {
-        rounded_path(&apply_marker_offsets(&points, &edge.arrow_type_start, &edge.arrow_type_end), need_length)?
+        rounded_path(
+            &apply_marker_offsets(&points, &edge.arrow_type_start, &edge.arrow_type_end),
+            placed.radius,
+            need_length,
+        )?
     } else {
-        // Block edges ran `fixCorners` on their line data.
-        let d = crate::svg::curves::basis(&offset_points(&points, &edge.arrow_type_start, &edge.arrow_type_end)?);
+        // Block and grid edges ran `fixCorners` on their line data.
+        let d = crate::svg::curves::named(placed.curve, &offset_points(&points, &edge.arrow_type_start, &edge.arrow_type_end)?)
+            .with_context(|| format!("edge curve {} is not implemented", placed.curve))?;
         let length = need_length.then(|| crate::svg::path_length::basis_length(&d)).transpose()?;
         (d, length)
     })

@@ -4,7 +4,7 @@
 //! renderer draws (`stateRenderer-v3-unified`).
 use crate::diagrams::graph::data::{LayoutEdge, LayoutNode};
 use crate::parse::common::collapse_newline_space;
-use crate::parse::js_space;
+use crate::parse::{js_space, trim};
 use crate::text::sanitize::sanitize_text;
 use serde_json::Value;
 use std::borrow::Cow;
@@ -283,10 +283,6 @@ pub(crate) struct StateDb<'c> {
     parsed: Vec<Stmt>,
 }
 
-fn trim(text: &str) -> String {
-    text.trim_matches(js_space).to_owned()
-}
-
 impl<'c> StateDb<'c> {
     pub(crate) fn new(config: Cow<'c, Value>) -> Self {
         Self {
@@ -332,8 +328,8 @@ impl<'c> StateDb<'c> {
 
     pub(super) fn trim_colon(&self, text: &str) -> String {
         match text.strip_prefix(':') {
-            Some(rest) => trim(rest),
-            None => trim(text),
+            Some(rest) => trim(rest).to_owned(),
+            None => trim(text).to_owned(),
         }
     }
 
@@ -421,7 +417,7 @@ impl<'c> StateDb<'c> {
                 s.id = format!("{}{}", top.parent_id, if first { "_start" } else { "_end" });
                 s.start = Some(first);
             } else {
-                s.id = trim(&s.id);
+                s.id = trim(&s.id).to_owned();
             }
             if let Some(doc) = s.doc.take() {
                 let parent_id = s.id.clone();
@@ -500,16 +496,16 @@ impl<'c> StateDb<'c> {
         for item in &statements {
             match item {
                 Stmt::State(s) => self.add_state(
-                    &trim(&s.id),
+                    trim(&s.id),
                     s.kind.as_deref().unwrap_or("default"),
                     s.description.clone(),
                     s.note.clone(),
                     None,
                 )?,
                 Stmt::Relation { state1, state2, description } => self.add_relation(state1, state2, description.as_deref())?,
-                Stmt::ClassDef { id, classes } => self.add_style_class(&trim(id), classes),
+                Stmt::ClassDef { id, classes } => self.add_style_class(trim(id), classes),
                 Stmt::Style { id, style_class } => self.handle_style_def(id, style_class)?,
-                Stmt::ApplyClass { id, style_class } => self.set_css_class(&trim(id), style_class)?,
+                Stmt::ApplyClass { id, style_class } => self.set_css_class(trim(id), style_class)?,
                 Stmt::Click(link) => self.links.push(link.clone()),
                 Stmt::Dir(_) | Stmt::Other(_) => {}
             }
@@ -551,7 +547,7 @@ impl<'c> StateDb<'c> {
     }
 
     fn add_state(&mut self, id: &str, kind: &str, description: Option<Description>, note: Option<Note>, classes: Option<&[String]>) -> Res<()> {
-        let id = trim(id);
+        let id = trim(id).to_owned();
         match self.state_index.get(&id) {
             None => {
                 self.state_index.insert(id.clone(), self.states.len());
@@ -575,7 +571,7 @@ impl<'c> StateDb<'c> {
                 Description::Many(l) => l,
             };
             for d in list {
-                self.add_description(&id, &trim(&d))?;
+                self.add_description(&id, trim(&d))?;
             }
         }
         if let Some(mut note) = note {
@@ -584,7 +580,7 @@ impl<'c> StateDb<'c> {
         }
         if let Some(classes) = classes {
             for c in classes {
-                self.set_css_class(&id, &trim(c))?;
+                self.set_css_class(&id, trim(c))?;
             }
         }
         Ok(())
@@ -593,7 +589,7 @@ impl<'c> StateDb<'c> {
     fn add_description(&mut self, id: &str, description: &str) -> Res<()> {
         // `descr.replace(':', '').trim()` for a leading colon.
         let d = if description.starts_with(':') {
-            trim(&description.replacen(':', "", 1))
+            trim(&description.replacen(':', "", 1)).to_owned()
         } else {
             description.to_owned()
         };
@@ -620,10 +616,10 @@ impl<'c> StateDb<'c> {
                 kind.clone().unwrap_or_else(|| "default".into())
             }
         };
-        let id1 = start_id(self, &trim(&item1.id));
-        let type1 = kind(&trim(&item1.id), &item1.kind);
-        let id2 = start_id(self, &trim(&item2.id));
-        let type2 = kind(&trim(&item2.id), &item2.kind);
+        let id1 = start_id(self, trim(&item1.id));
+        let type1 = kind(trim(&item1.id), &item1.kind);
+        let id2 = start_id(self, trim(&item2.id));
+        let type2 = kind(trim(&item2.id), &item2.kind);
         for (id, kind, item) in [(&id1, &type1, item1), (&id2, &type2, item2)] {
             self.add_state(id, kind, item.description.clone(), item.note.clone(), item.classes.as_deref())?;
         }
@@ -654,7 +650,7 @@ impl<'c> StateDb<'c> {
                 Some(at) => format!("{}{}", &attribute[..at], &attribute[at + 1..]),
                 None => attribute.to_owned(),
             };
-            let fixed = trim(&fixed);
+            let fixed = trim(&fixed).to_owned();
             if attribute.contains("color") {
                 let style = fixed.replacen("fill", "bgFill", 1).replacen("color", "fill", 1);
                 class.text_styles.push(style);
@@ -665,12 +661,12 @@ impl<'c> StateDb<'c> {
 
     /// `handleStyleDef(item)`.
     fn handle_style_def(&mut self, ids: &str, style_class: &str) -> Res<()> {
-        let styles: Vec<String> = style_class.split(',').map(|s| trim(&s.replace(';', ""))).collect();
+        let styles: Vec<String> = style_class.split(',').map(|s| trim(&s.replace(';', "")).to_owned()).collect();
         for id in trim(ids).split(',') {
             if self.state(id).is_none() {
-                self.add_state(&trim(id), "default", None, None, None)?;
+                self.add_state(trim(id), "default", None, None, None)?;
             }
-            let key = if self.state(id).is_some() { id.to_owned() } else { trim(id) };
+            let key = if self.state(id).is_some() { id.to_owned() } else { trim(id).to_owned() };
             if let Some(state) = self.state_mut(&key) {
                 state.styles = styles.clone();
             }
@@ -682,9 +678,9 @@ impl<'c> StateDb<'c> {
     fn set_css_class(&mut self, ids: &str, class: &str) -> Res<()> {
         for id in ids.split(',') {
             if self.state(id).is_none() {
-                self.add_state(&trim(id), "default", None, None, None)?;
+                self.add_state(trim(id), "default", None, None, None)?;
             }
-            let key = if self.state(id).is_some() { id.to_owned() } else { trim(id) };
+            let key = if self.state(id).is_some() { id.to_owned() } else { trim(id).to_owned() };
             if let Some(state) = self.state_mut(&key) {
                 state.classes.push(class.to_owned());
             }

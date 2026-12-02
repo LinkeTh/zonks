@@ -109,9 +109,7 @@ pub(crate) fn spaces_len(rest: &str) -> usize {
 
 /// Whether `rest` starts with `kw` (ASCII case-insensitively, the grammars'
 /// `case-insensitive` option) followed by a word boundary (`kw\b`).
-pub(crate) fn word(rest: &str, kw: &str) -> bool {
-    super::lines::keyword_bounded(rest, kw)
-}
+pub(crate) use super::lines::keyword_bounded as word;
 
 /// `.*direction\s+<dir>[^\n]*`: the length (`ci`: the grammar is
 /// case-insensitive).

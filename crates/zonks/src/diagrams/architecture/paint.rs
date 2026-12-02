@@ -4,20 +4,15 @@
 use super::db::{Db, Edge, Kind};
 use super::{Conf, EdgePath, GroupBox, Placement, conf};
 use crate::diagrams::graph::measure::{LabelBox, Measure};
-use crate::icons::iconify_ids;
+use crate::output::dom::num as n;
 use crate::svg::Bounds;
 use crate::svg::common::{self as engine_svg};
 use crate::svg::escape as e;
 use anyhow::{Context, Result, bail, ensure};
-use geometry::{Painted, Text, arrow_dir, arrow_points, arrow_shift, icon_bounds, points_bounds};
-use serde_json::Value;
+use geometry::{Painted, Text, arrow_corners, arrow_dir, arrow_points, arrow_shift, icon_bounds};
 use std::fmt::Write;
 
 mod geometry;
-
-fn n(v: f64) -> String {
-    crate::output::dom::num(v)
-}
 
 /// `createText(el, text, {useHtmlLabels: false, width})`: the markup and
 /// the measured lines.
@@ -71,9 +66,6 @@ pub(super) struct Painter<'a> {
     tb: Text<'a>,
     /// The registered icon packs.
     icons: &'a crate::engine::IconPacks,
-    /// The ids inside the drawn icons.
-    icon_ids: iconify_ids::State,
-    assets: Value,
 }
 
 /// Rendered service markup and its painted box relative to the icon origin.
@@ -85,19 +77,22 @@ pub(super) struct Service {
 
 impl Painter<'_> {
     /// `getIconSVG(name, {fallbackPrefix: 'mermaid-architecture'})`: the
-    /// built-in icons, else the unknown icon. An icon a registered pack has
-    /// is not implemented.
+    /// built-in icons (zonks' own drawings), else the unknown icon, `size`
+    /// pixels square. An icon a registered pack has is not implemented.
     fn icon(&self, name: &str, size: f64) -> Result<String> {
         ensure!(
             icon_name(name).is_none_or(|(prefix, local)| !self.icons.resolves(prefix, local)),
             "architecture icons from registered icon packs are not implemented"
         );
-        let key = match icon_name(name) {
-            Some(("mermaid-architecture", local)) if ["cloud", "database", "disk", "server", "internet", "blank"].contains(&local) => local,
-            _ => "unknown",
+        let local = match icon_name(name) {
+            Some(("mermaid-architecture", local)) => local,
+            _ => "",
         };
-        iconify_ids::icon(&self.assets, key, size as u32, &self.icon_ids)
-            .with_context(|| format!("the architecture icon {name:?} is not implemented"))
+        Ok(format!(
+            "<g><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{size}\" height=\"{size}\" viewBox=\"0 0 80 80\">{}</svg></g>",
+            crate::icons::builtin::builtin_icon(local),
+            size = size as u32
+        ))
     }
 
     /// `drawServices`, before the layout: each service's markup and boxes.
@@ -186,7 +181,7 @@ impl Painter<'_> {
             let xs = if dir.x() { arrow_shift(dir, x, arrow) } else { x - half_arrow };
             let ys = if dir.y() { arrow_shift(dir, y, arrow) } else { y - half_arrow };
             let points = arrow_points(dir, arrow);
-            painted.add(points_bounds(&points)?.translated(xs, ys));
+            painted.add(crate::output::dom::bbox::bounds_of_points(arrow_corners(dir, arrow)).translated(xs, ys));
             write!(
                 *edges_svg,
                 "<polygon points=\"{points}\" transform=\"translate({},{})\" class=\"arrow\"></polygon>",
@@ -346,7 +341,6 @@ pub(crate) fn svg(
     // The labels' font, as `createText` measures it.
     let root_font = measure.label_font()?;
     let tb = Text { book, font: root_font };
-    let assets: Value = serde_json::from_str(include_str!("../../../assets/mermaid-architecture/icons.json"))?;
     // The drawing is laid out for Mermaid's defaults only; each setting
     // names itself when it differs.
     if conf.icon_size != 80.0 {
@@ -362,8 +356,6 @@ pub(crate) fn svg(
         measure,
         tb,
         icons,
-        icon_ids: iconify_ids::State::new(id),
-        assets,
     };
     let services = painter.draw_services()?;
     super::check_edges(&db)?;

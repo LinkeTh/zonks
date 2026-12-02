@@ -6,6 +6,10 @@ use serde_json::Value;
 use std::collections::HashMap;
 use zonks_num::string::trim as js_trim;
 
+/// A bound on the days `excludes` checks one at a time over all tasks of a
+/// chart in one compile pass (about 274 years), so huge task spans fail instead of looping for minutes.
+const EXCLUDES_SPAN_LIMIT_DAYS: i64 = 100_000;
+
 /// A task's `raw.startTime`.
 #[derive(Clone, Debug)]
 enum RawStart {
@@ -49,6 +53,8 @@ pub(crate) struct Db {
     pub(super) today_marker: String,
     pub(super) includes: Vec<String>,
     pub(super) excludes: Vec<String>,
+    /// Task days `excludes` has checked in this compile pass, against `EXCLUDES_SPAN_LIMIT_DAYS`.
+    excludes_checked_days: i64,
     pub(super) sections: Vec<String>,
     pub(super) current_section: String,
     pub(super) inclusive_end_dates: bool,
@@ -114,6 +120,7 @@ impl Db {
             today_marker: String::new(),
             includes: vec![],
             excludes: vec![],
+            excludes_checked_days: 0,
             sections: vec![],
             current_section: String::new(),
             inclusive_end_dates: false,
@@ -386,6 +393,13 @@ impl Db {
         let (Some(start), Some(end)) = (task.start_time, task.end_time) else {
             bail!("gantt tasks without dates in checkTaskDates are not implemented");
         };
+        self.excludes_checked_days = self.excludes_checked_days.saturating_add(((end - start) / MS_PER_DAY).max(0));
+        if self.excludes_checked_days > EXCLUDES_SPAN_LIMIT_DAYS {
+            return Err(crate::diagnostics::input_limit(
+                "gantt excludes",
+                format!("gantt tasks spanning more than {EXCLUDES_SPAN_LIMIT_DAYS} days in total with `excludes` are not implemented"),
+            ));
+        }
         let mut start = start + MS_PER_DAY;
         let mut end = end;
         let mut invalid = false;
@@ -453,6 +467,8 @@ impl Db {
 
     fn compile_all(&mut self) -> Result<bool> {
         let mut all = true;
+        // Each pass checks every task again, so the day bound holds per pass.
+        self.excludes_checked_days = 0;
         for i in 0..self.tasks.len() {
             self.compile_task(i)?;
             all = all && self.tasks[i].processed;

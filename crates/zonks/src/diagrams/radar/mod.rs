@@ -1,7 +1,7 @@
 //! Mermaid's radar diagram (`diagrams/radar`): the radar grammar into
 //! `radarDb` (`parser.rs`), drawn as `radar/renderer.ts` does (no text measurement).
 use crate::output::dom::{Dom, NodeId, num};
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use serde_json::Value;
 use std::f64::consts::PI;
 
@@ -264,14 +264,21 @@ pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfi
             num(c.margin_top + c.height / 2.0)
         ),
     );
+    let min = options.min;
     let max = match options.max {
         Some(m) => m,
         None => zonks_num::math::max_of(curves.iter().map(|c| zonks_num::math::max_of(c.entries.iter().copied()))),
     };
+    ensure!(
+        // draw_curves skips curves whose entry count differs from the axis count
+        max != min || !curves.iter().any(|c| !c.entries.is_empty() && c.entries.len() == axes.len()),
+        "a radar whose max equals its min ({}) (where Mermaid writes NaN) is not implemented",
+        num(max)
+    );
     let radius = c.width.min(c.height) / 2.0;
     draw_graticule(&mut dom, g, axes.len(), radius, &options);
     draw_axes(&mut dom, g, &axes, radius, &c);
-    draw_curves(&mut dom, g, axes.len(), &curves, options.min, max, options.polygon, &c);
+    draw_curves(&mut dom, g, axes.len(), &curves, min, max, options.polygon, &c);
     draw_legend(&mut dom, g, &curves, options.show_legend, &c);
     let t = dom.append(g, "text");
     dom.attr(t, "class", "radarTitle");

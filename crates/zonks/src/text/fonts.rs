@@ -37,10 +37,9 @@ pub(crate) fn family_aliases() -> &'static [(&'static str, &'static str)] {
     ALIASES
 }
 
-/// Families after the first a `Font` keeps for per-glyph fallback.
+/// Families after the first a `Font` keeps for per-glyph fallback (each
+/// resolves to one face).
 const LIST: usize = 3;
-/// Faces after the primary one a `Font` keeps: the further families'.
-const FACES: usize = 32;
 
 /// One font file: bytes in the binary (the bundled fonts), or bytes an
 /// application supplied, owned by its set.
@@ -146,7 +145,7 @@ pub(crate) struct Font {
     pub(crate) size: f64,
     pub(crate) weight: u16,
     pub(crate) italic: bool,
-    pub(crate) list: [Option<ID>; FACES],
+    pub(crate) list: [Option<ID>; LIST],
 }
 
 /// What shaping reads of a [`Font`] (`measure::font_runs`): everything
@@ -156,7 +155,7 @@ pub(crate) struct FaceKey {
     face: ID,
     weight: u16,
     italic: bool,
-    list: [Option<ID>; FACES],
+    list: [Option<ID>; LIST],
 }
 
 impl Font {
@@ -251,23 +250,21 @@ impl FaceSet {
     /// available. Renderers whose text needs a supplied family use
     /// [`Self::font`].
     pub(crate) fn font_or_standard(&self, families: &str, weight: u16, italic: bool, size: f64) -> Result<Font> {
-        let none = parse_family_list(families)?
-            .iter()
-            .all(|family| self.family_faces(family, weight, italic).is_empty());
-        if none {
-            self.font("serif", weight, italic, size)
-        } else {
-            self.font(families, weight, italic, size)
-        }
+        self.font(self.standard_or(families, weight, italic)?, weight, italic, size)
     }
 
     /// The `font-family` text draws with for [`Self::font_or_standard`]:
     /// `families`, or `serif` when none of them is available.
     pub(crate) fn drawn_family(&self, families: &str, weight: u16, italic: bool) -> Result<String> {
+        self.standard_or(families, weight, italic).map(Into::into)
+    }
+
+    /// `families`, or `serif` when no family of the list is available.
+    fn standard_or<'f>(&self, families: &'f str, weight: u16, italic: bool) -> Result<&'f str> {
         let none = parse_family_list(families)?
             .iter()
-            .all(|family| self.family_faces(family, weight, italic).is_empty());
-        Ok(if none { "serif".into() } else { families.into() })
+            .all(|family| self.family_face(family, weight, italic).is_none());
+        Ok(if none { "serif" } else { families })
     }
 
     /// The font for a CSS `font-family` list at `weight` and style: the
@@ -278,11 +275,8 @@ impl FaceSet {
         let mut faces = vec![];
         let mut resolved = 0;
         for family in parse_family_list(families)? {
-            let found = self.family_faces(&family, weight, italic);
-            if !found.is_empty() {
+            if let Some(face) = self.family_face(&family, weight, italic) {
                 resolved += 1;
-            }
-            for face in found {
                 if !faces.contains(&face) {
                     faces.push(face);
                 }
@@ -292,10 +286,12 @@ impl FaceSet {
             .split_first()
             .with_context(|| format!("no supplied font matches font-family {families:?}"))?;
         ensure!(
-            resolved <= LIST + 1 && rest.len() <= FACES,
+            resolved <= LIST + 1,
             "font-family lists with more than {LIST} fallback families are not implemented"
         );
-        let mut list = [None; FACES];
+        // One face per resolved family: `rest` fits.
+        debug_assert!(rest.len() <= LIST);
+        let mut list = [None; LIST];
         for (slot, face) in list.iter_mut().zip(rest) {
             *slot = Some(*face);
         }
@@ -306,11 +302,6 @@ impl FaceSet {
             italic,
             list,
         })
-    }
-
-    /// The faces of one family: at most one supplied face.
-    fn family_faces(&self, family: &str, weight: u16, italic: bool) -> Vec<ID> {
-        self.family_face(family, weight, italic).into_iter().collect()
     }
 
     /// CSS font matching within one family (aliases applied): the

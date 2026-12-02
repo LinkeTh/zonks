@@ -56,13 +56,12 @@ impl Scorer {
         // Each vertex's layer number (window arithmetic: window `w` lies
         // between layers `w` and `w + 1`).
         let mut layer_of = IxVec::filled(n, usize::MAX);
-        let mut width = IxVec::filled(n, 1);
         for (li, layer) in g.layers.iter_enumerated() {
             for &v in layer {
                 layer_of[v] = li.index();
-                width[v] = layer.len();
             }
         }
+        let width = g.widths();
         let windows = g.layers.len().saturating_sub(1);
         let mut adjacent = vec![Vec::new(); windows];
         let mut long = Vec::new();
@@ -272,24 +271,7 @@ impl Scorer {
         });
         pairs.sort_unstable();
         let below = pairs.iter().map(|&(_, t)| t as usize + 1).max().unwrap_or(0);
-        bit.clear();
-        bit.resize(below + 1, 0);
-        let mut total = 0;
-        for (seen, &(_, target)) in pairs.iter().enumerate() {
-            let mut prefix = 0;
-            let mut i = target as usize + 1;
-            while i > 0 {
-                prefix += bit[i];
-                i &= i - 1;
-            }
-            total += seen - prefix;
-            let mut i = target as usize + 1;
-            while i < bit.len() {
-                bit[i] += 1;
-                i += i & (!i + 1);
-            }
-        }
-        total
+        inversions(bit, below, pairs.iter().map(|&(_, target)| target as usize))
     }
     fn count_window(&self, pos: &IxVec<VertexIx, usize>, w: usize, scratch: &mut WindowScratch) -> (usize, usize) {
         if self.unit[w] {
@@ -406,24 +388,7 @@ impl Scorer {
         if small {
             return (total, detours);
         }
-        bit.clear();
-        bit.resize(targets.len() + 1, 0);
-        let mut total = 0;
-        for (seen, &target) in group.iter().enumerate() {
-            let mut prefix = 0;
-            let mut i = target + 1;
-            while i > 0 {
-                prefix += bit[i];
-                i &= i - 1;
-            }
-            total += seen - prefix;
-            let mut i = target + 1;
-            while i < bit.len() {
-                bit[i] += 1;
-                i += i & (!i + 1);
-            }
-        }
-        (total, detours)
+        (inversions(bit, targets.len(), group.iter().copied()), detours)
     }
     /// One layer's term: infinity when its order violates a hard
     /// precedence or splits a cluster (`feasible`), else nothing.
@@ -439,6 +404,28 @@ impl Scorer {
         let crossings: usize = (0..self.pieces.len()).map(|w| self.window(pos, w)).sum();
         crossings as f64 + g.layers.indices().map(|li| self.layer(g, pos, li)).sum::<f64>()
     }
+}
+/// The inversions of `targets` (each below `bound`): pairs whose later
+/// element is smaller, counted with the Fenwick tree `bit`.
+fn inversions(bit: &mut Vec<usize>, bound: usize, targets: impl Iterator<Item = usize>) -> usize {
+    bit.clear();
+    bit.resize(bound + 1, 0);
+    let mut total = 0;
+    for (seen, target) in targets.enumerate() {
+        let mut prefix = 0;
+        let mut i = target + 1;
+        while i > 0 {
+            prefix += bit[i];
+            i &= i - 1;
+        }
+        total += seen - prefix;
+        let mut i = target + 1;
+        while i < bit.len() {
+            bit[i] += 1;
+            i += i & (!i + 1);
+        }
+    }
+    total
 }
 /// A scoring link's endpoint vertices, normalized coordinate rows, port
 /// shifts and rank length. Its window supplies the rank offsets to interpolate.

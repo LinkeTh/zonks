@@ -28,7 +28,7 @@
 use crate::{
     geometry::*,
     model::*,
-    spatial::{Index, segment_bounds},
+    spatial::{Index, segment_bounds, touches},
 };
 
 mod detour;
@@ -145,10 +145,6 @@ impl Grid {
             })
         })
     }
-}
-
-fn touches(a: Rect, b: Rect) -> bool {
-    a.x <= b.right() + EPSILON && a.right() + EPSILON >= b.x && a.y <= b.bottom() + EPSILON && a.bottom() + EPSILON >= b.y
 }
 
 pub(crate) struct Stairs {

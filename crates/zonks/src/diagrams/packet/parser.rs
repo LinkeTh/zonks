@@ -172,7 +172,13 @@ pub(crate) fn db(ast: Ast, frontmatter_title: Option<&str>, config: &Value, bits
             Some(end) => end,
             None => start.checked_add(bits.unwrap_or(1) - 1).context("packet block size out of range")?,
         };
-        let bits = bits.unwrap_or(end - start + 1);
+        let bits = match bits {
+            Some(bits) => bits,
+            None => end
+                .checked_sub(start)
+                .and_then(|d| d.checked_add(1))
+                .context("packet block size out of range")?,
+        };
         last_bit = i128::from(end);
         let mut block = Field { start, end, bits, label };
         loop {

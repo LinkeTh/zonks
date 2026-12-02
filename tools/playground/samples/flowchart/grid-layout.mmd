@@ -1,0 +1,23 @@
+---
+config:
+  layout: grid
+  grid:
+    columnGap: 70
+    rowGap: 60
+---
+flowchart TB
+    cache[(Cache)]@{ row: 1, column: 1 }
+    web[Web app]@{ row: 1, column: 2 }
+    auth[Auth service]@{ row: 1, column: 3 }
+    queue[[Job queue]]@{ row: 2, column: 1 }
+    api[API gateway]@{ row: 2, column: 2 }
+    db[(Orders DB)]@{ row: 2, column: 3 }
+    worker[Worker]@{ row: 3, column: 1 }
+    mail[Mailer]@{ row: 3, column: 2 }
+    web --> api
+    api --> auth
+    api --> cache
+    api --> db
+    api --> queue
+    queue --> worker
+    worker --> mail

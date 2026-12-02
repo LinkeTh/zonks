@@ -63,6 +63,10 @@ pub(crate) enum Outline {
     Cylinder { rx: f64, ry: f64 },
     /// `tiltedCylinder`'s: the ends on the left and right.
     TiltedCylinder { rx: f64, ry: f64 },
+    /// A `w` × `h` body centred in a larger node box (the BPMN shapes'
+    /// `drawnExtent`, with caption bands around it): a diamond or a
+    /// rectangle.
+    Body { w: f64, h: f64, diamond: bool },
 }
 
 /// A measured node: `getBBox()` size and outline.
