@@ -126,6 +126,29 @@ fn zenuml_renders_as_a_sequence_diagram() {
     );
 }
 
+/// A front matter title is painted; notes over one and over two actors are
+/// as wide as their text in the family it is drawn in (the root family the
+/// dropped `;`-ended declaration inherits, not the probe's serif).
+#[test]
+fn sequence_titles_paint_and_notes_fit_their_text() {
+    const LONG: &str = "register-client is session-exempt - no requireSession check";
+    let source = format!("---\ntitle: Registration\n---\nsequenceDiagram\nA->>B: hi\nNote over A: {LONG}\nNote over A,B: {LONG}\n");
+    let svg = EngineSession::new(crate::fonts::default()).render_svg(&source, "s").unwrap();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    assert!(doc.descendants().any(|n| n.text() == Some("Registration")), "{svg}");
+    let fonts = crate::fonts::default();
+    // The default theme's root family.
+    let root = "\"Recursive Variable\", arial, sans-serif";
+    let (text, _, _) = crate::text::measure::calculate_text_dimensions(&fonts.book().unwrap(), LONG, root, 16.0, 400).unwrap();
+    let notes: Vec<f64> = doc
+        .descendants()
+        .filter(|n| n.attribute("class") == Some("note"))
+        .map(|n| n.attribute("width").unwrap().parse().unwrap())
+        .collect();
+    assert_eq!(notes.len(), 2, "{svg}");
+    assert!(notes.iter().all(|&w| w >= text), "{notes:?} narrower than {text}");
+}
+
 #[test]
 fn c4_settings_follow_mermaid() {
     let render = |config: Value, source: &str| {

@@ -316,7 +316,8 @@ const FAMILIES: &[Family] = &[
     Family {
         // Mermaid's sequence renderer, also for ZenUML.
         heads: Heads::List(&["sequenceDiagram", "zenuml"]),
-        titles: Titles::Rejected,
+        // `SequenceDB` takes the title; the renderer paints it.
+        titles: Titles::Painted,
         render: |r, _| unsupported(diagrams::sequence::general::render(r.source, r.render_id, r.config, r.fonts)),
     },
     Family {

@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+### Fixed
+
+- Sequence and ZenUML diagrams accept a front matter `title` and paint it like a `title` statement.
+- Sequence notes, actor boxes and messages are sized in the font their text is drawn in. Mermaid measures a `;`-ended
+  `fontFamily` in the page's serif, so text overflowed its box. A note over two actors now also widens to fit its
+  text, centred on the span between them; Mermaid lets that text overflow.
+
 ## 0.1.0 (pre-alpha) - 01-12-2026
 
 The first public release. zonks is a native Rust Mermaid renderer: the library `zonks` and its command line
