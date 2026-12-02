@@ -170,19 +170,39 @@ impl Draw<'_> {
         format!("url(#{}-drop-shadow)", self.id)
     }
 
-    /// `calculateTextDimensions(text, font)`: `(width, height, lineHeight)`.
+    /// `calculateTextDimensions(text, font)`: `(width, height, lineHeight)`,
+    /// measured in the family the text is drawn in. Mermaid's probe drops a
+    /// `;`-ended family and measures in the page's serif while the drawn
+    /// text inherits the root family, so wider fonts overflowed their boxes.
     pub(crate) fn dims(&self, text: &str, font: &FontConf) -> Result<(f64, f64, f64)> {
         let (size, css) = font.size()?;
         ensure!(css.ends_with("px"), "font size {css} is not implemented");
         ensure!(!font.family.is_empty(), "sequence fonts without a family");
+        let family = self.drawn_family(font)?;
         let weight = font.weight()?;
-        let key = (text.to_owned(), font.family.clone(), size.to_bits(), weight);
+        let key = (text.to_owned(), family.clone(), size.to_bits(), weight);
         if let Some(dims) = self.dims_memo.borrow().get(&key) {
             return Ok(*dims);
         }
-        let dims = crate::text::measure::calculate_text_dimensions(self.book, text, &font.family, size, weight)?;
+        let dims = crate::text::measure::calculate_text_dimensions(self.book, text, &family, size, weight)?;
         self.dims_memo.borrow_mut().insert(key, dims);
         Ok(dims)
+    }
+
+    /// The family `font`'s text is drawn in: a dropped declaration inherits
+    /// the diagram root's family, the theme's `fontFamily` up to the `;` that
+    /// ends it in the stylesheet.
+    fn drawn_family(&self, font: &FontConf) -> Result<String> {
+        if !crate::text::fonts::dropped_family(&font.family) {
+            return Ok(font.family.clone());
+        }
+        let root = self
+            .conf
+            .theme_variables
+            .get("fontFamily")
+            .and_then(serde_json::Value::as_str)
+            .context("sequence text without a family")?;
+        Ok(root.split(';').next().unwrap_or(root).to_owned())
     }
 
     /// `utils.wrapLabel(label, maxWidth, font)`.
@@ -193,19 +213,7 @@ impl Draw<'_> {
     /// The SVG text box height of `text` in `font` (`getBBox().height`).
     fn text_bbox_height(&self, text: &str, font: &FontConf) -> Result<f64> {
         let (size, _) = font.size()?;
-        // A dropped declaration inherits the diagram root's family: the
-        // theme's `fontFamily` up to the `;` that ends it in the stylesheet.
-        let family = if crate::text::fonts::dropped_family(&font.family) {
-            let root = self
-                .conf
-                .theme_variables
-                .get("fontFamily")
-                .and_then(serde_json::Value::as_str)
-                .context("sequence text without a family")?;
-            root.split(';').next().unwrap_or(root).to_owned()
-        } else {
-            font.family.clone()
-        };
+        let family = self.drawn_family(font)?;
         let f = self.book.font(&family, font.weight()?, false, size)?;
         let b = crate::text::measure::svg_text_box_at(self.book, &[(f, text.to_owned())], 0.0)?;
         Ok(b.height)

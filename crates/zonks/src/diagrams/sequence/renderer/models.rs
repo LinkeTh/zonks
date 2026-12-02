@@ -274,12 +274,16 @@ impl Renderer<'_> {
             };
             m.startx = startx + (from.width - m.width) / 2.0;
         } else {
-            m.width = (startx + from.width / 2.0 - (stopx + to.width / 2.0)).abs() + c.actor_margin;
-            m.startx = if startx < stopx {
+            let span = (startx + from.width / 2.0 - (stopx + to.width / 2.0)).abs() + c.actor_margin;
+            let span_startx = if startx < stopx {
                 startx + from.width / 2.0 - c.actor_margin / 2.0
             } else {
                 stopx + to.width / 2.0 - c.actor_margin / 2.0
             };
+            // Mermaid keeps the span and lets wider text overflow; the note
+            // grows about the span's centre instead.
+            m.width = if wrap { span } else { get_max(&[span, dims.0 + 2.0 * c.note_margin]) };
+            m.startx = span_startx - (m.width - span) / 2.0;
         }
         m.message = if wrap {
             self.wrap(&msg.message, m.width - 2.0 * c.wrap_padding, Font::Note)?
