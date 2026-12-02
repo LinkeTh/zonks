@@ -4,14 +4,14 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## 0.1.1 (pre-alpha) - 02-12-2026
 
 ### Fixed
 
 - Sequence and ZenUML diagrams accept a front matter `title` and paint it like a `title` statement.
 - Sequence notes, actor boxes and messages are sized in the font their text is drawn in. Mermaid measures a `;`-ended
-  `fontFamily` in the page's serif, so text overflowed its box. A note over two actors now also widens to fit its
-  text, centred on the span between them; Mermaid lets that text overflow.
+  `fontFamily` in the page's serif, so text overflowed its box. An unwrapped note over two actors now also widens
+  to fit its text, centred on the span between them; Mermaid lets that text overflow.
 
 ## 0.1.0 (pre-alpha) - 01-12-2026
 
