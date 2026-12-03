@@ -12,8 +12,8 @@
 //! explicitly (`measure::font_runs`).
 use anyhow::{Context, Result, ensure};
 use fontdb::{Database, ID, Style};
+use harfrust::{Buffer, Direction, Language, Script, ShapeOptions, ShapePlan, ShaperFont, Tag};
 use rustc_hash::FxHashMap;
-use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -112,19 +112,63 @@ struct Slot {
     file: usize,
     index: u32,
     parsed: OnceLock<ParsedFace>,
-    plans: Mutex<FxHashMap<PlanKey, Arc<rustybuzz::ShapePlan>>>,
+}
+
+/// The same face parsed for table metrics and for shaping, sharing its bytes.
+pub(crate) struct Face<'a> {
+    pub(crate) metrics: ttf_parser::Face<'a>,
+    font: harfrust::Font,
+    plans: Mutex<FxHashMap<PlanKey, Arc<ShapePlan>>>,
 }
 
 /// What a face's shape plan depends on besides the face: the weight (the
 /// variation coordinates of a variable face) and the segment properties.
-type PlanKey = (u16, rustybuzz::Direction, Option<rustybuzz::Script>, Option<rustybuzz::Language>);
+type PlanKey = (Option<u16>, Direction, Option<Script>, Option<Language>);
 
 /// The most shape plans a face keeps.
 const PLANS_PER_FACE: usize = 64;
 
-/// `rustybuzz::Face::from_slice`'s result (`None`: the data does not
-/// parse), borrowing the bytes of [`ParsedFace`]'s file.
-type MaybeFace<'a> = Option<rustybuzz::Face<'a>>;
+type MaybeFace<'a> = Option<Face<'a>>;
+
+impl<'a> Face<'a> {
+    fn parse(file: &'a FontFile, index: u32) -> Option<Self> {
+        use harfrust::font::Blob;
+        let bytes = match file {
+            FontFile::Static(bytes) => Blob::Static(bytes),
+            FontFile::Owned(bytes) => Blob::Shared(bytes.clone()),
+        };
+        Some(Self {
+            metrics: ttf_parser::Face::parse(file.data(), index).ok()?,
+            font: harfrust::Font::new(bytes, index)?,
+            plans: Mutex::default(),
+        })
+    }
+
+    /// Shape at the default location, or at the CSS weight on a variable face.
+    pub(crate) fn shape(&self, buffer: &mut Buffer, weight: Option<u16>) -> Result<()> {
+        const WGHT: Tag = Tag::new(b"wght");
+        let weight = weight.filter(|_| self.font.axes().get_by_tag(WGHT).is_some());
+        let varied = weight.map(|w| self.font.instance_builder().variations([(WGHT, f32::from(w))]).build());
+        let font = varied.as_ref().unwrap_or(&self.font);
+        let plan = self.shape_plan(font, weight, buffer);
+        harfrust::shape(&ShaperFont::new(font), buffer, ShapeOptions::new().plan(Some(&plan)))?;
+        ensure!(buffer.allocation_successful(), "insufficient space to shape text");
+        Ok(())
+    }
+
+    fn shape_plan(&self, font: &harfrust::Font, weight: Option<u16>, buffer: &Buffer) -> Arc<ShapePlan> {
+        let key = (weight, buffer.direction(), buffer.script(), buffer.language().cloned());
+        if let Some(plan) = self.plans.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
+            return plan.clone();
+        }
+        let plan = Arc::new(ShapePlan::new(font, buffer.direction(), buffer.script(), buffer.language(), &[]));
+        let mut plans = self.plans.lock().unwrap_or_else(|e| e.into_inner());
+        if plans.len() < PLANS_PER_FACE {
+            plans.entry(key).or_insert_with(|| plan.clone());
+        }
+        plan
+    }
+}
 
 self_cell::self_cell!(
     /// A font file (sharing its bytes) with one of its faces parsed from
@@ -184,7 +228,6 @@ impl FaceSet {
                         file: i,
                         index,
                         parsed: OnceLock::new(),
-                        plans: Mutex::default(),
                     },
                 );
             }
@@ -207,43 +250,15 @@ impl FaceSet {
         })
     }
 
-    /// The shape plan of `face` (face `id` of this set, at `weight`) for a
-    /// buffer with these segment properties: `rustybuzz::shape`'s plan, kept
-    /// with the face (up to [`PLANS_PER_FACE`]) since it depends on nothing
-    /// else.
-    pub(crate) fn shape_plan(
-        &self,
-        id: ID,
-        face: &rustybuzz::Face<'_>,
-        weight: u16,
-        direction: rustybuzz::Direction,
-        script: Option<rustybuzz::Script>,
-        language: Option<rustybuzz::Language>,
-    ) -> Arc<rustybuzz::ShapePlan> {
-        let build = |language: Option<&rustybuzz::Language>| Arc::new(rustybuzz::ShapePlan::new(face, direction, script, language, &[]));
-        let slot = self.faces.get(&id).expect("a face shaped from this set is in it");
-        let key = (weight, direction, script, language);
-        if let Some(plan) = slot.plans.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
-            return plan.clone();
-        }
-        let plan = build(key.3.as_ref());
-        let mut plans = slot.plans.lock().unwrap_or_else(|e| e.into_inner());
-        if plans.len() < PLANS_PER_FACE {
-            plans.entry(key).or_insert_with(|| plan.clone());
-        }
-        plan
-    }
-
     /// Face `id` parsed for shaping and metrics; `None` for a face not in
     /// the set or whose data does not parse. Each face is parsed once and
     /// kept with the set.
-    pub(crate) fn face(&self, id: ID) -> Option<Cow<'_, rustybuzz::Face<'_>>> {
+    pub(crate) fn face(&self, id: ID) -> Option<&Face<'_>> {
         let slot = self.faces.get(&id)?;
         slot.parsed
-            .get_or_init(|| ParsedFace::new(self.files[slot.file].clone(), |file| rustybuzz::Face::from_slice(file.data(), slot.index)))
+            .get_or_init(|| ParsedFace::new(self.files[slot.file].clone(), |file| Face::parse(file, slot.index)))
             .borrow_dependent()
             .as_ref()
-            .map(Cow::Borrowed)
     }
 
     /// [`Self::font`], or the generic `serif` when no family of the list is
@@ -342,7 +357,7 @@ impl FaceSet {
     /// Whether face `id` has a glyph for `c`.
     pub(crate) fn covers(&self, id: ID, c: char) -> Result<bool> {
         ensure!(self.faces.contains_key(&id), "font data unavailable");
-        Ok(self.face(id).is_some_and(|f| f.glyph_index(c).is_some()))
+        Ok(self.face(id).is_some_and(|f| f.metrics.glyph_index(c).is_some()))
     }
 
     /// The supplied faces that have a glyph for `c`,

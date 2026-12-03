@@ -24,14 +24,15 @@ anyhow = { workspace = true }
 serde_json = { workspace = true }
 serde_yaml_ng = "=0.10.0"
 
-rustybuzz = "=0.20.1"
+harfrust = "=0.16.2"
+ttf-parser = "=0.25.1"
 base64 = { version = "=0.23.1", default-features = false, features = ["std"] }
 fontdb = { version = "=0.24.0", default-features = false }
 time = { version = "=0.3.55", default-features = false, features = ["large-dates"] }
 pulldown-cmark = { version = "=0.13.6", default-features = false }
 svgtypes = { workspace = true }
 
-formel = { version = "=0.1.0", default-features = false }
+formel = { version = "=0.4.0", default-features = false }
 katex = { workspace = true }
 regex = "=1.13.2"
 unicode-linebreak = "=0.1.5"

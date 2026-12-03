@@ -12,7 +12,7 @@ use crate::text::fonts::FontBook;
 use anyhow::{Context, Result, ensure};
 use fontdb::ID;
 use formel::unicode_math::{Family, convert_character_to_family};
-use rustybuzz::{Face, UnicodeBuffer};
+use harfrust::Buffer;
 
 pub(crate) struct MathFonts<'a> {
     book: &'a FontBook<'a>,
@@ -56,9 +56,9 @@ impl<'a> MathFonts<'a> {
         Ok(fonts)
     }
 
-    fn with_face<T>(&self, id: ID, f: impl FnOnce(&Face<'_>) -> Result<T>) -> Result<T> {
+    fn with_face<T>(&self, id: ID, f: impl FnOnce(&ttf_parser::Face<'_>) -> Result<T>) -> Result<T> {
         let face = self.book.face(id).context("invalid font data")?;
-        f(&face)
+        f(&face.metrics)
     }
 
     fn covers(&self, id: ID, ch: char) -> Result<bool> {
@@ -120,14 +120,13 @@ impl<'a> MathFonts<'a> {
                 i += 1;
             }
             let run: String = chars[start..i].iter().collect();
-            let advance = self.with_face(face, |f| {
-                let mut buffer = UnicodeBuffer::new();
-                buffer.push_str(&run);
-                buffer.guess_segment_properties();
-                let shaped = rustybuzz::shape(f, &[], buffer);
-                let scale = size / f64::from(f.units_per_em());
-                Ok(shaped.glyph_positions().iter().map(|p| f64::from(p.x_advance) * scale).sum::<f64>())
-            })?;
+            let f = self.book.face(face).context("invalid font data")?;
+            let mut buffer = Buffer::new();
+            buffer.push_str(&run);
+            buffer.guess_segment_properties();
+            f.shape(&mut buffer, None)?;
+            let scale = size / f64::from(f.metrics.units_per_em());
+            let advance = buffer.glyph_positions().iter().map(|p| f64::from(p.x_advance) * scale).sum::<f64>();
             runs.push(GlyphRun { face, x: width, text: run });
             width += advance;
         }

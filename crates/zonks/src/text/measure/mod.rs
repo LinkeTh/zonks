@@ -1,5 +1,5 @@
 //! Native text measurement: a text's width is the sum of its shaped glyph
-//! advances (rustybuzz, kerning on) in `f64`; vertical metrics come from
+//! advances (HarfRust, kerning on) in `f64`; vertical metrics come from
 //! the face's ascender, descender and line gap. Lines wrap greedily at
 //! line-break opportunities.
 mod html;

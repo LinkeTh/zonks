@@ -148,7 +148,7 @@ fn faces_with_the_same_postscript_name_embed_the_selected_file() {
     let regular = crate::fonts::default().bytes().next().unwrap().to_vec();
     let mut medium = regular.clone();
     // A separately supplied face with the same names but a different OS/2 weight.
-    let face = rustybuzz::ttf_parser::Face::parse(&medium, 0).unwrap();
+    let face = ttf_parser::Face::parse(&medium, 0).unwrap();
     let os2 = face.raw_face().table_records.into_iter().find(|r| r.tag.to_bytes() == *b"OS/2").unwrap();
     let weight = os2.offset as usize + 4;
     medium[weight..weight + 2].copy_from_slice(&500u16.to_be_bytes());

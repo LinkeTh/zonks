@@ -331,9 +331,9 @@ fn write_face(
             } else {
                 bail!("font {name} is not a TrueType or OpenType file, which cannot be embedded")
             };
-            let face = rustybuzz::ttf_parser::Face::parse(bytes, 0).with_context(|| format!("font {name} cannot be parsed"))?;
+            let face = ttf_parser::Face::parse(bytes, 0).with_context(|| format!("font {name} cannot be parsed"))?;
             ensure!(
-                face.permissions() != Some(rustybuzz::ttf_parser::Permissions::Restricted),
+                face.permissions() != Some(ttf_parser::Permissions::Restricted),
                 "font {name} does not allow embedding (OS/2 fsType: restricted license embedding)"
             );
             *total += bytes.len();

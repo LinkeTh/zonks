@@ -5,10 +5,10 @@ use crate::text::fonts::{Font, FontBook};
 use anyhow::{Context, Result};
 
 /// `f` of the font's primary face, with its scale (pixels per font unit).
-fn with_face<T>(book: &FontBook, font: Font, f: impl FnOnce(&rustybuzz::Face<'_>, f64) -> Result<T>) -> Result<T> {
-    let face = book.face(font.face).context("invalid font data")?;
+fn with_face<T>(book: &FontBook, font: Font, f: impl FnOnce(&ttf_parser::Face<'_>, f64) -> Result<T>) -> Result<T> {
+    let face = &book.face(font.face).context("invalid font data")?.metrics;
     let scale = font.size / f64::from(face.units_per_em());
-    f(&face, scale)
+    f(face, scale)
 }
 
 /// The face's x-height (OS/2 `sxHeight`) at the font's size: the
