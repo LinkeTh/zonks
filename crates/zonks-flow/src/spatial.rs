@@ -154,7 +154,7 @@ impl Envelope {
 pub(crate) fn segment_bounds(a: Point, b: Point) -> Rect {
     Rect::new(a.x.min(b.x), a.y.min(b.y), (a.x - b.x).abs(), (a.y - b.y).abs())
 }
-fn touches(a: Rect, b: Rect) -> bool {
+pub(crate) fn touches(a: Rect, b: Rect) -> bool {
     a.x <= b.right() + EPSILON && a.right() + EPSILON >= b.x && a.y <= b.bottom() + EPSILON && a.bottom() + EPSILON >= b.y
 }
 #[cfg(test)]

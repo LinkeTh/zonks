@@ -49,7 +49,12 @@ fn jogs(points: &[Point], limit: f64) -> Vec<(Point, Point)> {
 /// started. The balance without the flatten is kept, not none at all.
 #[test]
 fn a_flatten_that_lengthens_the_routes_keeps_the_balance_without_it() {
-    let (graph, options) = fixture("fuzz-shared-752");
+    let (mut graph, options) = fixture("fuzz-shared-752");
+    // Captured when invisible edges' labels took no room: keep that geometry.
+    let hidden: Vec<_> = graph.semantic.edges.iter().filter(|e| !e.visible).map(|e| e.id).collect();
+    for m in graph.edges.iter_mut().filter(|m| hidden.contains(&m.id)) {
+        m.label = None;
+    }
     let result = layout(LayoutRequest::new(&graph, &options)).expect("a layout");
     validate::scene(&graph, &options, &result.scene).unwrap();
     let m = &result.metrics;

@@ -1,6 +1,0 @@
-# The renderer embeds these SVG/CSS fragments or reads their rules line by line.
-[crates/zonks/assets/mermaid-default/*markers*.svg]
-ij_formatter_enabled = false
-
-[crates/zonks/assets/mermaid-sequence/defs.svg]
-ij_formatter_enabled = false

@@ -4,6 +4,7 @@
 use super::conf::{Conf, FontConf};
 use crate::output::dom::{Dom, NodeId, num};
 use crate::text::fonts::FontBook;
+use crate::text::measure::split_line_breaks;
 use anyhow::{Context, Result, ensure};
 use serde_json::{Map, Value};
 use std::cell::RefCell;
@@ -133,11 +134,6 @@ const COLOR_THEMES: [&str; 2] = ["redux-color", "redux-dark-color"];
 fn palette_color(palette: &Value, index: usize) -> Option<String> {
     let a = palette.as_array().filter(|a| !a.is_empty())?;
     a[index % a.len()].as_str().map(str::to_owned)
-}
-
-/// `common.lineBreakRegex` splits.
-pub(crate) fn split_breaks(text: &str) -> Vec<&str> {
-    crate::text::measure::split_line_breaks(text)
 }
 
 impl Draw<'_> {
@@ -290,7 +286,7 @@ impl Draw<'_> {
 
     /// `drawText(elem, textData)`: one `<text>` per line.
     pub(crate) fn draw_text(&mut self, elem: NodeId, t: &mut TextData) -> Result<Vec<(NodeId, f64)>> {
-        let lines: Vec<String> = split_breaks(&t.text).iter().map(|s| (*s).to_owned()).collect();
+        let lines: Vec<String> = split_line_breaks(&t.text).iter().map(|s| (*s).to_owned()).collect();
         let (font_size, font_px) = match &t.font {
             Some(f) => {
                 let (n, css) = f.size()?;
@@ -393,7 +389,7 @@ impl Draw<'_> {
         let (size, px) = self.conf.actor_font.size()?;
         let weight = self.conf.actor_font.weight_css();
         let family = self.conf.actor_font.family.clone();
-        let lines = split_breaks(content);
+        let lines = split_line_breaks(content);
         let count = lines.len() as f64;
         for (i, line) in lines.iter().enumerate() {
             let dy = i as f64 * size - (size * (count - 1.0)) / 2.0;

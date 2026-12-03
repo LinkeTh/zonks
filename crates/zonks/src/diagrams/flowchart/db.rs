@@ -11,7 +11,7 @@ pub(crate) mod tests;
 
 use super::parser::{FlowText, Link, LinkInfo, Member, Position, Sink};
 use crate::config::js;
-use crate::diagrams::graph::data::{LayoutData, LayoutEdge, LayoutNode};
+use crate::diagrams::graph::data::{LayoutData, LayoutEdge, LayoutNode, would_create_containment_cycle};
 use crate::parse::common::collapse_newline_space;
 use crate::parse::load_yaml;
 use crate::text::sanitize::{format_url, sanitize_text};
@@ -128,6 +128,14 @@ fn sanitize_label_type(label_type: Option<&str>) -> String {
 
 fn is_valid_shape(shape: &str) -> bool {
     crate::diagrams::graph::measure::shape_handler(shape).is_some()
+}
+
+/// A vertex's grid placement metadata (`GRID_LAYOUT_METADATA_KEYS`).
+fn grid_metadata(metadata: &Map<String, Value>) -> Map<String, Value> {
+    ["row", "column", "horizontalAlign", "verticalAlign"]
+        .into_iter()
+        .filter_map(|k| metadata.get(k).map(|v| (k.to_owned(), v.clone())))
+        .collect()
 }
 
 /// `Number(value)` for a metadata size.
@@ -381,6 +389,10 @@ impl<'c> FlowDb<'c> {
         let Some(doc) = doc else {
             return Ok(());
         };
+        let target = vertex.metadata.get_or_insert_with(Map::new);
+        for (k, v) in &doc {
+            target.insert(k.clone(), v.clone());
+        }
         if let Some(shape) = metadata_string(&doc, "shape")? {
             if shape != shape.to_lowercase() || shape.contains('_') {
                 return Err(format!("No such shape: {shape}. Shape names should be lowercase."));
@@ -742,9 +754,11 @@ impl<'c> FlowDb<'c> {
         let mut parent_db: HashMap<String, String> = HashMap::new();
         let mut sub_graph_db: HashSet<String> = HashSet::new();
         let mut sub_graph_parent: HashMap<String, String> = HashMap::new();
-        for sg in sgs {
+        for sg in sgs.iter().rev() {
             for child in &sg.nodes {
-                if self.sub_graph_lookup.contains_key(child) {
+                if self.sub_graph_lookup.contains_key(child)
+                    && !would_create_containment_cycle(child, &sg.id, |id| sub_graph_parent.get(id).map(String::as_str))
+                {
                     sub_graph_parent.insert(child.clone(), sg.id.clone());
                 }
             }
@@ -813,6 +827,9 @@ impl<'c> FlowDb<'c> {
                 if *child == ancestor {
                     continue;
                 }
+                if self.sub_graph_lookup.contains_key(child) && sub_graph_parent.get(child) != Some(&sg.id) {
+                    continue;
+                }
                 hidden.insert(child.clone());
                 collapsed_ancestor.insert(child.clone(), ancestor.clone());
             }
@@ -825,7 +842,9 @@ impl<'c> FlowDb<'c> {
                 sub_graph_db.insert(sg.id.clone());
             }
             for id in &sg.nodes {
-                parent_db.insert(id.clone(), sg.id.clone());
+                if !would_create_containment_cycle(id, &sg.id, |n| parent_db.get(n).map(String::as_str)) {
+                    parent_db.insert(id.clone(), sg.id.clone());
+                }
             }
         }
         let mut nodes: Vec<LayoutNode> = vec![];
@@ -912,7 +931,8 @@ impl<'c> FlowDb<'c> {
                     flowchart.and_then(|f| f.get("minNodeWidth")).filter(|v| !v.is_null()).cloned()
                 },
                 color_index: None,
-                metadata: None,
+                // `pickFlowchartLayoutMetadata`: the grid's keys only.
+                metadata: vertex.metadata.as_ref().map(grid_metadata).filter(|m| !m.is_empty()),
                 class_box: None,
                 ..LayoutNode::default()
             });

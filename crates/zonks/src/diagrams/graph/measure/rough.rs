@@ -116,11 +116,7 @@ pub(super) fn rough(
         let (fill, stroke) = rough_path_data(path);
 
         for d in fill.into_iter().chain([stroke]) {
-            let r = crate::svg::path::bounding_box(&d);
-            own = Some(match own {
-                None => r,
-                Some(o) => crate::svg::path::union(o, r),
-            });
+            crate::output::dom::bbox::grow(&mut own, crate::svg::path::bounding_box(&d));
         }
     }
     let own = own.expect("paths");

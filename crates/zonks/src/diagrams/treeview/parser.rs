@@ -12,9 +12,9 @@
 //! blanks take precedence over `INDENTATION`, as in Mermaid.
 use crate::diagnostics::ParseFailure;
 use crate::parse::common::{self, CommonDb, Statements};
-use crate::parse::js_space;
 use crate::parse::keyword_end;
 use crate::parse::tokens::{Token, Tokens, unexpected};
+use crate::parse::{js_space, substring};
 use anyhow::{Result, bail, ensure};
 #[cfg(test)]
 use serde::Serialize;
@@ -175,14 +175,6 @@ pub(crate) struct Ast {
     nodes: Vec<AstNode>,
 }
 
-/// `String.prototype.substring(start, end)` in UTF-16 units.
-fn js_substring(s: &str, start: usize, end: usize) -> String {
-    let units: Vec<u16> = s.encode_utf16().collect();
-    let (a, b) = (start.min(units.len()), end.min(units.len()));
-    let (a, b) = if a > b { (b, a) } else { (a, b) };
-    String::from_utf16_lossy(&units[a..b])
-}
-
 fn units(s: &str) -> usize {
     s.encode_utf16().count()
 }
@@ -203,7 +195,7 @@ pub(crate) fn parse(input: &str) -> Result<Ast, ParseFailure> {
             ..AstNode::default()
         };
         node.name = if let Some(t) = p.eat(Kind::Quoted) {
-            js_substring(t.text, 1, units(t.text) - 1)
+            substring(t.text, 1, Some(units(t.text) as i64 - 1))
         } else if let Some(t) = p.eat(Kind::Bare) {
             t.text.trim_end_matches([' ', '\t']).to_owned()
         } else {
@@ -212,12 +204,12 @@ pub(crate) fn parse(input: &str) -> Result<Ast, ParseFailure> {
         // The last annotation of each kind wins.
         loop {
             if let Some(t) = p.eat(Kind::Class) {
-                node.class = Some(trim(&js_substring(&trim(t.text), 3, usize::MAX)));
+                node.class = Some(trim(&substring(&trim(t.text), 3, None)));
             } else if let Some(t) = p.eat(Kind::Icon) {
                 let t = trim(t.text);
-                node.icon = Some(js_substring(&t, 5, units(&t) - 1));
+                node.icon = Some(substring(&t, 5, Some(units(&t) as i64 - 1)));
             } else if let Some(t) = p.eat(Kind::Desc) {
-                node.description = Some(trim(&js_substring(&trim(t.text), 2, usize::MAX)));
+                node.description = Some(trim(&substring(&trim(t.text), 2, None)));
             } else {
                 break;
             }

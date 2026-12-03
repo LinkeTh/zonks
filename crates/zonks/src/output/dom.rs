@@ -502,6 +502,14 @@ impl std::ops::DerefMut for Fragment {
     }
 }
 
+/// `value` as an attribute value in either quote, white space as character
+/// references (written as is, a parser would normalize it to spaces).
+pub(crate) fn escape_attribute(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    push_escaped(&mut out, value, true);
+    out
+}
+
 /// `value` escaped as [`crate::svg::escape`] does; `attribute`: also
 /// tab, line feed and carriage return, as character references.
 fn push_escaped(out: &mut String, value: &str, attribute: bool) {
@@ -546,29 +554,13 @@ fn markup_uses_xlink(markup: &str) -> bool {
     let bytes = markup.as_bytes();
     let mut i = 0;
     while let Some(lt) = markup[i..].find('<').map(|j| i + j) {
-        let rest = &markup[lt..];
-        let verbatim = [("<![CDATA[", "]]>"), ("<!--", "-->"), ("<?", "?>")]
-            .iter()
-            .find(|(open, _)| rest.starts_with(open));
-        if let Some((open, close)) = verbatim {
-            i = rest[open.len()..].find(close).map_or(markup.len(), |j| lt + open.len() + j + close.len());
+        if let Some(end) = super::skip_verbatim(markup, lt) {
+            i = end;
             continue;
         }
         // The tag up to its `>`, quoted values skipped.
-        let mut j = lt + 1;
-        let mut quote = None;
         let mut names = String::new();
-        while j < bytes.len() {
-            match (quote, bytes[j]) {
-                (Some(q), c) if c == q => quote = None,
-                (Some(_), _) => {}
-                (None, b'"' | b'\'') => quote = Some(bytes[j]),
-                (None, b'>') => break,
-                (None, c) => names.push(c as char),
-            }
-            j += 1;
-        }
-        i = (j + 1).min(bytes.len());
+        i = super::tag_end_spans(bytes, lt, |span| names.push_str(&markup[span]));
         if names.starts_with(['/', '!']) {
             continue;
         }

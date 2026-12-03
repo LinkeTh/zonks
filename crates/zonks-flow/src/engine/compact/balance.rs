@@ -46,15 +46,11 @@ pub(in crate::engine) fn balance(graph: &MeasuredGraph, options: &LayoutOptions,
             }
             Outcome::Compacted(trial, metrics) => (trial, *metrics),
         };
-        let m = &mut best.metrics;
+        let m = &best.metrics;
         let shorter = metrics.route_length + EPSILON < m.route_length;
         let straighter = metrics.bends < m.bends && metrics.route_length <= m.route_length + EPSILON;
         if metrics.crossings <= m.crossings && metrics.bends <= m.bends && (shorter || straighter) {
-            m.crossings = metrics.crossings;
-            m.bends = metrics.bends;
-            m.route_length = metrics.route_length;
-            m.area = metrics.area;
-            best.scene = trial;
+            accept(best, trial, &metrics);
             return Ok(());
         }
         if !flattened {
@@ -114,27 +110,7 @@ fn balanced(graph: &MeasuredGraph, options: &LayoutOptions, scene: &LayoutScene,
             flattened,
         ));
     }
-    let mut trial = if transposed { transpose(&trial) } else { trial };
-    // Moved runs can free stairs the pass after routing could not slide.
-    crate::routing::stairs::flatten(graph, clearance, &mut trial);
-    match validate::built(graph, options, &trial) {
-        Ok(()) => {
-            let mut metrics = QualityMetrics::default();
-            measure(&trial, &mut metrics)?;
-            Ok((Outcome::Compacted(trial, Box::new(metrics)), flattened))
-        }
-        Err(error @ LayoutError::WorkLimit(_)) => Err(error),
-        Err(error) => {
-            debug_assert!(
-                !matches!(error, LayoutError::Internal(_)),
-                "the balance broke an engine invariant: {error}"
-            );
-            Ok((
-                Outcome::Skipped(Diagnostic::new(BALANCE_SKIPPED, format!("The balanced scene is invalid: {error}"))),
-                flattened,
-            ))
-        }
-    }
+    Ok((judged(graph, options, trial, transposed, BALANCE_SKIPPED, "balanced")?, flattened))
 }
 
 /// The parts that translate together and what holds them.
@@ -158,17 +134,7 @@ impl Sets {
         let parts = &f.parts;
         let n = parts.len();
         let mut root: Vec<usize> = (0..n).collect();
-        fn find(root: &mut [usize], mut i: usize) -> usize {
-            while root[i] != i {
-                root[i] = root[root[i]];
-                i = root[i];
-            }
-            i
-        }
-        let mut join = |a: usize, b: usize| {
-            let (a, b) = (find(&mut root, a), find(&mut root, b));
-            root[a.max(b)] = a.min(b);
-        };
+        let mut join = |a: usize, b: usize| crate::flat::join(&mut root, a, b);
         let zero: FxHashSet<(usize, usize)> = (arcs.iter().enumerate())
             .flat_map(|(j, a)| a.iter().filter(|a| a.1 == 0.0).map(move |a| (j, a.0)))
             .collect();
@@ -208,7 +174,7 @@ impl Sets {
         let mut of = vec![usize::MAX; n];
         let mut members: Vec<Vec<usize>> = Vec::new();
         for p in 0..n {
-            let r = find(&mut root, p);
+            let r = crate::flat::root(&mut root, p);
             if of[r] == usize::MAX {
                 of[r] = members.len();
                 members.push(Vec::new());

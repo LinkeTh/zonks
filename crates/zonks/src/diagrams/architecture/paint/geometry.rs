@@ -5,7 +5,7 @@ use super::n;
 use crate::diagrams::architecture::db::Dir;
 use crate::diagrams::graph::measure::LabelBox;
 use crate::svg::Bounds;
-use anyhow::{Context, Result};
+use anyhow::Result;
 
 /// The union of drawn boxes (`getBBox()` of the root).
 #[derive(Default)]
@@ -87,13 +87,18 @@ pub(super) fn arrow_dir(points: &[(f64, f64)], first: bool) -> Option<Dir> {
 }
 
 /// `ArchitectureDirectionArrow[dir](size)`.
-pub(super) fn arrow_points(dir: Dir, s: f64) -> String {
+pub(super) fn arrow_corners(dir: Dir, s: f64) -> [(f64, f64); 3] {
     match dir {
-        Dir::L => format!("{},{} 0,{} 0,0", n(s), n(s / 2.0), n(s)),
-        Dir::R => format!("0,{} {},0 {},{}", n(s / 2.0), n(s), n(s), n(s)),
-        Dir::T => format!("0,0 {},0 {},{}", n(s), n(s / 2.0), n(s)),
-        Dir::B => format!("{},0 {},{} 0,{}", n(s / 2.0), n(s), n(s), n(s)),
+        Dir::L => [(s, s / 2.0), (0.0, s), (0.0, 0.0)],
+        Dir::R => [(0.0, s / 2.0), (s, 0.0), (s, s)],
+        Dir::T => [(0.0, 0.0), (s, 0.0), (s / 2.0, s)],
+        Dir::B => [(s / 2.0, 0.0), (s, s), (0.0, s)],
     }
+}
+
+/// [`arrow_corners`] as polygon `points`.
+pub(super) fn arrow_points(dir: Dir, s: f64) -> String {
+    arrow_corners(dir, s).map(|(x, y)| format!("{},{}", n(x), n(y))).join(" ")
 }
 
 /// Put the polygon tip on the measured dock. Mermaid's 2px overlap with
@@ -103,25 +108,6 @@ pub(super) fn arrow_shift(dir: Dir, orig: f64, size: f64) -> f64 {
         Dir::L | Dir::T => orig - size,
         Dir::R | Dir::B => orig,
     }
-}
-
-/// The bounds of a polygon's points.
-pub(super) fn points_bounds(points: &str) -> Result<Bounds> {
-    let mut xs = vec![];
-    let mut ys = vec![];
-    for p in points.split(' ') {
-        let (x, y) = p.split_once(',').context("polygon point")?;
-        xs.push(x.parse::<f64>()?);
-        ys.push(y.parse::<f64>()?);
-    }
-    let x = xs.iter().copied().fold(f64::INFINITY, f64::min);
-    let y = ys.iter().copied().fold(f64::INFINITY, f64::min);
-    Ok(Bounds {
-        x,
-        y,
-        w: xs.iter().copied().fold(f64::NEG_INFINITY, f64::max) - x,
-        h: ys.iter().copied().fold(f64::NEG_INFINITY, f64::max) - y,
-    })
 }
 
 pub(super) fn icon_bounds(size: f64) -> Bounds {

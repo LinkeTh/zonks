@@ -1,7 +1,8 @@
 //! Drawing notes, messages and actors into the bounds model.
 use super::{CENTRAL, Font, L, LoopWidth, Msg, MsgModel, NoteModel, REVERSE, Renderer, get_max, round};
-use crate::diagrams::sequence::svg_draw::{ACTOR_TYPE_WIDTH, RActor, Rect, TextData, has_katex, split_breaks};
+use crate::diagrams::sequence::svg_draw::{ACTOR_TYPE_WIDTH, RActor, Rect, TextData, has_katex};
 use crate::output::dom::{Dom, NodeId, num};
+use crate::text::measure::split_line_breaks;
 use anyhow::{Context, Result, ensure};
 use std::collections::HashMap;
 
@@ -53,7 +54,7 @@ impl Renderer<'_> {
     pub(super) fn bound_message(&mut self, m: &mut MsgModel) -> Result<f64> {
         let c = self.draw.conf;
         self.bump_vertical_pos(10.0);
-        let lines = split_breaks(&m.message).len() as f64;
+        let lines = split_line_breaks(&m.message).len() as f64;
         ensure!(!has_katex(&m.message), "KaTeX in sequence messages is not implemented");
         let (text_width, text_height, _) = self.font_dims(&m.message, Font::Message)?;
         let line_height = text_height / lines;

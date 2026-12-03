@@ -38,3 +38,18 @@ fn errors() {
     let e = db_of("radar-beta\naxis a, b\ncurve c{a: 1}\n").unwrap_err();
     assert_eq!(e.to_string(), "Missing entry for axis b");
 }
+
+#[test]
+fn a_scale_without_range_fails() {
+    for source in [
+        "radar-beta\naxis a,b,c\ncurve x{0,0,0}\n",
+        "radar-beta\naxis a,b,c\ncurve x{1,2,3}\nmin 3\n",
+    ] {
+        let mut s = crate::engine::EngineSession::new(crate::fonts::default());
+        let e = s.render_svg(source, "m").unwrap_err();
+        assert!(format!("{e:?}").contains("max equals its min"), "{e:?}");
+    }
+    // A curve of the wrong length is not drawn, so nothing needs a scale.
+    let mut s = crate::engine::EngineSession::new(crate::fonts::default());
+    s.render_svg("radar-beta\naxis a,b,c\ncurve x{2,2}\nmin 2\n", "m").unwrap();
+}

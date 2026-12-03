@@ -272,7 +272,7 @@ fn apply(nests: &mut [Nest], scopes: &mut [Option<Scope>], run: &[(usize, Vertex
         let mut moved = Vec::new();
         for &(v, link, at_source) in &nests[c].outer {
             let width = nests[c].g.layers[LayerIx::new(sc.layer_of[v])].len();
-            let at = Some((sc.pos[v] as f64 + 0.5) / width as f64);
+            let at = Some(super::hierarchy::port_fraction(sc.pos[v], width));
             let l = &mut nests[p].g.links[link];
             let port = if at_source { &mut l.source_port } else { &mut l.target_port };
             if *port != at {

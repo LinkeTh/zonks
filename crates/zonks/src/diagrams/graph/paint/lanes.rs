@@ -2,7 +2,8 @@
 use super::clusters::rotated_minus_90;
 use super::labels::append_html_label;
 use super::nodes::color_slot_id;
-use super::{Painting, append_sketch, style_sketch_paths, translated, unite};
+use super::{Painting, append_sketch, style_sketch_paths};
+use crate::output::dom::bbox::grow;
 use crate::output::dom::{Dom, NodeId};
 use crate::svg::Bounds as Rect;
 use crate::svg::common::number as n;
@@ -125,7 +126,7 @@ pub(super) fn swimlane_lane(dom: &mut Dom, parent: NodeId, bbox: &mut Option<Rec
         let body_x = lane_left + title_width;
         let body_width = js_max(0.0, width - title_width);
         let (cx, cy) = (lane_left + title_width / 2.0, placed.y);
-        let local = translated(title_box, -bw / 2.0, -bh / 2.0);
+        let local = title_box.translated(-bw / 2.0, -bh / 2.0);
         (
             rect("swimlane-body", body_x, lane_top, body_width, height, "none", 1.5)?,
             // The LR title keeps roughjs's fill weight.
@@ -137,7 +138,7 @@ pub(super) fn swimlane_lane(dom: &mut Dom, parent: NodeId, bbox: &mut Option<Rec
                 n(-bw / 2.0),
                 n(-bh / 2.0)
             ),
-            translated(rotated_minus_90(local), cx, cy),
+            rotated_minus_90(local).translated(cx, cy),
         )
     } else {
         let header = js_max(0.0, content_top - lane_top);
@@ -150,7 +151,7 @@ pub(super) fn swimlane_lane(dom: &mut Dom, parent: NodeId, bbox: &mut Option<Rec
             rect("swimlane-body", x, body_y, width, content_height, "none", 1.5)?,
             rect("swimlane-title", x, lane_top, width, title_height, fill, 3.0)?,
             format!("translate({}, {})", n(lx), n(ly)),
-            translated(title_box, lx, ly),
+            title_box.translated(lx, ly),
         )
     };
     // `node.domId ?? node.id`: subgraphs carry `<diagram id>-<id>`, the
@@ -184,10 +185,10 @@ pub(super) fn swimlane_lane(dom: &mut Dom, parent: NodeId, bbox: &mut Option<Rec
     append_html_label(dom, title_group, &label, "nodeLabel", crate::output::svg_text::Background::None, "")?;
     ensure!(label_styles.is_empty(), "styled HTML swimlane titles are not implemented");
     let mut local = None;
-    unite(&mut local, body_box);
-    unite(&mut local, title_rect_box);
-    unite(&mut local, label_box);
-    unite(bbox, local.context("lane box")?);
+    grow(&mut local, body_box);
+    grow(&mut local, title_rect_box);
+    grow(&mut local, label_box);
+    grow(bbox, local.context("lane box")?);
     Ok(())
 }
 
@@ -301,10 +302,10 @@ pub(super) fn usecase_boundary(dom: &mut Dom, parent: NodeId, bbox: &mut Option<
     // stream) and inserts the tab before it.
     if package {
         let tab = rect(dom, "boundary-tab system-boundary-package-tab label-container", y, tab_width, tab_height)?;
-        unite(&mut local_box, tab);
+        grow(&mut local_box, tab);
     }
     let body = rect(dom, "boundary-body label-container", y + tab_height, width, height - tab_height)?;
-    unite(&mut local_box, body);
+    grow(&mut local_box, body);
     let title = dom.append_with(
         g,
         "g",
@@ -314,19 +315,16 @@ pub(super) fn usecase_boundary(dom: &mut Dom, parent: NodeId, bbox: &mut Option<
         ],
     );
     append_html_label(dom, title, label, "nodeLabel", crate::output::svg_text::Background::None, "")?;
-    unite(
+    grow(
         &mut local_box,
-        translated(
-            Rect {
-                x: 0.0,
-                y: 0.0,
-                w: bw,
-                h: bh,
-            },
-            lx,
-            ly,
-        ),
+        Rect {
+            x: 0.0,
+            y: 0.0,
+            w: bw,
+            h: bh,
+        }
+        .translated(lx, ly),
     );
-    unite(bbox, local_box.context("cluster box")?);
+    grow(bbox, local_box.context("cluster box")?);
     Ok(())
 }

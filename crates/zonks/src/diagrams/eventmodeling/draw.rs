@@ -1,8 +1,8 @@
 //! The renderer's drawing: swimlanes, frame boxes, relations, the
 //! arrowhead and the title.
 
-use super::{BOX_PADDING, SWIMLANE_PADDING, State, TITLE_GAP, rect, theme_attr};
-use crate::output::dom::bbox::{self, Boxes};
+use super::{BOX_PADDING, SWIMLANE_PADDING, State, TITLE_GAP, theme_attr};
+use crate::output::dom::bbox::{self, Boxes, rect};
 use crate::output::dom::{Dom, NodeId, num};
 use crate::svg::Bounds as Rect;
 use crate::text::fonts::FontBook;
@@ -45,17 +45,7 @@ pub(super) fn draw_swimlanes(dom: &mut Dom, boxes: &mut Boxes, state: &State, tv
         dom.attr(t, "y", num(lane.y + 30.0));
         dom.text(t, &lane.label);
         if let Some(e) = crate::text::measure::svg_line_edges(book, lane_font, &lane.label, 0.0)? {
-            let y = lane.y + 30.0;
-            let (top, bottom) = (y + e.top, y + e.bottom);
-            boxes.leaf(
-                t,
-                Rect {
-                    x: 30.0 + e.start_x,
-                    y: top,
-                    w: e.width,
-                    h: bottom - top,
-                },
-            );
+            boxes.leaf(t, e.bounds(30.0, lane.y + 30.0, "start"));
         }
     }
     Ok(())

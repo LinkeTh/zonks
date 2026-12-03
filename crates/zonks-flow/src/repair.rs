@@ -23,6 +23,9 @@ impl Repairs {
             ..Self::default()
         }
     }
+    pub fn placement(&self) -> Placement {
+        self.placement
+    }
     fn invalidate(&mut self, h: &Hierarchy, mut scope: ScopeId) {
         loop {
             self.dirty.insert(scope);
@@ -66,6 +69,11 @@ impl Repairs {
     }
     pub fn gap(&self, scope: ScopeId, rank: i64) -> f64 {
         self.gaps.get(&(scope, rank)).copied().unwrap_or(0.0) + self.extra(scope)
+    }
+    /// Every rank gap repair of `scope`, summed (authored cells widen all
+    /// their gaps by it: their ranks are no tracks of their own).
+    pub fn rank_gaps(&self, scope: ScopeId) -> f64 {
+        self.gaps.range((scope, i64::MIN)..=(scope, i64::MAX)).map(|(_, g)| g).sum()
     }
     pub fn extra(&self, scope: ScopeId) -> f64 {
         self.scopes.get(&scope).copied().unwrap_or(0.0)

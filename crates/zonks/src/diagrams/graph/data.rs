@@ -107,6 +107,9 @@ pub(crate) struct LayoutNode {
     pub(crate) min_width: Option<Value>,
     pub(crate) color_index: Option<usize>,
     pub(crate) metadata: Option<Map<String, Value>>,
+    /// `placementId`: the authored id `grid.placements` names the node by
+    /// where the node's id is generated (ER entities, mindmap nodes).
+    pub(crate) placement_id: Option<String>,
     /// Class diagram nodes (`shape: classBox`).
     pub(crate) class_box: Option<ClassBox>,
     /// `rx`/`ry` (state diagram states: `insertNode` turns `rect` into
@@ -254,6 +257,21 @@ pub(crate) struct LayoutSettings {
     pub(crate) diagram_id: String,
 }
 
+/// `wouldCreateContainmentCycle` (Mermaid 12.4.1): whether `parent` is
+/// `child` itself or one of its descendants under `parent_of`, so that
+/// making it `child`'s parent would close a containment cycle.
+pub(crate) fn would_create_containment_cycle<'m>(child: &str, parent: &'m str, parent_of: impl Fn(&str) -> Option<&'m str>) -> bool {
+    let mut seen = std::collections::HashSet::new();
+    let mut current = Some(parent);
+    while let Some(c) = current.filter(|c| seen.insert(*c)) {
+        if c == child {
+            return true;
+        }
+        current = parent_of(c);
+    }
+    false
+}
+
 /// The layout of a diagram type whose configuration names none (neither
 /// `initialize` nor the frontmatter or a directive sets `layout`), in place
 /// of Mermaid's default configuration (`elk`; mindmaps: cose-bilkent). The
@@ -273,8 +291,11 @@ pub(crate) fn default_layout(diagram_type: &str) -> Option<&'static str> {
 /// `elk`, `elk.*`, `cose-bilkent`, `fcose`, `swimlane`; and any other name falls back to it, as Mermaid's
 /// `getRegisteredLayoutAlgorithm` falls back to its default. Only a mindmap
 /// in zonks-flow fails: the engine does not lay out trees of that kind.
+/// `grid` is Mermaid's grid (authored cells in zonks-flow), mindmaps
+/// included.
 pub(crate) fn layout_algorithm(diagram_type: &str, layout: &str) -> Result<&'static str, String> {
     match (diagram_type, layout) {
+        (_, "grid") => Ok("grid"),
         ("mindmap", "zonks-flow") => Err("the zonks-flow layout for mindmaps is not implemented".into()),
         ("mindmap", _) => Ok("tidy-tree"),
         _ => Ok("zonks-flow"),

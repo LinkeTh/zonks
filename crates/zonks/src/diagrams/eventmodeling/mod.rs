@@ -6,6 +6,7 @@ mod parser;
 
 use crate::output::dom::bbox::Boxes;
 use crate::output::dom::{Dom, num};
+use crate::parse::substring;
 use crate::svg::Bounds as Rect;
 use crate::text::fonts::FontBook;
 use anyhow::{Context, Result, bail};
@@ -82,17 +83,6 @@ impl State {
         ids.sort_by_key(|&i| self.lanes[i].index);
         ids
     }
-}
-
-/// `String.prototype.substring(start, end?)` in UTF-16 units (negative and
-/// NaN clamp to 0, swapped when `start > end`).
-fn substring(s: &str, start: i64, end: Option<i64>) -> String {
-    let units: Vec<u16> = s.encode_utf16().collect();
-    let len = units.len() as i64;
-    let a = start.clamp(0, len) as usize;
-    let b = end.unwrap_or(len).clamp(0, len) as usize;
-    let (a, b) = if a > b { (b, a) } else { (a, b) };
-    String::from_utf16_lossy(&units[a..b])
 }
 
 /// `indexOf`/`lastIndexOf` in UTF-16 units (`-1` when absent).
@@ -368,11 +358,6 @@ pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfi
 
     crate::diagrams::document::a11y(&mut dom, root, id, "eventmodeling", &common.acc_title, &common.acc_description);
     Ok(crate::diagrams::document::finish(&dom, root))
-}
-
-/// A rectangle's box.
-fn rect(x: f64, y: f64, w: f64, h: f64) -> Rect {
-    Rect { x, y, w, h }
 }
 
 /// `getState`: the frames placed in their swimlanes, and their relations.

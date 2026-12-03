@@ -31,11 +31,13 @@
 //! explicitly.
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
+use read_fonts::TableProvider;
 use roxmltree::{Node, NodeId};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
+use super::dom::escape_attribute;
 use crate::fonts::FontSet;
 
 mod css;
@@ -183,7 +185,8 @@ pub(crate) fn embed_fonts<'a>(svg: &'a str, fonts: &FontSet) -> Result<Cow<'a, s
     if groups.is_empty() {
         return Ok(Cow::Borrowed(svg));
     }
-    let database = fonts.database();
+    let book = fonts.book()?;
+    let database = book.database();
     // The fallback faces of the shadowed lists, each declared once.
     let mut fallbacks: Vec<Fallback> = vec![];
     for (further, &list) in drawn.iter().zip(&list_of) {
@@ -239,12 +242,12 @@ pub(crate) fn embed_fonts<'a>(svg: &'a str, fonts: &FontSet) -> Result<Cow<'a, s
                 None => {}
             }
             declared.insert((info.weight.0, style), id);
-            write_face(&mut out, &database, info, &group.name, None, &mut total)?;
+            write_face(&mut out, &book, info, &group.name, None, &mut total)?;
         }
     }
     for fallback in &fallbacks {
         let info = database.face(fallback.face).context("unknown face")?;
-        write_face(&mut out, &database, info, &fallback.name, Some(&fallback.chars), &mut total)?;
+        write_face(&mut out, &book, info, &fallback.name, Some(&fallback.chars), &mut total)?;
     }
     out.push_str("</style>");
     // The alias lists' text elements name their alias first, and the text
@@ -286,11 +289,7 @@ pub(crate) fn embed_fonts<'a>(svg: &'a str, fonts: &FontSet) -> Result<Cow<'a, s
                 let value = style.value().trim_end();
                 let separator = if value.is_empty() || value.ends_with(';') { "" } else { ";" };
                 let range = style.range_value();
-                let mut escaped = escape(&format!("{value}{separator} {declaration}"));
-                if svg.as_bytes()[range.start - 1] == b'\'' && escaped.contains('\'') {
-                    escaped = escaped.replace('\'', "&apos;");
-                }
-                (range, escaped)
+                (range, escape_attribute(&format!("{value}{separator} {declaration}")))
             }
             None => {
                 let open = node.range().start + 1;
@@ -298,7 +297,7 @@ pub(crate) fn embed_fonts<'a>(svg: &'a str, fonts: &FontSet) -> Result<Cow<'a, s
                     + svg[open..]
                         .find(|c: char| c.is_whitespace() || c == '/' || c == '>')
                         .context("unterminated tag")?;
-                (name_end..name_end, format!(" style=\"{}\"", escape(&declaration)))
+                (name_end..name_end, format!(" style=\"{}\"", escape_attribute(&declaration)))
             }
         };
         // text_uses visits elements in document order.
@@ -314,13 +313,13 @@ pub(crate) fn embed_fonts<'a>(svg: &'a str, fonts: &FontSet) -> Result<Cow<'a, s
 /// Append one face rule directly from the supplied font file.
 fn write_face(
     out: &mut String,
-    database: &fontdb::Database,
+    book: &crate::text::fonts::FontBook,
     info: &fontdb::FaceInfo,
     family: &str,
     chars: Option<&BTreeSet<char>>,
     total: &mut usize,
 ) -> Result<()> {
-    database
+    book.database()
         .with_face_data(info.id, |bytes, index| {
             let name = &info.post_script_name;
             ensure!(
@@ -334,9 +333,14 @@ fn write_face(
             } else {
                 bail!("font {name} is not a TrueType or OpenType file, which cannot be embedded")
             };
-            let face = rustybuzz::ttf_parser::Face::parse(bytes, 0).with_context(|| format!("font {name} cannot be parsed"))?;
+            let face = book.face(info.id).with_context(|| format!("font {name} cannot be parsed"))?;
+            let restricted = face.font.tables().os2().is_ok_and(|os2| {
+                let rights = os2.fs_type() & 0x0f;
+                // Through OS/2 v2 the most permissive bit wins. Later versions require exclusive rights.
+                if os2.version() <= 2 { matches!(rights, 1..=3) } else { rights == 2 }
+            });
             ensure!(
-                face.permissions() != Some(rustybuzz::ttf_parser::Permissions::Restricted),
+                !restricted,
                 "font {name} does not allow embedding (OS/2 fsType: restricted license embedding)"
             );
             *total += bytes.len();
@@ -382,17 +386,12 @@ fn unicode_range(chars: &BTreeSet<char>) -> String {
         .join(",")
 }
 
-/// `text` escaped for a double-quoted XML attribute.
-fn escape(text: &str) -> String {
-    text.replace('&', "&amp;").replace('<', "&lt;").replace('"', "&quot;")
-}
-
 /// The text elements of `doc` that draw characters, in document order, with
 /// their computed family list, weight and italic; elements whose family is
 /// the viewer's default are left out.
 fn text_uses(doc: &roxmltree::Document) -> Result<Vec<TextUse>> {
     let referenced = css::var_references(doc.input_text());
-    let sheet = css::Sheet::parse(doc, &referenced)?;
+    let sheet = css::Sheet::parse(doc, css::Keep::Fonts(&referenced))?;
     let mut out = vec![];
     visit(&sheet, doc.root_element(), &css::Computed::initial(), &mut out)?;
     Ok(out)

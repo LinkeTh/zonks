@@ -10,6 +10,7 @@ mod edges;
 mod elements;
 mod labels;
 mod lanes;
+pub(super) mod marker_shapes;
 mod markers;
 mod nodes;
 #[cfg(test)]
@@ -19,6 +20,7 @@ use super::data::{LayoutData, LayoutSettings};
 use super::measure::{LabelBox, MeasuredNode};
 use super::placed::{PlacedEdge, PlacedNode};
 use crate::diagnostics::{At, Site};
+use crate::output::dom::bbox::grow;
 use crate::output::dom::{Dom, NodeId};
 use crate::svg::Bounds as Rect;
 use crate::svg::common::number as n;
@@ -90,21 +92,21 @@ pub(crate) fn chrome(diagram_type: &str) -> Result<Chrome> {
             title_class: "agentflowTitleText",
             title_font_size: Some(18.0),
             section: "agentflow",
-            markers: include_str!("../../../assets/mermaid-default/agentflow-markers.svg"),
+            markers: marker_shapes::AGENTFLOW,
         },
         "usecase" => Chrome {
             svg_class: "usecaseDiagram",
             title_class: "usecaseDiagramTitleText",
             title_font_size: None,
             section: "usecase",
-            markers: include_str!("../../../assets/mermaid-default/usecase-markers.svg"),
+            markers: marker_shapes::USECASE,
         },
         "flowchart-v2" => Chrome {
             svg_class: "flowchart",
             title_class: "flowchartTitleText",
             title_font_size: Some(18.0),
             section: "flowchart",
-            markers: include_str!("../../../assets/mermaid-default/markers.svg"),
+            markers: marker_shapes::FLOWCHART,
         },
         // Swimlanes reuse the flowchart renderer (`createFlowDiagram`).
         "swimlane" => Chrome {
@@ -112,35 +114,35 @@ pub(crate) fn chrome(diagram_type: &str) -> Result<Chrome> {
             title_class: "flowchartTitleText",
             title_font_size: Some(18.0),
             section: "flowchart",
-            markers: include_str!("../../../assets/mermaid-default/markers.svg"),
+            markers: marker_shapes::FLOWCHART,
         },
         "classDiagram" => Chrome {
             svg_class: "classDiagram",
             title_class: "classDiagramTitleText",
             title_font_size: Some(18.0),
             section: "state",
-            markers: include_str!("../../../assets/mermaid-default/class-markers.svg"),
+            markers: marker_shapes::CLASS,
         },
         "er" => Chrome {
             svg_class: "erDiagram",
             title_class: "erDiagramTitleText",
             title_font_size: None,
             section: "er",
-            markers: include_str!("../../../assets/mermaid-default/er-markers.svg"),
+            markers: marker_shapes::ER,
         },
         "requirement" => Chrome {
             svg_class: "requirementDiagram",
             title_class: "requirementDiagramTitleText",
             title_font_size: None,
             section: "state",
-            markers: include_str!("../../../assets/mermaid-default/requirement-markers.svg"),
+            markers: marker_shapes::REQUIREMENT,
         },
         "mindmap" => Chrome {
             svg_class: "mindmapDiagram",
             title_class: "mindmapTitleText",
             title_font_size: None,
             section: "mindmap",
-            markers: include_str!("../../../assets/mermaid-default/mindmap-markers.svg"),
+            markers: marker_shapes::MINDMAP,
         },
         "stateDiagram" => Chrome {
             svg_class: "statediagram",
@@ -148,7 +150,7 @@ pub(crate) fn chrome(diagram_type: &str) -> Result<Chrome> {
             title_font_size: Some(18.0),
             section: "state",
             // `barbNeo` for the neo look, `barb` otherwise (`draw`).
-            markers: include_str!("../../../assets/mermaid-default/state-markers.svg"),
+            markers: marker_shapes::STATE,
         },
         other => bail!("diagram type {other} is not painted by the shared renderer"),
     })
@@ -169,18 +171,6 @@ pub(crate) fn title_top_margin(diagram_type: &str, config: &Value) -> Result<f64
         (_, None | Some(Value::Null)) => 25.0,
         (_, Some(v)) => v.as_f64().with_context(|| format!("numeric {section}.titleTopMargin"))?,
     })
-}
-
-/// A box translated by `(x, y)`, as a child box maps through a translation.
-fn translated(b: Rect, x: f64, y: f64) -> Rect {
-    b.translated(x, y)
-}
-
-fn unite(acc: &mut Option<Rect>, b: Rect) {
-    *acc = Some(match *acc {
-        None => b,
-        Some(a) => crate::svg::path::union(a, b),
-    });
 }
 
 /// The SVG document.
@@ -250,7 +240,7 @@ pub(crate) fn paint(p: &Painting) -> Result<Dom> {
         dom.text(text, p.title);
         title = Some(text);
         let text = p.title_box.context("flowchart title box")?;
-        unite(&mut bbox, translated(text, x, 0.0));
+        grow(&mut bbox, text.translated(x, 0.0));
     }
 
     // `setupViewPortForSVG(svg, padding, svgClass, useMaxWidth)`.
@@ -285,15 +275,9 @@ pub(crate) fn paint(p: &Painting) -> Result<Dom> {
         Some(v) => crate::config::js::truthy(v),
     };
     let markers = match (diagram_type, p.settings.markers) {
-        ("stateDiagram", ["barbNeo"]) => {
-            include_str!("../../../assets/mermaid-default/state-markers-neo.svg")
-        }
-        ("requirement", [first, ..]) if first.ends_with("_neo") => {
-            include_str!("../../../assets/mermaid-default/requirement-markers-neo.svg")
-        }
-        ("er", [first, ..]) if first.ends_with("_neo") => {
-            include_str!("../../../assets/mermaid-default/er-markers-neo.svg")
-        }
+        ("stateDiagram", ["barbNeo"]) => marker_shapes::STATE_NEO,
+        ("requirement", [first, ..]) if first.ends_with("_neo") => marker_shapes::REQUIREMENT_NEO,
+        ("er", [first, ..]) if first.ends_with("_neo") => marker_shapes::ER_NEO,
         _ => chrome.markers,
     };
     let markers = marker_assets(markers, p.config, id, (diagram_type == "swimlane").then_some(diagram_type))?;

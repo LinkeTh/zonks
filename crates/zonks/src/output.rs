@@ -45,59 +45,15 @@ pub(crate) mod scan {
     }
 }
 
-/// Rejects background colours other than a CSS colour: a named colour,
-/// `transparent`, `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, or `rgb()`,
-/// `rgba()`, `hsl()`, `hsla()` with numeric arguments (comma- or
-/// space-separated, `/ alpha` in the latter form).
+/// Rejects background colours other than a CSS colour
+/// ([`zonks_html::style_attribute::is_colour`]) and `currentColor`, which
+/// has no colour of its own on the canvas.
 pub(crate) fn check_background(color: &str) -> Result<()> {
-    ensure!(is_css_color(color), "unsupported background color {color:?}");
+    ensure!(
+        !color.trim().eq_ignore_ascii_case("currentcolor") && zonks_html::style_attribute::is_colour(color),
+        "unsupported background color {color:?}"
+    );
     Ok(())
-}
-
-fn is_css_color(color: &str) -> bool {
-    let lower = color.to_ascii_lowercase();
-    if lower == "transparent" || crate::theme::classes::is_named_color(&lower) {
-        return true;
-    }
-    if let Some(hex) = lower.strip_prefix('#') {
-        return matches!(hex.len(), 3 | 4 | 6 | 8) && hex.bytes().all(|b| b.is_ascii_hexdigit());
-    }
-    let Some((name, rest)) = lower.split_once('(') else {
-        return false;
-    };
-    let Some(args) = rest.strip_suffix(')') else {
-        return false;
-    };
-    let hue = match name {
-        "rgb" | "rgba" => false,
-        "hsl" | "hsla" => true,
-        _ => return false,
-    };
-    let number = |arg: &str, angle: bool| {
-        let digits = ["deg", "grad", "rad", "turn", "%"]
-            .iter()
-            .filter(|unit| angle || **unit == "%")
-            .find_map(|unit| arg.strip_suffix(unit))
-            .unwrap_or(arg);
-        let digits = digits.strip_prefix(['+', '-']).unwrap_or(digits);
-        let (int, frac) = digits.split_once('.').unwrap_or((digits, ""));
-        !(int.is_empty() && frac.is_empty()) && int.bytes().all(|b| b.is_ascii_digit()) && frac.bytes().all(|b| b.is_ascii_digit())
-    };
-    let (channels, alpha): (Vec<&str>, Option<&str>) = if args.contains(',') {
-        let parts: Vec<&str> = args.split(',').map(str::trim).collect();
-        match parts.len() {
-            3 => (parts, None),
-            4 => (parts[..3].to_vec(), Some(parts[3])),
-            _ => return false,
-        }
-    } else {
-        let (channels, alpha) = match args.split_once('/') {
-            Some((channels, alpha)) => (channels, Some(alpha.trim())),
-            None => (args, None),
-        };
-        (channels.split_whitespace().collect(), alpha)
-    };
-    channels.len() == 3 && channels.iter().enumerate().all(|(i, c)| number(c, hue && i == 0)) && alpha.is_none_or(|a| number(a, false))
 }
 
 /// The opening SVG tag, excluding its final `>`.
@@ -213,12 +169,8 @@ pub(crate) fn xml_attribute_names(svg: &str) -> std::borrow::Cow<'_, str> {
     let mut scopes: Vec<(&str, Vec<(String, String)>)> = vec![];
     let mut scratch = TagScratch::default();
     while let Some(lt) = svg[i..].find('<').map(|j| i + j) {
-        let rest = &svg[lt..];
-        let verbatim = [("<![CDATA[", "]]>"), ("<!--", "-->"), ("<?", "?>")]
-            .iter()
-            .find(|(open, _)| rest.starts_with(open));
-        if let Some((open, close)) = verbatim {
-            i = rest[open.len()..].find(close).map_or(svg.len(), |j| lt + open.len() + j + close.len());
+        if let Some(end) = skip_verbatim(svg, lt) {
+            i = end;
             continue;
         }
         let end = tag_end(bytes, lt);
@@ -496,11 +448,7 @@ pub(crate) fn attribute_whitespace(s: &str) -> std::borrow::Cow<'_, str> {
     while let Some(lt) = rest.find('<') {
         out.push_str(&rest[..lt]);
         rest = &rest[lt..];
-        let verbatim = [("<![CDATA[", "]]>"), ("<!--", "-->"), ("<?", "?>")]
-            .iter()
-            .find(|(open, _)| rest.starts_with(open));
-        if let Some((open, close)) = verbatim {
-            let end = rest[open.len()..].find(close).map_or(rest.len(), |j| open.len() + j + close.len());
+        if let Some(end) = skip_verbatim(rest, 0) {
             out.push_str(&rest[..end]);
             rest = &rest[end..];
             continue;
@@ -540,9 +488,26 @@ const VOID: &[&str] = &[
     "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr",
 ];
 
+/// The end of the comment, CDATA section or processing instruction
+/// starting at `at` in `s`: after its close, or the end of the input;
+/// `None` when none starts there.
+fn skip_verbatim(s: &str, at: usize) -> Option<usize> {
+    let rest = &s[at..];
+    let (open, close) = [("<![CDATA[", "]]>"), ("<!--", "-->"), ("<?", "?>")]
+        .into_iter()
+        .find(|(open, _)| rest.starts_with(open))?;
+    Some(rest[open.len()..].find(close).map_or(s.len(), |j| at + open.len() + j + close.len()))
+}
+
 /// The end of the tag starting at `i`: after its `>` (skipping quoted
 /// attribute values), or the end of the input.
 fn tag_end(bytes: &[u8], i: usize) -> usize {
+    tag_end_spans(bytes, i, |_| {})
+}
+
+/// [`tag_end`], passing `unquoted` each span of the tag outside its quoted
+/// values (quotes, `<` and `>` left out).
+fn tag_end_spans(bytes: &[u8], i: usize, mut unquoted: impl FnMut(std::ops::Range<usize>)) -> usize {
     let mut j = i + 1;
     loop {
         let found = scan::find(
@@ -552,8 +517,10 @@ fn tag_end(bytes: &[u8], i: usize) -> usize {
             |b| matches!(b, b'"' | b'\'' | b'>'),
         );
         let Some(at) = found else {
+            unquoted(j..bytes.len());
             return bytes.len();
         };
+        unquoted(j..at);
         let q = bytes[at];
         if q == b'>' {
             return at + 1;

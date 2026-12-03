@@ -6,7 +6,7 @@
 //! window's Hanan grid is searched without materializing it, and the window
 //! widens to the whole scope when it holds no path.
 use crate::border::Relation;
-use crate::spatial::{Envelope, Index, segment_bounds};
+use crate::spatial::{Envelope, Index, segment_bounds, touches};
 use crate::{diagnostics::*, geometry::*, model::*};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::{
@@ -74,11 +74,13 @@ impl RoutingSpace {
             BTreeMap::new(),
         )
     }
+    /// `inside` holds only the groups with a `Tag::Border` among `obstacles`
+    /// (the only groups any tag here names).
     pub fn tagged(region: Rect, obstacles: Vec<(Rect, Tag)>, inside: BTreeMap<(EdgeId, GroupId), Ends>) -> Self {
         let (rects, tags): (Vec<_>, Vec<_>) = obstacles.into_iter().unzip();
         let directed = inside
             .iter()
-            .filter(|((_, g), ends)| matches!(ends.relation(), Relation::OneEnd { .. }) && tags.contains(&Tag::Border(*g)))
+            .filter(|(_, ends)| matches!(ends.relation(), Relation::OneEnd { .. }))
             .map(|((e, _), _)| *e)
             .collect();
         Self {
@@ -195,15 +197,10 @@ impl RoutingSpace {
         cache.1.query(bounds, |i| {
             let (a, b) = self.committed[i];
             !self.hidden[i] && visit(i, a, b)
-        }) || self.committed[indexed..].iter().enumerate().any(|(k, &(a, b))| {
-            let r = segment_bounds(a, b);
-            r.x <= bounds.right() + EPSILON
-                && r.right() + EPSILON >= bounds.x
-                && r.y <= bounds.bottom() + EPSILON
-                && r.bottom() + EPSILON >= bounds.y
-                && !self.hidden[indexed + k]
-                && visit(indexed + k, a, b)
-        })
+        }) || self.committed[indexed..]
+            .iter()
+            .enumerate()
+            .any(|(k, &(a, b))| touches(segment_bounds(a, b), bounds) && !self.hidden[indexed + k] && visit(indexed + k, a, b))
     }
     /// A planned path stays in the region, avoids obstacles and never runs
     /// along one of the first `committed` tracks.

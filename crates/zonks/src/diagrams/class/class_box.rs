@@ -20,10 +20,7 @@ struct Container(Option<Bounds>);
 impl Container {
     fn add(&mut self, child: Option<Bounds>) {
         if let Some(b) = child {
-            self.0 = Some(match self.0 {
-                None => b,
-                Some(a) => crate::svg::path::union(a, b),
-            });
+            crate::output::dom::bbox::grow(&mut self.0, b);
         }
     }
     fn width(self) -> f64 {

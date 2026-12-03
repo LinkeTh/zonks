@@ -1,9 +1,10 @@
 //! Edge and node labels: HTML label markup, SVG text lines, terminal labels
 //! and the inline styles DOMPurify and the browser leave on them.
+use super::Painting;
 use super::edges::edge_site;
-use super::{Painting, translated, unite};
 use crate::diagnostics::Site;
 use crate::diagrams::graph::measure::LabelBox;
+use crate::output::dom::bbox::grow;
 use crate::output::dom::{Dom, NodeId};
 use crate::output::svg_text::Background;
 use crate::svg::Bounds as Rect;
@@ -103,7 +104,7 @@ fn terminal_labels(p: &Painting, dom: &mut Dom, k: usize, label_style: &str, lab
         append_html_label(dom, inner, label, "edgeLabel", Background::None, "")?;
         // The CSS size is the foreignObject's box.
         let local = Rect { x: 0.0, y: 0.0, w: css_w, h };
-        unite(labels_box, translated(translated(local, -w / 2.0, -h / 2.0), centre.x, centre.y));
+        grow(labels_box, local.translated(-w / 2.0, -h / 2.0).translated(centre.x, centre.y));
         all.push(group);
     }
     Ok(all)
@@ -226,7 +227,7 @@ pub(super) fn edge_labels(
             w: label.width,
             h: label.height,
         };
-        unite(labels_box, translated(translated(local, -label.width / 2.0, -label.height / 2.0), x, y));
+        grow(labels_box, local.translated(-label.width / 2.0, -label.height / 2.0).translated(x, y));
     }
 
     Ok(labels)

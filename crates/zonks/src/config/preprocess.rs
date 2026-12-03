@@ -143,7 +143,7 @@ pub(crate) fn extract_front_matter(text: &str) -> Result<(&str, Metadata), Strin
     let parsed: Value = if body.trim().is_empty() {
         Value::Null
     } else {
-        serde_yaml_ng::from_str(&body).map_err(|e| format!("invalid YAML frontmatter: {e}"))?
+        crate::parse::yaml_value(&body).map_err(|e| format!("invalid YAML frontmatter: {e}"))?
     };
     let mut metadata = empty;
     if let Value::Object(object) = parsed {
@@ -282,7 +282,14 @@ const DETECTORS: &[Detector] = &[
     ("flowchart-elk", |t| starts(t, "flowchart-elk")),
     ("mindmap", |t| starts(t, "mindmap")),
     ("architecture", |t| starts(t, "architecture")),
-    ("agentflow", |t| starts_word(t, "agentflow-beta")),
+    // `/^\s*agentflow(?:-beta)?(?=\s|;|$)/`.
+    ("agentflow", |t| {
+        let t = t.trim_start();
+        ["agentflow-beta", "agentflow"].iter().any(|k| {
+            t.strip_prefix(k)
+                .is_some_and(|r| r.is_empty() || r.starts_with(|c| crate::parse::js_space(c) || c == ';'))
+        })
+    }),
     ("c4", |t| {
         starts(t, "C4Context") || ["C4Container", "C4Component", "C4Dynamic", "C4Deployment"].iter().any(|k| t.contains(k))
     }),

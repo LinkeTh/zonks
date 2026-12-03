@@ -1,5 +1,10 @@
 use super::*;
 
+/// [`draw_weighted`] at `fillWeight` 1.5.
+fn draw(shape: Shape<'_>, paint: &Paint) -> Result<Drawable> {
+    draw_weighted(shape, paint, 1.5)
+}
+
 /// Checks the cases of a Rough.js 4.6.6 capture (a slice, captured once).
 fn check_capture(capture: &str) -> (usize, usize) {
     use serde_json::Value;

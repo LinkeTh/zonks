@@ -14,6 +14,9 @@
 //! out the default, nested groups (lane mode keeps shared layers).
 //! `FUZZ_GRID=1` generates architecture grids with mixed sides, junctions, group ends,
 //! edge labels, nested titles and declared alignments.
+//! `FUZZ_CELLS=1` authored cells (`Placement::Cells`): the plain fuzz's graphs without
+//! layered constraints, every item in a drawn, partial or automatic cell (stacks
+//! included), with drawn cell spacing.
 //! `FUZZ_HASH=1` prints a hash of each seed's result (`hash <seed>`, `hash-edit <seed>`).
 //! Ignored besides `fuzz`: the probe `shrink`. The other tests of this file run with
 //! `cargo test`, among them the property test
@@ -222,6 +225,9 @@ pub fn generate(seed: u64) -> (MeasuredGraph, LayoutOptions, WorkBudget) {
     if std::env::var("FUZZ_LANES").is_ok() {
         add_lanes(seed, &mut g, &mut o);
     }
+    if std::env::var("FUZZ_CELLS").is_ok() {
+        add_cells(seed, &mut g, &mut o);
+    }
     o.wrap_isolated = std::env::var("FUZZ_WRAP").is_ok();
     o.nested_groups = std::env::var("FUZZ_SHARED").is_err();
     (g, o, budget)
@@ -377,6 +383,54 @@ pub fn add_lanes(seed: u64, g: &mut MeasuredGraph, o: &mut LayoutOptions) {
 /// Requested sides (`Edge::source_side`, `Edge::target_side`) on a third of
 /// the node ends of visible edges that are no loops, from a stream of their
 /// own.
+/// Authored cells (drawn from a stream of their own): layered constraints and
+/// spans dropped, every item a cell in rows and columns -2..=3 or left to
+/// automatic placement, one vertical alignment per seed (stacks agree).
+pub fn add_cells(seed: u64, g: &mut MeasuredGraph, o: &mut LayoutOptions) {
+    let mut r = Rng(seed.wrapping_mul(0xD6E8_FEB8_6659_FD93) | 1);
+    o.placement = Placement::Cells;
+    let s = &mut g.semantic;
+    s.rank_constraints.clear();
+    s.order_constraints.clear();
+    s.same_rank_constraints.clear();
+    for e in &mut s.edges {
+        e.min_span = 1;
+    }
+    const ALIGN: [CellAlign; 3] = [CellAlign::Start, CellAlign::Center, CellAlign::End];
+    let vertical = ALIGN[r.below(3) as usize];
+    let items: Vec<Endpoint> = (s.nodes.iter().map(|n| Endpoint::Node(n.id)))
+        .chain(s.groups.iter().map(|x| Endpoint::Group(x.id)))
+        .collect();
+    let mut cells: Vec<CellPlacement> = items
+        .into_iter()
+        .map(|item| {
+            let coordinate = |r: &mut Rng| r.chance(60).then(|| r.below(6) as i64 - 2);
+            CellPlacement {
+                item,
+                row: coordinate(&mut r),
+                column: coordinate(&mut r),
+                horizontal: ALIGN[r.below(3) as usize],
+                vertical,
+            }
+        })
+        .collect();
+    // Source order interleaves nodes and groups.
+    for i in (1..cells.len()).rev() {
+        cells.swap(i, r.below(i as u64 + 1) as usize);
+    }
+    s.cells = cells;
+    if r.chance(50) {
+        o.cells = CellSpacing {
+            columns: r.below(4) as u32,
+            row_gap: r.f(0.0, 80.0),
+            column_gap: r.f(0.0, 80.0),
+            cell_gap: r.f(0.0, 40.0),
+            container_padding: r.f(0.0, 40.0),
+            title_gap: r.f(0.0, 20.0),
+        };
+    }
+}
+
 pub fn add_requested_sides(seed: u64, g: &mut MeasuredGraph) {
     let mut r = Rng(seed.wrapping_mul(0xA076_1D64_78BD_642F) | 1);
     const SIDES: [Side; 4] = [Side::Top, Side::Right, Side::Bottom, Side::Left];
@@ -1266,7 +1320,10 @@ fn labeled_chains_run_through_their_labels() {
         validate::scene(&g, &o, &r.scene).unwrap();
         chains += r.metrics.routing.label_chain;
         for label in &r.scene.labels {
-            let route = r.scene.edges.iter().find(|e| e.id == label.edge).unwrap();
+            // An invisible edge's label has no route to run through.
+            let Some(route) = r.scene.edges.iter().find(|e| e.id == label.edge) else {
+                continue;
+            };
             let through = (route.points.windows(2)).any(|p| label.bounds.intersects_segment(p[0], p[1]));
             assert!(through, "seed {seed} edge {:?}", label.edge);
         }

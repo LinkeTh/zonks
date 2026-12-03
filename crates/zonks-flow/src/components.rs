@@ -51,6 +51,13 @@ fn alone(graph: &MeasuredGraph, budget: WorkBudget) -> WorkBudget {
 fn layout_unmetered(request: LayoutRequest<'_>) -> Result<LayoutResult, LayoutError> {
     validate::input(request.graph, request.options)?;
     let full_hierarchy = Hierarchy::build_checked(request.graph, request.options)?;
+    // Authored cells: ends face their other end's cell.
+    if request.options.placement == Placement::Cells
+        && let Some(sided) = crate::scope::grid::sided(request.graph, request.options, &full_hierarchy)?
+    {
+        validate::input(&sided, request.options)?;
+        return layout_sized(LayoutRequest { graph: &sided, ..request }, full_hierarchy);
+    }
     // Crowded nodes grow to their port demand (`grow`), once, from the
     // measured sizes; everything after sees only the grown copy (the
     // hierarchy does not read sizes).
@@ -130,7 +137,8 @@ fn layout_sized(request: LayoutRequest<'_>, full_hierarchy: Hierarchy) -> Result
         Ok(())
     };
     let ids = component_ids(&request.graph.semantic, request.options.lanes);
-    if ids.count <= 1 {
+    // Authored cells are one grid, connected or not.
+    if ids.count <= 1 || request.options.placement == Placement::Cells {
         drop(ids);
         // The whole graph was already validated and its scopes are already numbered.
         solve(request.graph, &full_hierarchy)?;
@@ -587,20 +595,7 @@ pub(crate) fn component_ids(sem: &SemanticGraph, lanes: bool) -> ComponentIds {
         .map(|(i, e)| (e, i))
         .collect();
     let mut parent: Vec<_> = (0..index.len()).collect();
-    // A set's root is its first item (joins keep the smaller root), which
-    // path halving keeps.
-    fn root(parent: &mut [usize], mut i: usize) -> usize {
-        while parent[i] != i {
-            parent[i] = parent[parent[i]];
-            i = parent[i];
-        }
-        i
-    }
-    let mut join = |a: Endpoint, b: Endpoint| {
-        let a = root(&mut parent, index[&a]);
-        let b = root(&mut parent, index[&b]);
-        parent[a.max(b)] = a.min(b);
-    };
+    let mut join = |a: Endpoint, b: Endpoint| crate::flat::join(&mut parent, index[&a], index[&b]);
     for n in &sem.nodes {
         if let Some(p) = n.parent {
             join(Endpoint::Node(n.id), Endpoint::Group(p));
@@ -703,14 +698,20 @@ fn remap(scene: &mut LayoutScene, from: &Hierarchy, to: &Hierarchy) {
     for label in &mut scene.labels {
         label.scope = to.scope(from[label.scope].group);
     }
+    // A portal's ordinal among its edge's portals (the first of an id).
+    let mut counts = rustc_hash::FxHashMap::default();
+    let ordinals = validate::first(from.portals.iter().map(|p| {
+        let count = counts.entry(p.edge).or_insert(0usize);
+        *count += 1;
+        ((p.edge, p.id), *count - 1)
+    }));
+    let mut targets = rustc_hash::FxHashMap::<_, Vec<_>>::default();
+    for p in &to.portals {
+        targets.entry(p.edge).or_default().push(p.id);
+    }
     for portal in &mut scene.portals {
-        let ordinal = from
-            .portals
-            .iter()
-            .filter(|p| p.edge == portal.edge)
-            .position(|p| p.id == portal.id)
-            .unwrap();
-        portal.id = to.portals.iter().filter(|p| p.edge == portal.edge).nth(ordinal).unwrap().id;
+        let ordinal = ordinals[&(portal.edge, portal.id)];
+        portal.id = targets[&portal.edge][ordinal];
     }
 }
 pub(crate) fn content_bounds(scene: &LayoutScene) -> Rect {
@@ -730,30 +731,37 @@ pub(crate) fn content_bounds(scene: &LayoutScene) -> Rect {
     bounds.unwrap_or_default()
 }
 pub(crate) fn translate(scene: &mut LayoutScene, offset: Point) {
-    scene.bounds = scene.bounds.translated(offset);
+    for_each_geometry(scene, |r| *r = r.translated(offset), |p| *p = p.translated(offset));
+}
+/// Apply `rect` to every rectangle and `point` to every point of `scene`.
+pub(crate) fn for_each_geometry(scene: &mut LayoutScene, rect: impl Fn(&mut Rect), point: impl Fn(&mut Point)) {
+    rect(&mut scene.bounds);
     for n in &mut scene.nodes {
-        n.bounds = n.bounds.translated(offset);
-        n.outline = n.outline.translated(offset);
+        rect(&mut n.bounds);
+        rect(&mut n.outline);
     }
     for g in &mut scene.groups {
-        g.bounds = g.bounds.translated(offset);
-        g.title = g.title.map(|r| r.translated(offset));
+        rect(&mut g.bounds);
+        if let Some(title) = &mut g.title {
+            rect(title);
+        }
     }
     for e in &mut scene.edges {
         for p in &mut e.points {
-            *p = p.translated(offset);
+            point(p);
         }
-        e.source_marker = e.source_marker.map(|r| r.translated(offset));
-        e.target_marker = e.target_marker.map(|r| r.translated(offset));
+        for marker in [&mut e.source_marker, &mut e.target_marker].into_iter().flatten() {
+            rect(marker);
+        }
     }
     for l in &mut scene.labels {
-        l.bounds = l.bounds.translated(offset);
+        rect(&mut l.bounds);
     }
     for l in &mut scene.terminal_labels {
-        l.bounds = l.bounds.translated(offset);
+        rect(&mut l.bounds);
     }
     for p in &mut scene.portals {
-        p.position = p.position.translated(offset);
+        point(&mut p.position);
     }
 }
 
@@ -784,17 +792,19 @@ fn remap_error(error: LayoutError, from: &Hierarchy, to: &Hierarchy) -> LayoutEr
 }
 
 fn declaration_displacement(h: &Hierarchy, scene: &LayoutScene) -> usize {
+    let nodes = validate::first(scene.nodes.iter().map(|n| (n.id, n)));
+    let groups = validate::first(scene.groups.iter().map(|g| (g.id, g)));
     let mut total = 0;
     for scope in &h.scopes {
         let mut ranks = BTreeMap::<i64, Vec<usize>>::new();
         for child in &scope.children {
             let (rank, order) = match child {
                 Endpoint::Node(id) => {
-                    let n = scene.nodes.iter().find(|n| n.id == *id).unwrap();
+                    let n = nodes[id];
                     (n.rank, n.order)
                 }
                 Endpoint::Group(id) => {
-                    let g = scene.groups.iter().find(|g| g.id == *id).unwrap();
+                    let g = groups[id];
                     (g.rank, g.order)
                 }
             };

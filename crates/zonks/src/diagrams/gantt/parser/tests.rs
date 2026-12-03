@@ -39,3 +39,21 @@ fn errors_have_positions() {
         assert_eq!(failure.position, Some((line, column)), "{source:?}: {e}");
     }
 }
+
+#[test]
+fn excludes_over_a_huge_task_span_fail_as_a_limit() {
+    let mut d = db("gantt\ndateFormat YYYY-MM-DD\nexcludes 2019-01-01\nA : 2020-01-01, 200000y\n").unwrap();
+    let e = d.compile().unwrap_err();
+    assert!(e.downcast_ref::<crate::diagnostics::InputLimit>().is_some(), "{e}");
+    // A long but bounded span still compiles.
+    let mut d = db("gantt\ndateFormat YYYY-MM-DD\nexcludes 2019-01-01\nA : 2020-01-01, 200y\n").unwrap();
+    d.compile().unwrap();
+    // A task ending before its start gives no credit against the bound.
+    let back = "gantt\ndateFormat DD-MM-YYYY\nexcludes 01-01-2019\nN : 01-01-2020, 01-01-1000\n".to_owned() + &"A : 01-01-2020, 200y\n".repeat(2);
+    let e = db(&back).unwrap().compile().unwrap_err();
+    assert!(e.downcast_ref::<crate::diagnostics::InputLimit>().is_some(), "{e}");
+    // The bound holds over all tasks, not per task.
+    let many = "gantt\ndateFormat YYYY-MM-DD\nexcludes 2019-01-01\n".to_owned() + &"A : 2020-01-01, 200y\n".repeat(2);
+    let e = db(&many).unwrap().compile().unwrap_err();
+    assert!(e.downcast_ref::<crate::diagnostics::InputLimit>().is_some(), "{e}");
+}

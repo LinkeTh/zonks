@@ -480,6 +480,46 @@ fn invisible_links_keep_their_svg_path_and_have_no_inspected_route() {
     assert!(inspection.graphs[0].edges[0].invisible);
     assert!(inspection.layouts[0].edges.is_empty());
 }
+/// An invisible link's label is drawn (as Mermaid draws it) where its label
+/// vertex reserved room: clear of every node and of other labels, also with
+/// a node between its ends and beside a parallel hidden link.
+#[test]
+fn invisible_link_labels_take_room_clear_of_nodes() {
+    let boxes = |source: &str| {
+        let (svg, mut inspection) = crate::inspect::capture(|| crate::render(source, "chart"));
+        let svg = svg.unwrap();
+        let layout = inspection.layouts.pop().unwrap();
+        let nodes: Vec<_> = layout.nodes.iter().map(|n| (n.x, n.y, n.width, n.height)).collect();
+        let doc = roxmltree::Document::parse(&svg).unwrap();
+        let labels: Vec<_> = doc
+            .descendants()
+            .filter(|n| n.attribute("class") == Some("edgeLabel"))
+            .filter_map(|n| {
+                let t = n.attribute("transform")?.strip_prefix("translate(")?.strip_suffix(')')?;
+                let (x, y) = t.split_once(", ")?;
+                let bkg = n.descendants().find(|r| r.attribute("class") == Some("labelBkg"))?;
+                let w: f64 = bkg.attribute("width")?.parse().ok()?;
+                let h: f64 = bkg.attribute("height")?.parse().ok()?;
+                Some((x.parse::<f64>().ok()?, y.parse::<f64>().ok()?, w, h))
+            })
+            .collect();
+        (nodes, labels)
+    };
+    let overlap =
+        |a: (f64, f64, f64, f64), b: (f64, f64, f64, f64)| (a.0 - b.0).abs() < (a.2 + b.2) / 2.0 - 0.5 && (a.1 - b.1).abs() < (a.3 + b.3) / 2.0 - 0.5;
+    for (source, count) in [
+        ("flowchart LR\nA ~~~|a rather long hidden label| B\n", 1),
+        ("flowchart LR\nA --> B --> C\nA ~~~|hidden label text| C\n", 1),
+        ("flowchart LR\nA ~~~|hidden one| B\nA ~~~|hidden two| B\n", 2),
+    ] {
+        let (nodes, labels) = boxes(source);
+        assert_eq!(labels.len(), count, "{source}");
+        for (i, &l) in labels.iter().enumerate() {
+            assert!(nodes.iter().all(|&n| !overlap(l, n)), "{source}: label {l:?} over a node {nodes:?}");
+            assert!(labels[i + 1..].iter().all(|&m| !overlap(l, m)), "{source}: labels overlap {labels:?}");
+        }
+    }
+}
 /// Node centers of a render of `source` with `config`.
 fn centers_with(source: &str, config: Value) -> BTreeMap<String, (f64, f64)> {
     let options = Options {

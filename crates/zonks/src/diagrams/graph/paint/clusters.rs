@@ -2,7 +2,8 @@
 use super::labels::append_html_label;
 use super::lanes::{swimlane_lane, usecase_boundary};
 use super::nodes::color_slot_id;
-use super::{Painting, append_sketch, style_sketch_paths, translated, unite};
+use super::{Painting, append_sketch, style_sketch_paths};
+use crate::output::dom::bbox::grow;
 use crate::output::dom::{Dom, NodeId};
 use crate::svg::Bounds as Rect;
 use crate::svg::common::number as n;
@@ -72,7 +73,7 @@ pub(super) fn cluster(dom: &mut Dom, parent: NodeId, bbox: &mut Option<Rect>, p:
         .config
         .pointer("/flowchart/subGraphTitleMargin/top")
         .map_or(Ok(0.0), |v| v.as_f64().context("numeric subGraphTitleMargin"))?;
-    let top_margin = if p.settings.layout_algorithm == "zonks-flow" {
+    let top_margin = if matches!(p.settings.layout_algorithm.as_str(), "zonks-flow" | "grid") {
         top_margin.max(padding)
     } else {
         top_margin
@@ -191,21 +192,18 @@ pub(super) fn cluster(dom: &mut Dom, parent: NodeId, bbox: &mut Option<Rect>, p:
     // `span.attr("style", labelStyles)`: the label styles on the text.
     append_html_label(dom, title, label, "nodeLabel", crate::output::svg_text::Background::None, &label_styles)?;
     let mut local_box = None;
-    unite(&mut local_box, frame_box);
-    unite(
+    grow(&mut local_box, frame_box);
+    grow(
         &mut local_box,
-        translated(
-            Rect {
-                x: 0.0,
-                y: 0.0,
-                w: bw,
-                h: bh,
-            },
-            lx,
-            ly,
-        ),
+        Rect {
+            x: 0.0,
+            y: 0.0,
+            w: bw,
+            h: bh,
+        }
+        .translated(lx, ly),
     );
-    unite(bbox, local_box.context("cluster box")?);
+    grow(bbox, local_box.context("cluster box")?);
     Ok(())
 }
 
@@ -246,7 +244,7 @@ fn state_cluster(dom: &mut Dom, parent: NodeId, bbox: &mut Option<Rect>, p: &Pai
                 "rect",
                 &[("x", &n(x)), ("y", &n(y)), ("width", &n(w)), ("height", &n(h)), ("fill", "none")],
             );
-            unite(bbox, rect(x, y, w, h));
+            grow(bbox, rect(x, y, w, h));
             Ok(())
         }
         "divider" => {
@@ -285,7 +283,7 @@ fn state_cluster(dom: &mut Dom, parent: NodeId, bbox: &mut Option<Rect>, p: &Pai
                 let (frame, _) = append_sketch(dom, g, &paths);
                 dom.attr(frame, "class", "divider");
                 dom.append(g, "g");
-                unite(bbox, b);
+                grow(bbox, b);
                 return Ok(());
             }
             let inner = dom.append(g, "g");
@@ -301,7 +299,7 @@ fn state_cluster(dom: &mut Dom, parent: NodeId, bbox: &mut Option<Rect>, p: &Pai
                     ("data-look", look),
                 ],
             );
-            unite(bbox, rect(x, y, w, h));
+            grow(bbox, rect(x, y, w, h));
             Ok(())
         }
         _ => {
@@ -379,9 +377,9 @@ fn state_cluster(dom: &mut Dom, parent: NodeId, bbox: &mut Option<Rect>, p: &Pai
                 dom.append(g, "rect");
                 let (frame, _) = append_sketch(dom, g, &body);
                 dom.attr(frame, "class", "inner");
-                unite(bbox, title_box);
-                unite(bbox, body_box);
-                unite(bbox, translated(rect(0.0, 0.0, bw, bh), lx, ly));
+                grow(bbox, title_box);
+                grow(bbox, body_box);
+                grow(bbox, rect(0.0, 0.0, bw, bh).translated(lx, ly));
                 return Ok(());
             }
             let outer = dom.append(g, "g");
@@ -414,8 +412,8 @@ fn state_cluster(dom: &mut Dom, parent: NodeId, bbox: &mut Option<Rect>, p: &Pai
                     ("height", &n(inner_height)),
                 ],
             );
-            unite(bbox, rect(x, y, width, height));
-            unite(bbox, translated(rect(0.0, 0.0, bw, bh), lx, ly));
+            grow(bbox, rect(x, y, width, height));
+            grow(bbox, rect(0.0, 0.0, bw, bh).translated(lx, ly));
             Ok(())
         }
     }

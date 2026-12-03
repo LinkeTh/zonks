@@ -16,7 +16,7 @@
 use serde_json::Value;
 use zonks_num::string::is_whitespace as js_space;
 
-pub use crate::label::sanitize_markup;
+pub(crate) use crate::label::sanitize_markup;
 
 /// `common.sanitizeText(text, config)` with HTML labels.
 pub fn sanitize_text(text: &str, config: &Value) -> Result<String, String> {
@@ -127,24 +127,24 @@ pub fn format_url(link: &str) -> Option<String> {
     (!url.is_empty()).then(|| url.to_owned())
 }
 
-/// A link under the link policy ([`link_scheme_allowed`]), deciding on the
+/// A link under the link policy (`link_scheme_allowed`), deciding on the
 /// decoded URL but returning it as written; `None` when it is refused.
 /// The decoding follows `@braintree/sanitize-url` 7.1.2 (upstream): HTML character references
 /// (decoded as HTML decodes them, hexadecimal ones included), `&tab;` and
 /// `&newline;`, control and invisible characters, escaped whitespace and
 /// percent-encoding are decoded until none is left. Unlike upstream, the
-/// scheme is the one a browser reads ([`browser_scheme`]), in the written
+/// scheme is the one a browser reads (`browser_scheme`), in the written
 /// value and in the decoded one: only `http:`, `https:`, `mailto:`, `tel:`
 /// and scheme-less (relative, fragment) URLs pass, any other scheme is
 /// refused, also behind leading characters that start no URL part
-/// ([`unprefixed`]; upstream refuses `javascript:`, `data:` and `vbscript:`
+/// (`unprefixed`; upstream refuses `javascript:`, `data:` and `vbscript:`
 /// after any leading non-word characters, even in relative paths). The
 /// host of an `http(s):` URL is not checked (upstream refuses one `URL`
 /// cannot parse). Unlike upstream, which returns the decoded URL (an
 /// `http(s):` one normalized by `URL`), the result is the input trimmed with its control and invisible
 /// characters removed: percent-encoding, references and non-ASCII
 /// characters stay as written (no normalization, no punycode). A URL still
-/// encoded after [`MAX_DECODE_ROUNDS`] decoding rounds is refused
+/// encoded after `MAX_DECODE_ROUNDS` decoding rounds is refused
 /// (upstream decodes without a bound), and so is a value that could close
 /// a comment or a raw-text element if the SVG were parsed as HTML.
 pub fn check_link(url: &str) -> Option<String> {
@@ -184,7 +184,7 @@ const MAX_DECODE_ROUNDS: usize = 16;
 
 /// The URL `sanitizeUrl` checks: decoded until no reference, control
 /// character, escape or percent-encoding is left. `None` (the URL is
-/// rejected) when one is still left after [`MAX_DECODE_ROUNDS`] rounds, so
+/// rejected) when one is still left after `MAX_DECODE_ROUNDS` rounds, so
 /// that no scheme can hide behind more layers than are decoded. (Upstream
 /// decodes percent-encoding once before its loop and stops when only
 /// percent-encoding is left; here every round decodes one layer of it and
@@ -210,7 +210,7 @@ fn decoded_for_check(url: &str) -> Option<String> {
 /// `mailto:` or `tel:` URL or as one without a scheme (relative or a
 /// fragment). Every other scheme (`ftp:`, custom ones, `data:`,
 /// `javascript:`, ...) is refused.
-pub fn link_scheme_allowed(url: &str) -> bool {
+pub(crate) fn link_scheme_allowed(url: &str) -> bool {
     browser_scheme(url).is_none_or(|scheme| ["http", "https", "mailto", "tel"].iter().any(|s| scheme.eq_ignore_ascii_case(s)))
 }
 

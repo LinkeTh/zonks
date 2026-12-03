@@ -71,13 +71,9 @@ cargo xtask wasm build
 node crates/zonks-wasm/npm/smoke.mjs [<new directory>]
 ```
 
-The default build fails when the optimised module exceeds 9 MiB
-(`MAX_MODULE` in `xtask/src/wasm.rs`; 8.45 MiB at 0.1.0).
-
 ## Fonts
 
-By default the module bundles no fonts (8.45 MiB; 3.4 MB gzipped, 2.4 MB
-with brotli, the cheapest transfer saving to serve). The build
+By default the module bundles no fonts. The build reports the module size and
 writes the fonts beside it, `target/wasm-pkg/fonts/`, to ship with the module:
 the Liberation set (12 files, 3.9 MiB), then the Noto fallbacks (math,
 symbols, emoji, a CJK subset: 6 files, 5.2 MiB) in the order the library's

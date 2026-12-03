@@ -291,16 +291,6 @@ pub(super) fn align_facing(h: &Hierarchy, scene: &SceneIndex, facts: &EdgeFacts<
     order.sort_by_key(|(key, edges)| (std::cmp::Reverse(edges.len()), *key));
     for ((i, j), edges) in order {
         let across_x = matches!(sides[i].side, Side::Top | Side::Bottom);
-        let cross = |sides: &[SidePorts], k: usize, f: f64| {
-            let s = &sides[k];
-            let o = scene.items[&s.item].outline;
-            let p = s.side.point(o, f);
-            if across_x { p.x } else { p.y }
-        };
-        let fraction = |sides: &[SidePorts], k: usize, at: f64| {
-            let o = scene.items[&sides[k].item].outline;
-            if across_x { (at - o.x) / o.width } else { (at - o.y) / o.height }
-        };
         let mut members: Vec<(usize, usize)> = Vec::new();
         for &edge in &edges {
             if let (Some(p), Some(q)) = (position(i, edge, true), position(j, edge, false)) {
@@ -312,8 +302,14 @@ pub(super) fn align_facing(h: &Hierarchy, scene: &SceneIndex, facts: &EdgeFacts<
         if members.windows(2).any(|w| w[0].1 >= w[1].1) {
             continue;
         }
-        let at_a: Vec<f64> = members.iter().map(|&(p, _)| cross(sides, i, sides[i].ends[p].2)).collect();
-        let at_b: Vec<f64> = members.iter().map(|&(_, q)| cross(sides, j, sides[j].ends[q].2)).collect();
+        let at_a: Vec<f64> = members
+            .iter()
+            .map(|&(p, _)| cross_of(scene, &sides[i], across_x)(sides[i].ends[p].2))
+            .collect();
+        let at_b: Vec<f64> = members
+            .iter()
+            .map(|&(_, q)| cross_of(scene, &sides[j], across_x)(sides[j].ends[q].2))
+            .collect();
         if at_a.iter().zip(&at_b).all(|(a, b)| (a - b).abs() <= EPSILON) {
             continue;
         }
@@ -329,7 +325,7 @@ pub(super) fn align_facing(h: &Hierarchy, scene: &SceneIndex, facts: &EdgeFacts<
                 .zip(&target)
                 .map(|(&(p, q), &at)| {
                     let slot = if first { p } else { q };
-                    (slot, fraction(sides, k, at))
+                    (slot, fraction_of(scene.items[&sides[k].item].outline, across_x, at))
                 })
                 .collect();
             let fits = {
@@ -355,13 +351,7 @@ pub(super) fn align_facing(h: &Hierarchy, scene: &SceneIndex, facts: &EdgeFacts<
         }
         let across_x = matches!(sides[i].side, Side::Top | Side::Bottom);
         let o = scene.items[&sides[i].item].outline;
-        let moved: Vec<(usize, f64)> = members
-            .iter()
-            .map(|&(p, at)| {
-                let f = if across_x { (at - o.x) / o.width } else { (at - o.y) / o.height };
-                (p, f)
-            })
-            .collect();
+        let moved: Vec<(usize, f64)> = members.iter().map(|&(p, at)| (p, fraction_of(o, across_x, at))).collect();
         let fits = {
             let cross = cross_of(scene, &sides[i], across_x);
             let aligned = members.iter().all(|&(p, at)| (cross(sides[i].ends[p].2) - at).abs() <= EPSILON);
@@ -505,6 +495,10 @@ fn cross_of(scene: &SceneIndex, side: &SidePorts, across_x: bool) -> impl Fn(f64
         let p = s.point(o, f);
         if across_x { p.x } else { p.y }
     }
+}
+
+fn fraction_of(o: Rect, across_x: bool, at: f64) -> f64 {
+    if across_x { (at - o.x) / o.width } else { (at - o.y) / o.height }
 }
 
 /// Whether `proposed` fractions keep a side's ports valid. The side's

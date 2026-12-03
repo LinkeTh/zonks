@@ -134,12 +134,15 @@ pub fn input(graph: &MeasuredGraph, options: &LayoutOptions) -> Result<(), Layou
         if !exists(e.source) || !exists(e.target) {
             issue(format!("Unknown endpoint on {:?}", e.id));
         }
-        if options.placement == Placement::Grid && e.min_span > 1 {
+        if options.placement.is_grid() && e.min_span > 1 {
             issue(format!("Minimum rank spans require layered placement on {:?}", e.id));
         }
         if e.min_span == 0 || e.weight == 0 {
             issue(format!("Span and weight must be positive on {:?}", e.id));
         }
+    }
+    if options.placement != Placement::Cells && !sem.cells.is_empty() {
+        issue("Cells require cell placement".into());
     }
     match options.placement {
         Placement::Grid => {
@@ -154,6 +157,17 @@ pub fn input(graph: &MeasuredGraph, options: &LayoutOptions) -> Result<(), Layou
                     issue(format!("Grid alignment members must be declared nodes: {hint:?}"));
                 }
             }
+        }
+        Placement::Cells => {
+            if options.lanes
+                || !sem.rank_constraints.is_empty()
+                || !sem.order_constraints.is_empty()
+                || !sem.same_rank_constraints.is_empty()
+                || !sem.align_constraints.is_empty()
+            {
+                issue("Cell placement requires cells instead of layered constraints, grid alignments or lanes".into());
+            }
+            cells(sem, &node_ids, &group_ids, &mut issue);
         }
         Placement::Layered if !sem.align_constraints.is_empty() => {
             issue("Row and column alignments require grid placement".into());
@@ -225,11 +239,17 @@ pub fn input(graph: &MeasuredGraph, options: &LayoutOptions) -> Result<(), Layou
     measurement_issues(graph, &mut issue);
     terminals::input(graph, &mut issue);
     sides::input(graph, options.placement, &mut issue);
+    let c = options.cells;
     let values = [
         options.node_spacing,
         options.rank_spacing,
         options.edge_clearance,
         options.component_spacing,
+        c.row_gap,
+        c.column_gap,
+        c.cell_gap,
+        c.container_padding,
+        c.title_gap,
     ];
     if values.iter().any(|v| !v.is_finite() || *v < 0.0) || options.edge_clearance <= 0.0 {
         issue("Options must be finite and nonnegative; edge clearance must be positive".into());
@@ -369,7 +389,14 @@ fn measurement_issues(graph: &MeasuredGraph, issue: &mut impl FnMut(String)) {
 /// and one column.
 fn layout_extent(graph: &MeasuredGraph, options: &LayoutOptions) -> f64 {
     let sem = &graph.semantic;
-    let spacing = options.node_spacing + options.rank_spacing + options.component_spacing + options.edge_clearance * 4.0;
+    let c = options.cells;
+    // Each cell item adds at most its gaps and a group's insets.
+    let cells = if options.placement == Placement::Cells {
+        c.row_gap + c.column_gap + c.cell_gap + c.title_gap + 2.0 * (c.container_padding + crate::scope::grid::GROUP_GUTTER)
+    } else {
+        0.0
+    };
+    let spacing = options.node_spacing + options.rank_spacing + options.component_spacing + options.edge_clearance * 4.0 + cells;
     let insets = |i: crate::geometry::Insets| i.top + i.right + i.bottom + i.left;
     graph
         .nodes
@@ -398,6 +425,28 @@ fn layout_extent(graph: &MeasuredGraph, options: &LayoutOptions) -> f64 {
                 .map(|c| f64::from(c.min_span) * (options.rank_spacing + options.edge_clearance * 4.0)),
         )
         .sum()
+}
+
+/// Cell placement's input: one cell for every node and group.
+fn cells(sem: &SemanticGraph, node_ids: &BTreeSet<NodeId>, group_ids: &BTreeSet<GroupId>, issue: &mut dyn FnMut(String)) {
+    let mut seen = BTreeSet::new();
+    for c in &sem.cells {
+        let known = match c.item {
+            Endpoint::Node(id) => node_ids.contains(&id),
+            Endpoint::Group(id) => group_ids.contains(&id),
+        };
+        if !known || !seen.insert(c.item) {
+            issue(format!("Unknown or repeated cell item {:?}", c.item));
+        }
+        let max = crate::scope::grid::MAX_COORDINATE;
+        if [c.row, c.column].into_iter().flatten().any(|v| !(-max..=max).contains(&v)) {
+            issue(format!("Cell coordinates of {:?} must be safe integers", c.item));
+        }
+    }
+    let items = sem.nodes.len() + sem.groups.len();
+    if seen.len() != items {
+        issue("Cell placement needs a cell for every node and group".into());
+    }
 }
 
 /// Lane mode's input: every top-level item is a lane (a group), and no edge
@@ -506,7 +555,7 @@ pub fn scene(graph: &MeasuredGraph, options: &LayoutOptions, scene: &LayoutScene
     lane_bands(&hierarchy, options, scene, &mut issue);
     if options.placement == Placement::Grid {
         grid::scene(&graph.semantic, &hierarchy, &boxes, &mut issue);
-    } else {
+    } else if options.placement == Placement::Layered {
         let same_rank = crate::flat::SameRank::new(&graph.semantic);
         for edge in &hierarchy.edges {
             if let Some((a, b, d, span)) = span_ends(&hierarchy, edge, &same_rank)
@@ -524,12 +573,18 @@ pub fn scene(graph: &MeasuredGraph, options: &LayoutOptions, scene: &LayoutScene
         .map(|e| e.id)
         .collect();
     let labels: BTreeSet<_> = scene.labels.iter().map(|l| l.edge).collect();
-    if expected_labels != labels || labels.len() != scene.labels.len() {
-        issue("label-coverage", "Each visible measured edge label must appear once".into());
+    // An invisible edge's label may appear (on its label vertex), at most once.
+    let hidden = |e: &EdgeId| graph.semantic_edge(*e).is_some_and(|s| !s.visible) && boxes.measured_edges.get(e).is_some_and(|m| m.label.is_some());
+    if !expected_labels.is_subset(&labels) || labels.iter().any(|e| !expected_labels.contains(e) && !hidden(e)) || labels.len() != scene.labels.len()
+    {
+        issue(
+            "label-coverage",
+            "Each visible measured edge label must appear once (an invisible one at most once)".into(),
+        );
     }
     let labels = Labels::new(scene.labels.iter().collect(), options.edge_clearance);
     for (i, label) in scene.labels.iter().enumerate() {
-        if !expected_labels.contains(&label.edge) {
+        if !expected_labels.contains(&label.edge) && !hidden(&label.edge) {
             continue;
         }
         boxes.label(
@@ -682,7 +737,7 @@ pub fn scene(graph: &MeasuredGraph, options: &LayoutOptions, scene: &LayoutScene
             issue("portal-coverage", format!("Missing portal {:?}", p.id));
             continue;
         };
-        if options.placement == Placement::Grid {
+        if options.placement.is_grid() {
             grid::portal(
                 hierarchy_edges[&p.edge],
                 semantic_edges[&p.edge],

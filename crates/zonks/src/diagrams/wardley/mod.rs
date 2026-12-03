@@ -284,7 +284,7 @@ pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfi
         draw_grid(&mut dom, root, &ctx);
     }
     let pos = draw_pipelines(&mut dom, root, &ctx);
-    draw_links(&mut dom, root, &ctx, &pos);
+    draw_links(&mut dom, root, &ctx, &pos)?;
     draw_trends(&mut dom, root, &ctx, &pos);
     draw_nodes(&mut dom, root, &ctx, &pos);
     if !ctx.data.annotations.is_empty() {

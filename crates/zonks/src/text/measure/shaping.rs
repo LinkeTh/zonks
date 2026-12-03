@@ -1,8 +1,9 @@
-//! Shaping (rustybuzz) of text into per-face runs with per-glyph font
+//! Shaping (HarfRust) of text into per-face runs with per-glyph font
 //! fallback, and the advances built on it: a text's advance is the sum of
 //! its shaped glyph advances in `f64`.
 use crate::text::fonts::{Font, FontBook};
 use anyhow::{Context, Result, ensure};
+use read_fonts::TableProvider;
 use std::borrow::Cow;
 use std::sync::Arc;
 
@@ -37,40 +38,21 @@ impl FontRun {
 /// byte ranges with their glyphs, and the ranges holding a missing glyph.
 type Split = (Vec<FontRun>, Vec<std::ops::Range<usize>>);
 
-/// A face for shaping: a variable face at the requested weight (the `wght`
-/// axis follows `font-weight`).
-fn shaping_face<'b>(book: &'b FontBook, face: fontdb::ID, weight: u16) -> Result<Cow<'b, rustybuzz::Face<'b>>> {
-    let mut f = book.face(face).context("invalid font data")?;
-    let wght = rustybuzz::ttf_parser::Tag::from_bytes(b"wght");
-    if f.variation_axes().into_iter().any(|a| a.tag == wght) {
-        f.to_mut().set_variations(&[rustybuzz::Variation {
-            tag: wght,
-            value: f32::from(weight),
-        }]);
-    }
-    Ok(f)
-}
-
 fn shape_split(book: &FontBook, face: fontdb::ID, weight: u16, text: &str, base: usize) -> Result<Split> {
-    let f = shaping_face(book, face, weight)?;
-    let mut buffer = rustybuzz::UnicodeBuffer::new();
+    let f = book.face(face).context("invalid font data")?;
+    let mut buffer = harfrust::Buffer::new();
     buffer.push_str(text);
     buffer.guess_segment_properties();
     ensure!(
-        buffer.direction() == rustybuzz::Direction::LeftToRight,
+        buffer.direction() == harfrust::Direction::LeftToRight,
         "right-to-left text is not implemented"
     );
-    // `rustybuzz::shape` with the face's kept plan for these properties
-    // (the script it guessed, `None` where the public accessor says
-    // unknown; no language is guessed).
-    let script = Some(buffer.script()).filter(|s| *s != rustybuzz::script::UNKNOWN);
-    let plan = book.shape_plan(face, &f, weight, buffer.direction(), script, buffer.language());
-    let shaped = rustybuzz::shape_with_plan(&f, &plan, buffer);
+    f.shape(&mut buffer, Some(weight))?;
     // Fallback retries a whole cluster when any of its glyphs is missing.
     // Gather neighboring clusters with the same coverage before allocating
     // the run's glyphs so their exact length is known.
-    let infos = shaped.glyph_infos();
-    let positions = shaped.glyph_positions();
+    let infos = buffer.glyph_infos();
+    let positions = buffer.glyph_positions();
     let mut clusters = infos
         .chunk_by(|a, b| a.cluster == b.cluster)
         .map(|cluster| (cluster.len(), cluster.iter().all(|g| g.glyph_id != 0)))
@@ -97,7 +79,7 @@ fn shape_split(book: &FontBook, face: fontdb::ID, weight: u16, text: &str, base:
             covered.push(FontRun {
                 range,
                 glyphs,
-                units_per_em: f.units_per_em() as u16,
+                units_per_em: f.font.units_per_em(),
                 face,
             });
         } else {
@@ -244,14 +226,20 @@ fn replaced(c: char) -> bool {
 /// A run of the face's missing glyph (glyph 0) over `range`.
 fn missing_glyph(book: &FontBook, face: fontdb::ID, range: std::ops::Range<usize>) -> Result<FontRun> {
     let f = book.face(face).context("invalid font data")?;
-    let advance = f.glyph_hor_advance(rustybuzz::ttf_parser::GlyphId(0)).unwrap_or(0);
+    let advance = f
+        .font
+        .tables()
+        .hmtx()
+        .ok()
+        .and_then(|t| t.advance(harfrust::GlyphId::NOTDEF))
+        .unwrap_or(0);
     Ok(FontRun {
         glyphs: Box::new([Glyph {
             advance: i32::from(advance),
             cluster: 0,
         }]),
         range,
-        units_per_em: f.units_per_em() as u16,
+        units_per_em: f.font.units_per_em(),
         face,
     })
 }

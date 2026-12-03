@@ -164,6 +164,7 @@ enum R {
     GraphKw,
     FlowchartKw,
     AgentflowBeta,
+    Agentflow,
     Subgraph,
     Flow,
     Connector,
@@ -320,7 +321,7 @@ fn agentflow_override(r: R) -> Option<&'static [R]> {
     Some(match r {
         // The diagram keyword, and `flow`, `connector` and `global` where
         // `subgraph` is.
-        R::FlowchartElk => &[R::AgentflowBeta],
+        R::FlowchartElk => &[R::AgentflowBeta, R::Agentflow],
         R::SwimlaneBeta | R::GraphKw | R::FlowchartKw => &[],
         R::Subgraph => &[R::Flow, R::Connector, R::Global],
         R::End => &[R::EndLine],
@@ -665,6 +666,19 @@ fn apply(r: R, lx: &mut Lx<'_>, rest: &str, first_graph: &mut bool) -> Rule<K> {
                 lx.begin(S::Dir);
             }
             Some((len, Some(K::Graph)))
+        }
+        // `"agentflow"(?=[\s;]|$)`: the header keyword the first time,
+        // after that an ordinary word.
+        R::Agentflow => {
+            let after = rest.strip_prefix("agentflow")?;
+            if !(after.is_empty() || after.starts_with(|c| js_space(c) || c == ';')) {
+                return None;
+            }
+            if std::mem::take(first_graph) {
+                lx.begin(S::Dir);
+                return Some((9, Some(K::Graph)));
+            }
+            Some((9, Some(K::NodeString)))
         }
         R::Subgraph => tok(keyword(rest, "subgraph"), K::Subgraph),
         R::Flow => tok(keyword(rest, "flow"), K::Flow),

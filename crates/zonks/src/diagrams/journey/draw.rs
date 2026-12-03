@@ -3,12 +3,9 @@
 
 use super::{Draw, Task};
 use crate::output::dom::{Dom, NodeId, num};
+use crate::text::measure::split_line_breaks;
 use anyhow::{Context, Result, bail, ensure};
 use std::f64::consts::PI;
-use std::sync::LazyLock;
-
-/// `/<br\s*\/?>/gi`.
-static BR: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"(?i)<br\s*/?>").expect("br regex"));
 
 impl Draw<'_> {
     /// `getBoundingClientRect().width` of a start-anchored text at `x` in
@@ -89,7 +86,7 @@ impl Draw<'_> {
     /// `byTspan`.
     #[expect(clippy::too_many_arguments)]
     fn tspans(&mut self, g: NodeId, content: &str, x: f64, y: f64, w: f64, h: f64, class: &str, colour: Option<&str>) -> Result<()> {
-        let lines: Vec<&str> = BR.split(content).collect();
+        let lines = split_line_breaks(content);
         let size = self.conf.task_font_size;
         for (i, line) in lines.iter().enumerate() {
             let dy = i as f64 * size - (size * (lines.len() - 1) as f64) / 2.0;
@@ -198,7 +195,7 @@ pub(super) fn actor_legend(d: &mut Draw, names: &[String], colours: &[String]) -
             d.dom.attr(t, "x", num(x));
             d.dom.attr(t, "y", num(y_pos + 7.0 + index as f64 * 20.0));
             d.dom.attr(t, "class", "legend");
-            let text = crate::text::sanitize::text_value(&BR.replace_all(line, " "));
+            let text = crate::text::sanitize::text_value(&split_line_breaks(line).join(" "));
             let s = d.dom.append(t, "tspan");
             let tx = x + d.conf.box_text_margin * 2.0;
             d.dom.attr(s, "x", num(tx));

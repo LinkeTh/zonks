@@ -20,6 +20,7 @@ fn short_jogs_and_marker_stubs_share_at_most_half_a_run() {
             x: None,
             y: None,
             curve: "rounded",
+            radius: 5.0,
             data_points: None,
             terminal_centers: vec![],
         };

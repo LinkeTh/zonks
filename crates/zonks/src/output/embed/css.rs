@@ -14,7 +14,7 @@
 //! a `var()` reads) under a selector outside this subset, and a winning
 //! `font` shorthand, fail explicitly.
 //!
-//! [`Sheet::parse_all`] keeps every declaration instead, for inlining the
+//! [`Keep::All`] keeps every declaration instead, for inlining the
 //! cascade into `style` attributes (`super::inline`); there any selector
 //! outside the subset fails.
 use anyhow::{Context, Result, bail, ensure};
@@ -108,8 +108,9 @@ fn relevant(name: &str, referenced: &BTreeSet<String>) -> bool {
 
 /// Which rules a [`Sheet`] keeps.
 #[derive(Clone, Copy)]
-enum Keep<'a> {
-    /// Font properties and the custom properties `var()`s read; a selector
+pub(super) enum Keep<'a> {
+    /// Font properties and the custom properties `var()`s read (these
+    /// names: those some `var()` of the document reads); a selector
     /// outside the subset fails.
     Fonts(&'a BTreeSet<String>),
     /// Every declaration; a selector outside the subset fails.
@@ -135,23 +136,12 @@ pub(super) struct Specified {
 type Rank = (u8, (u32, u32, u32), usize);
 
 impl Sheet {
-    /// The rules of the `<style>` elements of `doc`; `referenced` are the
-    /// custom property names some `var()` of the document reads.
-    pub(super) fn parse(doc: &roxmltree::Document, referenced: &BTreeSet<String>) -> Result<Self> {
+    /// The rules of the `<style>` elements of `doc` that `keep` keeps.
+    pub(super) fn parse(doc: &roxmltree::Document, keep: Keep<'_>) -> Result<Self> {
         let mut rules = vec![];
         for style in doc.descendants().filter(|n| n.is_element() && n.tag_name().name() == "style") {
             let text: String = style.children().filter_map(|c| c.text()).collect();
-            parse_rules(&strip_comments(&text), Keep::Fonts(referenced), &mut rules)?;
-        }
-        Ok(Self { rules })
-    }
-
-    /// Every rule of the `<style>` elements of `doc` (see [`Keep::All`]).
-    pub(super) fn parse_all(doc: &roxmltree::Document) -> Result<Self> {
-        let mut rules = vec![];
-        for style in doc.descendants().filter(|n| n.is_element() && n.tag_name().name() == "style") {
-            let text: String = style.children().filter_map(|c| c.text()).collect();
-            parse_rules(&strip_comments(&text), Keep::All, &mut rules)?;
+            parse_rules(&strip_comments(&text), keep, &mut rules)?;
         }
         Ok(Self { rules })
     }
@@ -208,7 +198,7 @@ impl Sheet {
         let declarations = winners
             .into_iter()
             .filter(|(name, _)| !name.starts_with("--"))
-            .filter_map(|(name, (_, value))| Some((name, substitute(&value, &vars, 0).ok()?)))
+            .filter_map(|(name, (_, value))| Some((name, substitute(&value, &vars).ok()?)))
             .collect();
         Specified {
             declarations,
@@ -234,7 +224,7 @@ impl Sheet {
             let Some((_, value)) = winners.get(name) else {
                 return Ok(None);
             };
-            let value = substitute(value, &vars, 0)?;
+            let value = substitute(value, &vars)?;
             let value = value.trim();
             Ok((!matches!(value, "inherit" | "unset")).then(|| value.to_owned()))
         };
@@ -279,41 +269,64 @@ impl Sheet {
     }
 }
 
+/// `var()` substitutions one declaration may make, and the bytes its value may
+/// grow to, so references that fan out (sibling `var()`s on every level) fail
+/// instead of expanding exponentially.
+const SUBSTITUTIONS: usize = 10_000;
+const SUBSTITUTED_BYTES: usize = 1 << 20;
+
 /// `value` with its `var(--name[, fallback])` references replaced.
-fn substitute(value: &str, vars: &BTreeMap<String, String>, depth: usize) -> Result<String> {
-    let Some(at) = value.find("var(") else {
-        return Ok(value.to_owned());
-    };
-    ensure!(depth < 16, "cyclic CSS custom properties in {value:?}");
-    let inner_start = at + "var(".len();
-    let mut level = 1;
-    let mut end = None;
-    for (i, c) in value[inner_start..].char_indices() {
-        match c {
-            '(' => level += 1,
-            ')' => {
-                level -= 1;
-                if level == 0 {
-                    end = Some(inner_start + i);
-                    break;
+fn substitute(value: &str, vars: &BTreeMap<String, String>) -> Result<String> {
+    let mut budget = SUBSTITUTIONS;
+    substitute_in(value, vars, 0, &mut budget)
+}
+
+fn substitute_in(value: &str, vars: &BTreeMap<String, String>, depth: usize, budget: &mut usize) -> Result<String> {
+    let mut out = String::new();
+    let mut rest = value;
+    // Sibling references are a loop; only nested ones add depth.
+    while let Some(at) = rest.find("var(") {
+        ensure!(depth < 16, "cyclic CSS custom properties in {value:?}");
+        *budget = budget
+            .checked_sub(1)
+            .with_context(|| format!("too many CSS var() substitutions in {value:?}"))?;
+        let inner_start = at + "var(".len();
+        let mut level = 1;
+        let mut end = None;
+        for (i, c) in rest[inner_start..].char_indices() {
+            match c {
+                '(' => level += 1,
+                ')' => {
+                    level -= 1;
+                    if level == 0 {
+                        end = Some(inner_start + i);
+                        break;
+                    }
                 }
+                _ => {}
             }
-            _ => {}
         }
+        let end = end.with_context(|| format!("unterminated var() in {value:?}"))?;
+        let inner = &rest[inner_start..end];
+        let (name, fallback) = match inner.split_once(',') {
+            Some((name, fallback)) => (name.trim(), Some(fallback.trim())),
+            None => (inner.trim(), None),
+        };
+        let replacement = match (vars.get(name), fallback) {
+            (Some(v), _) => substitute_in(v, vars, depth + 1, budget)?,
+            (None, Some(f)) => substitute_in(f, vars, depth + 1, budget)?,
+            (None, None) => bail!("CSS custom property {name} is not defined"),
+        };
+        out.push_str(&rest[..at]);
+        out.push_str(&replacement);
+        ensure!(
+            out.len() <= SUBSTITUTED_BYTES,
+            "CSS var() substitutions in {value:?} grow past {SUBSTITUTED_BYTES} bytes"
+        );
+        rest = &rest[end + 1..];
     }
-    let end = end.with_context(|| format!("unterminated var() in {value:?}"))?;
-    let inner = &value[inner_start..end];
-    let (name, fallback) = match inner.split_once(',') {
-        Some((name, fallback)) => (name.trim(), Some(fallback.trim())),
-        None => (inner.trim(), None),
-    };
-    let replacement = match (vars.get(name), fallback) {
-        (Some(v), _) => substitute(v, vars, depth + 1)?,
-        (None, Some(f)) => substitute(f, vars, depth + 1)?,
-        (None, None) => bail!("CSS custom property {name} is not defined"),
-    };
-    let rest = substitute(&value[end + 1..], vars, depth + 1)?;
-    Ok(format!("{}{replacement}{rest}", &value[..at]))
+    out.push_str(rest);
+    Ok(out)
 }
 
 /// The custom property names `var()` reads in `text`.
@@ -750,7 +763,8 @@ impl Pseudo {
                 if *a == 0 {
                     index == *b
                 } else {
-                    let n = index - b;
+                    // i128: `index - b` and `n / a` overflow i64 at its extremes.
+                    let (n, a) = (i128::from(index) - i128::from(*b), i128::from(*a));
                     n % a == 0 && n / a >= 0
                 }
             }

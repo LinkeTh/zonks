@@ -182,7 +182,7 @@ fn css_supports_color(value: &str) -> Res<bool> {
     if lower.is_empty() {
         return Ok(false);
     }
-    if crate::theme::classes::is_named_color(&lower) || matches!(lower.as_str(), "transparent" | "currentcolor") {
+    if zonks_html::style_attribute::is_named_colour(&lower) || matches!(lower.as_str(), "transparent" | "currentcolor") {
         return Ok(true);
     }
     const BROWSER_DEPENDENT: &[&str] = &[

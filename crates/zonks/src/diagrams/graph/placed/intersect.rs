@@ -6,6 +6,11 @@ use crate::diagrams::graph::measure::Outline;
 pub(crate) fn intersect_outline(outline: &Outline, x: f64, y: f64, w: f64, h: f64, point: P) -> P {
     match outline {
         Outline::Rect => intersect_rect(x, y, w, h, point),
+        Outline::Body { w, h, diamond: false } => intersect_rect(x, y, *w, *h, point),
+        Outline::Body { w, h, diamond: true } => {
+            let points = [(w / 2.0, 0.0), (*w, -h / 2.0), (w / 2.0, -h), (0.0, -h / 2.0)];
+            intersect_polygon(x, y, *w, *h, &points, point)
+        }
         Outline::Circle(r) => intersect_ellipse(x, y, *r, *r, point),
         Outline::Ellipse { rx, ry } => intersect_ellipse(x, y, *rx, *ry, point),
         Outline::Polygon(points) => intersect_polygon(x, y, w, h, points, point),

@@ -5,8 +5,8 @@
 //! ([`super::html_tree`]), checks every node against the subset and
 //! returns the tree serialized. Known elements outside the subset,
 //! presentational attributes that would change the rendering
-//! ([`PRESENTATIONAL`]) and subset attributes with values outside their
-//! rules fail explicitly. Elements of unknown names ([`KNOWN_ELEMENTS`])
+//! (`PRESENTATIONAL`) and subset attributes with values outside their
+//! rules fail explicitly. Elements of unknown names (`KNOWN_ELEMENTS`)
 //! are unwrapped as DOMPurify unwraps them: the element and its attributes
 //! are dropped, its children are kept and checked as usual.
 //! Every other attribute (event handlers, `srcdoc`, `xlink:href`,
@@ -20,7 +20,7 @@
 //!   `i`/`em`, `code`, `u`, `s`/`del`, `sup`/`sub`, `span`, `br`, `p` (the
 //!   markdown paragraphs), `a`, `img`;
 //! - on every element: `title` (text), `class` and `id` (identifiers),
-//!   `style` (per-property allowlist [`STYLE_PROPERTIES`], values of
+//!   `style` (per-property allowlist `STYLE_PROPERTIES`, values of
 //!   numbers, lengths, identifiers, hash colours and colour functions
 //!   only), `dir` (`ltr`, `rtl`, `auto`), `lang` (a language tag),
 //!   `data-*` and `aria-*` (text);
@@ -39,12 +39,12 @@
 //! XML does not allow (from references such as `&#1;`) fail.
 //!
 //! Resources are bounded before and during parsing: markup longer than
-//! [`MAX_MARKUP_BYTES`] or with more than [`MAX_TAGS`] tags fails in the
+//! `MAX_MARKUP_BYTES` or with more than `MAX_TAGS` tags fails in the
 //! gate, and tree construction stops with an error once it has created
-//! [`MAX_NODES`] nodes (misnested formatting elements are reconstructed
+//! `MAX_NODES` nodes (misnested formatting elements are reconstructed
 //! in every later paragraph, so a tree can outgrow its source).
 use super::html_tree::{Ampersand, Kind, NodeId, Token, Tree, ampersand_contexts, tokens};
-use super::style_attribute::{Component, declarations};
+use super::style_attribute::{Component, colour_function, declarations};
 use zonks_num::string::trim as js_trim;
 
 /// The elements of the label subset.
@@ -69,7 +69,7 @@ pub const ELEMENTS: &[&str] = &[
 /// its children are kept (DOMPurify's `KEEP_CONTENT`; none of its
 /// `FORBID_CONTENTS` names is unknown, and custom elements are not allowed
 /// by Mermaid's configuration).
-pub const KNOWN_ELEMENTS: &[&str] = &[
+pub(crate) const KNOWN_ELEMENTS: &[&str] = &[
     "a",
     "abbr",
     "acronym",
@@ -352,7 +352,7 @@ pub const KNOWN_ELEMENTS: &[&str] = &[
 ];
 
 /// DOMPurify's `FORBID_CONTENTS`: elements it removes with their
-/// content. All are in [`KNOWN_ELEMENTS`], so they fail here.
+/// content. All are in `KNOWN_ELEMENTS`, so they fail here.
 pub const FORBID_CONTENTS: &[&str] = &[
     "annotation-xml",
     "audio",
@@ -384,8 +384,8 @@ pub const FORBID_CONTENTS: &[&str] = &[
 
 /// Whether `name` (a tag name as the tokenizer gives it, ASCII lower case)
 /// is unknown: neither an HTML, SVG nor MathML element name
-/// ([`KNOWN_ELEMENTS`]).
-pub fn is_unknown_element(name: &str) -> bool {
+/// (`KNOWN_ELEMENTS`).
+pub(crate) fn is_unknown_element(name: &str) -> bool {
     KNOWN_ELEMENTS.binary_search(&name).is_err()
 }
 
@@ -393,11 +393,11 @@ pub fn is_unknown_element(name: &str) -> bool {
 /// backgrounds) and a paragraph's line height and vertical margins (the
 /// measurers check the values further). Custom properties (`--x`) are
 /// allowed too: nothing reads them.
-pub const STYLE_PROPERTIES: &[&str] = &["color", "background", "background-color", "line-height", "margin-top", "margin-bottom"];
+pub(crate) const STYLE_PROPERTIES: &[&str] = &["color", "background", "background-color", "line-height", "margin-top", "margin-bottom"];
 
 /// Presentational attributes outside the subset that would change how a
 /// label looks: rejected rather than removed.
-pub const PRESENTATIONAL: &[&str] = &[
+pub(crate) const PRESENTATIONAL: &[&str] = &[
     "hidden",
     "align",
     "valign",
@@ -419,18 +419,18 @@ pub const MAX_DEPTH: usize = 32;
 /// The longest label markup (in bytes) the sanitizer parses: above what a
 /// label of the engine's longest source (1 MiB) becomes once entity
 /// placeholders (up to four times their source) are encoded.
-pub const MAX_MARKUP_BYTES: usize = 8 << 20;
+pub(crate) const MAX_MARKUP_BYTES: usize = 8 << 20;
 
 /// The most tags (start and end) label markup may have.
-pub const MAX_TAGS: usize = 2048;
+pub(crate) const MAX_TAGS: usize = 2048;
 
 /// The most nodes tree construction may create for label markup.
-pub const MAX_NODES: usize = 4 * MAX_TAGS;
+pub(crate) const MAX_NODES: usize = 4 * MAX_TAGS;
 
 /// The label markup `dirty` checked against the subset and serialized
 /// (`innerHTML` of the parsed fragment). Text without `<` is returned as
 /// it is.
-pub fn sanitize_markup(dirty: &str) -> Result<String, String> {
+pub(crate) fn sanitize_markup(dirty: &str) -> Result<String, String> {
     if !dirty.contains('<') {
         return Ok(dirty.to_owned());
     }
@@ -474,7 +474,7 @@ fn plain_text(text: &str) -> bool {
         .all(|c| super::entities::xml_char(c) && !matches!(c, '<' | '>' | '&' | '\r' | '\u{7f}' | '\u{a0}') && (c >= ' ' || matches!(c, '\t' | '\n')))
 }
 
-/// The token gate: at most [`MAX_TAGS`] tags, of [`ELEMENTS`] or unknown
+/// The token gate: at most `MAX_TAGS` tags, of [`ELEMENTS`] or unknown
 /// names only (unknown names do not change the tokenizer state), no
 /// comments, doctypes or NUL characters, and named character references
 /// in text and in every attribute value of elements that remain (also of
@@ -620,7 +620,7 @@ fn xml_text(text: &str) -> Result<(), String> {
 /// The checked value of attribute `name` on element `tag`: `None` when
 /// the attribute is removed (outside the subset, or a link the policy
 /// refuses); an error for a subset value outside its rules or a
-/// [`PRESENTATIONAL`] attribute.
+/// `PRESENTATIONAL` attribute.
 fn attribute(tag: &str, name: &str, value: &str) -> Result<Option<String>, String> {
     let keep = |ok: bool| {
         if ok {
@@ -654,7 +654,7 @@ fn attribute(tag: &str, name: &str, value: &str) -> Result<Option<String>, Strin
     }
 }
 
-/// A raster `data:image/…` URI: one of [`RASTER_TYPES`] (any case), as a
+/// A raster `data:image/…` URI: one of `RASTER_TYPES` (any case), as a
 /// browser's URL parser reads it (leading whitespace trimmed; tabs and line
 /// breaks anywhere removed, so `s<TAB>vg+xml` is SVG and refused).
 pub fn data_image(value: &str) -> bool {
@@ -694,7 +694,7 @@ fn dimension(s: &str) -> bool {
         && frac.is_none_or(|f| f.chars().all(|c| c.is_ascii_digit()))
 }
 
-/// An inline `style`: declarations of [`STYLE_PROPERTIES`] (or custom
+/// An inline `style`: declarations of `STYLE_PROPERTIES` (or custom
 /// properties; empty values are skipped) whose values hold only numbers, lengths, percentages,
 /// identifiers, hash colours and the colour functions `rgb`, `rgba`,
 /// `hsl`, `hsla`. `url()`, `expression()`, `image-set()`, `var()`, strings,
@@ -718,62 +718,6 @@ fn check_style(style: &str) -> Result<(), String> {
         }
     }
     Ok(())
-}
-
-/// A colour function call whose arguments follow its grammar: `rgb`/`rgba`
-/// with three numbers or three percentages separated by commas, or three
-/// numbers or percentages separated by spaces; `hsl`/`hsla` with a hue (a
-/// number or an angle) and two percentages separated by commas, or a hue
-/// and two numbers or percentages separated by spaces; an optional alpha
-/// (a number or percentage) after a fourth comma or a `/`. Identifiers
-/// (`none`, relative colours), nested functions, strings and blocks fail.
-fn colour_function(name: &str, arguments: &[Component]) -> bool {
-    let finite = |c: &Component| match c {
-        Component::Number(n) | Component::Percentage(n) | Component::Dimension(n, _) => n.is_finite(),
-        _ => false,
-    };
-    let number = |c: &Component| matches!(c, Component::Number(_)) && finite(c);
-    let percentage = |c: &Component| matches!(c, Component::Percentage(_)) && finite(c);
-    let number_or_percentage = |c: &Component| number(c) || percentage(c);
-    let hue = |c: &Component| {
-        number(c)
-            || matches!(c, Component::Dimension(_, unit)
-                if matches!(unit.as_str(), "deg" | "grad" | "rad" | "turn"))
-                && finite(c)
-    };
-    let hsl = match name {
-        "rgb" | "rgba" => false,
-        "hsl" | "hsla" => true,
-        _ => return false,
-    };
-    let (channels, alpha) = if arguments.contains(&Component::Comma) {
-        // Legacy syntax: `a, b, c[, alpha]`.
-        let items: Vec<&[Component]> = arguments.split(|c| *c == Component::Comma).collect();
-        if !matches!(items.len(), 3 | 4) || items.iter().any(|i| i.len() != 1) {
-            return false;
-        }
-        let values: Vec<&Component> = items.iter().map(|i| &i[0]).collect();
-        let channels_ok = if hsl {
-            hue(values[0]) && percentage(values[1]) && percentage(values[2])
-        } else {
-            values[..3].iter().all(|c| number(c)) || values[..3].iter().all(|c| percentage(c))
-        };
-        (channels_ok, values.get(3).copied())
-    } else {
-        // Modern syntax: `a b c[ / alpha]`.
-        let (channels, alpha) = match arguments {
-            [a, b, c] => ([a, b, c], None),
-            [a, b, c, Component::Delim('/'), alpha] => ([a, b, c], Some(alpha)),
-            _ => return false,
-        };
-        let channels_ok = if hsl {
-            hue(channels[0]) && channels[1..].iter().all(|c| number_or_percentage(c))
-        } else {
-            channels.iter().all(|c| number_or_percentage(c))
-        };
-        (channels_ok, alpha)
-    };
-    channels && alpha.is_none_or(number_or_percentage)
 }
 
 /// `data-` followed by name characters (`[-\w.·-￿]+`).

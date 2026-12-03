@@ -49,7 +49,6 @@ pub(super) fn labels(
     // beside a dock keeps clear of them too, whichever edge comes first.
     let hosted: Vec<Rect> = (h.edges.iter())
         .filter(|edge| h.layout_owner(edge) == id)
-        .filter(|edge| graph.semantic_edge(edge.edge).is_some_and(|e| e.visible))
         .filter_map(|edge| {
             let size = graph.edge(edge.edge).label?;
             let order = scope.segments.iter().position(|s| s.edge == edge.edge)?;
@@ -62,9 +61,6 @@ pub(super) fn labels(
             continue;
         }
         let semantic = graph.semantic_edge(edge.edge).expect("a validated edge");
-        if !semantic.visible {
-            continue;
-        }
         if let Some(size) = graph.edge(edge.edge).label {
             let mut host_direction = direction;
             // A label vertex places the label on its connector's line; the
@@ -79,6 +75,12 @@ pub(super) fn labels(
                     host_direction = if arcs[k].reversed { direction.opposite() } else { direction };
                     place::physical(x[v], along[v], size, direction, cursor).translated(origin)
                 });
+            // An invisible edge's label is drawn where its label vertex
+            // reserved room; without one it takes none (the painter puts it
+            // on the straight line between its ends).
+            if !semantic.visible && gap_host.is_none() {
+                continue;
+            }
             // Without a label vertex (a loop, or a segment to this scope's
             // own boundary) the label sits just beyond its child's dock, with
             // the carrier along the dock normal. The shelf below the scope is

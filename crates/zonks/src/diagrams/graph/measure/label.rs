@@ -363,10 +363,7 @@ impl Measure<'_> {
                     w: b.width,
                     h: b.height,
                 };
-                union = Some(match union {
-                    None => r,
-                    Some(u) => crate::svg::path::union(u, r),
-                });
+                crate::output::dom::bbox::grow(&mut union, r);
             }
             let b = union.context("empty C4 label section")?;
             rendered.push((class, b, label));
@@ -395,11 +392,7 @@ impl Measure<'_> {
                     markup.remove_attr(word, "font-weight");
                 }
             }
-            let moved = b.translated(tx, ty);
-            union = Some(match union {
-                None => moved,
-                Some(u) => crate::svg::path::union(u, moved),
-            });
+            crate::output::dom::bbox::grow(&mut union, b.translated(tx, ty));
             y += bh + SECTION_GAP;
         }
         let total_height = if rendered.is_empty() { 0.0 } else { y - SECTION_GAP };

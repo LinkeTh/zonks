@@ -2,6 +2,33 @@
 use crate::{docks::PortSpec, geometry::*, hierarchy::*, model::*, repair::Repairs};
 use std::collections::{BTreeMap, BTreeSet};
 
+/// Mermaid's `orderedSelfLoopSides` for a node's next loop under authored
+/// grid placement: left, right, top, bottom, the side with the fewest ends
+/// (`count`: connector ends and earlier loops, one each) first, ties in
+/// that order; the first of them with room for it (`load` up to 1, as in
+/// `end_sides`), else the least loaded.
+pub(crate) fn grid_loop_side(count: &dyn Fn(Side) -> usize, load: &dyn Fn(Side) -> f64) -> Side {
+    let mut order = [Side::Left, Side::Right, Side::Top, Side::Bottom];
+    order.sort_by_key(|&at| count(at));
+    (order.into_iter().find(|&at| load(at) <= 1.0))
+        .unwrap_or_else(|| order.into_iter().min_by(|&x, &y| load(x).total_cmp(&load(y))).expect("four sides"))
+}
+
+/// What a node side's ends (`specs`) and one more loop (`pair`) need of the
+/// side's room, as a share of it (`end_sides`: room is a share up to 1).
+/// With `alone_fits`, a loop alone on a side always fits (a route never
+/// clears its own arrowheads); without it, its two ports still need room
+/// (Mermaid's grid order tries an empty short side first).
+pub(crate) fn side_load(shape: &Shape, size: Size, at: Side, specs: &[PortSpec], pair: &[PortSpec; 2], clearance: f64, alone_fits: bool) -> f64 {
+    if specs.is_empty() && alone_fits {
+        return 0.0;
+    }
+    let outline = Rect::new(0.0, 0.0, size.width, size.height);
+    let widest = crate::docks::pitch(specs.iter().chain(pair).map(|p| &p.marker), clearance);
+    let need = (specs.len().max(1) + 1) as f64 * widest;
+    need / (0.9 * own_part(shape, outline, at)).max(EPSILON)
+}
+
 pub(crate) fn set_max(insets: &mut Insets, side: Side, value: f64) {
     let slot = match side {
         Side::Top => &mut insets.top,
@@ -101,7 +128,7 @@ pub(crate) fn portal_face(h: &Hierarchy, repairs: &Repairs, faces: &BTreeMap<Por
         return PortalFace::Side(repaired(side));
     }
     let Some((leaving, other)) = portal_end(h, portal) else {
-        let e = h.edges.iter().find(|e| e.edge == portal.edge).unwrap();
+        let e = h.edge_plan(portal.edge).unwrap();
         let direction = h[h.scope(Some(portal.group))].direction;
         let boundary = Terminal::Boundary(portal.id);
         return PortalFace::Side(repaired(if e.segments[0].source == boundary {
@@ -245,6 +272,8 @@ impl EndSides {
 /// keeps its documented side, and so does every loop under
 /// `Repairs::documented_loops`. Repairs rotate the chosen side. `feedback`
 /// orients a connector between two items as the caller ranks them.
+/// Under authored grid placement a node's loop takes Mermaid's side order
+/// instead (`grid_loop_side`), still only a side with room.
 pub(crate) fn end_sides(
     graph: &MeasuredGraph,
     h: &Hierarchy,
@@ -395,6 +424,8 @@ pub(crate) fn end_sides(
     let mut result = BTreeMap::new();
     // The sides hosting a labeled loop's label, by item.
     let mut labels = std::collections::BTreeSet::new();
+    // The loops docked so far by item and (rotated) side.
+    let mut grid_loops = BTreeMap::<(Endpoint, Side), usize>::new();
     for (edge, item, end) in loops {
         let m = graph.edge(edge);
         let pair = [
@@ -413,48 +444,51 @@ pub(crate) fn end_sides(
             Endpoint::Node(_) if repairs.documented_loops => documented,
             Endpoint::Node(id) => {
                 let node = graph.node(id);
-                let outline = Rect::new(0.0, 0.0, node.size.width, node.size.height);
                 // Candidates name sides before repairs rotate them; the
                 // ends, labels and outline are those of the rotated side.
                 let rotated = |at: Side| repairs.terminal_side(scope, edge, at);
                 // What the side's ends with this loop need of its room.
-                let load = |at: Side| {
-                    let at = rotated(at);
-                    let specs = ends.get(&(item, at)).map_or(&[][..], Vec::as_slice);
-                    // Alone on a side, a loop's two ends always fit (a
-                    // route never clears its own arrowheads).
-                    if specs.is_empty() {
-                        return 0.0;
-                    }
-                    let widest = crate::docks::pitch(specs.iter().chain(&pair).map(|p| &p.marker), clearance);
-                    let need = (specs.len() + 1) as f64 * widest;
-                    need / (0.9 * own_part(&node.shape, outline, at)).max(EPSILON)
+                let load = |at: Side, alone_fits: bool| {
+                    let specs = ends.get(&(item, rotated(at))).map_or(&[][..], Vec::as_slice);
+                    side_load(&node.shape, node.size, rotated(at), specs, &pair, clearance, alone_fits)
                 };
-                // The flow side with fewer ends first (the outgoing one on
-                // a tie).
-                let count = |at: Side| ends.get(&(item, rotated(at))).map_or(0, Vec::len);
-                let mut flow = [direction.outgoing(), direction.incoming()];
-                if count(flow[1]) < count(flow[0]) {
-                    flow.swap(0, 1);
+                if repairs.placement() == Placement::Cells && m.label.is_some() {
+                    // Authored grid cells dock a loop as Mermaid's grid
+                    // does, counting a loop (two specs in `ends`) once; each
+                    // docked loop adds one to `grid_loops`, so no underflow.
+                    let count = |at: Side| {
+                        let at = rotated(at);
+                        ends.get(&(item, at)).map_or(0, Vec::len) - grid_loops.get(&(item, at)).copied().unwrap_or(0)
+                    };
+                    grid_loop_side(&count, &|at| load(at, false))
+                } else {
+                    // The flow side with fewer ends first (the outgoing one on
+                    // a tie).
+                    let count = |at: Side| ends.get(&(item, rotated(at))).map_or(0, Vec::len);
+                    let mut flow = [direction.outgoing(), direction.incoming()];
+                    if count(flow[1]) < count(flow[0]) {
+                        flow.swap(0, 1);
+                    }
+                    let order = [documented, documented.opposite(), flow[0], flow[1]];
+                    // A labeled loop's label sits beside its side, centered on
+                    // its port: two there would overlap, so a labeled loop
+                    // first looks across the flow for a side with room and
+                    // without one (never onto a flow side for it).
+                    let labeled = m.label.is_some();
+                    let free = |at: Side| !labeled || !labels.contains(&(item, rotated(at)));
+                    order
+                        .iter()
+                        .copied()
+                        .take(2)
+                        .find(|&at| free(at) && load(at, true) <= 1.0)
+                        .or_else(|| order.iter().copied().find(|&at| load(at, true) <= 1.0))
+                        .unwrap_or_else(|| order.iter().copied().min_by(|&x, &y| load(x, true).total_cmp(&load(y, true))).unwrap())
                 }
-                let order = [documented, documented.opposite(), flow[0], flow[1]];
-                // A labeled loop's label sits beside its side, centered on
-                // its port: two there would overlap, so a labeled loop
-                // first looks across the flow for a side with room and
-                // without one (never onto a flow side for it).
-                let labeled = m.label.is_some();
-                let free = |at: Side| !labeled || !labels.contains(&(item, rotated(at)));
-                order
-                    .iter()
-                    .copied()
-                    .take(2)
-                    .find(|&at| free(at) && load(at) <= 1.0)
-                    .or_else(|| order.iter().copied().find(|&at| load(at) <= 1.0))
-                    .unwrap_or_else(|| order.iter().copied().min_by(|&x, &y| load(x).total_cmp(&load(y))).unwrap())
             }
             Endpoint::Group(_) => documented,
         };
         let at = rotate(edge, end, chosen);
+        *grid_loops.entry((item, at)).or_default() += 1;
         if m.label.is_some() {
             labels.insert((item, at));
         }
@@ -824,7 +858,7 @@ pub(crate) fn beside_label(
     measurement: &EdgeMeasurement,
 ) -> Option<crate::geometry::Size> {
     let label = measurement.label?;
-    let owner = h.layout_owner(h.edges.iter().find(|e| e.edge == segment.edge)?);
+    let owner = h.layout_owner(h.edge_plan(segment.edge)?);
     if owner != scope {
         return None;
     }

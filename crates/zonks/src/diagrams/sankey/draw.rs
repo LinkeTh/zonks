@@ -142,17 +142,7 @@ pub(super) fn draw_labels(d: &mut Draw, nodes: &[Node], central: usize, cfg: &Va
             let line = collapsed.first().map(|(_, s)| s.as_str()).unwrap_or("");
             if let Some(e) = crate::text::measure::svg_line_edges(book, font, line, 0.0)? {
                 let dy = if conf.show_values { 0.0 } else { 0.35_f64 * 14.0 };
-                let base = y + dy;
-                let (top, bottom) = (base + e.top, base + e.bottom);
-                d.boxes.leaf(
-                    t,
-                    Rect {
-                        x: x + e.left(anchor),
-                        y: top,
-                        w: e.width,
-                        h: bottom - top,
-                    },
-                );
+                d.boxes.leaf(t, e.bounds(x, y + dy, anchor));
             }
         }
     }

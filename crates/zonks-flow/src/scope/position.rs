@@ -207,6 +207,13 @@ pub(super) fn along(cx: &Scope<'_>, l: &Layering, x: &IxVec<VertexIx, f64>) -> A
         ..
     } = l;
     let title_band = |g: GroupId| cx.title_band(g);
+    // The terms on each rank, in term order (as a scan over all would fold them).
+    let mut at_rank: rustc_hash::FxHashMap<i64, Vec<usize>> = rustc_hash::FxHashMap::default();
+    for (i, &rank) in ranks[..terms.len()].iter().enumerate() {
+        at_rank.entry(rank).or_default().push(i);
+    }
+    let at = |rank: i64| at_rank.get(&rank).map_or(&[][..], Vec::as_slice);
+    let crossings = Crossings::new(layered);
     // A border layer (`layering::border_ports`) lies on the group's border:
     // it is no layer of its own along the flow. The room between it and
     // the first (or last) layer is the group's padding, grown where the
@@ -232,9 +239,10 @@ pub(super) fn along(cx: &Scope<'_>, l: &Layering, x: &IxVec<VertexIx, f64>) -> A
             // the box; a vertical flow's title band sits on the physical
             // top, and those stubs go below it.
             let stub = |rank: i64, side: Side| {
-                (0..terms.len())
-                    .filter(|&i| ranks[i] == rank && clusters.chain(clusters.items[i]).contains(&c))
-                    .map(|i| spacing::get(reservations.terminals[i], side))
+                at(rank)
+                    .iter()
+                    .filter(|&&i| clusters.chain(clusters.items[i]).contains(&c))
+                    .map(|&i| spacing::get(reservations.terminals[i], side))
                     .fold(0.0, f64::max)
                     + clearance * 2.0
             };
@@ -293,7 +301,7 @@ pub(super) fn along(cx: &Scope<'_>, l: &Layering, x: &IxVec<VertexIx, f64>) -> A
         }
         cursor = first_inner.map_or(0.0, |k| before[k]);
         if let Some(k) = first_inner.filter(|_| ports.iter().any(|p| p.start)) {
-            cursor += border_room(cx, l, x, k, true);
+            cursor += border_room(cx, l, x, &crossings, k, true);
         }
         let mut last_rank = None;
         for (k, layer) in layered.layers.iter_enumerated() {
@@ -307,7 +315,7 @@ pub(super) fn along(cx: &Scope<'_>, l: &Layering, x: &IxVec<VertexIx, f64>) -> A
                 // track), and at least its track floor (the channel planner's
                 // and the search's working room). Straight connectors need no
                 // track of their own.
-                let demand = track_demand(layered, x, (last, rank), clearance);
+                let demand = track_demand(layered, &crossings, x, (last, rank), clearance);
                 let needed = demand.tracks;
                 let tracks = needed.max(demand.floor(track_floor));
                 // Markers of edges to an open group sit on its box, outside it.
@@ -318,13 +326,13 @@ pub(super) fn along(cx: &Scope<'_>, l: &Layering, x: &IxVec<VertexIx, f64>) -> A
                         .map(|anchor| anchor.marker)
                         .fold(0.0, f64::max)
                 };
-                let outgoing = (0..terms.len())
-                    .filter(|&i| ranks[i] == last)
-                    .map(|i| spacing::get(reservations.terminals[i], direction.outgoing()))
+                let outgoing = at(last)
+                    .iter()
+                    .map(|&i| spacing::get(reservations.terminals[i], direction.outgoing()))
                     .fold(anchored(last, false), f64::max);
-                let incoming = (0..terms.len())
-                    .filter(|&i| ranks[i] == rank)
-                    .map(|i| spacing::get(reservations.terminals[i], direction.incoming()))
+                let incoming = at(rank)
+                    .iter()
+                    .map(|&i| spacing::get(reservations.terminals[i], direction.incoming()))
                     .fold(anchored(rank, true), f64::max);
                 // Ranks are doubled: a gap between neighbouring item ranks spans
                 // two, and a label layer splits it into two half gaps (dagre
@@ -368,7 +376,7 @@ pub(super) fn along(cx: &Scope<'_>, l: &Layering, x: &IxVec<VertexIx, f64>) -> A
         }
         cursor += last_inner.map_or(0.0, |k| after[k]);
         if let Some(k) = last_inner.filter(|_| ports.iter().any(|p| !p.start)) {
-            cursor += border_room(cx, l, x, k, false);
+            cursor += border_room(cx, l, x, &crossings, k, false);
         }
         // A horizontal flow's title runs along the flow: widen a group whose
         // layers are shorter than its title, evenly before and after.
@@ -423,7 +431,7 @@ pub(super) fn along(cx: &Scope<'_>, l: &Layering, x: &IxVec<VertexIx, f64>) -> A
 /// rank spacing. Horizontal tracks cannot cross a title (`routing::space`):
 /// on a titled top they lie in the band below it, which the portals'
 /// stubs, beside the floated title (`finish`), need not cross.
-fn border_room(cx: &Scope<'_>, l: &Layering, x: &IxVec<VertexIx, f64>, k: LayerIx, start: bool) -> f64 {
+fn border_room(cx: &Scope<'_>, l: &Layering, x: &IxVec<VertexIx, f64>, crossings: &Crossings, k: LayerIx, start: bool) -> f64 {
     let Scope {
         graph,
         scope,
@@ -445,9 +453,9 @@ fn border_room(cx: &Scope<'_>, l: &Layering, x: &IxVec<VertexIx, f64>, k: LayerI
     let inner = layered.nodes[layered.layers[k][0]].rank;
     let border = if start { inner - 1 } else { inner + 1 };
     let demand = if start {
-        track_demand(layered, x, (border, inner), clearance)
+        track_demand(layered, crossings, x, (border, inner), clearance)
     } else {
-        track_demand(layered, x, (inner, border), clearance)
+        track_demand(layered, crossings, x, (inner, border), clearance)
     };
     let side = if start { direction.incoming() } else { direction.outgoing() };
     let stub = (0..terms.len())
@@ -501,15 +509,45 @@ impl TrackDemand {
     }
 }
 
+/// The links by their source's rank, to find those crossing a gap.
+struct Crossings {
+    /// `(source rank, target rank, link)`, ascending.
+    by_source: Vec<(i64, i64, usize)>,
+    /// The largest `target rank - source rank`.
+    longest: i64,
+}
+impl Crossings {
+    fn new(layered: &Layered) -> Self {
+        let mut by_source: Vec<_> = (layered.links.iter().enumerate())
+            .map(|(i, link)| (layered.nodes[link.source].rank, layered.nodes[link.target].rank, i))
+            .collect();
+        by_source.sort_unstable();
+        let longest = by_source.iter().map(|l| l.1.saturating_sub(l.0)).max().unwrap_or(0);
+        Self { by_source, longest }
+    }
+    /// Ascending, the links whose source ranks at most `upper` and whose
+    /// target at least `lower` (a source before `lower - longest` cannot reach).
+    fn between(&self, upper: i64, lower: i64) -> Vec<usize> {
+        let from = self.by_source.partition_point(|l| l.0 < lower.saturating_sub(self.longest));
+        let mut found: Vec<usize> = (self.by_source[from..].iter())
+            .take_while(|l| l.0 <= upper)
+            .filter(|l| l.1 >= lower)
+            .map(|l| l.2)
+            .collect();
+        found.sort_unstable();
+        found
+    }
+}
+
 /// The tracks a gap between two layers needs: the channel planner's levels
 /// for the connectors crossing it (`channel::demand`), and at least the most
 /// that bend and overlap one another across the flow (the clique number of
 /// their spans). A connector whose ends line up runs straight and needs none.
-fn track_demand(layered: &Layered, x: &IxVec<VertexIx, f64>, (upper, lower): (i64, i64), clearance: f64) -> TrackDemand {
-    let ports: Vec<(f64, f64)> = layered
-        .links
-        .iter()
-        .filter(|link| layered.nodes[link.source].rank <= upper && layered.nodes[link.target].rank >= lower)
+fn track_demand(layered: &Layered, crossings: &Crossings, x: &IxVec<VertexIx, f64>, (upper, lower): (i64, i64), clearance: f64) -> TrackDemand {
+    let ports: Vec<(f64, f64)> = crossings
+        .between(upper, lower)
+        .into_iter()
+        .map(|i| &layered.links[i])
         .map(|link| (x[link.source] + link.source_offset, x[link.target] + link.target_offset))
         .collect();
     let bends = |&&(s, t): &&(f64, f64)| (s - t).abs() > EPSILON;

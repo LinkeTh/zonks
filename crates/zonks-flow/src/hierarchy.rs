@@ -94,7 +94,7 @@ impl Hierarchy {
         // Grid groups always own their frames, including groups linked outside.
         let (direction, (linked, open)) = match options.placement {
             Placement::Layered => (options.direction, open_groups(sem, options.lanes, options.nested())),
-            Placement::Grid => (Direction::Right, Default::default()),
+            Placement::Grid | Placement::Cells => (Direction::Right, Default::default()),
         };
         let mut scopes = vec![ScopePlan {
             id: ScopeId(0),
@@ -281,6 +281,13 @@ impl Hierarchy {
     }
     pub fn is_open(&self, group: GroupId) -> bool {
         self[self.scope(Some(group))].open
+    }
+    /// The plan of edge `id`, as a scan would find it.
+    pub(crate) fn edge_plan(&self, id: EdgeId) -> Option<&EdgePlan> {
+        match self.edges.get(id.0 as usize) {
+            Some(e) if e.edge == id => Some(e),
+            _ => self.edges.iter().find(|e| e.edge == id),
+        }
     }
     /// The layout scope that hosts an edge's owning segment and its label.
     pub fn layout_owner(&self, edge: &EdgePlan) -> ScopeId {

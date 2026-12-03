@@ -497,3 +497,25 @@ fn a_loop_beside_a_mixed_side_takes_its_full_pitch() {
     let (_, sides) = decide(&g, Direction::Down);
     assert_eq!(sides.side(EdgeId(1)), Some(Side::Right));
 }
+
+/// Mermaid's `orderedSelfLoopSides`: left, right, top, bottom, emptier
+/// sides first.
+#[test]
+fn grid_loops_take_mermaids_side_order() {
+    let mut taken = BTreeMap::<Side, usize>::new();
+    let mut sides = Vec::new();
+    for _ in 0..5 {
+        let side = grid_loop_side(&|at| taken.get(&at).copied().unwrap_or(0), &|_| 0.0);
+        *taken.entry(side).or_default() += 1;
+        sides.push(side);
+    }
+    assert_eq!(sides, [Side::Left, Side::Right, Side::Top, Side::Bottom, Side::Left]);
+    // A connector end on the left moves the first loop right.
+    assert_eq!(grid_loop_side(&|at| usize::from(at == Side::Left), &|_| 0.0), Side::Right);
+    // A side without room is passed over; without any, the least loaded
+    // is taken.
+    let load = |at: Side| if at == Side::Top { 0.5 } else { 2.0 };
+    assert_eq!(grid_loop_side(&|_| 0, &load), Side::Top);
+    let load = |at: Side| if at == Side::Bottom { 1.5 } else { 3.0 };
+    assert_eq!(grid_loop_side(&|_| 0, &load), Side::Bottom);
+}

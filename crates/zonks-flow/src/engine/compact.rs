@@ -116,15 +116,21 @@ pub(super) fn compact(graph: &MeasuredGraph, options: &LayoutOptions, best: &mut
         }
         Outcome::Compacted(trial, metrics) => (trial, *metrics),
     };
-    let m = &mut best.metrics;
+    let m = &best.metrics;
     if metrics.crossings <= m.crossings && metrics.bends <= m.bends && metrics.route_length <= m.route_length + EPSILON {
-        m.crossings = metrics.crossings;
-        m.bends = metrics.bends;
-        m.route_length = metrics.route_length;
-        m.area = metrics.area;
-        best.scene = trial;
+        accept(best, trial, &metrics);
     }
     Ok(())
+}
+
+/// Keep `trial` as `best`'s scene with its `metrics`.
+fn accept(best: &mut Candidate, trial: LayoutScene, metrics: &QualityMetrics) {
+    let m = &mut best.metrics;
+    m.crossings = metrics.crossings;
+    m.bends = metrics.bends;
+    m.route_length = metrics.route_length;
+    m.area = metrics.area;
+    best.scene = trial;
 }
 
 fn compacted(graph: &MeasuredGraph, options: &LayoutOptions, scene: &LayoutScene) -> Result<Outcome, LayoutError> {
@@ -152,6 +158,20 @@ fn compacted(graph: &MeasuredGraph, options: &LayoutOptions, scene: &LayoutScene
     if !narrower {
         return Ok(Outcome::Unchanged);
     }
+    judged(graph, options, trial, transposed, SKIPPED, "compacted")
+}
+
+/// The `trial` scene of a pass (`code`, its scene `pass`ed) back in the
+/// layout's frame with its stairs slid again, measured when valid.
+fn judged(
+    graph: &MeasuredGraph,
+    options: &LayoutOptions,
+    trial: LayoutScene,
+    transposed: bool,
+    code: &str,
+    pass: &str,
+) -> Result<Outcome, LayoutError> {
+    let clearance = options.edge_clearance;
     let mut trial = if transposed { transpose(&trial) } else { trial };
     // Moved runs can free stairs the pass after routing could not slide.
     crate::routing::stairs::flatten(graph, clearance, &mut trial);
@@ -165,48 +185,17 @@ fn compacted(graph: &MeasuredGraph, options: &LayoutOptions, scene: &LayoutScene
         Err(error) => {
             debug_assert!(
                 !matches!(error, LayoutError::Internal(_)),
-                "compaction broke an engine invariant: {error}"
+                "the {pass} scene broke an engine invariant: {error}"
             );
-            Ok(Outcome::Skipped(Diagnostic::new(
-                SKIPPED,
-                format!("The compacted scene is invalid: {error}"),
-            )))
+            Ok(Outcome::Skipped(Diagnostic::new(code, format!("The {pass} scene is invalid: {error}"))))
         }
     }
 }
 
 /// `scene` with x and y swapped (an involution; portal sides are kept).
 fn transpose(scene: &LayoutScene) -> LayoutScene {
-    let rect = |r: &mut Rect| *r = Rect::new(r.y, r.x, r.height, r.width);
     let mut t = scene.clone();
-    rect(&mut t.bounds);
-    for n in &mut t.nodes {
-        rect(&mut n.bounds);
-        rect(&mut n.outline);
-    }
-    for g in &mut t.groups {
-        rect(&mut g.bounds);
-        if let Some(title) = &mut g.title {
-            rect(title);
-        }
-    }
-    for e in &mut t.edges {
-        for p in &mut e.points {
-            *p = Point::new(p.y, p.x);
-        }
-        for marker in [&mut e.source_marker, &mut e.target_marker].into_iter().flatten() {
-            rect(marker);
-        }
-    }
-    for l in &mut t.labels {
-        rect(&mut l.bounds);
-    }
-    for l in &mut t.terminal_labels {
-        rect(&mut l.bounds);
-    }
-    for p in &mut t.portals {
-        p.position = Point::new(p.position.y, p.position.x);
-    }
+    crate::components::for_each_geometry(&mut t, |r| *r = Rect::new(r.y, r.x, r.height, r.width), |p| *p = Point::new(p.y, p.x));
     t
 }
 

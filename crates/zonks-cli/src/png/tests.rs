@@ -55,7 +55,7 @@ fn a_raster_above_the_pixel_limit_fails() {
 
 #[test]
 fn a_filter_referencing_no_element_is_dropped() {
-    let strip = |svg: &str| without_missing_filters(svg, &Document::parse(svg).unwrap());
+    let strip = |svg: &str| for_usvg(svg, &Document::parse(svg).unwrap());
     let svg = r#"<svg><filter id="real"/><g style="filter: url(#gone); fill: red"/><g style="filter: url(#real)"/><g filter="url(#gone)"/></svg>"#;
     assert_eq!(
         strip(svg),
@@ -72,7 +72,7 @@ fn a_filter_referencing_no_element_is_dropped() {
 
 #[test]
 fn the_background_is_the_root_styles_last_colour() {
-    let rgba = |style: &str| background(style).map(|c| (c.red(), c.green(), c.blue(), c.alpha()));
+    let rgba = |style: &str| background(style).unwrap().map(|c| (c.red(), c.green(), c.blue(), c.alpha()));
     assert_eq!(rgba("background-color: red"), Some((1.0, 0.0, 0.0, 1.0)));
     assert_eq!(rgba("background: red; background-color: #00f !important"), Some((0.0, 0.0, 1.0, 1.0)));
     assert_eq!(rgba("background: red url(x.png)"), None);
@@ -80,6 +80,33 @@ fn the_background_is_the_root_styles_last_colour() {
     let png = rasterize(svg, &zonks::fonts::default(), 1.0).unwrap();
     let pixmap = tiny_skia::Pixmap::decode_png(&png).unwrap();
     assert_eq!(pixmap.pixel(0, 0).unwrap().red(), 255);
+}
+
+#[test]
+fn css_color_4_backgrounds_paint_as_in_browsers() {
+    let rgba = |value: &str| {
+        let c = background(&format!("background-color: {value}")).unwrap().unwrap().to_color_u8();
+        (c.red(), c.green(), c.blue(), c.alpha())
+    };
+    assert_eq!(rgba("rgb(10 20 30 / 50%)"), (10, 20, 30, 128));
+    assert_eq!(rgba("rgb(10 20% 30)"), (10, 51, 30, 255));
+    assert_eq!(rgba("hsl(120 50 50)"), (64, 191, 64, 255));
+    assert_eq!(rgba("hsl(120deg 50% 50% / .5)"), (64, 191, 64, 128));
+    assert_eq!(rgba("hsla(120, 50%, 50%, 50%)"), (64, 191, 64, 128));
+    assert_eq!(rgba("rgba(100%, 0%, 0%, 0.5)"), (255, 0, 0, 128));
+    assert_eq!(rgba("RebeccaPurple"), (102, 51, 153, 255));
+    // Colours browsers drop fail instead of painting something else.
+    for value in ["hsl(120, 50, 50)", "rgb(10, 20%, 30)", "lab(1 2 3)"] {
+        assert!(background(&format!("background-color: {value}")).is_err(), "{value}");
+    }
+    // The raster gets the colour once (usvg would paint the root's
+    // `background-color` again, as white for this one).
+    for (value, pixel) in [("hsl(120 50 50)", [64, 191, 64, 255]), ("rgba(255, 0, 0, 0.5)", [128, 0, 0, 128])] {
+        let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4" style="background-color: {value}"></svg>"#);
+        let png = rasterize(&svg, &zonks::fonts::default(), 1.0).unwrap();
+        let p = tiny_skia::Pixmap::decode_png(&png).unwrap().pixel(0, 0).unwrap();
+        assert_eq!([p.red(), p.green(), p.blue(), p.alpha()], pixel, "{value}");
+    }
 }
 
 #[test]

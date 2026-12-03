@@ -29,7 +29,7 @@ use super::db::{LineType, Placement, SequenceDb};
 use super::statement::{ActorTextKind, Draw, NoteActors, Participant, Statement, Text};
 use crate::diagnostics::ParseFailure;
 use crate::parse::jison_lex::{Lexer, Rule, Token, Tokens, line_len, run, spaces_len, word};
-use crate::parse::{failure_at, js_space};
+use crate::parse::{failure_at, js_space, substring, trim};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum K {
@@ -455,17 +455,6 @@ fn id_rules<'a>(lx: &mut Lexer<'a, S>, rest: &'a str, skip: impl Fn(&str) -> Opt
     Some((len, Some(K::Invalid)))
 }
 
-/// `String.prototype.trim`.
-fn trim(text: &str) -> String {
-    text.trim_matches(js_space).to_owned()
-}
-
-/// `String.prototype.substring(n)` (UTF-16 units).
-fn substring(text: &str, n: usize) -> String {
-    let units: Vec<u16> = text.encode_utf16().collect();
-    String::from_utf16_lossy(units.get(n..).unwrap_or(&[]))
-}
-
 /// `Number(text)` for a `NUM` token (digits with an optional fraction);
 /// `None` where the JSON value would not hold it (not finite).
 fn js_number(text: &str) -> Option<f64> {
@@ -475,22 +464,22 @@ fn js_number(text: &str) -> Option<f64> {
 /// `parseMessage(str)`: `{text, wrap}` with the `wrap:`/`nowrap:` prefix
 /// removed (`wrap` absent when neither is given).
 fn parse_message(text: &str) -> Text {
-    let (text, wrap) = extract_wrap(&trim(text));
+    let (text, wrap) = extract_wrap(trim(text));
     Text { text, wrap }
 }
 
 /// `extractWrap(text)`: the text without a leading `:?wrap:`/`:?nowrap:`.
 pub(super) fn extract_wrap(text: &str) -> (String, Option<bool>) {
     let text = trim(text);
-    let body = text.strip_prefix(':').unwrap_or(&text);
+    let body = text.strip_prefix(':').unwrap_or(text);
     let (wrap, rest) = if let Some(rest) = body.strip_prefix("wrap:") {
         (Some(true), rest)
     } else if let Some(rest) = body.strip_prefix("nowrap:") {
         (Some(false), rest)
     } else {
-        (None, text.as_str())
+        (None, text)
     };
-    (trim(rest), wrap)
+    (trim(rest).to_owned(), wrap)
 }
 
 struct Parser<'a, 'd> {
@@ -546,7 +535,7 @@ impl<'a> Parser<'a, '_> {
     fn actor(&mut self) -> Result<String, ParseFailure> {
         let t = self.bump()?;
         match t.kind {
-            K::Actor | K::Link => Ok(trim(t.text)),
+            K::Actor | K::Link => Ok(trim(t.text).to_owned()),
             _ => Err(self.tokens.expected(&t, "a participant")),
         }
     }
@@ -554,7 +543,7 @@ impl<'a> Parser<'a, '_> {
     /// `text2`: the message after `:`.
     fn text(&mut self) -> Result<Text, ParseFailure> {
         let t = self.expect(K::Txt, "`:` and a text")?;
-        Ok(parse_message(&substring(&trim(t.text), 1)))
+        Ok(parse_message(&substring(trim(t.text), 1, None)))
     }
 
     fn rest_of_line(&mut self) -> Result<&'a str, ParseFailure> {
@@ -581,27 +570,27 @@ impl<'a> Parser<'a, '_> {
                 }
                 K::Title => {
                     self.bump()?;
-                    let title = substring(t.text, 6);
+                    let title = substring(t.text, 6, None);
                     Self::at(&t, self.db.set_diagram_title(&title))?;
                 }
                 K::LegacyTitle => {
                     self.bump()?;
-                    let title = substring(t.text, 7);
+                    let title = substring(t.text, 7, None);
                     Self::at(&t, self.db.set_diagram_title(&title))?;
                 }
                 K::AccTitle => {
                     self.bump()?;
                     let v = self.expect(K::AccTitleValue, "the accessibility title")?;
-                    Self::at(&v, self.db.set_acc_title(&trim(v.text)))?;
+                    Self::at(&v, self.db.set_acc_title(trim(v.text)))?;
                 }
                 K::AccDescr => {
                     self.bump()?;
                     let v = self.expect(K::AccDescrValue, "the accessibility description")?;
-                    Self::at(&v, self.db.set_acc_description(&trim(v.text)))?;
+                    Self::at(&v, self.db.set_acc_description(trim(v.text)))?;
                 }
                 K::AccDescrMultilineValue => {
                     self.bump()?;
-                    Self::at(&t, self.db.set_acc_description(&trim(t.text)))?;
+                    Self::at(&t, self.db.set_acc_description(trim(t.text)))?;
                 }
                 K::Participant | K::ParticipantActor | K::Destroy => {
                     doc.push(self.participant()?.statement());
@@ -646,7 +635,7 @@ impl<'a> Parser<'a, '_> {
                     if matches!(self.peek()?.kind, K::Actor | K::Link) {
                         self.actor_text(K::Link, doc)?;
                     } else {
-                        self.signal(trim(t.text), doc)?;
+                        self.signal(trim(t.text).to_owned(), doc)?;
                     }
                     self.newline()?;
                 }
@@ -698,7 +687,7 @@ impl<'a> Parser<'a, '_> {
             self.bump()?;
             let content = self.expect(K::ConfigContent, "the participant configuration")?;
             self.expect(K::ConfigEnd, "`}`")?;
-            participant.config = Some(trim(content.text));
+            participant.config = Some(trim(content.text).to_owned());
         }
         participant.draw = Some(if kw.kind == K::Participant { Draw::Participant } else { Draw::Actor });
         if self.peek()?.kind == K::As {

@@ -373,12 +373,7 @@ impl Measure<'_> {
             }
         };
         let mut bbox: Option<Bounds> = None;
-        let mut add = |b: Bounds| {
-            bbox = Some(match bbox {
-                None => b,
-                Some(a) => crate::svg::path::union(a, b),
-            });
-        };
+        let mut add = |b: Bounds| crate::output::dom::bbox::grow(&mut bbox, b);
         // `rc.rectangle`/`rc.polygon` with `options`: roughness 0 and a
         // solid fill unless handDrawn. roughjs leaves out the outline of a
         // `none` stroke and the fill of an undefined one.

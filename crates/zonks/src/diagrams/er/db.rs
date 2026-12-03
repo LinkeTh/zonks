@@ -1,7 +1,7 @@
 //! Mermaid's `ErDB` (`erDb.ts`): entities, attributes, relationships,
 //! subgraphs, classes and styles, and `getData()`, the layout data the
 //! shared renderer draws (`erRenderer-unified`).
-use crate::diagrams::graph::data::{ErAttribute, ErBox, LayoutData, LayoutEdge, LayoutNode};
+use crate::diagrams::graph::data::{ErAttribute, ErBox, LayoutData, LayoutEdge, LayoutNode, would_create_containment_cycle};
 use crate::parse::common::collapse_newline_space;
 use crate::parse::js_space;
 use crate::text::sanitize::sanitize_text;
@@ -304,7 +304,9 @@ impl<'c> ErDb<'c> {
         let mut parent: HashMap<String, String> = HashMap::new();
         for sg in self.sub_graphs.iter().rev() {
             for id in &sg.nodes {
-                parent.insert(id.clone(), sg.id.clone());
+                if !would_create_containment_cycle(id, &sg.id, |n| parent.get(n).map(String::as_str)) {
+                    parent.insert(id.clone(), sg.id.clone());
+                }
             }
         }
         let mut nodes = vec![];
@@ -343,6 +345,7 @@ impl<'c> ErDb<'c> {
                 shape: "erBox".into(),
                 look: entity_look.clone(),
                 parent_id: parent.get(key).cloned(),
+                placement_id: Some(key.clone()),
                 color_index: Some(color),
                 padding: Value::Null,
                 er_box: Some(ErBox {

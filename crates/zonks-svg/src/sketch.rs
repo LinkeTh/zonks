@@ -78,12 +78,7 @@ const MAX_FLATTENED_POINTS: usize = 16_384;
 /// (a cross-hatch at most twice a hachure's).
 pub(crate) const MAX_OPS: usize = 250_000;
 const _: () = assert!(MAX_OPS <= crate::path::MAX_SEGMENTS);
-#[cfg_attr(not(test), expect(dead_code))]
-pub(crate) fn draw(shape: Shape<'_>, paint: &Paint) -> Result<Drawable> {
-    draw_weighted(shape, paint, 1.5)
-}
-
-/// [`draw`] with roughjs's `fillWeight` (Mermaid's clusters use 3, kanban
+/// A rough.js drawing of `shape` with roughjs's `fillWeight` (Mermaid's clusters use 3, kanban
 /// sections 4, -1 is rough.js's default; it only sets the hachure stroke
 /// width).
 pub fn draw_weighted(shape: Shape<'_>, paint: &Paint, fill_weight: f64) -> Result<Drawable> {

@@ -167,6 +167,7 @@ fn label_paint_values_stay_plain() {
         "",
         "none",
         "inherit",
+        "\u{a0}red",
     ] {
         assert!(css_color(bad).is_err(), "{bad}");
     }

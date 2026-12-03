@@ -116,7 +116,7 @@ impl Db {
                 }
             }
         }
-        all.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
+        crate::parse::js_sort(&mut all);
         all
     }
 }

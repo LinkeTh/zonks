@@ -7,7 +7,7 @@ fn resolve_styles(initialize: &Value, source: &str, svg_id: &str) -> Result<Stri
     let mut state = ConfigState::new();
     state.initialize(initialize).unwrap();
     let resolved = Resolved::render(&state, source)?;
-    resolved.stylesheet(svg_id).map_err(|e| format!("{e:#}"))
+    resolved.stylesheet_with(svg_id, &[]).map_err(|e| format!("{e:#}"))
 }
 
 /// Flowchart and agentflow class rules come from their database's `getClasses`.

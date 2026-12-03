@@ -6,6 +6,7 @@ mod parser;
 pub(crate) mod vennjs;
 
 use crate::output::dom::{Dom, num};
+use crate::parse::js_sort;
 use anyhow::{Context, Result, bail, ensure};
 use draw::{StyleMap, draw_areas, render_text_nodes, restyle};
 use serde_json::Value;
@@ -43,11 +44,6 @@ fn normalize_text(t: &str) -> String {
     } else {
         trimmed.to_owned()
     }
-}
-
-/// `Array.prototype.sort()` (UTF-16 code units).
-fn js_sort(v: &mut [String]) {
-    v.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
 }
 
 impl Db {

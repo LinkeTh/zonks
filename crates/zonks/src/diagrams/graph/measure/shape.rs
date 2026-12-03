@@ -14,6 +14,7 @@ use serde_json::Value;
 
 mod basic;
 mod block;
+mod bpmn;
 mod icon;
 pub(crate) use icon::append_icon_svg;
 mod mindmap;
@@ -252,6 +253,11 @@ impl Measure<'_> {
             let mut empty = node.clone();
             empty.label.clear();
             self.label(&empty, circular)
+        } else if handler == "bpmnAnnotation" {
+            // `node.wrappingWidth = 160` before `labelHelper`.
+            let mut wrapped = node.clone();
+            wrapped.wrapping_width = Some(Value::from(160));
+            self.label(&wrapped, circular)
         } else {
             self.label(node, circular)
         }
@@ -310,6 +316,11 @@ impl Measure<'_> {
             "person" => self.person(input, state)?,
             "composite" => self.composite(input, state)?,
             "block_arrow" => self.block_arrow(input, state)?,
+            "bpmnStart" | "bpmnIntermediate" | "bpmnBoundary" | "bpmnEnd" => self.bpmn_event(input, state)?,
+            "bpmnGateway" => self.bpmn_gateway(input, state)?,
+            "bpmnActivity" => self.bpmn_activity(input, state)?,
+            "bpmnDataObject" | "bpmnDataStore" => self.bpmn_data(input, state)?,
+            "bpmnAnnotation" => self.bpmn_annotation(input, state)?,
             shape => bail!("shape {shape} is not implemented"),
         })
     }
@@ -392,6 +403,16 @@ fn resolve_handler(node: &LayoutNode, hand_drawn: bool) -> Result<&'static str> 
                     | "iconSquare"
                     | "iconRounded"
                     | "iconCircle"
+                    // The BPMN shapes draw the same in every look.
+                    | "bpmnStart"
+                    | "bpmnIntermediate"
+                    | "bpmnBoundary"
+                    | "bpmnEnd"
+                    | "bpmnGateway"
+                    | "bpmnActivity"
+                    | "bpmnDataObject"
+                    | "bpmnDataStore"
+                    | "bpmnAnnotation"
             ),
         "the handDrawn look is not implemented for {handler}"
     );
@@ -631,13 +652,202 @@ impl Measure<'_> {
 pub(super) const FRAME_WIDTH: f64 = 8.0;
 
 /// `generateShapeMap()` entries (name, handler) in insertion order.
-fn shape_map() -> &'static [(String, String)] {
-    static SHAPES: std::sync::OnceLock<Vec<(String, String)>> = std::sync::OnceLock::new();
-    SHAPES.get_or_init(|| serde_json::from_str(include_str!("../../../../assets/mermaid-flow-shapes/shapes.json")).expect("shapes.json"))
-}
+const SHAPE_MAP: &[(&str, &str)] = &[
+    ("state", "state"),
+    ("choice", "choice"),
+    ("note", "note"),
+    ("composite", "composite"),
+    ("rectWithTitle", "rectWithTitle"),
+    ("labelRect", "labelRect"),
+    ("block_arrow", "block_arrow"),
+    ("collapsedGroup", "collapsedGroup"),
+    ("iconSquare", "iconSquare"),
+    ("iconCircle", "iconCircle"),
+    ("icon", "icon"),
+    ("iconRounded", "iconRounded"),
+    ("imageSquare", "imageSquare"),
+    ("anchor", "anchor"),
+    ("kanbanItem", "kanbanItem"),
+    ("mindmapCircle", "mindmapCircle"),
+    ("defaultMindmapNode", "defaultMindmapNode"),
+    ("classBox", "classBox"),
+    ("erBox", "erBox"),
+    ("requirementBox", "requirementBox"),
+    ("usecaseActor", "usecaseActor"),
+    ("usecaseActorHollow", "usecaseActorHollow"),
+    ("usecaseActorAwesome", "usecaseActorAwesome"),
+    ("usecaseActorIcon", "usecaseActorIcon"),
+    ("usecaseBusiness", "usecaseBusiness"),
+    ("usecaseEllipse", "usecaseEllipse"),
+    ("usecaseJsonTable", "usecaseJsonTable"),
+    ("bpmn-start", "bpmnStart"),
+    ("bpmn-intermediate", "bpmnIntermediate"),
+    ("bpmn-boundary", "bpmnBoundary"),
+    ("bpmn-end", "bpmnEnd"),
+    ("bpmn-gateway", "bpmnGateway"),
+    ("bpmn-activity", "bpmnActivity"),
+    ("bpmn-data", "bpmnDataObject"),
+    ("bpmn-data-store", "bpmnDataStore"),
+    ("bpmn-annotation", "bpmnAnnotation"),
+    ("rect", "squareRect"),
+    ("proc", "squareRect"),
+    ("process", "squareRect"),
+    ("rectangle", "squareRect"),
+    ("squareRect", "squareRect"),
+    ("rounded", "roundedRect"),
+    ("event", "roundedRect"),
+    ("roundedRect", "roundedRect"),
+    ("stadium", "stadium"),
+    ("terminal", "stadium"),
+    ("pill", "stadium"),
+    ("fr-rect", "subroutine"),
+    ("subprocess", "subroutine"),
+    ("subproc", "subroutine"),
+    ("framed-rectangle", "subroutine"),
+    ("subroutine", "subroutine"),
+    ("cyl", "cylinder"),
+    ("db", "cylinder"),
+    ("database", "cylinder"),
+    ("cylinder", "cylinder"),
+    ("datastore", "datastore"),
+    ("data-store", "datastore"),
+    ("folder", "folder"),
+    ("directory", "folder"),
+    ("bucket", "bucket"),
+    ("console", "consoleWindow"),
+    ("browser", "browser"),
+    ("person", "person"),
+    ("circle", "circle"),
+    ("circ", "circle"),
+    ("bang", "bang"),
+    ("bang", "bang"),
+    ("cloud", "cloud"),
+    ("cloud", "cloud"),
+    ("diam", "question"),
+    ("decision", "question"),
+    ("diamond", "question"),
+    ("question", "question"),
+    ("hex", "hexagon"),
+    ("hexagon", "hexagon"),
+    ("prepare", "hexagon"),
+    ("lean-r", "lean_right"),
+    ("lean-right", "lean_right"),
+    ("in-out", "lean_right"),
+    ("lean_right", "lean_right"),
+    ("lean-l", "lean_left"),
+    ("lean-left", "lean_left"),
+    ("out-in", "lean_left"),
+    ("lean_left", "lean_left"),
+    ("trap-b", "trapezoid"),
+    ("priority", "trapezoid"),
+    ("trapezoid-bottom", "trapezoid"),
+    ("trapezoid", "trapezoid"),
+    ("trap-t", "inv_trapezoid"),
+    ("manual", "inv_trapezoid"),
+    ("trapezoid-top", "inv_trapezoid"),
+    ("inv-trapezoid", "inv_trapezoid"),
+    ("inv_trapezoid", "inv_trapezoid"),
+    ("dbl-circ", "doublecircle"),
+    ("double-circle", "doublecircle"),
+    ("doublecircle", "doublecircle"),
+    ("text", "text"),
+    ("notch-rect", "card"),
+    ("card", "card"),
+    ("notched-rectangle", "card"),
+    ("lin-rect", "shadedProcess"),
+    ("lined-rectangle", "shadedProcess"),
+    ("lined-process", "shadedProcess"),
+    ("lin-proc", "shadedProcess"),
+    ("shaded-process", "shadedProcess"),
+    ("sm-circ", "stateStart"),
+    ("start", "stateStart"),
+    ("small-circle", "stateStart"),
+    ("stateStart", "stateStart"),
+    ("fr-circ", "stateEnd"),
+    ("stop", "stateEnd"),
+    ("framed-circle", "stateEnd"),
+    ("stateEnd", "stateEnd"),
+    ("fork", "forkJoin"),
+    ("join", "forkJoin"),
+    ("forkJoin", "forkJoin"),
+    ("hourglass", "hourglass"),
+    ("hourglass", "hourglass"),
+    ("collate", "hourglass"),
+    ("brace", "curlyBraceLeft"),
+    ("comment", "curlyBraceLeft"),
+    ("brace-l", "curlyBraceLeft"),
+    ("brace-r", "curlyBraceRight"),
+    ("braces", "curlyBraces"),
+    ("bolt", "lightningBolt"),
+    ("com-link", "lightningBolt"),
+    ("lightning-bolt", "lightningBolt"),
+    ("doc", "waveEdgedRectangle"),
+    ("doc", "waveEdgedRectangle"),
+    ("document", "waveEdgedRectangle"),
+    ("delay", "halfRoundedRectangle"),
+    ("half-rounded-rectangle", "halfRoundedRectangle"),
+    ("h-cyl", "tiltedCylinder"),
+    ("das", "tiltedCylinder"),
+    ("horizontal-cylinder", "tiltedCylinder"),
+    ("lin-cyl", "linedCylinder"),
+    ("disk", "linedCylinder"),
+    ("lined-cylinder", "linedCylinder"),
+    ("curv-trap", "curvedTrapezoid"),
+    ("curved-trapezoid", "curvedTrapezoid"),
+    ("display", "curvedTrapezoid"),
+    ("div-rect", "dividedRectangle"),
+    ("div-proc", "dividedRectangle"),
+    ("divided-rectangle", "dividedRectangle"),
+    ("divided-process", "dividedRectangle"),
+    ("tri", "triangle"),
+    ("extract", "triangle"),
+    ("triangle", "triangle"),
+    ("win-pane", "windowPane"),
+    ("internal-storage", "windowPane"),
+    ("window-pane", "windowPane"),
+    ("f-circ", "filledCircle"),
+    ("junction", "filledCircle"),
+    ("filled-circle", "filledCircle"),
+    ("notch-pent", "trapezoidalPentagon"),
+    ("loop-limit", "trapezoidalPentagon"),
+    ("notched-pentagon", "trapezoidalPentagon"),
+    ("flip-tri", "flippedTriangle"),
+    ("manual-file", "flippedTriangle"),
+    ("flipped-triangle", "flippedTriangle"),
+    ("sl-rect", "slopedRect"),
+    ("manual-input", "slopedRect"),
+    ("sloped-rectangle", "slopedRect"),
+    ("docs", "multiWaveEdgedRectangle"),
+    ("documents", "multiWaveEdgedRectangle"),
+    ("st-doc", "multiWaveEdgedRectangle"),
+    ("stacked-document", "multiWaveEdgedRectangle"),
+    ("st-rect", "multiRect"),
+    ("procs", "multiRect"),
+    ("processes", "multiRect"),
+    ("stacked-rectangle", "multiRect"),
+    ("bow-rect", "bowTieRect"),
+    ("stored-data", "bowTieRect"),
+    ("bow-tie-rectangle", "bowTieRect"),
+    ("cross-circ", "crossedCircle"),
+    ("summary", "crossedCircle"),
+    ("crossed-circle", "crossedCircle"),
+    ("tag-doc", "taggedWaveEdgedRectangle"),
+    ("tag-doc", "taggedWaveEdgedRectangle"),
+    ("tagged-document", "taggedWaveEdgedRectangle"),
+    ("tag-rect", "taggedRect"),
+    ("tagged-rectangle", "taggedRect"),
+    ("tag-proc", "taggedRect"),
+    ("tagged-process", "taggedRect"),
+    ("flag", "waveRectangle"),
+    ("paper-tape", "waveRectangle"),
+    ("odd", "rect_left_inv_arrow"),
+    ("rect_left_inv_arrow", "rect_left_inv_arrow"),
+    ("lin-doc", "linedWaveEdgedRect"),
+    ("lined-document", "linedWaveEdgedRect"),
+];
 
 /// The handler `shapes[name]` names (`Object.fromEntries`: the last entry of
 /// a duplicated name wins).
 pub(crate) fn shape_handler(name: &str) -> Option<&'static str> {
-    shape_map().iter().rev().find(|(n, _)| n == name).map(|(_, h)| h.as_str())
+    SHAPE_MAP.iter().rev().find(|(n, _)| *n == name).map(|(_, h)| *h)
 }

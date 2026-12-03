@@ -127,6 +127,17 @@ impl LineEdges {
             _ => self.start_x,
         }
     }
+
+    /// The line's box with its text at `(x, y)` and `anchor`.
+    pub(crate) fn bounds(&self, x: f64, y: f64, anchor: &str) -> crate::svg::Bounds {
+        let (top, bottom) = (y + self.top, y + self.bottom);
+        crate::svg::Bounds {
+            x: x + self.left(anchor),
+            y: top,
+            w: self.width,
+            h: bottom - top,
+        }
+    }
 }
 
 fn edges(b: SvgBox, shift: f64) -> LineEdges {

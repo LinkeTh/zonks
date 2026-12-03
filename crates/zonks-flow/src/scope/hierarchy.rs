@@ -30,12 +30,6 @@ pub(crate) fn hierarchy_sweep(options: &LayoutOptions) -> bool {
     options.nested()
 }
 
-/// The orders of one hierarchy sweep (`hierarchy_traces`).
-pub(crate) struct Swept {
-    /// Each swept scope's layer orders.
-    pub traces: BTreeMap<ScopeId, OrderTrace>,
-}
-
 /// The layer orders of every closed scope of `spec` that is linked into
 /// another one or has a linked child (but wrapping ones, and those `reused`
 /// from a repair round's cache), from one sweep over each such hierarchy,
@@ -52,7 +46,7 @@ pub(crate) fn hierarchy_traces(
     spec: &CandidateSpec,
     structure: Structure,
     reused: &BTreeMap<ScopeId, ScopeGeometry>,
-) -> Result<Option<Swept>, LayoutError> {
+) -> Result<Option<BTreeMap<ScopeId, OrderTrace>>, LayoutError> {
     if h.scopes.len() == 1 {
         return Ok(None); // No child scope can participate in a hierarchy sweep.
     }
@@ -153,12 +147,7 @@ pub(crate) fn hierarchy_traces(
         if nests[root].parent.is_some() || nests[root].children.is_empty() {
             continue;
         }
-        let mut members = vec![root];
-        let mut k = 0;
-        while k < members.len() {
-            members.extend(nests[members[k]].children.iter().map(|c| c.0));
-            k += 1;
-        }
+        let members = crate::order::subtree(&nests, root);
         if members.iter().any(|&m| loose[m]) {
             for m in members {
                 nests[m].parent = None;
@@ -179,12 +168,7 @@ pub(crate) fn hierarchy_traces(
         .filter(|&k| nests[k].parent.is_none() && !nests[k].children.is_empty())
         .collect();
     for root in roots {
-        let mut members = vec![root];
-        let mut k = 0;
-        while k < members.len() {
-            members.extend(nests[members[k]].children.iter().map(|c| c.0));
-            k += 1;
-        }
+        let members = crate::order::subtree(&nests, root);
         let local: BTreeMap<usize, usize> = members.iter().enumerate().map(|(j, &m)| (m, j)).collect();
         let mut part: Vec<Nest> = (members.iter())
             .map(|&m| {
@@ -245,5 +229,5 @@ pub(crate) fn hierarchy_traces(
             (id, trace)
         })
         .collect();
-    Ok(Some(Swept { traces }))
+    Ok(Some(traces))
 }

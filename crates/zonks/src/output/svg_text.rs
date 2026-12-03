@@ -307,25 +307,12 @@ pub(crate) fn css_paint(property: &str, value: &str) -> Result<Option<String>> {
 /// `hsla()` of plain numbers and percentages. Anything else (other
 /// keywords, other functions, `var()`, `url()`) fails explicitly.
 pub(crate) fn css_color(value: &str) -> Result<String> {
-    let value = value.trim();
-    let lower = value.to_ascii_lowercase();
-    let hex = |h: &str| matches!(h.len(), 3 | 4 | 6 | 8) && h.chars().all(|c| c.is_ascii_hexdigit());
-    let ok = value.len() <= 64
-        && if let Some(h) = lower.strip_prefix('#') {
-            hex(h)
-        } else if let Some((name, rest)) = lower.split_once('(') {
-            matches!(name, "rgb" | "rgba" | "hsl" | "hsla")
-                && rest.strip_suffix(')').is_some_and(|args| {
-                    !args.is_empty()
-                        && args
-                            .split([',', ' ', '/'])
-                            .filter(|a| !a.is_empty())
-                            .all(|a| plain_number(a.strip_suffix("deg").unwrap_or(a)))
-                })
-        } else {
-            matches!(lower.as_str(), "transparent" | "currentcolor") || crate::theme::classes::is_named_color(&lower)
-        };
-    ensure!(ok, "the label colour {value:?} is not implemented");
+    // CSS whitespace only: browsers drop a value behind U+00A0.
+    let value = value.trim_matches([' ', '\t', '\n', '\r']);
+    ensure!(
+        value.len() <= 64 && zonks_html::style_attribute::is_colour(value),
+        "the label colour {value:?} is not implemented"
+    );
     Ok(value.to_owned())
 }
 

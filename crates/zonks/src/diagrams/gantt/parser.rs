@@ -14,7 +14,7 @@ use super::Db;
 use crate::diagnostics::ParseFailure;
 use crate::parse::jison_lex::{Lexer, Rule, Tokens, line_len, run, spaces_len, word};
 use crate::parse::lines::keyword;
-use crate::parse::{failure_at, js_space};
+use crate::parse::{failure_at, js_space, substring, trim};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum K {
@@ -288,16 +288,6 @@ fn state_rules<'a>(lx: &mut Lexer<'a, S>, state: S, rest: &'a str) -> Rule<K> {
 
 type P<'a> = Tokens<'a, S, K>;
 
-fn trim(s: &str) -> String {
-    s.trim_matches(js_space).to_owned()
-}
-
-/// `text.substr(n)` in UTF-16 units.
-fn substr(text: &str, n: usize) -> String {
-    let units: Vec<u16> = text.encode_utf16().collect();
-    String::from_utf16_lossy(&units[n.min(units.len())..])
-}
-
 /// `mergeTokens(existing, txt)`: lower-cased tokens split on white space
 /// and commas, without duplicates, in first-seen order.
 fn merge_tokens(existing: &[String], text: &str) -> Vec<String> {
@@ -368,7 +358,7 @@ fn statement(p: &mut P<'_>, db: &mut Db) -> Result<(), ParseFailure> {
     let t = p.bump()?;
     let db_error = |m: String| failure_at(t.at, m);
     match t.kind {
-        K::Setting(s, prefix) => setting(db, s, &substr(t.text, prefix)).map_err(db_error)?,
+        K::Setting(s, prefix) => setting(db, s, &substring(t.text, prefix as i64, None)).map_err(db_error)?,
         K::Weekday(day) => db.weekday = day.into(),
         K::Weekend(day) => db.weekend = day.into(),
         K::AccTitle => {
@@ -376,16 +366,16 @@ fn statement(p: &mut P<'_>, db: &mut Db) -> Result<(), ParseFailure> {
             if v.kind != K::AccTitleValue {
                 return Err(p.expected(&v, "an accessible title"));
             }
-            db.set_acc_title(&trim(v.text)).map_err(db_error)?;
+            db.set_acc_title(trim(v.text)).map_err(db_error)?;
         }
         K::AccDescr => {
             let v = p.bump()?;
             if v.kind != K::AccDescrValue {
                 return Err(p.expected(&v, "an accessible description"));
             }
-            db.set_acc_description(&trim(v.text)).map_err(db_error)?;
+            db.set_acc_description(trim(v.text)).map_err(db_error)?;
         }
-        K::AccDescrMultiline => db.set_acc_description(&trim(t.text)).map_err(db_error)?,
+        K::AccDescrMultiline => db.set_acc_description(trim(t.text)).map_err(db_error)?,
         K::Click => click(p, db, t.text)?,
         K::TaskTxt => {
             let data = p.bump()?;

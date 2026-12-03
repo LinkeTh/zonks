@@ -84,6 +84,21 @@ pub(crate) fn sanitize_directive(args: &mut Value, config_keys: &dyn Fn(&str) ->
                     match (dictionary_pattern(&key), value) {
                         (Some(pattern), Value::Object(dict)) => sanitize_dictionary(dict, pattern),
                         (Some(_), _) => {}
+                        // `grid.placements` is keyed by node ids.
+                        (None, Value::Object(grid)) if key == "grid" => {
+                            let placements = grid.remove("placements").filter(|p| !p.is_null()).map(|mut p| {
+                                sanitize_grid_placements(&mut p);
+                                p
+                            });
+                            let mut rest = Value::Object(std::mem::take(grid));
+                            sanitize_directive(&mut rest, config_keys);
+                            if let Value::Object(rest) = rest {
+                                *grid = rest;
+                            }
+                            if let Some(placements) = placements {
+                                grid.insert("placements".into(), placements);
+                            }
+                        }
                         (None, value) => sanitize_directive(value, config_keys),
                     }
                     continue;
@@ -109,6 +124,40 @@ pub(crate) fn sanitize_directive(args: &mut Value, config_keys: &dyn Fn(&str) ->
         }
         _ => {}
     }
+}
+
+/// `sanitizeGridPlacements`: an array has no ids to keep; an entry keeps
+/// a placement object or a nonempty array of them, and a placement its
+/// coordinates (checked by the grid layout) and valid alignments.
+fn sanitize_grid_placements(dict: &mut Value) {
+    let Value::Object(map) = dict else {
+        *dict = Value::Array(vec![]);
+        return;
+    };
+    map.retain(|key, value| {
+        let entries: Vec<&mut Value> = match value {
+            Value::Array(items) if !items.is_empty() => items.iter_mut().collect(),
+            Value::Object(_) => vec![value],
+            _ => return false,
+        };
+        // `UNSAFE_OBJECT_KEYS`; `sanitize` drops `__` keys at every level.
+        let unsafe_key = key.starts_with("__") || matches!(key.as_str(), "constructor" | "prototype");
+        if unsafe_key || !entries.iter().all(|e| e.is_object()) {
+            return false;
+        }
+        for entry in entries {
+            let Value::Object(placement) = entry else {
+                continue;
+            };
+            placement.retain(|k, v| match k.as_str() {
+                "row" | "column" => true,
+                "horizontalAlign" => matches!(v.as_str(), Some("left" | "center" | "right")),
+                "verticalAlign" => matches!(v.as_str(), Some("top" | "center" | "bottom")),
+                _ => false,
+            });
+        }
+        true
+    });
 }
 
 fn sanitize_dictionary(dict: &mut Map<String, Value>, pattern: fn(&str) -> bool) {

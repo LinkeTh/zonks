@@ -249,6 +249,11 @@ impl Docks {
                 );
             }
         }
+        // shortcut: grids only; a layered group padding narrower than a portal
+        // and an item stub keeps its U-turn, extend when layered output may change.
+        if options.placement.is_grid() {
+            meet_facing_stubs(&mut ends);
+        }
         Self { ends }
     }
     pub fn get(&self, segment: &ScopeSegment, source: bool) -> Option<&End> {
@@ -315,6 +320,49 @@ fn opposite_key(
     match other_term {
         Terminal::Boundary(id) if scene.portals.contains_key(&id) => along(scene.portals[&id].position),
         _ => other.map_or(along(own_center), |item| along(scene.rect(item).center())),
+    }
+}
+
+/// A segment whose two ends face each other on one line, closer than their
+/// stubs reach (a grid group's padding between a border and its member):
+/// the shorter stub ends where the longer one does, so the route runs
+/// straight instead of turning back. The longer stub keeps its arrowhead's
+/// room; nothing changes when the shorter one would vanish.
+fn meet_facing_stubs(ends: &mut BTreeMap<(EdgeId, ScopeId, bool), End>) {
+    // The axis-aligned direction from `a` to `b`, if it is one.
+    let heading = |a: Point, b: Point| {
+        let (dx, dy) = (b.x - a.x, b.y - a.y);
+        match (dx.abs() > EPSILON, dy.abs() > EPSILON) {
+            (true, false) => Some((dx.signum() as i8, 0)),
+            (false, true) => Some((0, dy.signum() as i8)),
+            _ => None,
+        }
+    };
+    let keys: Vec<_> = ends.keys().filter(|k| k.2).copied().collect();
+    for (edge, scope, _) in keys {
+        let (Some(a), Some(b)) = (ends.get(&(edge, scope, true)), ends.get(&(edge, scope, false))) else {
+            continue;
+        };
+        let (a, b) = (a.dock, b.dock);
+        // Facing on one line: each stub points straight at the other end.
+        let (Some(u), Some(v)) = (heading(a.point, a.stub), heading(b.point, b.stub)) else {
+            continue;
+        };
+        if heading(a.point, b.point) != Some(u) || heading(b.point, a.point) != Some(v) {
+            continue;
+        }
+        let (sa, sb) = (a.point.distance(a.stub), b.point.distance(b.stub));
+        if sa + sb <= a.point.distance(b.point) + EPSILON {
+            continue;
+        }
+        let (short, own, base, long) = if sa <= sb {
+            (true, u, a.point, b.stub)
+        } else {
+            (false, v, b.point, a.stub)
+        };
+        if heading(base, long) == Some(own) {
+            ends.get_mut(&(edge, scope, short)).expect("both ends exist").dock.stub = long;
+        }
     }
 }
 

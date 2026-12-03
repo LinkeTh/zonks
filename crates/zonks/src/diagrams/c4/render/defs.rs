@@ -9,21 +9,9 @@ impl Renderer<'_> {
     pub(super) fn insert_icons(&mut self) {
         let root = Dom::ROOT;
         for (name, attrs, d) in [
-            (
-                "computer",
-                &[("width", "24"), ("height", "24")][..],
-                "M2 2v13h20v-13h-20zm18 11h-16v-9h16v9zm-10.228 6l.466-1h3.524l.467 1h-4.457zm14.228 3h-24l2-6h2.104l-1.33 4h18.45l-1.297-4h2.073l2 6zm-5-10h-14v-7h14v7z",
-            ),
-            (
-                "database",
-                &[("fill-rule", "evenodd"), ("clip-rule", "evenodd")][..],
-                DATABASE_ICON.trim(),
-            ),
-            (
-                "clock",
-                &[("width", "24"), ("height", "24")][..],
-                "M12 2c5.514 0 10 4.486 10 10s-4.486 10-10 10-10-4.486-10-10 4.486-10 10-10zm0-2c-6.627 0-12 5.373-12 12s5.373 12 12 12 12-5.373 12-12-5.373-12-12-12zm5.848 12.459c.202.038.202.333.001.372-1.907.361-6.045 1.111-6.547 1.111-.719 0-1.301-.582-1.301-1.301 0-.512.77-5.447 1.125-7.445.034-.192.312-.181.343.014l.985 6.238 5.394 1.011z",
-            ),
+            ("computer", &[("width", "24"), ("height", "24")][..], COMPUTER_ICON),
+            ("database", &[("fill-rule", "evenodd"), ("clip-rule", "evenodd")][..], DATABASE_ICON),
+            ("clock", &[("width", "24"), ("height", "24")][..], CLOCK_ICON),
         ] {
             let defs = self.dom.append(root, "defs");
             let symbol = self.dom.append(defs, "symbol");
@@ -38,7 +26,8 @@ impl Renderer<'_> {
     }
 
     /// `insertArrowHead`, `insertArrowEnd`, `insertArrowCrossHead`,
-    /// `insertArrowFilledHead`.
+    /// `insertArrowFilledHead`: our own notched darts on Mermaid's ids, sizes
+    /// and reference points, so edge endpoints stay where they are.
     pub(super) fn insert_markers(&mut self) -> Result<()> {
         let common = [
             ("markerUnits", "userSpaceOnUse"),
@@ -48,10 +37,10 @@ impl Renderer<'_> {
         ];
         let head = self.marker("arrowhead", &[[("refX", "9"), ("refY", "5")].as_slice(), &common].concat());
         let p = self.dom.append(head, "path");
-        self.dom.attr(p, "d", "M 0 0 L 10 5 L 0 10 z");
+        self.dom.attr(p, "d", "M 0 0.5 L 10 5 L 0 9.5 L 2.5 5 z");
         let end = self.marker("arrowend", &[[("refX", "1"), ("refY", "5")].as_slice(), &common].concat());
         let p = self.dom.append(end, "path");
-        self.dom.attr(p, "d", "M 10 0 L 0 5 L 10 10 z");
+        self.dom.attr(p, "d", "M 10 0.5 L 0 5 L 10 9.5 L 7.5 5 z");
         let cross = self.marker(
             "crosshead",
             &[
@@ -62,7 +51,10 @@ impl Renderer<'_> {
                 ("refY", "4"),
             ],
         );
-        for (fill, d) in [("black", "M 9,2 V 6 L16,4 Z"), ("none", "M 0,1 L 6,7 M 6,1 L 0,7")] {
+        for (fill, d) in [
+            ("black", "M 10,1.5 L 16,4 L 10,6.5 L 11.5,4 Z"),
+            ("none", "M 1,1.5 L 6,6.5 M 6,1.5 L 1,6.5"),
+        ] {
             let p = self.dom.append(cross, "path");
             self.dom.attr(p, "fill", fill);
             self.dom.attr(p, "stroke", "#000000");
@@ -81,7 +73,7 @@ impl Renderer<'_> {
             ],
         );
         let p = self.dom.append(filled, "path");
-        self.dom.attr(p, "d", "M 18,7 L9,13 L14,7 L9,1 Z");
+        self.dom.attr(p, "d", "M 18,7 L 9,12.5 L 12,7 L 9,1.5 Z");
         Ok(())
     }
 
@@ -97,5 +89,8 @@ impl Renderer<'_> {
     }
 }
 
-/// `insertDatabaseIcon`'s path (`svgDraw.ts`).
-const DATABASE_ICON: &str = include_str!("../database-icon.txt");
+/// The icon paths: our own drawings in the same 24-unit box, the ones the
+/// sequence renderer draws (`sequence/svg_draw/defs.rs`).
+const COMPUTER_ICON: &str = "M3 3h18v12h-18zm2 2v8h14v-8zm5 10h4v3h-4zm-4 3h12v2h-12z";
+const CLOCK_ICON: &str = "M12 2a10 10 0 1 1 0 20a10 10 0 1 1 0-20zM12 4a8 8 0 1 0 0 16a8 8 0 1 0 0-16zM11 6h2v7h-2zM12 11h5v2h-5z";
+const DATABASE_ICON: &str = "M4 5a8 3 0 0 1 16 0v14a8 3 0 0 1-16 0zm2 0a6 1.8 0 1 0 12 0a6 1.8 0 1 0-12 0zm-2 4.5a8 3 0 0 0 16 0v1.2a8 3 0 0 1-16 0zm0 4.5a8 3 0 0 0 16 0v1.2a8 3 0 0 1-16 0z";

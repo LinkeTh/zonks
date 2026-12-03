@@ -28,8 +28,8 @@ pub(crate) fn rasterize(svg: &str, fonts: &FontSet, scale: f32) -> Result<Vec<u8
             href.map_or("", |a| a.value())
         );
     }
-    let background = doc.root_element().attribute("style").and_then(background);
-    let svg = &without_missing_filters(&inlined, &doc);
+    let background = doc.root_element().attribute("style").map(background).transpose()?.flatten();
+    let svg = &for_usvg(&inlined, &doc);
     let options = usvg::Options {
         fontdb: fonts.database(),
         font_family: "sans-serif".into(),
@@ -57,8 +57,11 @@ pub(crate) fn rasterize(svg: &str, fonts: &FontSet, scale: f32) -> Result<Vec<u8
 
 /// `svg` (parsed as `doc`) with each `filter` attribute and `filter`
 /// declaration of a `style` attribute that references no `<filter>`
-/// element replaced by `none`; only attribute values change.
-fn without_missing_filters(svg: &str, doc: &Document) -> String {
+/// element replaced by `none`, and the root's `background` and
+/// `background-color` declarations dropped (the raster is filled with the
+/// colour [`background`] reads; usvg would paint it again, misreading CSS
+/// Color 4 forms); only attribute values change.
+fn for_usvg(svg: &str, doc: &Document) -> String {
     let filters: HashSet<&str> = doc
         .descendants()
         .filter(|n| n.tag_name().name() == "filter")
@@ -75,19 +78,24 @@ fn without_missing_filters(svg: &str, doc: &Document) -> String {
         inner.strip_prefix('#').is_some_and(|id| !filters.contains(id))
     };
     let edits = doc.descendants().filter(Node::is_element).flat_map(|n| {
-        n.attributes().filter_map(|a| match a.name() {
+        n.attributes().filter_map(move |a| match a.name() {
             "filter" if missing(a.value()) => Some((a.range_value(), "none".to_owned())),
             "style" => {
                 let mut changed = false;
+                let root = n == doc.root_element();
                 let style = a
                     .value()
                     .split(';')
-                    .map(|declaration| match declaration.split_once(':') {
+                    .filter_map(|declaration| match declaration.split_once(':') {
                         Some((name, value)) if name.trim() == "filter" && missing(value) => {
                             changed = true;
-                            format!("{name}: none")
+                            Some(format!("{name}: none"))
                         }
-                        _ => declaration.to_owned(),
+                        Some((name, _)) if root && matches!(name.trim(), "background" | "background-color") => {
+                            changed = true;
+                            None
+                        }
+                        _ => Some(declaration.to_owned()),
                     })
                     .collect::<Vec<_>>()
                     .join(";");
@@ -117,18 +125,76 @@ fn escape(text: &str) -> String {
 
 /// The colour of the last `background-color` (or `background`) declaration
 /// of the root element's `style`, as zonks writes the canvas colour; a
-/// `background` with more than a colour paints none.
-fn background(style: &str) -> Option<tiny_skia::Color> {
-    let value = style
+/// `background` with more than a colour paints none. A `background-color`
+/// this cannot read as browsers do fails rather than paint another colour.
+fn background(style: &str) -> Result<Option<tiny_skia::Color>> {
+    let Some((property, value)) = style
         .split(';')
         .filter_map(|declaration| {
             let (property, value) = declaration.split_once(':')?;
-            matches!(property.trim(), "background-color" | "background").then_some(value)
+            matches!(property.trim(), "background-color" | "background").then_some((property.trim(), value))
         })
-        .next_back()?;
+        .next_back()
+    else {
+        return Ok(None);
+    };
     let value = value.split_once('!').map_or(value, |(v, _)| v).trim();
-    let color = svgtypes::Color::from_str(value).ok()?;
-    Some(tiny_skia::Color::from_rgba8(color.red, color.green, color.blue, color.alpha))
+    match svgtypes_color(value).and_then(|v| svgtypes::Color::from_str(&v).ok()) {
+        Some(color) => Ok(Some(tiny_skia::Color::from_rgba8(color.red, color.green, color.blue, color.alpha))),
+        None if property == "background" => Ok(None),
+        None => bail!("PNG output cannot paint the background colour {value:?}; render to SVG instead"),
+    }
+}
+
+/// `value` as svgtypes reads it the way browsers do: CSS Color 4's
+/// space-separated `rgb()`/`hsl()` (mixed numbers and percentages, unitless
+/// saturation and lightness, a percentage alpha) rewritten to the comma
+/// form, `rebeccapurple` (missing from svgtypes) as hex. `None` for a
+/// colour function browsers drop: legacy `rgb()` mixing numbers and
+/// percentages, legacy `hsl()` with unitless saturation or lightness.
+fn svgtypes_color(value: &str) -> Option<String> {
+    let lower = value.to_ascii_lowercase();
+    if lower == "rebeccapurple" {
+        return Some("#663399".into());
+    }
+    let Some((name, args)) = lower.strip_suffix(')').and_then(|v| v.split_once('(')) else {
+        return Some(lower);
+    };
+    let hsl = match name {
+        "rgb" | "rgba" => false,
+        "hsl" | "hsla" => true,
+        _ => return Some(lower),
+    };
+    let legacy = args.contains(',');
+    let (channels, alpha): (Vec<&str>, Option<&str>) = if legacy {
+        let mut parts: Vec<&str> = args.split(',').map(str::trim).collect();
+        let alpha = (parts.len() == 4).then(|| parts.pop()).flatten();
+        (parts, alpha)
+    } else {
+        let (channels, alpha) = args.split_once('/').map_or((args, None), |(c, a)| (c, Some(a.trim())));
+        (channels.split_whitespace().collect(), alpha)
+    };
+    let [first, second, third] = channels[..] else {
+        return None;
+    };
+    // A number, `%` divided by 100 where `percent` is that scale.
+    let number = |arg: &str, percent: f64| -> Option<(f64, bool)> {
+        let (n, is_percent) = arg.strip_suffix('%').map_or((arg, false), |n| (n, true));
+        let n: f64 = n.parse().ok().filter(|n: &f64| n.is_finite())?;
+        Some((if is_percent { n * percent / 100.0 } else { n }, is_percent))
+    };
+    let alpha = match alpha {
+        Some(a) => number(a, 1.0)?.0,
+        None => 1.0,
+    };
+    if hsl {
+        let (s, s_percent) = number(second, 100.0)?;
+        let (l, l_percent) = number(third, 100.0)?;
+        (!legacy || s_percent && l_percent).then(|| format!("hsla({first}, {s}%, {l}%, {alpha})"))
+    } else {
+        let [(r, r_percent), (g, g_percent), (b, b_percent)] = [number(first, 255.0)?, number(second, 255.0)?, number(third, 255.0)?];
+        (!legacy || r_percent == g_percent && g_percent == b_percent).then(|| format!("rgba({r}, {g}, {b}, {alpha})"))
+    }
 }
 
 #[cfg(test)]

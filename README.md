@@ -27,7 +27,7 @@ out by zonks' own layout engine, [zonks-flow](https://github.com/LinkeTh/zonks/b
 [IDE plugin](https://plugins.jetbrains.com/plugin/36656-zonks-mermaid) ·
 [Changelog](https://github.com/LinkeTh/zonks/blob/main/CHANGELOG.md)
 
-> **Pre-alpha (0.1.1).** Expect bugs. Output, the library API and the command line may still change.
+> **Pre-alpha (0.1.2).** Expect bugs. Output, the library API and the command line may still change.
 
 ## Install
 
@@ -42,7 +42,7 @@ The library:
 
 ```toml
 [dependencies]
-zonks = "0.1.1"
+zonks = "0.1.2"
 ```
 
 JavaScript hosts (browsers, Web Workers, Node): `npm install @zonks/wasm`.

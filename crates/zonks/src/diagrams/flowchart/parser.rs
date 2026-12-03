@@ -793,6 +793,14 @@ impl<'a, S: Sink> Parser<'a, '_, S> {
         let start = self.peek()?.at;
         let mut nodes = vec![self.styled_vertex()?];
         loop {
+            // `withShape: node SPACE shapeData` (flowchart only, Mermaid
+            // 12.4): one `SPACE` token may precede `@{`.
+            if self.dialect == Dialect::Flowchart
+                && self.kind()? == K::Space
+                && self.tokens.get(self.next + 1).is_some_and(|t| t.kind == K::ShapeDataOpen)
+            {
+                self.bump()?;
+            }
             let data = self.shape_data()?;
             if self.kind()? != K::Space {
                 let ending = data.map_or(Ending::Bare, Ending::ShapeData);

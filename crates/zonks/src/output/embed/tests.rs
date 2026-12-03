@@ -143,14 +143,23 @@ fn aliases_preserve_quoted_attributes() {
     assert!(!safe_family_name(r#"Foo", Bar"#));
 }
 
+fn table_offset(bytes: &[u8], tag: &[u8; 4]) -> usize {
+    read_fonts::FontRef::new(bytes)
+        .unwrap()
+        .table_directory()
+        .table_records()
+        .iter()
+        .find(|r| r.tag() == read_fonts::types::Tag::new(tag))
+        .unwrap()
+        .offset() as usize
+}
+
 #[test]
 fn faces_with_the_same_postscript_name_embed_the_selected_file() {
     let regular = crate::fonts::default().bytes().next().unwrap().to_vec();
     let mut medium = regular.clone();
     // A separately supplied face with the same names but a different OS/2 weight.
-    let face = rustybuzz::ttf_parser::Face::parse(&medium, 0).unwrap();
-    let os2 = face.raw_face().table_records.into_iter().find(|r| r.tag.to_bytes() == *b"OS/2").unwrap();
-    let weight = os2.offset as usize + 4;
+    let weight = table_offset(&medium, b"OS/2") + 4;
     medium[weight..weight + 2].copy_from_slice(&500u16.to_be_bytes());
     let fonts = FontSet::new(vec![regular, medium]);
     let svg = format!(r#"{SVG}<text font-family="arial">A</text><text font-family="arial" font-weight="500">x</text></svg>"#);
@@ -184,12 +193,14 @@ fn collections_and_restricted_fonts_fail_explicitly() {
     assert!(format!("{e:#}").contains("font collection"), "{e:#}");
     // fsType 0x0002: restricted license embedding.
     let mut restricted = regular;
-    let tables = u16::from_be_bytes([restricted[4], restricted[5]]) as usize;
-    let os2 = (0..tables).map(|t| 12 + t * 16).find(|&at| &restricted[at..at + 4] == b"OS/2").unwrap();
-    let offset = u32::from_be_bytes(restricted[os2 + 8..os2 + 12].try_into().unwrap()) as usize;
+    let offset = table_offset(&restricted, b"OS/2");
     restricted[offset + 8..offset + 10].copy_from_slice(&2u16.to_be_bytes());
-    let e = embed_fonts(&svg, &FontSet::new(vec![restricted])).unwrap_err();
+    let e = embed_fonts(&svg, &FontSet::new(vec![restricted.clone()])).unwrap_err();
     assert!(format!("{e:#}").contains("restricted license embedding"), "{e:#}");
+    // OS/2 v2 permits preview and print even when the restricted bit is also set.
+    restricted[offset..offset + 2].copy_from_slice(&2u16.to_be_bytes());
+    restricted[offset + 8..offset + 10].copy_from_slice(&6u16.to_be_bytes());
+    assert!(embed_fonts(&svg, &FontSet::new(vec![restricted])).unwrap().contains("@font-face"));
 }
 
 /// Liberation Mono, Noto Sans Math and DejaVu Sans: `∈` is in both of the
@@ -320,4 +331,21 @@ fn noto_fallbacks_are_embedded_once_for_emoji_and_cjk() {
     // Joiners and variation selectors stay with their emoji.
     let sequence = fonts.drawn_faces("arial", 400, false, "\u{1f468}\u{200d}\u{1f469}\u{fe0f}").unwrap();
     assert!(sequence.iter().all(|&(_, f)| f == sequence[0].1));
+}
+
+#[test]
+fn rewritten_styles_keep_character_references_for_white_space() {
+    let fonts = crate::fonts::default();
+    // The second list is renamed (`Foo 2`), so its style is rewritten.
+    let svg = format!("{SVG}<text style=\"font-family: Foo, serif\">a</text><text style=\"--x:a&#10;b;font-family: Foo, sans-serif\">b</text></svg>");
+    let out = embed_fonts(&svg, &fonts).unwrap();
+    let doc = roxmltree::Document::parse(&out).unwrap();
+    let style = doc
+        .descendants()
+        .filter(|n| n.has_tag_name("text"))
+        .nth(1)
+        .unwrap()
+        .attribute("style")
+        .unwrap();
+    assert!(style.starts_with("--x:a\nb;"), "{style:?}");
 }

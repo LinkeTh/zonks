@@ -236,10 +236,7 @@ impl Bounds {
     }
 
     pub(super) fn add(&mut self, rect: Rect) {
-        self.shape = Some(match self.shape {
-            None => rect,
-            Some(shape) => crate::svg::path::union(shape, rect),
-        });
+        crate::output::dom::bbox::grow(&mut self.shape, rect);
     }
 
     /// A `<rect>` (or `<circle>` box) from its attributes.
@@ -249,20 +246,7 @@ impl Bounds {
 
     /// A `<polygon>` or straight-segment path through `points`, translated.
     pub(super) fn polygon(&mut self, points: &[(f64, f64)], tx: f64, ty: f64) {
-        let p: Vec<(f64, f64)> = points.iter().map(|&(x, y)| (x, y)).collect();
-        let x = p.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
-        let y = p.iter().map(|p| p.1).fold(f64::INFINITY, f64::min);
-        let right = p.iter().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max);
-        let bottom = p.iter().map(|p| p.1).fold(f64::NEG_INFINITY, f64::max);
-        self.add(
-            Rect {
-                x,
-                y,
-                w: right - x,
-                h: bottom - y,
-            }
-            .translated(tx, ty),
-        );
+        self.add(crate::output::dom::bbox::bounds_of_points(points.iter().copied()).translated(tx, ty));
     }
 
     /// A `<path>` with data `d`, translated.

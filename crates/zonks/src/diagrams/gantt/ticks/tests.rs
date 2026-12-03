@@ -47,3 +47,31 @@ fn formats_follow_d3_time_format() {
     assert_eq!(f("%s %Q %Z %%"), "1389099909 1389099909042 +0000 %");
     assert_eq!(f("%Lms %k %g %G"), "042ms k 14 2014");
 }
+
+#[test]
+fn week_steps_jump_to_their_multiple() {
+    // The direct computation keeps what stepping one week at a time finds.
+    let a = utc(2014, 1, 6, 5);
+    for (first, step) in [(0, 3), (1, 5), (4, 52)] {
+        let unit = Unit::Week(first);
+        let interval = Interval::every(unit, step as f64).unwrap();
+        for t in (0..60).map(|d| a + d * MS_PER_DAY) {
+            let mut start = unit.floor(t).unwrap();
+            while unit.field(start).unwrap().rem_euclid(step) != 0 {
+                start = unit.floor(start - 1).unwrap();
+            }
+            assert_eq!(interval.floor(t).unwrap(), start, "{first} {step} {t}");
+            let mut next = t;
+            loop {
+                next = unit.offset(next, 1).unwrap();
+                if unit.field(next).unwrap().rem_euclid(step) == 0 {
+                    break;
+                }
+            }
+            assert_eq!(interval.next(t).unwrap(), next, "{first} {step} {t}");
+        }
+    }
+    // A huge step fails at once instead of stepping week by week.
+    let huge = Interval::every(Unit::Week(0), 99_999_999_999_999.0).unwrap();
+    assert!(ticks(a as f64, (a + 3 * MS_PER_DAY) as f64, &TickArg::Interval(huge)).is_err());
+}

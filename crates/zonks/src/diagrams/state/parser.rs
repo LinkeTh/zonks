@@ -19,7 +19,7 @@ use super::db::{Description, Doc, Link, Note, StateDb, StateStmt, Stmt};
 use crate::diagnostics::ParseFailure;
 use crate::parse::jison_lex::{Lexer, Rule, Token, Tokens, dot_len, line_len, run, spaces_len, word};
 use crate::parse::lines::keyword;
-use crate::parse::{failure_at, found, js_space};
+use crate::parse::{failure_at, found, js_space, trim};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum K {
@@ -556,10 +556,6 @@ fn rules<'a>(lx: &mut Lx<'a>, rest: &'a str) -> Rule<K> {
 
 type Tok<'a> = Token<'a, K>;
 
-fn trim(s: &str) -> String {
-    s.trim_matches(js_space).to_owned()
-}
-
 /// `String.prototype.substr(2)`: from the third UTF-16 unit (a split pair
 /// would leave a lone surrogate, which a Rust string cannot hold).
 fn substr2(s: &str) -> Option<&str> {
@@ -614,12 +610,12 @@ impl<'a> Parser<'a> {
         }
         let classes = if self.at(K::StyleSeparator)? {
             self.bump()?;
-            Some(vec![trim(self.expect(K::Id, "a class name")?.text)])
+            Some(vec![trim(self.expect(K::Id, "a class name")?.text).to_owned()])
         } else {
             None
         };
         Ok(StateStmt {
-            id: trim(t.text),
+            id: trim(t.text).to_owned(),
             kind: Some("default".into()),
             description: Some(Description::One(String::new())),
             classes,
@@ -685,7 +681,7 @@ impl<'a> Parser<'a> {
             let mut first = self.id_statement()?;
             if self.at(K::Descr)? {
                 let d = self.bump()?;
-                first.description = Some(Description::One(db.trim_colon(&trim(d.text))));
+                first.description = Some(Description::One(db.trim_colon(trim(d.text))));
                 return Ok(Line::Stmt(Stmt::State(first)));
             }
             if !self.at(K::Arrow)? {
@@ -694,7 +690,7 @@ impl<'a> Parser<'a> {
             self.bump()?;
             let second = self.id_statement()?;
             let description = if self.at(K::Descr)? {
-                Some(db.trim_colon(&trim(self.bump()?.text)))
+                Some(db.trim_colon(trim(self.bump()?.text)))
             } else {
                 None
             };
@@ -710,24 +706,24 @@ impl<'a> Parser<'a> {
                 let id = self.expect(K::ClassDefId, "a class name")?;
                 let styles = self.expect(K::ClassDefStyles, "styles")?;
                 Stmt::ClassDef {
-                    id: trim(id.text),
-                    classes: trim(styles.text),
+                    id: trim(id.text).to_owned(),
+                    classes: trim(styles.text).to_owned(),
                 }
             }
             K::Style => {
                 let ids = self.expect(K::StyleIds, "state ids")?;
                 let styles = self.expect(K::StyleStyles, "styles")?;
                 Stmt::Style {
-                    id: trim(ids.text),
-                    style_class: trim(styles.text),
+                    id: trim(ids.text).to_owned(),
+                    style_class: trim(styles.text).to_owned(),
                 }
             }
             K::Class => {
                 let ids = self.expect(K::ClassIds, "state ids")?;
                 let class = self.expect(K::StyleClass, "a class name")?;
                 Stmt::ApplyClass {
-                    id: trim(ids.text),
-                    style_class: trim(class.text),
+                    id: trim(ids.text).to_owned(),
+                    style_class: trim(class.text).to_owned(),
                 }
             }
             K::HideEmpty => Stmt::Other(t.text.to_owned()),
@@ -753,7 +749,7 @@ impl<'a> Parser<'a> {
                         ..state(id.to_owned(), "default")
                     }));
                 } else {
-                    let first = trim(t.text);
+                    let first = trim(t.text).to_owned();
                     let description = match id.split_once(':') {
                         Some((id, rest)) => {
                             let second = rest.split(':').next().unwrap_or("");
@@ -771,7 +767,7 @@ impl<'a> Parser<'a> {
                 }
             }
             K::Special(kind, marker) => {
-                let id = trim(&t.text[..t.text.len() - marker]);
+                let id = trim(&t.text[..t.text.len() - marker]).to_owned();
                 Stmt::State(state(id, kind))
             }
             K::Concurrent => Stmt::State(state(db.get_divider_id(), "divider")),
@@ -787,10 +783,10 @@ impl<'a> Parser<'a> {
                             _ => return Err(self.error(&text, "`:` and a note text")),
                         };
                         Stmt::State(StateStmt {
-                            id: trim(id),
+                            id: trim(id).to_owned(),
                             note: Some(Note {
-                                position: Some(trim(next.text)),
-                                text: trim(text),
+                                position: Some(trim(next.text).to_owned()),
+                                text: trim(text).to_owned(),
                             }),
                             ..StateStmt::default()
                         })
@@ -810,7 +806,7 @@ impl<'a> Parser<'a> {
                     K::AccDescr => self.expect(K::AccDescrValue, "an accessible description")?,
                     _ => t,
                 };
-                let text = trim(value.text);
+                let text = trim(value.text).to_owned();
                 if t.kind == K::AccTitle {
                     db.set_acc_title(&text)
                 } else {

@@ -170,12 +170,7 @@ impl Router {
         let trunks = Trunks::new(self.docks, start, end);
         let [mut departures, mut arrivals] = [TrackLines::default(), TrackLines::default()];
         space.tracks_near(window.inflate(2.0 * EPSILON), |_, a, b| {
-            let r = segment_bounds(a, b);
-            if r.x <= window.right() + EPSILON
-                && r.right() + EPSILON >= window.x
-                && r.y <= window.bottom() + EPSILON
-                && r.bottom() + EPSILON >= window.y
-            {
+            if touches(segment_bounds(a, b), window) {
                 for p in [a, b] {
                     xs.extend([p.x - c, p.x + c]);
                     ys.extend([p.y - c, p.y + c]);
@@ -790,18 +785,15 @@ impl TrackLines {
     /// `low.1` on.
     pub(super) fn near(&self, a: Point, b: Point, low: (usize, usize), mut visit: impl FnMut(Point, Point) -> bool) -> bool {
         let r = segment_bounds(a, b);
-        let touches = |p: Point, q: Point| {
-            let t = segment_bounds(p, q);
-            t.x <= r.right() + EPSILON && t.right() + EPSILON >= r.x && t.y <= r.bottom() + EPSILON && t.bottom() + EPSILON >= r.y
-        };
+        let near = |p: Point, q: Point| touches(segment_bounds(p, q), r);
         let mut scan = |lines: &[(f64, Point, Point)], from: usize, high: f64| {
             lines[from..]
                 .iter()
                 .take_while(|l| l.0 <= high + EPSILON)
-                .any(|&(_, p, q)| touches(p, q) && visit(p, q))
+                .any(|&(_, p, q)| near(p, q) && visit(p, q))
         };
         scan(&self.horizontal, self.from[low.1], r.bottom())
             || scan(&self.vertical, self.from[self.rows + low.0], r.right())
-            || self.other.iter().any(|&(p, q)| touches(p, q) && visit(p, q))
+            || self.other.iter().any(|&(p, q)| near(p, q) && visit(p, q))
     }
 }

@@ -5,7 +5,7 @@ use super::{HNode, Item, Rect, SECTION_HEADER_HEIGHT, ValueFormat, e, n};
 use crate::config::js::number_truthy;
 use crate::diagrams::graph::data::LayoutNode;
 use crate::diagrams::graph::measure::{border_and_background_styles, is_label_style, styles_to_strings};
-use crate::svg::path::union;
+use crate::output::dom::bbox::{grow, rect};
 use zonks_num::math::max as js_max;
 
 use crate::text::fonts::FontBook;
@@ -57,19 +57,6 @@ fn plain(s: &str) -> Result<()> {
         "treemap names and values with collapsible white space are not implemented"
     );
     Ok(())
-}
-
-/// Grows the union of the visible boxes by `b`.
-fn grow(bounds: &mut Option<Rect>, b: Rect) {
-    *bounds = Some(match *bounds {
-        None => b,
-        Some(a) => union(a, b),
-    });
-}
-
-/// A box of SVG lengths.
-fn rect(x: f64, y: f64, w: f64, hh: f64) -> Rect {
-    Rect { x, y, w, h: hh }
 }
 
 /// What drawing the sections and leaves reads.

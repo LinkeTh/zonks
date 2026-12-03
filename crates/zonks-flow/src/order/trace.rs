@@ -12,8 +12,6 @@ pub(crate) struct OrderTrace {
     /// (`ScopeGeometry::swept_root`; replays keep it).
     pub swept_root: Option<ScopeId>,
 }
-/// No layer (a vertex outside every layer).
-const NO_LAYER: LayerIx = LayerIx::new(usize::MAX);
 impl Layered {
     pub fn trace(&self) -> OrderTrace {
         OrderTrace {
@@ -41,12 +39,7 @@ impl Layered {
         }
         let saved = std::mem::replace(&mut self.layers, trace.layers.clone());
         let pos = self.positions();
-        let mut layer_of = IxVec::filled(self.nodes.len(), NO_LAYER);
-        for (li, layer) in self.layers.iter_enumerated() {
-            for &v in layer {
-                layer_of[v] = li;
-            }
-        }
+        let layer_of = self.layer_index();
         let valid = self.precedence.iter().all(|&(a, b)| layer_of[a] != layer_of[b] || pos[a] < pos[b])
             && (self.clusters.is_empty() || (self.layers.iter().all(|l| self.contiguous(l)) && sibling_orders_agree(self)));
         if !valid {

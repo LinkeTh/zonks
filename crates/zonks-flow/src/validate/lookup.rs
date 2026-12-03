@@ -87,58 +87,90 @@ impl Area {
 }
 
 /// Segments by the line they run on: vertical ones by x, horizontal ones
-/// by y (a tree over long segments' bounds would overlap everywhere).
+/// by y (a tree over long segments' bounds would overlap everywhere), each
+/// line's segments by the start of their span along it.
 pub(crate) struct Lines {
-    vertical: Vec<(f64, usize)>,
-    horizontal: Vec<(f64, usize)>,
+    vertical: Vec<Line>,
+    horizontal: Vec<Line>,
     /// Segments with non-finite points, near every segment.
     unbounded: Vec<usize>,
     len: usize,
 }
+/// The segments on one exact coordinate: `(low, high, index)` ascending by
+/// `low`, and the longest span among them.
+struct Line {
+    at: f64,
+    spans: Vec<(f64, f64, usize)>,
+    longest: f64,
+    scale: f64,
+}
+fn lines(mut entries: Vec<(f64, f64, f64, usize)>) -> Vec<Line> {
+    entries.sort_by(|p, q| p.0.total_cmp(&q.0).then(p.1.total_cmp(&q.1)));
+    entries
+        .chunk_by(|p, q| p.0.total_cmp(&q.0).is_eq())
+        .map(|run| Line {
+            at: run[0].0,
+            spans: run.iter().map(|e| (e.1, e.2, e.3)).collect(),
+            longest: run.iter().map(|e| e.2 - e.1).fold(0.0, f64::max),
+            scale: run.iter().map(|e| e.1.abs().max(e.2.abs())).fold(0.0, f64::max),
+        })
+        .collect()
+}
 impl Lines {
     pub(crate) fn new(segments: impl Iterator<Item = (crate::geometry::Point, crate::geometry::Point)>) -> Self {
         use crate::geometry::EPSILON;
-        let mut lines = Self {
-            vertical: vec![],
-            horizontal: vec![],
-            unbounded: vec![],
-            len: 0,
-        };
+        let (mut vertical, mut horizontal, mut unbounded, mut len) = (vec![], vec![], vec![], 0);
         for (i, (a, b)) in segments.enumerate() {
-            lines.len = i + 1;
+            len = i + 1;
             if !a.finite() || !b.finite() {
-                lines.unbounded.push(i);
+                unbounded.push(i);
                 continue;
             }
             if (a.x - b.x).abs() < EPSILON {
-                lines.vertical.push((a.x, i));
+                vertical.push((a.x, a.y.min(b.y), a.y.max(b.y), i));
             }
             if (a.y - b.y).abs() < EPSILON {
-                lines.horizontal.push((a.y, i));
+                horizontal.push((a.y, a.x.min(b.x), a.x.max(b.x), i));
             }
         }
-        lines.vertical.sort_by(|p, q| p.0.total_cmp(&q.0));
-        lines.horizontal.sort_by(|p, q| p.0.total_cmp(&q.0));
-        lines
+        Self {
+            vertical: lines(vertical),
+            horizontal: lines(horizontal),
+            unbounded,
+            len,
+        }
     }
     /// Ascending, every segment `c -> d` with `shared_length(a, b, c, d) > 0`
-    /// (it runs on the line of `a -> b` within `EPSILON`) and possibly more.
+    /// (it runs on the line of `a -> b` within `EPSILON` and overlaps its
+    /// span) and possibly more.
     pub(crate) fn near(&self, a: crate::geometry::Point, b: crate::geometry::Point) -> Vec<usize> {
         use crate::geometry::EPSILON;
         if !a.finite() || !b.finite() {
             return (0..self.len).collect();
         }
         let mut found = self.unbounded.clone();
-        let mut scan = |lines: &[(f64, usize)], at: f64| {
+        let mut scan = |lines: &[Line], at: f64, low: f64, high: f64| {
             let reach = 2.0 * EPSILON + at.abs() * 1e-12;
-            let from = lines.partition_point(|l| l.0 < at - reach);
-            found.extend(lines[from..].iter().take_while(|l| l.0 <= at + reach).map(|l| l.1));
+            let from = lines.partition_point(|l| l.at < at - reach);
+            for line in lines[from..].iter().take_while(|l| l.at <= at + reach) {
+                // A positive overlap needs `low' < high` and `high' > low`,
+                // so `low' > low - longest`; the slack covers rounding.
+                let slack = 4.0 * EPSILON + (line.scale + line.longest + low.abs().max(high.abs())) * 1e-12;
+                let first = line.spans.partition_point(|s| s.0 < low - line.longest - slack);
+                found.extend(
+                    line.spans[first..]
+                        .iter()
+                        .take_while(|s| s.0 <= high + slack)
+                        .filter(|s| s.1 >= low - slack)
+                        .map(|s| s.2),
+                );
+            }
         };
         if (a.x - b.x).abs() < EPSILON {
-            scan(&self.vertical, a.x);
+            scan(&self.vertical, a.x, a.y.min(b.y), a.y.max(b.y));
         }
         if (a.y - b.y).abs() < EPSILON {
-            scan(&self.horizontal, a.y);
+            scan(&self.horizontal, a.y, a.x.min(b.x), a.x.max(b.x));
         }
         found.sort_unstable();
         found.dedup();

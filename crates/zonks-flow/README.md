@@ -39,6 +39,16 @@ sides. In each connected component the grid walks these side pairs in declaratio
 icon and bottom connections below its caption. Grid scene ranks are column numbers and orders are row numbers. Each disconnected component has its own
 grid. Lane and layered rank constraints require layered placement.
 
+`Placement::Cells` is Mermaid's `layout: grid`: `SemanticGraph::cells` gives every node and group, in source order, a `CellPlacement` (row and
+column, either left out for automatic placement, and its alignments) in its parent's grid; `LayoutOptions::cells` holds the gaps, the group padding
+floor, the title gap and the automatic column count. Each group places its direct children in a grid of its own, children first, as Mermaid 12.4's
+grid does: explicit cells first (siblings in one cell stack vertically and must share their vertical alignment, else
+`ConstraintConflict` `grid-cell-alignment-conflict`), then a row alone takes its first free column, a column alone its first free row, and the rest
+fill rows from (1, 1); tracks take their largest item, a group its grid, title band, padding and a 24-unit routing gutter. Where a connector between
+neighbouring tracks or stacked items needs more room than the gap (both docking stubs, the markers, a label's carrier), the gap widens to it. The
+whole graph is one grid, connected or not. An edge end without a requested side faces the other end's placed box (one bend between diagonal cells).
+The placed boxes then go to the grid's docking, routing and validation like the architecture grid's.
+
 ## Input and output contracts
 
 The caller resolves Mermaid syntax and freezes measurements before calling `layout`. Declaration order is vector order; numeric IDs are identities,

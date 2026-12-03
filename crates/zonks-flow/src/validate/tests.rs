@@ -1192,3 +1192,31 @@ fn a_route_through_an_outermost_free_half_is_rejected() {
     let found = codes(&g, &wrong);
     assert!(found.iter().any(|c| c == "route-marker"), "{found:?}");
 }
+
+/// `Lines::near` keeps every segment with a positive shared length.
+#[test]
+fn lines_near_keeps_every_shared_segment() {
+    let mut r = Rng(0x9e37_79b9_7f4a_7c15);
+    for _ in 0..200 {
+        let coordinate = |r: &mut Rng| [0.0, 1.0, 1e-8, 2e8, -3.5, r.f(-5.0, 5.0)][r.below(6) as usize];
+        let segments: Vec<_> = (0..40)
+            .map(|_| {
+                let (at, a, b) = (coordinate(&mut r), coordinate(&mut r), coordinate(&mut r));
+                if r.chance(50) {
+                    (Point::new(at, a), Point::new(at + coordinate(&mut r) * 1e-9, b))
+                } else {
+                    (Point::new(a, at), Point::new(b, at))
+                }
+            })
+            .collect();
+        let lines = Lines::new(segments.iter().copied());
+        for &(a, b) in &segments {
+            let near = lines.near(a, b);
+            for (i, &(c, d)) in segments.iter().enumerate() {
+                if crate::route::shared_length(a, b, c, d) > 0.0 {
+                    assert!(near.contains(&i), "{a:?} {b:?} misses {c:?} {d:?}");
+                }
+            }
+        }
+    }
+}

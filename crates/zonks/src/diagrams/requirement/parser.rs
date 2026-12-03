@@ -19,7 +19,7 @@ use super::db::RequirementDb;
 use crate::diagnostics::ParseFailure;
 use crate::parse::jison_lex::{Lexer, Rule, Token, Tokens, line_len, spaces_len, word};
 use crate::parse::lines::keyword;
-use crate::parse::{failure_at, found, js_space};
+use crate::parse::{failure_at, found, js_space, trim};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum K {
@@ -281,10 +281,6 @@ fn rules<'a>(lx: &mut Lx<'a>, rest: &'a str) -> Rule<K> {
 }
 
 type Tok<'a> = Token<'a, K>;
-
-fn trim(s: &str) -> &str {
-    s.trim_matches(js_space)
-}
 
 struct Parser<'a> {
     tokens: Tokens<'a, State, K>,

@@ -346,10 +346,11 @@ fn line_room(layered: &mut Layered, v: VertexIx, marker: Marker, clearance: f64)
     layered.line_room[v] = (marker.width + clearance) / 2.0;
 }
 
-/// Whether `edge` is visible with a label that this scope lays out.
+/// Whether `edge` has a label that this scope lays out (an invisible edge's
+/// label is drawn too, so it takes its room like a visible one's).
 pub(super) fn owns_label(cx: &Scope<'_>, edge: &Edge) -> bool {
-    let plan = cx.h.edges.iter().find(|e| e.edge == edge.id).unwrap();
-    edge.visible && cx.graph.edge(edge.id).label.is_some() && cx.h.layout_owner(plan) == cx.id
+    let plan = cx.h.edge_plan(edge.id).unwrap();
+    cx.graph.edge(edge.id).label.is_some() && cx.h.layout_owner(plan) == cx.id
 }
 
 /// A labeled connector owned by this scope gets a label vertex on the odd
@@ -369,7 +370,7 @@ fn label_vertices(
             continue;
         };
         let semantic = graph.semantic_edge(edge).expect("a validated edge");
-        let plan = h.edges.iter().find(|e| e.edge == edge).unwrap();
+        let plan = h.edge_plan(edge).unwrap();
         let Some(size) = graph.edge(edge).label.filter(|_| owns_label(cx, semantic)) else {
             continue;
         };
@@ -653,6 +654,7 @@ fn build_layers(
     }
     // Across the flow, the markers reserved there and the whole stubs of
     // ends spilled there: an open group's border keeps them inside.
+    let loops = super::content::self_loops(graph);
     layered.cross_clearance = layered
         .nodes
         .indices()
@@ -667,7 +669,7 @@ fn build_layers(
             // A lane cannot grow over a loop's label beside a member (its
             // neighbour shares its border): placement reserves it.
             let label = match terms.get(i) {
-                Some(&Terminal::Item(item)) if !h.lanes.is_empty() => super::content::loop_label_room(cx, reservations, i, item),
+                Some(&Terminal::Item(item)) if !h.lanes.is_empty() => super::content::loop_label_room(cx, reservations, &loops, i, item),
                 _ => (0.0, 0.0),
             };
             if direction.horizontal() {

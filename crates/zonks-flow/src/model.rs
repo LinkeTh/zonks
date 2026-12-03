@@ -207,6 +207,74 @@ pub struct SemanticGraph {
     /// Declared row or column alignments for [`Placement::Grid`], in declaration order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub align_constraints: Vec<AlignConstraint>,
+    /// Every node's and group's cell for [`Placement::Cells`], in source
+    /// order (the order automatic placement fills cells in).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cells: Vec<CellPlacement>,
+}
+/// An item's cell in its parent's authored grid ([`Placement::Cells`],
+/// Mermaid's `layout: grid`). Rows and columns are ordered tracks local to
+/// the parent group (sparse, any sign); an omitted coordinate is placed
+/// automatically. Siblings with the same explicit cell stack vertically.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CellPlacement {
+    pub item: Endpoint,
+    pub row: Option<i64>,
+    pub column: Option<i64>,
+    /// The item's alignment across its column.
+    #[serde(default)]
+    pub horizontal: CellAlign,
+    /// The alignment of the item's stack along its row; a stack's items
+    /// must agree.
+    #[serde(default)]
+    pub vertical: CellAlign,
+}
+impl CellPlacement {
+    /// `item` placed automatically, centred.
+    pub fn new(item: Endpoint) -> Self {
+        Self {
+            item,
+            row: None,
+            column: None,
+            horizontal: CellAlign::Center,
+            vertical: CellAlign::Center,
+        }
+    }
+}
+/// Left or top, centre, right or bottom.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CellAlign {
+    Start,
+    #[default]
+    Center,
+    End,
+}
+/// The spacing of [`Placement::Cells`] (Mermaid's `grid.*` settings).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CellSpacing {
+    /// The column count of automatic placement; 0 takes the ceiling of the
+    /// square root of the item count.
+    pub columns: u32,
+    pub row_gap: f64,
+    pub column_gap: f64,
+    /// Between the items stacked in one cell.
+    pub cell_gap: f64,
+    /// The least padding inside a group.
+    pub container_padding: f64,
+    /// Between a group's title and its grid.
+    pub title_gap: f64,
+}
+impl Default for CellSpacing {
+    fn default() -> Self {
+        Self {
+            columns: 0,
+            row_gap: 50.0,
+            column_gap: 50.0,
+            cell_gap: 20.0,
+            container_padding: 20.0,
+            title_gap: 8.0,
+        }
+    }
 }
 /// The two items share a row when `row` is true, otherwise a column.
 /// Grid alignments may span group boundaries.
@@ -428,6 +496,14 @@ pub struct LayoutOptions {
     /// How a scope places its children.
     #[serde(default, skip_serializing_if = "Placement::is_layered")]
     pub placement: Placement,
+    /// The spacing of [`Placement::Cells`].
+    #[serde(default, skip_serializing_if = "CellSpacing::is_default")]
+    pub cells: CellSpacing,
+}
+impl CellSpacing {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
 }
 /// How a scope places its children.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -440,10 +516,18 @@ pub enum Placement {
     /// declared [`AlignConstraint`]s take precedence. A grid's column numbers
     /// always increase to the right and row numbers increase downward.
     Grid,
+    /// Authored cells (Mermaid's `layout: grid`): every item in the cell of
+    /// its [`CellPlacement`] in its parent's grid, tracks sized by their
+    /// items, groups by their grids; the whole graph is one grid.
+    Cells,
 }
 impl Placement {
     fn is_layered(&self) -> bool {
         *self == Self::Layered
+    }
+    /// Either grid: no ranks, every group closed.
+    pub(crate) fn is_grid(self) -> bool {
+        self != Self::Layered
     }
 }
 pub(crate) fn default_large_layout_connectors() -> usize {
@@ -456,7 +540,7 @@ impl LayoutOptions {
     /// Whether linked groups are nested ([`LayoutOptions::nested_groups`]
     /// outside lane mode).
     pub(crate) fn nested(&self) -> bool {
-        self.placement == Placement::Grid || (self.nested_groups && !self.lanes)
+        self.placement.is_grid() || (self.nested_groups && !self.lanes)
     }
 }
 impl Default for LayoutOptions {
@@ -472,6 +556,7 @@ impl Default for LayoutOptions {
             wrap_isolated: false,
             nested_groups: default_nested_groups(),
             placement: Placement::Layered,
+            cells: CellSpacing::default(),
         }
     }
 }

@@ -333,6 +333,7 @@ fn render_tidy_tree(
             x: None,
             y: None,
             curve: "basis",
+            radius: 5.0,
             data_points: None,
             terminal_centers: vec![],
         })

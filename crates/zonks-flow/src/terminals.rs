@@ -18,6 +18,7 @@
 //! tested against, within `WorkBudget::terminal_label_checks` per label
 //! (`terminal-label-budget` once spent).
 use crate::{diagnostics::*, geometry::*, hierarchy::Hierarchy, model::*};
+use rustc_hash::FxHashMap;
 
 /// Steps of the fallback grid around the first choice, per direction.
 const GRID_STEPS: i32 = 16;
@@ -40,6 +41,10 @@ pub(crate) fn place(
     // check stops.
     let obstacles = scene.nodes.len() + scene.groups.len() + scene.labels.len() + scene.edges.iter().map(|e| e.points.len() + 2).sum::<usize>();
     let mut placed: Vec<TerminalLabelPlacement> = Vec::new();
+    let parents = parents(graph);
+    // Inserted last to first, so a repeated id keeps its first entry.
+    let plans: FxHashMap<EdgeId, _> = h.edges.iter().rev().map(|e| (e.edge, e)).collect();
+    let node_parents: FxHashMap<NodeId, _> = graph.semantic.nodes.iter().rev().map(|n| (n.id, n.parent)).collect();
     for route in &scene.edges {
         let measured = graph.edge(route.id);
         for end in [EdgeEnd::Source, EdgeEnd::Target] {
@@ -50,7 +55,7 @@ pub(crate) fn place(
                 EdgeEnd::Source => measured.source_marker,
                 EdgeEnd::Target => measured.target_marker,
             };
-            let scope = h.edges.iter().find(|e| e.edge == route.id);
+            let scope = plans.get(&route.id).copied();
             let owner = scope.and_then(|e| h[e.owner].group);
             let semantic = graph
                 .semantic_edge(route.id)
@@ -60,10 +65,10 @@ pub(crate) fn place(
                 EdgeEnd::Target => semantic.target,
             };
             let groups = Groups {
-                required: ancestors(graph, owner),
+                required: ancestors(&parents, owner),
                 allowed: match endpoint {
-                    Endpoint::Node(n) => ancestors(graph, graph.semantic.nodes.iter().find(|x| x.id == n).and_then(|x| x.parent)),
-                    Endpoint::Group(g) => ancestors(graph, Some(g)),
+                    Endpoint::Node(n) => ancestors(&parents, node_parents.get(&n).copied().flatten()),
+                    Endpoint::Group(g) => ancestors(&parents, Some(g)),
                 },
             };
             let mut points = route.points.clone();
@@ -115,18 +120,23 @@ pub(crate) struct Groups {
     pub(crate) allowed: Vec<GroupId>,
 }
 
-/// `group` and the groups around it, innermost first. It reads the graph
-/// itself (a linear lookup per group, a guard against repeated groups)
-/// rather than an `ancestry::Tree` over a hierarchy, so it stays defined
-/// on graphs `validate::input` has not checked; its callers run after it.
-pub(crate) fn ancestors(graph: &MeasuredGraph, mut group: Option<GroupId>) -> Vec<GroupId> {
+/// Each group's parent, by the first group with its id.
+pub(crate) fn parents(graph: &MeasuredGraph) -> FxHashMap<GroupId, Option<GroupId>> {
+    graph.semantic.groups.iter().rev().map(|g| (g.id, g.parent)).collect()
+}
+
+/// `group` and the groups around it, innermost first. It reads the graph's
+/// groups (`parents`, with a guard against repeated groups) rather than an
+/// `ancestry::Tree` over a hierarchy, so it stays defined on graphs
+/// `validate::input` has not checked; its callers run after it.
+pub(crate) fn ancestors(parents: &FxHashMap<GroupId, Option<GroupId>>, mut group: Option<GroupId>) -> Vec<GroupId> {
     let mut out = Vec::new();
     while let Some(g) = group {
         if out.contains(&g) {
             break;
         }
         out.push(g);
-        group = graph.semantic.groups.iter().find(|x| x.id == g).and_then(|x| x.parent);
+        group = parents.get(&g).copied().flatten();
     }
     out
 }

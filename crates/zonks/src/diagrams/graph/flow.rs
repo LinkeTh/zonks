@@ -71,6 +71,10 @@ pub(super) fn graph(data: &LayoutData, items: &[Item], lanes: &[usize]) -> flow:
                     }
                     Outline::Cylinder { ry, .. } => flow::Shape::Cylinder { depth: ry / h },
                     Outline::TiltedCylinder { rx, .. } => flow::Shape::HorizontalCylinder { depth: rx / w },
+                    Outline::Body { w, h, diamond } => {
+                        m.size = flow::Size::new(*w, *h);
+                        if *diamond { flow::Shape::Diamond } else { flow::Shape::Rectangle }
+                    }
                     Outline::Polygon(points) => {
                         let x = points.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
                         let y = points.iter().map(|p| p.1).fold(f64::INFINITY, f64::min);
@@ -99,7 +103,8 @@ pub(super) fn graph(data: &LayoutData, items: &[Item], lanes: &[usize]) -> flow:
 
 /// `graph` laid out by zonks-flow, validated, with the paint order: per
 /// data node (`items`) its box, per data edge (`ends`, `end_labels`: the
-/// measured terminal slots) its route.
+/// measured terminal slots) its route; `grid_curve`: every edge's curve and
+/// corner radius under `layout: grid`.
 pub(super) fn apply(
     graph: &flow::MeasuredGraph,
     options: &flow::LayoutOptions,
@@ -107,6 +112,7 @@ pub(super) fn apply(
     items: &[Item],
     ends: &[(usize, usize)],
     end_labels: &[[Option<flow::Size>; 4]],
+    grid_curve: Option<(&'static str, f64)>,
 ) -> Result<Placed> {
     #[cfg(any(test, feature = "inspect"))]
     capture(graph, options);
@@ -205,21 +211,32 @@ pub(super) fn apply(
                 }
             };
             // A label without a laid-out box (zero width, as `<br>` alone, or
-            // on an invisible link, which the engine gives no label) sits at
-            // the middle of its path.
+            // on an invisible link without a label vertex, such as a loop)
+            // sits at the middle of its path.
             let label = label(i)
                 .map(|l| l.bounds.center())
                 .or_else(|| (!e.label.is_empty()).then(|| route_midpoint(points)).flatten());
+            let line: Vec<P> = points.iter().map(|p| P { x: p.x, y: p.y }).collect();
+            let (curve, radius) = match grid_curve {
+                // The grid's curve on every routed edge.
+                Some((curve, radius)) if route.is_some() => (curve, radius),
+                _ if route.is_some() && e.curve.as_ref().and_then(serde_json::Value::as_str) != Some("linear") => ("rounded", 5.0),
+                _ => ("linear", 5.0),
+            };
+            // `fixCorners` before a smoothing curve (`skipCornerFix` only
+            // for linear grid edges).
+            let (line, data_points) = if matches!(curve, "linear" | "rounded") {
+                (line, None)
+            } else {
+                (crate::diagrams::block::fix_corners(&line), Some(line))
+            };
             Ok(PlacedEdge {
-                points: points.iter().map(|p| P { x: p.x, y: p.y }).collect(),
+                points: line,
                 x: label.map(|p| p.x),
                 y: label.map(|p| p.y),
-                curve: if route.is_some() && e.curve.as_ref().and_then(serde_json::Value::as_str) != Some("linear") {
-                    "rounded"
-                } else {
-                    "linear"
-                },
-                data_points: None,
+                curve,
+                radius,
+                data_points,
                 terminal_centers: terminal_centers(&terminals, i, &end_labels[i], points)?,
             })
         })

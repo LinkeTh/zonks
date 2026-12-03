@@ -183,7 +183,7 @@ describe("formatMermaid", () => {
   test("every sample is formatted idempotently and keeps its non-whitespace text", () => {
     const root = join(import.meta.dir, "../samples");
     const files = readdirSync(root, { recursive: true }).map(String).filter((f) => f.endsWith(".mmd"));
-    expect(files.length).toBe(80);
+    expect(files.length).toBe(83);
     for (const file of files) {
       const source = readFileSync(join(root, file), "utf8");
       const once = formatMermaid(source);

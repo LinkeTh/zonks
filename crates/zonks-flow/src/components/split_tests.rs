@@ -86,6 +86,7 @@ fn reference(graph: &MeasuredGraph, lanes: bool) -> Vec<MeasuredGraph> {
                 groups: graph.groups.iter().filter(|g| groups.iter().any(|s| s.id == g.id)).cloned().collect(),
                 edges: graph.edges.iter().filter(|e| edges.iter().any(|s| s.id == e.id)).cloned().collect(),
                 semantic: SemanticGraph {
+                    cells: Vec::new(),
                     nodes,
                     groups,
                     edges,

@@ -136,6 +136,53 @@ impl Tracks {
     }
 }
 
+impl Tracks {
+    /// Tracks through placed boxes: each box (an item's, or a scope's
+    /// frame) with the centre its track runs through. Centres within
+    /// [`EPSILON`] share a track; the cells are the boxes' tracks.
+    pub(super) fn exact(
+        items: &BTreeMap<Endpoint, (Rect, Point)>,
+        scopes: &BTreeMap<ScopeId, (Rect, Point)>,
+        shelves: BTreeMap<ScopeId, f64>,
+    ) -> (Cells, Self) {
+        let boxes = || items.values().chain(scopes.values());
+        let axis = |at: &dyn Fn(Point) -> f64| {
+            let mut values: Vec<f64> = boxes().map(|(_, c)| at(*c)).collect();
+            values.sort_by(f64::total_cmp);
+            values.dedup_by(|b, a| *b - *a <= EPSILON);
+            values
+        };
+        let (xs, ys) = (axis(&|p| p.x), axis(&|p| p.y));
+        // The last track at or below `v`: its cluster's least value.
+        let key = |values: &[f64], v: f64| values.partition_point(|&t| t <= v).saturating_sub(1);
+        let footprint = |(r, c): (Rect, Point)| {
+            let (kx, ky) = (key(&xs, c.x), key(&ys, c.y));
+            let (px, py) = (xs[kx], ys[ky]);
+            let band = |k: usize, before: f64, after: f64| Band {
+                first: k as i64,
+                last: k as i64,
+                before,
+                after,
+            };
+            Footprint {
+                x: band(kx, px - r.x, r.right() - px),
+                y: band(ky, py - r.y, r.bottom() - py),
+            }
+        };
+        let items: BTreeMap<_, _> = items.iter().map(|(&e, &b)| (e, footprint(b))).collect();
+        let cells = items.iter().map(|(&e, f)| (e, (f.x.first, f.y.first))).collect();
+        let track = |values: &[f64]| values.iter().enumerate().map(|(i, &v)| (i as i64, (i, v))).collect();
+        let tracks = Self {
+            cols: track(&xs),
+            rows: track(&ys),
+            items,
+            scopes: scopes.iter().map(|(&s, &b)| (s, footprint(b))).collect(),
+            shelves,
+        };
+        (cells, tracks)
+    }
+}
+
 pub(super) fn build(grid: &Grid<'_>, repairs: &Repairs, shelves: &BTreeSet<ScopeId>) -> Result<Tracks, LayoutError> {
     let graph = grid.req.graph;
     let h = grid.h;

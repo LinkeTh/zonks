@@ -3,7 +3,7 @@ use super::*;
 /// The computed (families, weight, italic) of the element with id `target`.
 fn computed(svg: &str, target: &str) -> Result<(Option<String>, u16, bool)> {
     let doc = roxmltree::Document::parse(svg).unwrap();
-    let sheet = Sheet::parse(&doc, &var_references(svg))?;
+    let sheet = Sheet::parse(&doc, Keep::Fonts(&var_references(svg)))?;
     let mut chain: Vec<Node> = doc
         .descendants()
         .find(|n| n.attribute("id") == Some(target))
@@ -77,4 +77,34 @@ fn unsupported_css_fails_explicitly() {
     assert!(error(".c{font-weight:heavy}").contains("heavy"));
     // A rule that sets no font property is never resolved.
     assert!(computed(&svg(".c:has(x){fill:red}", body), "t").is_ok());
+}
+
+#[test]
+fn many_sequential_vars_are_not_a_cycle() {
+    let body = "<g style=\"--f: a\"><text id=\"t\" class=\"c\">x</text></g>";
+    let style = format!(".c{{font-family:{}}}", vec!["var(--f)"; 20].join(", "));
+    assert_eq!(computed(&svg(&style, body), "t").unwrap().0.unwrap(), vec!["a"; 20].join(", "));
+    let cyclic = "<g style=\"--f: var(--g); --g: var(--f)\"><text id=\"t\" class=\"c\">x</text></g>";
+    assert!(computed(&svg(".c{font-family:var(--f)}", cyclic), "t").is_err());
+    // Neither a long run of references nor references fanning out on every
+    // level may exhaust the stack or expand without bound.
+    let style = format!(".c{{font-family:{}}}", "var(--f)".repeat(200_000));
+    assert!(computed(&svg(&style, body), "t").is_err());
+    let mut vars = String::from("--a0: x");
+    for i in 1..=12 {
+        vars += &format!("; --a{i}: {}", format!("var(--a{}) ", i - 1).repeat(8));
+    }
+    let fan = format!("<g style=\"{vars}\"><text id=\"t\" class=\"c\">x</text></g>");
+    assert!(computed(&svg(".c{font-family:var(--a12)}", &fan), "t").is_err());
+}
+
+#[test]
+fn extreme_nth_arguments_do_not_overflow() {
+    // The text is the second child, after `<style>`.
+    let body = "<text id=\"t\" class=\"c\">x</text>";
+    let family = |style: &str| computed(&svg(style, body), "t").unwrap().0;
+    assert_eq!(family("text:nth-child(2n-9223372036854775808){font-family:x}").as_deref(), Some("x"));
+    assert_eq!(family("text:nth-child(2n-9223372036854775807){font-family:x}"), None);
+    assert_eq!(family("text:nth-child(-n+9223372036854775807){font-family:x}").as_deref(), Some("x"));
+    assert_eq!(family("text:nth-child(-n-9223372036854775808){font-family:x}"), None);
 }

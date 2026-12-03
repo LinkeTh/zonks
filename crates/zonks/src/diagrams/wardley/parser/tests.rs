@@ -40,3 +40,15 @@ fn errors() {
         assert_eq!(e.offset, Some(offset), "{input:?}: {}", e.message);
     }
 }
+
+#[test]
+fn links_between_coinciding_components_fail() {
+    for source in [
+        "wardley-beta\ncomponent A [0.5, 0.5]\ncomponent B [0.5, 0.5]\nA -> B\n",
+        "wardley-beta\ncomponent A [0.5, 0.5]\nA -> A\n",
+    ] {
+        let mut s = crate::engine::EngineSession::new(crate::fonts::default());
+        let e = s.render_svg(source, "m").unwrap_err();
+        assert!(format!("{e:?}").contains("share a position"), "{e:?}");
+    }
+}

@@ -12,10 +12,13 @@
 //! explicitly (`measure::font_runs`).
 use anyhow::{Context, Result, ensure};
 use fontdb::{Database, ID, Style};
+use harfrust::{Buffer, Direction, Language, Script, ShapeOptions, ShapePlan, ShaperFont, Tag};
+use read_fonts::{TableProvider, types::Version16Dot16};
 use rustc_hash::FxHashMap;
-use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, OnceLock};
+
+mod cmap;
 
 /// The generic families and the names the Liberation families are
 /// metric-compatible with, resolved to the bundled Liberation families.
@@ -37,10 +40,9 @@ pub(crate) fn family_aliases() -> &'static [(&'static str, &'static str)] {
     ALIASES
 }
 
-/// Families after the first a `Font` keeps for per-glyph fallback.
+/// Families after the first a `Font` keeps for per-glyph fallback (each
+/// resolves to one face).
 const LIST: usize = 3;
-/// Faces after the primary one a `Font` keeps: the further families'.
-const FACES: usize = 32;
 
 /// One font file: bytes in the binary (the bundled fonts), or bytes an
 /// application supplied, owned by its set.
@@ -112,30 +114,73 @@ impl std::ops::Deref for FontBook<'_> {
 struct Slot {
     file: usize,
     index: u32,
-    parsed: OnceLock<ParsedFace>,
-    plans: Mutex<FxHashMap<PlanKey, Arc<rustybuzz::ShapePlan>>>,
+    parsed: OnceLock<Option<Face>>,
+}
+
+/// One font instance shared by shaping and metrics.
+pub(crate) struct Face {
+    pub(crate) font: read_fonts::model::Font,
+    plans: Mutex<FxHashMap<PlanKey, Arc<ShapePlan>>>,
 }
 
 /// What a face's shape plan depends on besides the face: the weight (the
 /// variation coordinates of a variable face) and the segment properties.
-type PlanKey = (u16, rustybuzz::Direction, Option<rustybuzz::Script>, Option<rustybuzz::Language>);
+type PlanKey = (Option<u16>, Direction, Option<Script>, Option<Language>);
 
 /// The most shape plans a face keeps.
 const PLANS_PER_FACE: usize = 64;
 
-/// `rustybuzz::Face::from_slice`'s result (`None`: the data does not
-/// parse), borrowing the bytes of [`ParsedFace`]'s file.
-type MaybeFace<'a> = Option<rustybuzz::Face<'a>>;
-
-self_cell::self_cell!(
-    /// A font file (sharing its bytes) with one of its faces parsed from
-    /// them: a parsed face borrows the bytes it is parsed from.
-    struct ParsedFace {
-        owner: FontFile,
-        #[covariant]
-        dependent: MaybeFace,
+impl Face {
+    fn parse(file: &FontFile, index: u32) -> Option<Self> {
+        use read_fonts::model::Blob;
+        let bytes = match file {
+            FontFile::Static(bytes) => Blob::Static(bytes),
+            FontFile::Owned(bytes) => Blob::Shared(bytes.clone()),
+        };
+        let font = read_fonts::model::Font::new(bytes, index)?;
+        // The font model supplies defaults for absent tables. Layout needs a valid SFNT face.
+        let tables = font.tables();
+        let head = tables.head().ok()?;
+        let maxp = tables.maxp().ok()?;
+        tables.hhea().ok()?;
+        if !(16..=16384).contains(&head.units_per_em())
+            || !matches!(head.index_to_loc_format(), 0 | 1)
+            || !matches!(maxp.version(), Version16Dot16::VERSION_0_5 | Version16Dot16::VERSION_1_0)
+            || maxp.num_glyphs() == 0
+        {
+            return None;
+        }
+        Some(Self {
+            font,
+            plans: Mutex::default(),
+        })
     }
-);
+
+    /// Shape at the default location, or at the CSS weight on a variable face.
+    pub(crate) fn shape(&self, buffer: &mut Buffer, weight: Option<u16>) -> Result<()> {
+        const WGHT: Tag = Tag::new(b"wght");
+        let weight = weight.filter(|_| self.font.axes().get_by_tag(WGHT).is_some());
+        let varied = weight.map(|w| self.font.instance_builder().variations([(WGHT, f32::from(w))]).build());
+        let font = varied.as_ref().unwrap_or(&self.font);
+        let plan = self.shape_plan(font, weight, buffer);
+        harfrust::shape(&ShaperFont::new(font), buffer, ShapeOptions::new().plan(Some(&plan)))?;
+        ensure!(buffer.allocation_successful(), "insufficient space to shape text");
+        Ok(())
+    }
+
+    fn shape_plan(&self, font: &harfrust::Font, weight: Option<u16>, buffer: &Buffer) -> Arc<ShapePlan> {
+        let key = (weight, buffer.direction(), buffer.script(), buffer.language().cloned());
+        if let Some(plan) = self.plans.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
+            return plan.clone();
+        }
+        let plan = Arc::new(ShapePlan::new(font, buffer.direction(), buffer.script(), buffer.language(), &[]));
+        let mut plans = self.plans.lock().unwrap_or_else(|e| e.into_inner());
+        if plans.len() < PLANS_PER_FACE {
+            plans.entry(key).or_insert_with(|| plan.clone());
+        }
+        plan
+    }
+}
 
 /// A resolved face and the size it is used at, with the style requested
 /// (a face lighter or more upright than requested is synthesized) and the
@@ -146,7 +191,7 @@ pub(crate) struct Font {
     pub(crate) size: f64,
     pub(crate) weight: u16,
     pub(crate) italic: bool,
-    pub(crate) list: [Option<ID>; FACES],
+    pub(crate) list: [Option<ID>; LIST],
 }
 
 /// What shaping reads of a [`Font`] (`measure::font_runs`): everything
@@ -156,7 +201,7 @@ pub(crate) struct FaceKey {
     face: ID,
     weight: u16,
     italic: bool,
-    list: [Option<ID>; FACES],
+    list: [Option<ID>; LIST],
 }
 
 impl Font {
@@ -185,7 +230,6 @@ impl FaceSet {
                         file: i,
                         index,
                         parsed: OnceLock::new(),
-                        plans: Mutex::default(),
                     },
                 );
             }
@@ -208,66 +252,33 @@ impl FaceSet {
         })
     }
 
-    /// The shape plan of `face` (face `id` of this set, at `weight`) for a
-    /// buffer with these segment properties: `rustybuzz::shape`'s plan, kept
-    /// with the face (up to [`PLANS_PER_FACE`]) since it depends on nothing
-    /// else.
-    pub(crate) fn shape_plan(
-        &self,
-        id: ID,
-        face: &rustybuzz::Face<'_>,
-        weight: u16,
-        direction: rustybuzz::Direction,
-        script: Option<rustybuzz::Script>,
-        language: Option<rustybuzz::Language>,
-    ) -> Arc<rustybuzz::ShapePlan> {
-        let build = |language: Option<&rustybuzz::Language>| Arc::new(rustybuzz::ShapePlan::new(face, direction, script, language, &[]));
-        let slot = self.faces.get(&id).expect("a face shaped from this set is in it");
-        let key = (weight, direction, script, language);
-        if let Some(plan) = slot.plans.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
-            return plan.clone();
-        }
-        let plan = build(key.3.as_ref());
-        let mut plans = slot.plans.lock().unwrap_or_else(|e| e.into_inner());
-        if plans.len() < PLANS_PER_FACE {
-            plans.entry(key).or_insert_with(|| plan.clone());
-        }
-        plan
-    }
-
     /// Face `id` parsed for shaping and metrics; `None` for a face not in
     /// the set or whose data does not parse. Each face is parsed once and
     /// kept with the set.
-    pub(crate) fn face(&self, id: ID) -> Option<Cow<'_, rustybuzz::Face<'_>>> {
+    pub(crate) fn face(&self, id: ID) -> Option<&Face> {
         let slot = self.faces.get(&id)?;
-        slot.parsed
-            .get_or_init(|| ParsedFace::new(self.files[slot.file].clone(), |file| rustybuzz::Face::from_slice(file.data(), slot.index)))
-            .borrow_dependent()
-            .as_ref()
-            .map(Cow::Borrowed)
+        slot.parsed.get_or_init(|| Face::parse(&self.files[slot.file], slot.index)).as_ref()
     }
 
     /// [`Self::font`], or the generic `serif` when no family of the list is
     /// available. Renderers whose text needs a supplied family use
     /// [`Self::font`].
     pub(crate) fn font_or_standard(&self, families: &str, weight: u16, italic: bool, size: f64) -> Result<Font> {
-        let none = parse_family_list(families)?
-            .iter()
-            .all(|family| self.family_faces(family, weight, italic).is_empty());
-        if none {
-            self.font("serif", weight, italic, size)
-        } else {
-            self.font(families, weight, italic, size)
-        }
+        self.font(self.standard_or(families, weight, italic)?, weight, italic, size)
     }
 
     /// The `font-family` text draws with for [`Self::font_or_standard`]:
     /// `families`, or `serif` when none of them is available.
     pub(crate) fn drawn_family(&self, families: &str, weight: u16, italic: bool) -> Result<String> {
+        self.standard_or(families, weight, italic).map(Into::into)
+    }
+
+    /// `families`, or `serif` when no family of the list is available.
+    fn standard_or<'f>(&self, families: &'f str, weight: u16, italic: bool) -> Result<&'f str> {
         let none = parse_family_list(families)?
             .iter()
-            .all(|family| self.family_faces(family, weight, italic).is_empty());
-        Ok(if none { "serif".into() } else { families.into() })
+            .all(|family| self.family_face(family, weight, italic).is_none());
+        Ok(if none { "serif" } else { families })
     }
 
     /// The font for a CSS `font-family` list at `weight` and style: the
@@ -278,11 +289,8 @@ impl FaceSet {
         let mut faces = vec![];
         let mut resolved = 0;
         for family in parse_family_list(families)? {
-            let found = self.family_faces(&family, weight, italic);
-            if !found.is_empty() {
+            if let Some(face) = self.family_face(&family, weight, italic) {
                 resolved += 1;
-            }
-            for face in found {
                 if !faces.contains(&face) {
                     faces.push(face);
                 }
@@ -292,10 +300,12 @@ impl FaceSet {
             .split_first()
             .with_context(|| format!("no supplied font matches font-family {families:?}"))?;
         ensure!(
-            resolved <= LIST + 1 && rest.len() <= FACES,
+            resolved <= LIST + 1,
             "font-family lists with more than {LIST} fallback families are not implemented"
         );
-        let mut list = [None; FACES];
+        // One face per resolved family: `rest` fits.
+        debug_assert!(rest.len() <= LIST);
+        let mut list = [None; LIST];
         for (slot, face) in list.iter_mut().zip(rest) {
             *slot = Some(*face);
         }
@@ -306,11 +316,6 @@ impl FaceSet {
             italic,
             list,
         })
-    }
-
-    /// The faces of one family: at most one supplied face.
-    fn family_faces(&self, family: &str, weight: u16, italic: bool) -> Vec<ID> {
-        self.family_face(family, weight, italic).into_iter().collect()
     }
 
     /// CSS font matching within one family (aliases applied): the
