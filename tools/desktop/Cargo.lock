@@ -2903,12 +2903,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "self_cell"
-version = "1.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2ab42ca02749e120097e328d91d415325bdf43b1c72c4c8badf37375fe40a813"
-
-[[package]]
 name = "semver"
 version = "1.0.28"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4052,12 +4046,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
 
 [[package]]
-name = "ttf-parser"
-version = "0.25.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31"
-
-[[package]]
 name = "typeid"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4860,16 +4848,15 @@ dependencies = [
  "formel",
  "harfrust",
  "pulldown-cmark",
+ "read-fonts",
  "regex",
  "roxmltree",
  "rustc-hash",
- "self_cell",
  "serde",
  "serde_json",
  "serde_yaml_ng",
  "svgtypes",
  "time",
- "ttf-parser",
  "unicode-linebreak",
  "zonks-css",
  "zonks-flow",

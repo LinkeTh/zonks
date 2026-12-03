@@ -36,6 +36,32 @@ fn advances_are_unrounded_shaped_sums() {
 }
 
 #[test]
+fn missing_hhea_ascent_keeps_the_hhea_descent() {
+    use read_fonts::{FontRef, TableProvider, types::Tag};
+
+    let mut bytes = include_bytes!("../../../assets/fonts/LiberationSans-Regular.ttf").to_vec();
+    let face = FontRef::new(&bytes).unwrap();
+    let os2 = face.os2().unwrap();
+    let ascent = f64::from(os2.s_typo_ascender());
+    let descent = -f64::from(face.hhea().unwrap().descender().to_i16());
+    let line_gap = f64::from(os2.s_typo_line_gap());
+    let units_per_em = f64::from(face.head().unwrap().units_per_em());
+    let hhea = face
+        .table_directory()
+        .table_records()
+        .iter()
+        .find(|r| r.tag() == Tag::new(b"hhea"))
+        .unwrap();
+    let offset = hhea.offset() as usize + 4;
+    bytes[offset..offset + 2].copy_from_slice(&0i16.to_be_bytes());
+    let set = crate::fonts::FontSet::new(vec![bytes]);
+    let book = set.book().unwrap();
+    let font = book.font("Arial", 400, false, units_per_em).unwrap();
+    assert_eq!(ascent_descent(&book, font).unwrap(), (ascent, descent));
+    assert_eq!(normal_line_spacing(&book, font).unwrap(), ascent + descent + line_gap);
+}
+
+#[test]
 fn character_positions_include_each_runs_byte_offset() {
     let book = &book();
     let font = book.font("sans-serif", 400, false, 16.0).unwrap();

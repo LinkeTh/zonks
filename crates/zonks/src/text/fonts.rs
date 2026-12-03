@@ -13,9 +13,12 @@
 use anyhow::{Context, Result, ensure};
 use fontdb::{Database, ID, Style};
 use harfrust::{Buffer, Direction, Language, Script, ShapeOptions, ShapePlan, ShaperFont, Tag};
+use read_fonts::{TableProvider, types::Version16Dot16};
 use rustc_hash::FxHashMap;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, OnceLock};
+
+mod cmap;
 
 /// The generic families and the names the Liberation families are
 /// metric-compatible with, resolved to the bundled Liberation families.
@@ -111,13 +114,12 @@ impl std::ops::Deref for FontBook<'_> {
 struct Slot {
     file: usize,
     index: u32,
-    parsed: OnceLock<ParsedFace>,
+    parsed: OnceLock<Option<Face>>,
 }
 
-/// The same face parsed for table metrics and for shaping, sharing its bytes.
-pub(crate) struct Face<'a> {
-    pub(crate) metrics: ttf_parser::Face<'a>,
-    font: harfrust::Font,
+/// One font instance shared by shaping and metrics.
+pub(crate) struct Face {
+    pub(crate) font: read_fonts::model::Font,
     plans: Mutex<FxHashMap<PlanKey, Arc<ShapePlan>>>,
 }
 
@@ -128,18 +130,28 @@ type PlanKey = (Option<u16>, Direction, Option<Script>, Option<Language>);
 /// The most shape plans a face keeps.
 const PLANS_PER_FACE: usize = 64;
 
-type MaybeFace<'a> = Option<Face<'a>>;
-
-impl<'a> Face<'a> {
-    fn parse(file: &'a FontFile, index: u32) -> Option<Self> {
-        use harfrust::font::Blob;
+impl Face {
+    fn parse(file: &FontFile, index: u32) -> Option<Self> {
+        use read_fonts::model::Blob;
         let bytes = match file {
             FontFile::Static(bytes) => Blob::Static(bytes),
             FontFile::Owned(bytes) => Blob::Shared(bytes.clone()),
         };
+        let font = read_fonts::model::Font::new(bytes, index)?;
+        // The font model supplies defaults for absent tables. Layout needs a valid SFNT face.
+        let tables = font.tables();
+        let head = tables.head().ok()?;
+        let maxp = tables.maxp().ok()?;
+        tables.hhea().ok()?;
+        if !(16..=16384).contains(&head.units_per_em())
+            || !matches!(head.index_to_loc_format(), 0 | 1)
+            || !matches!(maxp.version(), Version16Dot16::VERSION_0_5 | Version16Dot16::VERSION_1_0)
+            || maxp.num_glyphs() == 0
+        {
+            return None;
+        }
         Some(Self {
-            metrics: ttf_parser::Face::parse(file.data(), index).ok()?,
-            font: harfrust::Font::new(bytes, index)?,
+            font,
             plans: Mutex::default(),
         })
     }
@@ -169,16 +181,6 @@ impl<'a> Face<'a> {
         plan
     }
 }
-
-self_cell::self_cell!(
-    /// A font file (sharing its bytes) with one of its faces parsed from
-    /// them: a parsed face borrows the bytes it is parsed from.
-    struct ParsedFace {
-        owner: FontFile,
-        #[covariant]
-        dependent: MaybeFace,
-    }
-);
 
 /// A resolved face and the size it is used at, with the style requested
 /// (a face lighter or more upright than requested is synthesized) and the
@@ -253,12 +255,9 @@ impl FaceSet {
     /// Face `id` parsed for shaping and metrics; `None` for a face not in
     /// the set or whose data does not parse. Each face is parsed once and
     /// kept with the set.
-    pub(crate) fn face(&self, id: ID) -> Option<&Face<'_>> {
+    pub(crate) fn face(&self, id: ID) -> Option<&Face> {
         let slot = self.faces.get(&id)?;
-        slot.parsed
-            .get_or_init(|| ParsedFace::new(self.files[slot.file].clone(), |file| Face::parse(file, slot.index)))
-            .borrow_dependent()
-            .as_ref()
+        slot.parsed.get_or_init(|| Face::parse(&self.files[slot.file], slot.index)).as_ref()
     }
 
     /// [`Self::font`], or the generic `serif` when no family of the list is
@@ -357,7 +356,7 @@ impl FaceSet {
     /// Whether face `id` has a glyph for `c`.
     pub(crate) fn covers(&self, id: ID, c: char) -> Result<bool> {
         ensure!(self.faces.contains_key(&id), "font data unavailable");
-        Ok(self.face(id).is_some_and(|f| f.metrics.glyph_index(c).is_some()))
+        Ok(self.face(id).is_some_and(|f| f.glyph_index(c).is_some()))
     }
 
     /// The supplied faces that have a glyph for `c`,

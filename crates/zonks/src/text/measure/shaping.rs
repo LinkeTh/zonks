@@ -3,6 +3,7 @@
 //! its shaped glyph advances in `f64`.
 use crate::text::fonts::{Font, FontBook};
 use anyhow::{Context, Result, ensure};
+use read_fonts::TableProvider;
 use std::borrow::Cow;
 use std::sync::Arc;
 
@@ -78,7 +79,7 @@ fn shape_split(book: &FontBook, face: fontdb::ID, weight: u16, text: &str, base:
             covered.push(FontRun {
                 range,
                 glyphs,
-                units_per_em: f.metrics.units_per_em(),
+                units_per_em: f.font.units_per_em(),
                 face,
             });
         } else {
@@ -225,14 +226,20 @@ fn replaced(c: char) -> bool {
 /// A run of the face's missing glyph (glyph 0) over `range`.
 fn missing_glyph(book: &FontBook, face: fontdb::ID, range: std::ops::Range<usize>) -> Result<FontRun> {
     let f = book.face(face).context("invalid font data")?;
-    let advance = f.metrics.glyph_hor_advance(ttf_parser::GlyphId(0)).unwrap_or(0);
+    let advance = f
+        .font
+        .tables()
+        .hmtx()
+        .ok()
+        .and_then(|t| t.advance(harfrust::GlyphId::NOTDEF))
+        .unwrap_or(0);
     Ok(FontRun {
         glyphs: Box::new([Glyph {
             advance: i32::from(advance),
             cluster: 0,
         }]),
         range,
-        units_per_em: f.metrics.units_per_em(),
+        units_per_em: f.font.units_per_em(),
         face,
     })
 }

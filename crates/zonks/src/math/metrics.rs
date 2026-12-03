@@ -13,6 +13,10 @@ use anyhow::{Context, Result, ensure};
 use fontdb::ID;
 use formel::unicode_math::{Family, convert_character_to_family};
 use harfrust::Buffer;
+use read_fonts::{
+    TableProvider,
+    model::glyph::outline::{ControlBoundsSink, DrawMemory, DrawOptions},
+};
 
 pub(crate) struct MathFonts<'a> {
     book: &'a FontBook<'a>,
@@ -46,23 +50,15 @@ impl<'a> MathFonts<'a> {
             .face;
         let italic = book.font("serif", 400, true, 16.0).ok().map(|f| f.face).filter(|&f| f != upright);
         let fonts = Self { book, upright, italic };
-        fonts.with_face(upright, |face| {
-            ensure!(
-                face.tables().math.is_none(),
-                "math primary-font MATH constants require a separate adapter"
-            );
-            Ok(())
-        })?;
+        ensure!(
+            fonts.book.face(upright).context("invalid font data")?.font.tables().math().is_err(),
+            "math primary-font MATH constants require a separate adapter"
+        );
         Ok(fonts)
     }
 
-    fn with_face<T>(&self, id: ID, f: impl FnOnce(&ttf_parser::Face<'_>) -> Result<T>) -> Result<T> {
-        let face = self.book.face(id).context("invalid font data")?;
-        f(&face.metrics)
-    }
-
     fn covers(&self, id: ID, ch: char) -> Result<bool> {
-        self.with_face(id, |face| Ok(face.glyph_index(ch).is_some()))
+        Ok(self.book.face(id).context("invalid font data")?.glyph_index(ch).is_some())
     }
 
     /// The face that draws `ch`: the serif face, else the supplied face
@@ -125,7 +121,7 @@ impl<'a> MathFonts<'a> {
             buffer.push_str(&run);
             buffer.guess_segment_properties();
             f.shape(&mut buffer, None)?;
-            let scale = size / f64::from(f.metrics.units_per_em());
+            let scale = size / f64::from(f.font.units_per_em());
             let advance = buffer.glyph_positions().iter().map(|p| f64::from(p.x_advance) * scale).sum::<f64>();
             runs.push(GlyphRun { face, x: width, text: run });
             width += advance;
@@ -136,13 +132,12 @@ impl<'a> MathFonts<'a> {
     /// The primary face's x-height and rule thickness at `size`.
     pub fn constants(&self, size: f64) -> Result<(f64, f64)> {
         let size = Self::checked_size(size)?;
-        self.with_face(self.upright, |face| {
-            let scale = size / f64::from(face.units_per_em());
-            Ok((
-                f64::from(face.x_height().context("math x-height required")?) * scale,
-                f64::from(face.underline_metrics().context("math underline metrics required")?.thickness) * scale,
-            ))
-        })
+        let font = &self.book.face(self.upright).context("invalid font data")?.font;
+        let scale = size / f64::from(font.units_per_em());
+        let tables = font.tables();
+        let x_height = tables.os2().ok().and_then(|t| t.sx_height()).context("math x-height required")?;
+        let thickness = tables.post().context("math underline metrics required")?.underline_thickness().to_i16();
+        Ok((f64::from(x_height) * scale, f64::from(thickness) * scale))
     }
 
     pub fn operator(&self, text: &str, size: f64) -> Result<Token> {
@@ -171,16 +166,16 @@ impl<'a> MathFonts<'a> {
                 continue;
             }
             let id = self.face(ch)?;
-            let bounds = self.with_face(id, |face| {
-                let glyph = face.glyph_index(ch).context("missing math ink glyph")?;
-                Ok(face.glyph_bounding_box(glyph).map(|b| {
-                    let scale = size / f64::from(face.units_per_em());
-                    (f64::from(b.y_max) * scale, -f64::from(b.y_min) * scale)
-                }))
-            })?;
-            if let Some((top, bottom)) = bounds {
-                ascent = ascent.max(top);
-                descent = descent.max(bottom);
+            let face = self.book.face(id).context("invalid font data")?;
+            let glyph = face.glyph_index(ch).context("missing math ink glyph")?;
+            let mut bounds = ControlBoundsSink::new();
+            if let Some(outline) = face.font.outline_glyphs().get(glyph)
+                && outline.draw(&DrawOptions::default(), DrawMemory::Scratch, &mut bounds).is_ok()
+                && let Some(b) = bounds.bounding_box()
+            {
+                let scale = size / f64::from(face.font.units_per_em());
+                ascent = ascent.max(f64::from(b.y_max.trunc()) * scale);
+                descent = descent.max(-f64::from(b.y_min.trunc()) * scale);
             }
         }
         Ok(if ascent.is_finite() { (ascent, descent) } else { (0.0, 0.0) })
