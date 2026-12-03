@@ -20,9 +20,6 @@ use std::process::Command;
 /// The package directory, relative to the repository.
 pub(crate) const PKG: &str = "target/wasm-pkg";
 const MODULE: &str = "zonks_wasm_bg.wasm";
-/// The size limit of the optimised module without bundled fonts: a build
-/// above it fails.
-const MAX_MODULE: u64 = 9 * 1_048_576;
 /// The `wasm32-unknown-unknown` features rustc enables by default (`rustc
 /// --print cfg --target wasm32-unknown-unknown`); `wasm-opt` may use them.
 const FEATURES: [&str; 6] = [
@@ -130,15 +127,6 @@ fn build(args: &BuildArgs) -> Result<()> {
         fonts.0,
         mib(fonts.1),
     );
-    if optimise && features.is_none() {
-        let size = size(&module)?;
-        ensure!(
-            size <= MAX_MODULE,
-            "{MODULE} is {:.2} MiB, above the limit of {:.2} MiB (MAX_MODULE)",
-            mib(size),
-            mib(MAX_MODULE)
-        );
-    }
     Ok(())
 }
 

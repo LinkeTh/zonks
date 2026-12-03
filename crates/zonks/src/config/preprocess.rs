@@ -143,7 +143,7 @@ pub(crate) fn extract_front_matter(text: &str) -> Result<(&str, Metadata), Strin
     let parsed: Value = if body.trim().is_empty() {
         Value::Null
     } else {
-        serde_yaml_ng::from_str(&body).map_err(|e| format!("invalid YAML frontmatter: {e}"))?
+        crate::parse::yaml_value(&body).map_err(|e| format!("invalid YAML frontmatter: {e}"))?
     };
     let mut metadata = empty;
     if let Value::Object(object) = parsed {

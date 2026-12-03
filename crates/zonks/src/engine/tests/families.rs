@@ -659,7 +659,7 @@ fn kanban_follows_mermaid() {
     .unwrap();
     assert!(svg.contains("<a class=\"kanban-ticket-link\"><g"), "{svg}");
     assert!(!svg.contains("javascript"), "{svg}");
-    // js-yaml and serde_yaml_ng disagree on `0123`: explicit failure.
+    // js-yaml treats `0123` as a number while the diagram YAML reader keeps its spelling.
     let e = api(courier.clone(), "kanban\n  a[A]\n    b[B]@{ ticket: 0123 }\n").unwrap_err();
     assert!(e.contains("js-yaml"), "{e}");
     // Sections sharing an id: `getData` lists the item under each, each

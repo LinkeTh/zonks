@@ -47,7 +47,7 @@ pub(crate) struct KanbanDb {
 }
 
 /// Whether js-yaml's `JSON_SCHEMA` might resolve the plain scalar `text`
-/// differently from `serde_yaml_ng` (numbers with leading zeros or `_`,
+/// differently from the diagram YAML reader (numbers with leading zeros or `_`,
 /// `.inf`, capitalized booleans and nulls). Quoted strings are not told
 /// apart and fail too.
 fn ambiguous_scalar(text: &str) -> bool {

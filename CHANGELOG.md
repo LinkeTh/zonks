@@ -6,6 +6,21 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+## 0.1.2 (pre-alpha) - 03-12-2026
+
+### Added
+
+- Mermaid 12.4 grid layout (`layout: grid`) lets you place nodes in specific rows and columns.
+- Flowcharts support Mermaid 12.4 BPMN shapes, including events, activities, gateways and data stores.
+
+### Changed
+
+- zonks now draws flowchart shapes, edge markers and built-in architecture icons directly in SVG,
+  replacing the corresponding vendored Mermaid assets.
+- Text shaping moved from `rustybuzz` to `harfrust`, and font parsing moved from `ttf-parser` to `read-fonts`.
+- YAML front matter and `@{...}` diagram metadata now use `serde-saphyr` in place of `serde_yaml_ng`.
+  Remove explicit `!!timestamp` tags from dates. Quote very large numeric IDs or labels to preserve their exact spelling.
+
 ## 0.1.1 (pre-alpha) - 02-12-2026
 
 ### Fixed

@@ -232,7 +232,6 @@ pub(super) const HORNET_DARK: Palette = Palette {
     ],
 };
 
-
 pub(super) fn initialize(t: &mut ThemeVars, p: &Palette, dark: bool) -> Res<()> {
     base::constructor(t)?;
     t.set(K::DARK_MODE, b(dark));

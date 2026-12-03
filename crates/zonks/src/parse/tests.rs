@@ -1,6 +1,24 @@
 use super::*;
 
 #[test]
+fn yaml_values_in_frontmatter_and_metadata() {
+    let yaml = "null: [null, ~, TRUE, off, 0123, 1_000, '12', !!str 12, !!binary YQ==, .nan, -.inf]
+defaults: &defaults {count: 1}
+item: {<<: *defaults, count: 2, count: 3}";
+    assert_eq!(
+        yaml_value(yaml).unwrap(),
+        serde_json::json!({
+            "null": [null, null, true, "off", "0123", "1_000", "12", "12", "YQ==", null, null],
+            "defaults": {"count": 1},
+            "item": {"<<": {"count": 1}, "count": 3},
+        })
+    );
+    for invalid in ["label: !unknown text", "one\n---\ntwo", "label: ["] {
+        assert!(load_yaml(invalid).unwrap_err().starts_with("invalid shape data: "), "{invalid}");
+    }
+}
+
+#[test]
 fn js_space_class_is_js_space() {
     let class = regex::Regex::new(&format!("^{JS_SPACE_CLASS}$")).expect("class");
     for c in (0..=0x10FFFF_u32).filter_map(char::from_u32) {
