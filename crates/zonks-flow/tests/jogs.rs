@@ -79,14 +79,14 @@ fn no_route_takes_a_short_z_step() {
 /// move its existing crossing to the other side of a border. The first
 /// alignment's routes that cross twice part with the reroute's higher
 /// crossing cost, and the trade rule takes that smaller drawing (area
-/// 0.74×), where two detours bend more.
+/// 0.74×), where a detour bends more.
 #[test]
 fn semantic_router_detours_take_few_bends() {
     let (graph, options) = fixture("semantic-router");
     let result = layout(LayoutRequest::new(&graph, &options)).unwrap();
     validate::scene(&graph, &options, &result.scene).unwrap();
     let edges = &result.scene.edges;
-    for (edge, bends, peers) in [(22, 4, &[23][..]), (14, 6, &[10][..]), (30, 2, &[1, 28][..])] {
+    for (edge, bends, peers) in [(22, 2, &[23][..]), (14, 6, &[10][..]), (30, 2, &[1, 28][..])] {
         let points = &edges[edge].points;
         assert_eq!(points.len() - 2, bends, "edge {edge}: {points:?}");
         for (i, other) in edges.iter().enumerate().filter(|&(i, _)| i != edge) {
@@ -94,10 +94,9 @@ fn semantic_router_detours_take_few_bends() {
             assert!(crossings <= usize::from(peers.contains(&i)), "edges {edge} and {i}: {crossings}");
         }
     }
-    // Warning leaves its inner group in the source column and its outer one
-    // after its jog; Model Files leaves both in the source column. The
+    // Warning and Model Files leave both their groups in the source column. The
     // backend return reaches the ExtProc border in its target column.
-    for (edge, group, dock) in [(22, 5, 0), (22, 4, 2), (14, 2, 3), (30, 0, 0), (30, 2, 0)] {
+    for (edge, group, dock) in [(22, 5, 0), (22, 4, 1), (14, 2, 3), (30, 0, 0), (30, 2, 0)] {
         let portal = result
             .scene
             .portals
@@ -106,7 +105,7 @@ fn semantic_router_detours_take_few_bends() {
             .unwrap();
         assert!((portal.position.x - edges[edge as usize].points[dock].x).abs() < geometry::EPSILON);
     }
-    assert!(result.metrics.bends <= 78 && result.metrics.crossings <= 8);
+    assert!(result.metrics.bends <= 74 && result.metrics.crossings <= 8);
     #[cfg(feature = "attribution")]
     assert_eq!(
         result.attribution.iter().filter(|r| r.selected).map(|r| r.bends).sum::<usize>(),

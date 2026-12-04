@@ -48,8 +48,15 @@ pub(super) fn scene(
                 (last, points.iter().rev().copied().find(|p| p.distance(last) > EPSILON))
             };
             let n = side.normal();
-            let center = node.outline.center();
-            let outward = (dock.x - center.x) * n.x + (dock.y - center.y) * n.y;
+            // Beyond the box's center, where docking splits the sides, or
+            // beyond the middle of what the outline spans (a padded polygon,
+            // as the hand-drawn look draws it, does not fill its box).
+            let shape = &graph.node(id).shape;
+            let ((x0, x1), (y0, y1)) = (shape.extent(Side::Top), shape.extent(Side::Left));
+            let o = node.outline;
+            let spanned = Point::new(o.x + o.width * (x0 + x1) / 2.0, o.y + o.height * (y0 + y1) / 2.0);
+            let beyond = |c: Point| (dock.x - c.x) * n.x + (dock.y - c.y) * n.y;
+            let outward = beyond(o.center()).max(beyond(spanned));
             // A non-finite point docks nowhere.
             let along = dock.finite()
                 && next.is_some_and(|p| {
@@ -57,7 +64,11 @@ pub(super) fn scene(
                     let across = dx * n.y - dy * n.x;
                     p.finite() && dx * n.x + dy * n.y > EPSILON && across.abs() <= EPSILON
                 });
-            if outward <= EPSILON || !along {
+            // A self-crossing outline's crossing (the hourglass's waist,
+            // its only point on its left and right sides) docks a side at
+            // the middle of what the outline spans where the outline faces it.
+            let waist = shape.crosses_at(node.outline, dock) && outward >= -EPSILON && shape.faces_outward(node.outline, dock, n);
+            if (outward <= EPSILON && !waist) || !along {
                 issue(
                     "requested-side",
                     format!(

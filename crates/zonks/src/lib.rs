@@ -106,7 +106,7 @@ pub use output::{InlineStylesError, inline_styles};
 pub(crate) use zonks_svg as svg;
 
 /// The Mermaid release whose diagram syntax zonks follows.
-pub const MERMAID_SYNTAX_VERSION: &str = "12.2.0";
+pub const MERMAID_SYNTAX_VERSION: &str = "12.4.1";
 
 /// A diagram's type as Mermaid's detectors see it.
 #[derive(Debug, Clone, PartialEq, Eq)]

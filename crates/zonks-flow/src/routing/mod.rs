@@ -22,8 +22,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// What routing reads: the placed candidate and its attachments.
 pub(crate) struct Inputs<'a> {
-    /// A retry keeps other routes away from the immovable portal stubs.
-    pub protect_portal_stubs: bool,
+    /// A retry keeps other routes off the immovable stubs (portals and items).
+    pub protect_stubs: bool,
     pub request: &'a LayoutRequest<'a>,
     pub h: &'a Hierarchy,
     pub regions: &'a BTreeMap<ScopeId, Rect>,

@@ -2,6 +2,10 @@
 //! orthogonal legs. A crowded scope can grow a separate row for a carrier.
 use super::*;
 
+/// The distance, in clearances, a repair keeps label carriers off the stub
+/// tips on a connector's first and last legs (`Repairs::carrier_room`).
+const STUB_ROOM: f64 = 2.0;
+
 fn horizontal(side: Side) -> bool {
     matches!(side, Side::Left | Side::Right)
 }
@@ -163,7 +167,23 @@ pub(super) fn place(
         });
     for &seg in segments {
         let size = grid.req.graph.edge(seg.edge).label.expect("measured label");
-        let approaches = legs(end(grid, tracks, seg, true), end(grid, tracks, seg, false));
+        let mut approaches = legs(end(grid, tracks, seg, true), end(grid, tracks, seg, false));
+        if grid.repairs.carrier_room {
+            // The ends dock anywhere along their sides (peers, parallel
+            // connectors), not where `end` predicts them: a carrier that
+            // starts level with a stub tip leaves its route no room to turn in.
+            let room = STUB_ROOM * clear;
+            let toward = |p: Point, q: Point| {
+                let d = p.distance(q);
+                if d <= room {
+                    q
+                } else {
+                    Point::new(p.x + (q.x - p.x) * room / d, p.y + (q.y - p.y) * room / d)
+                }
+            };
+            approaches[0].a = toward(approaches[0].a, approaches[0].b);
+            approaches[2].b = toward(approaches[2].b, approaches[2].a);
+        }
         // Each candidate tests at most every child, title and earlier label.
         crate::meter::charge((children.len() + labels.len() + 1) as u64, crate::meter::Stage::Placement)?;
         let mut found = None;

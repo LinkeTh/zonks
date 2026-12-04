@@ -33,7 +33,7 @@ async function openSettings(page: Page) {
 test('renders the default diagram with the fonts passed in and registered', async ({ page }) => {
   await start(page);
   await expect(page.locator('#diagram-type')).toHaveText('Flowchart');
-  await expect(page.locator('#status')).toContainText('Mermaid 12.2.0');
+  await expect(page.locator('#status')).toContainText('Mermaid 12.4.1');
   await expect(page.locator('#render-metrics')).toHaveText(/^[\d.]+ ms · [\d.]+ KiB$/);
   await expect(page.locator('#engine-metrics')).toContainText(/WebAssembly [\d.]+ MiB loaded in [\d.]+ ms · fonts 9\.2 MiB loaded in/);
   // The page draws the families the SVG names with the faces the engine measured.

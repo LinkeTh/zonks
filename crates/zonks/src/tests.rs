@@ -49,7 +49,7 @@ fn detects_diagram_types_without_rendering() {
     assert_eq!(detect("railroad-ebnf-beta\nx = \"a\";").unwrap().family, "railroadEbnf");
     assert_eq!(detect("stateDiagram-v2\n[*] --> A").unwrap().family, "stateDiagram");
     assert!(detect("nonsense\n").is_none());
-    assert_eq!(MERMAID_SYNTAX_VERSION, "12.2.0");
+    assert_eq!(MERMAID_SYNTAX_VERSION, "12.4.1");
 }
 #[test]
 fn default_widths_are_gantt_1200_and_c4_1440() {

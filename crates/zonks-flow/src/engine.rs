@@ -219,7 +219,7 @@ fn rounds(cx: &Component<'_>, selection: &mut Selection<'_>, feedback: &mut Vec<
                 // misclassified check cannot change a layout.
                 if let Some(d) = crate::validate::scene_failures(&error).map(|ds| &ds[0]) {
                     if grid && d.code == "shared-track" {
-                        repairs.protect_portal_stubs = true;
+                        repairs.protect_stubs = true;
                     }
                     scene_repair.get_or_insert(LayoutFeedback::NeedTopologyRevision(TopologyDemand {
                         scope: d.scope.unwrap_or(ScopeId(0)),
@@ -240,6 +240,14 @@ fn rounds(cx: &Component<'_>, selection: &mut Selection<'_>, feedback: &mut Vec<
                         LayoutError::Internal(_) | LayoutError::BudgetExhausted(_) => {}
                         LayoutError::WorkLimit(_) => unreachable!("returned above"),
                         LayoutError::SearchExhausted(d) if round.is_multiple_of(2) => {
+                            // From the second space repair on, a grid's label
+                            // carriers also keep room off their stubs; a
+                            // topology repair takes it back, so a round
+                            // without it can still succeed where only the
+                            // space repairs help. A round failing on scene
+                            // checks alone keeps it (measured: deciding it
+                            // per round instead broke a forced-grid input).
+                            repairs.carrier_room = grid && round >= 2;
                             demand.get_or_insert(LayoutFeedback::NeedSpace(SpaceDemand {
                                 scope: d.scope.unwrap_or(ScopeId(0)),
                                 additional: request.options.rank_spacing.max(request.options.edge_clearance * 4.0),
@@ -248,6 +256,7 @@ fn rounds(cx: &Component<'_>, selection: &mut Selection<'_>, feedback: &mut Vec<
                             }));
                         }
                         LayoutError::SearchExhausted(d) => {
+                            repairs.carrier_room = false;
                             demand.get_or_insert(LayoutFeedback::NeedTopologyRevision(TopologyDemand {
                                 scope: d.scope.unwrap_or(ScopeId(0)),
                                 edge: d.edge,

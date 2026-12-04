@@ -271,7 +271,7 @@ pub(super) fn route(cx: &Component<'_>, repairs: &Repairs, placed: Placed, route
     let start = Stamp::now();
     keep_partial(router, &record);
     let inputs = crate::routing::Inputs {
-        protect_portal_stubs: repairs.protect_portal_stubs,
+        protect_stubs: repairs.protect_stubs,
         request,
         h,
         regions: &placement.regions,

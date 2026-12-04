@@ -591,6 +591,64 @@ fn levels_match_the_two_selections_on_random_hypers() {
 }
 
 #[test]
+fn leaning_ties_stay_bounded_on_random_close_hypers() {
+    // Ends a few px off a coarse grid, so that ends of different hypers fall
+    // within a clearance of each other and ties lean.
+    let state = std::cell::Cell::new(0x2545_f491_4f6c_dd1du64);
+    let below = |n: u64| {
+        let mut x = state.get();
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        state.set(x);
+        x % n
+    };
+    let (mut deep, mut moved) = (0, 0);
+    for _ in 0..5_000 {
+        let n = 2 + below(6) as usize;
+        let mut hypers = Vec::new();
+        let mut ranges = Vec::new();
+        for _ in 0..n {
+            let end = || {
+                let along = [None, Some(20.0), Some(48.0), Some(80.0)][below(4) as usize];
+                (30.0 * below(5) as f64 + [0.0, 2.0, 5.0][below(3) as usize], along)
+            };
+            let members = 1 + below(2) as usize;
+            let ends: (Ends, Ends) = (0..members).map(|_| (end(), end())).unzip();
+            let xs = || ends.0.iter().chain(&ends.1).map(|e| e.0);
+            let (low, high) = (xs().fold(f64::INFINITY, f64::min), xs().fold(f64::NEG_INFINITY, f64::max));
+            hypers.push(Hyper {
+                members: (0..members).collect(),
+                low,
+                high,
+                ends,
+            });
+            ranges.push([(0.0, 100.0), (0.0, 40.0), (60.0, 100.0)][below(3) as usize]);
+        }
+        let depth = |levels: &[i64]| levels.iter().copied().max().unwrap_or(-1);
+        for orders in [Orders::Weighed, Orders::Loose, Orders::Exact] {
+            let none = TrackOrders::new();
+            let flat = levels_with(&hypers, &ranges, 8.0, orders, &none, false);
+            assert_eq!(levels_with(&hypers, &ranges, 8.0, orders, &none, false), flat, "deterministic");
+            let deeper = levels_with(&hypers, &ranges, 8.0, orders, &none, true);
+            let (Some((flat, flat_dropped, wants)), Some((levels, dropped, again))) = (flat, deeper) else {
+                continue;
+            };
+            // One extra level at most, asked for once only, nothing lost.
+            assert!(!again);
+            assert_eq!((levels.len(), dropped.len()), (flat.len(), flat_dropped.len()));
+            assert!(depth(&levels) <= depth(&flat) + 1);
+            if !wants {
+                assert_eq!(levels, flat);
+            }
+            deep += usize::from(wants);
+            moved += usize::from(levels != flat);
+        }
+    }
+    assert!(deep > 0 && moved > 0, "{deep} {moved}");
+}
+
+#[test]
 fn a_track_stays_on_one_side_of_both_label_arms() {
     // Reduced from medium3. The first two pieces of 131 meet its fixed
     // carrier. The next three connectors are 57, 98 and 129 in upstream
@@ -666,4 +724,42 @@ fn a_peer_crossing_the_carrier_beyond_its_entry_track_goes_first() {
             );
         }
     }
+}
+
+#[test]
+fn a_tie_leans_away_from_a_grazed_corner() {
+    // Reduced from relay-cluster-pods: 1 runs from 202 down to 234, 0 from
+    // 267 up to 208; either order crosses once. With 0's track first its
+    // arrival (208) would pass 6 short of 1's departure corner (202); with
+    // 1's first the crossing lies on 1's arrival run, away from the ports.
+    // The band holds the two tracks a clearance apart, not a third of it.
+    let connectors = [connector(0, 267.0, 208.0), connector(1, 202.0, 234.0)];
+    let paths = plan(Direction::Down, &connectors, (0.0, 16.0), &[], 8.0);
+    assert_eq!(paths.len(), 2, "{paths:?}");
+    assert_eq!(crossings(&paths), 1, "{paths:?}");
+    let (first, second) = (paths[&1][1].y, paths[&0][1].y);
+    assert!(first < second, "{paths:?}");
+    assert!(second - first >= 8.0 - EPSILON, "{paths:?}");
+}
+
+#[test]
+fn a_tie_leans_off_a_port_beside_another_even_for_a_level() {
+    // Reduced from relay-cluster-fanout-classic: a nested fan of
+    // connectors up from a column of transits orders 3 last (each other
+    // order crosses). 4 arrives (647) a pixel past 3's departure (646) and
+    // crosses nothing either way: before 3 its arrival run would pass along
+    // 3's departure run, so it takes a level of its own after 3.
+    let ends = [
+        (448.0, 185.0),
+        (514.0, 223.0),
+        (580.0, 395.0),
+        (646.0, 515.0),
+        (712.0, 647.0),
+        (778.0, 803.0),
+    ];
+    let connectors: Vec<_> = (ends.iter().enumerate()).map(|(k, &(s, t))| connector(k, s, t)).collect();
+    let paths = plan(Direction::Down, &connectors, (0.0, 100.0), &[], 8.0);
+    assert_eq!(paths.len(), 6, "{paths:?}");
+    assert_eq!(crossings(&paths), 0, "{paths:?}");
+    assert!(paths[&4][1].y > paths[&3][1].y, "{paths:?}");
 }

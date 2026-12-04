@@ -3,8 +3,12 @@ use crate::{diagnostics::*, geometry::*, hierarchy::Hierarchy, model::*};
 use std::collections::{BTreeMap, BTreeSet};
 #[derive(Default)]
 pub(crate) struct Repairs {
-    /// A previous grid candidate routed one edge over another's portal stub.
-    pub protect_portal_stubs: bool,
+    /// A previous grid candidate routed one edge over another's stub.
+    pub protect_stubs: bool,
+    /// A grid round after a failed route search (every other one, from the
+    /// second space repair on): label carriers on a connector's first or last
+    /// leg keep room for a jog off its stub.
+    pub carrier_room: bool,
     pub dirty: BTreeSet<ScopeId>,
     gaps: BTreeMap<(ScopeId, i64), f64>,
     boundaries: BTreeMap<(ScopeId, Side), f64>,

@@ -18,7 +18,7 @@
 **Another Mermaid renderer. Sorry about that.**
 
 zonks renders [Mermaid](https://mermaid.js.org) diagrams to SVG in native Rust: no JavaScript, no browser, no network
-access and no host fonts. Syntax follows the pinned Mermaid 12.2.0. One engine serves the library, the
+access and no host fonts. Syntax follows the pinned Mermaid 12.4.1. One engine serves the library, the
 command line `zonks`, a WebAssembly build, the browser playground and the desktop app, and every graph family is laid
 out by zonks' own layout engine, [zonks-flow](https://github.com/LinkeTh/zonks/blob/main/crates/zonks-flow/README.md).
 

@@ -230,3 +230,58 @@ fn every_item_needs_one_cell() {
         Err(LayoutError::InvalidInput(_))
     ));
 }
+
+/// Automatic cells align the centres of a row's and a column's items, so
+/// docks of different nodes on facing sides lie on one line, and a route
+/// searched first could run over a later connector's fixed stub. Graphs
+/// captured with `FLOW_CAPTURE` under a forced `layout: grid`, in
+/// `tests/fixtures/cells/`:
+///
+/// - `self-loop-2`: a cycle of four nodes, each with a loop, in a 2×2 grid
+///   (`corpus/upstream/flowchart/dev-layout-tests-self-loop-2.mmd`): `D --> A`
+///   climbed the column gap on the line of `C`'s loop stub;
+/// - `parcel-sorting`: the playground sample (`tools/playground/samples/flowchart/parcel-sorting.mmd`):
+///   two equal diamonds in one row dock on one line, and `Resolve --> Print`
+///   ran over the stub of `Readable --> Sort`.
+#[test]
+fn a_route_keeps_off_another_connectors_stub_on_its_line() {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/cells");
+    for name in ["self-loop-2", "parcel-sorting"] {
+        let read = |ext: &str| std::fs::read_to_string(format!("{dir}/{name}.{ext}.json")).unwrap_or_else(|e| panic!("{name}.{ext}.json: {e}"));
+        let graph: MeasuredGraph = serde_json::from_str(&read("graph")).unwrap();
+        let options: LayoutOptions = serde_json::from_str(&read("options")).unwrap();
+        let result = layout(LayoutRequest::new(&graph, &options)).unwrap_or_else(|e| panic!("{name}: {e}"));
+        validate::scene(&graph, &options, &result.scene).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+    }
+}
+
+/// `fuzz-elk-354`: `regressions/flowchart/fuzz-elk-random-354.mmd` under a
+/// forced `layout: grid` (captured with `FLOW_CAPTURE`). A labeled edge of
+/// three parallel `n5`–`n1` edges docks beside its side's centre, and its
+/// label's carrier started level with the stub tip predicted at the centre:
+/// its route had no room to turn into the carrier, in every repair round.
+#[test]
+fn a_label_carrier_leaves_its_route_room_to_turn_off_the_stub() {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/cells");
+    let read = |ext: &str| std::fs::read_to_string(format!("{dir}/fuzz-elk-354.{ext}.json")).unwrap();
+    let graph: MeasuredGraph = serde_json::from_str(&read("graph")).unwrap();
+    let options: LayoutOptions = serde_json::from_str(&read("options")).unwrap();
+    let result = layout(LayoutRequest::new(&graph, &options)).unwrap_or_else(|e| panic!("{e}"));
+    validate::scene(&graph, &options, &result.scene).unwrap_or_else(|e| panic!("{e:?}"));
+    assert!(result.scene.labels.iter().any(|l| l.edge == EdgeId(4)));
+}
+
+/// `hand-drawn-polygons`: `conformance/cases/flow-shapes-svg/hand-drawn-polygons.mmd`
+/// under a forced `layout: grid` (captured with `FLOW_CAPTURE`). The grid
+/// requests the right side of the hourglass `m` for `m --> o`; its only point
+/// there is the waist, which the hand-drawn look's padded outline puts left of
+/// the box's center (the validator rejected it as off its side).
+#[test]
+fn an_hourglass_docks_a_requested_side_at_its_waist() {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/cells");
+    let read = |ext: &str| std::fs::read_to_string(format!("{dir}/hand-drawn-polygons.{ext}.json")).unwrap();
+    let graph: MeasuredGraph = serde_json::from_str(&read("graph")).unwrap();
+    let options: LayoutOptions = serde_json::from_str(&read("options")).unwrap();
+    let result = layout(LayoutRequest::new(&graph, &options)).unwrap_or_else(|e| panic!("{e}"));
+    validate::scene(&graph, &options, &result.scene).unwrap_or_else(|e| panic!("{e:?}"));
+}

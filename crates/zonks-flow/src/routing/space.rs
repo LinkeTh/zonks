@@ -10,8 +10,9 @@ use rustc_hash::FxHashSet;
 use std::collections::BTreeMap;
 
 /// Each closed scope's obstacles, indexed once: its children, its title
-/// band, the open groups it places, the labels it hosts, and every marker in
-/// reach (tagged with its edge, which may pass its own marker).
+/// band, the open groups it places, the labels it hosts, every marker in
+/// reach (tagged with its edge, which may pass its own marker) and, on a
+/// grid's `shared-track` retry, every end's stub (tagged likewise).
 pub(super) fn build(cx: &Inputs<'_>, markers: &[(EdgeId, Rect)]) -> BTreeMap<ScopeId, RoutingSpace> {
     let (h, index) = (cx.h, cx.index);
     let c = cx.request.options.edge_clearance;
@@ -20,22 +21,27 @@ pub(super) fn build(cx: &Inputs<'_>, markers: &[(EdgeId, Rect)]) -> BTreeMap<Sco
     for scope in h.scopes.iter().filter(|s| !s.open) {
         let region = cx.regions[&scope.id];
         let mut obstacles: Vec<(Rect, Tag)> = scope.items.iter().map(|&item| (index.rect(item).inflate(c), Tag::Fixed)).collect();
-        if cx.protect_portal_stubs {
+        if cx.protect_stubs {
             for segment in &scope.segments {
                 for source in [true, false] {
-                    if matches!(segment.terminal(source), Terminal::Boundary(_))
-                        && let Some(end) = cx.docks.get(segment, source)
-                    {
+                    if let Some(end) = cx.docks.get(segment, source) {
                         // Only widen across the stub. Another stub can meet
-                        // its tip without sharing any track.
+                        // its tip without sharing any track. An item's
+                        // neighbouring ports can lie `packed_gap` apart, so
+                        // its strip stays narrower than that and only keeps
+                        // routes off its line.
+                        let half = match segment.terminal(source) {
+                            Terminal::Boundary(_) => c / 2.0,
+                            Terminal::Item(_) => crate::docks::packed_gap(c) / 4.0,
+                        };
                         let dock = end.dock;
                         let mut strip = crate::spatial::segment_bounds(dock.point, dock.stub);
                         if strip.width > strip.height {
-                            strip.y -= c / 2.0;
-                            strip.height += c;
+                            strip.y -= half;
+                            strip.height += 2.0 * half;
                         } else {
-                            strip.x -= c / 2.0;
-                            strip.width += c;
+                            strip.x -= half;
+                            strip.width += 2.0 * half;
                         }
                         obstacles.push((strip, Tag::Edge(segment.edge)));
                     }

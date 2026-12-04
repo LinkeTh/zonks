@@ -94,6 +94,8 @@ fn frame<K>(direction: Direction, connectors: &[Connector<K>]) -> Vec<Frame> {
 /// some are, the channel is planned again with the loose orders, which
 /// replace the plan if they plan more connectors, then with the exact ones
 /// (`Orders`), which replace it if they plan more without crossing more.
+/// A plan whose tie leans need one more level is planned again with it, and
+/// that plan is kept if it plans as many connectors without crossing more.
 pub(crate) fn plan<K: Copy + Ord>(
     direction: Direction,
     connectors: &[Connector<K>],
@@ -199,7 +201,7 @@ fn plan_preferring<K: Copy + Ord>(
     track_orders: &TrackOrders,
 ) -> BTreeMap<K, Vec<Point>> {
     let wanted = frame(direction, connectors).iter().filter(|f| in_band(f, band)).count();
-    let plan = |orders| plan_with(direction, connectors, band, labels, clearance, orders, track_orders);
+    let plan = |orders| plan_with(direction, connectors, band, labels, clearance, orders, track_orders, false);
     let mut best = plan(Orders::Weighed);
     if best.len() == wanted {
         return best;
@@ -250,6 +252,9 @@ fn crossings<K>(paths: &BTreeMap<K, Vec<Point>>) -> usize {
     total
 }
 
+// The planner's inputs plus the deeper retry's flag; a struct would only
+// rename them.
+#[expect(clippy::too_many_arguments)]
 fn plan_with<K: Copy + Ord>(
     direction: Direction,
     connectors: &[Connector<K>],
@@ -258,6 +263,7 @@ fn plan_with<K: Copy + Ord>(
     clearance: f64,
     orders: Orders,
     track_orders: &TrackOrders,
+    deeper: bool,
 ) -> BTreeMap<K, Vec<Point>> {
     let boxes = label_boxes(direction, labels, band);
     let blocked: Vec<(f64, f64)> = boxes.iter().map(|&(_, _, lo, hi)| (lo, hi)).collect();
@@ -304,7 +310,7 @@ fn plan_with<K: Copy + Ord>(
             if roomy.0 <= roomy.1 + EPSILON { roomy } else { range(0.0) }
         })
         .collect();
-    let Some((levels, dropped)) = levels(&hypers, &ranges, clearance, orders, track_orders) else {
+    let Some((levels, dropped, deep)) = levels_with(&hypers, &ranges, clearance, orders, track_orders, deeper) else {
         return result;
     };
     let count = levels.iter().copied().max().map_or(0, |m| m + 1) as usize;
@@ -314,8 +320,18 @@ fn plan_with<K: Copy + Ord>(
     if count == 0 || spacing + EPSILON < clearance * TRACK_SPACING {
         return result;
     }
+    // Levels spaced evenly, margins included; where that leaves them closer
+    // than a clearance, the chain spreads up to a clearance apart, centred
+    // (two overlapping verticals a third of a tight band apart read as one),
+    // keeping the edge margins of the even spread's minimum against the stubs.
+    let step = if spacing < clearance && count > 1 {
+        clearance.min((total - 2.0 * clearance * TRACK_SPACING) / (count - 1) as f64)
+    } else {
+        spacing
+    };
+    let margin = (total - (count - 1) as f64 * step) / 2.0;
     let position = |level: usize| {
-        let mut u = (level + 1) as f64 * total / (count + 1) as f64;
+        let mut u = margin + level as f64 * step;
         for &(a, b) in &free {
             if u <= b - a {
                 return a + u;
@@ -459,11 +475,19 @@ fn plan_with<K: Copy + Ord>(
     // there the tracks keep the planner's least spacing instead, if that
     // plans more connectors without crossing more.
     let roomy = settle(clearance, tracks.clone());
-    let planned = finish(roomy.clone());
+    let mut planned = finish(roomy.clone());
     if sequence.iter().any(|&i| roomy[i].is_none()) {
         let tight = finish(settle(clearance * TRACK_SPACING, tracks));
         if improves(&tight, &planned) {
-            return tight;
+            planned = tight;
+        }
+    }
+    // A tie leaning off a grazed corner at the cost of a level: taken where
+    // the band still plans as many connectors, crossing no more.
+    if deep {
+        let leant = plan_with(direction, connectors, band, labels, clearance, orders, track_orders, true);
+        if leant.len() >= planned.len() && crossings(&leant) <= crossings(&planned) {
+            return leant;
         }
     }
     planned
@@ -621,8 +645,21 @@ fn group(frame: &[Frame], band: (f64, f64), bending: &[usize]) -> Vec<Hyper> {
 /// preference only; ties (pairs that cross equally often either way) then
 /// follow the levels those give, so a cycle through ties never reverses a
 /// preference (unless breaking the cycles together with the ties gives up
-/// fewer crossings).
+/// fewer crossings); a tie takes the order that leaves no end just short of
+/// the other's corner instead, where that closes no cycle and adds no level.
 fn levels(hypers: &[Hyper], ranges: &[(f64, f64)], clearance: f64, orders: Orders, track_orders: &TrackOrders) -> Option<(Vec<i64>, Vec<bool>)> {
+    levels_with(hypers, ranges, clearance, orders, track_orders, false).map(|(levels, dropped, _)| (levels, dropped))
+}
+/// `levels`, and whether a leaning tie was left out only for the level it
+/// adds; with `deeper` it is taken anyway.
+fn levels_with(
+    hypers: &[Hyper],
+    ranges: &[(f64, f64)],
+    clearance: f64,
+    orders: Orders,
+    track_orders: &TrackOrders,
+    deeper: bool,
+) -> Option<(Vec<i64>, Vec<bool>, bool)> {
     let exact = orders == Orders::Exact;
     // Whether `top`'s track must run before `bottom`'s: an upper end of
     // `top` and a lower end of `bottom` share a line, the lower end beyond
@@ -646,6 +683,9 @@ fn levels(hypers: &[Hyper], ranges: &[(f64, f64)], clearance: f64, orders: Order
     let mut arcs = Vec::new();
     // Pairs that cross equally often either way (weight 1: no crossing saved).
     let mut ties = Vec::new();
+    // Ties that one order leaves an end grazing the other's corner (ELK's
+    // conflicts), oriented (top, bottom) by the order that does so less.
+    let mut leaning = BTreeSet::new();
     // Orders that disjoint ranges force (one track must lie before the
     // other's label layer); kept hard unless they close a cycle.
     let mut ranged = Vec::new();
@@ -718,6 +758,28 @@ fn levels(hypers: &[Hyper], ranges: &[(f64, f64)], clearance: f64, orders: Order
                     };
                     let (ab, ba) = (forced(ha, hb), forced(hb, ha));
                     let (source, target, weight) = if ab <= ba { (a, b, ba - ab) } else { (b, a, ab - ba) };
+                    if weight == 0 {
+                        // An end just outside the other's span, nearer than
+                        // a clearance: its stub would pass the other's corner.
+                        let near = |x: f64, (u, l): (f64, f64)| {
+                            let gap = (u.min(l) - x).max(x - u.max(l));
+                            gap > EPSILON && gap < clearance - EPSILON
+                        };
+                        let grazes = |top: &Hyper, bottom: &Hyper| {
+                            let mut n = 0;
+                            for (tu, tl) in top.ends.0.iter().zip(&top.ends.1) {
+                                for (bu, bl) in bottom.ends.0.iter().zip(&bottom.ends.1) {
+                                    n += usize::from(near(bu.0, (tu.0, tl.0))) + usize::from(near(tl.0, (bu.0, bl.0)));
+                                }
+                            }
+                            n
+                        };
+                        match grazes(ha, hb).cmp(&grazes(hb, ha)) {
+                            std::cmp::Ordering::Less => leaning.insert((a, b)),
+                            std::cmp::Ordering::Greater => leaning.insert((b, a)),
+                            std::cmp::Ordering::Equal => false,
+                        };
+                    }
                     (if weight == 0 { &mut ties } else { &mut arcs }).push(rank::Arc {
                         edge: Some(EdgeId(0)),
                         source,
@@ -767,12 +829,40 @@ fn levels(hypers: &[Hyper], ranges: &[(f64, f64)], clearance: f64, orders: Order
         })
         .collect();
     let preferred = rank::longest_path(hypers.len(), &lifted).ok()?;
-    arcs.extend(ties.into_iter().map(|mut tie| {
-        if (preferred[tie.source], tie.source) > (preferred[tie.target], tie.target) {
-            std::mem::swap(&mut tie.source, &mut tie.target);
+    // Ties lean away from a grazed corner, against the preferred levels
+    // too, where that closes no cycle and needs no more levels.
+    let oriented = |lean: bool| -> Vec<rank::Arc> {
+        let mut all = arcs.clone();
+        all.extend(ties.iter().cloned().map(|mut tie| {
+            let (s, t) = (tie.source, tie.target);
+            let swap = if lean && leaning.contains(&(t, s)) {
+                true
+            } else if lean && leaning.contains(&(s, t)) {
+                false
+            } else {
+                (preferred[s], s) > (preferred[t], t)
+            };
+            if swap {
+                std::mem::swap(&mut tie.source, &mut tie.target);
+            }
+            tie
+        }));
+        all
+    };
+    let depth = |arcs: &[rank::Arc]| rank::longest_path(hypers.len(), arcs).ok().map(|l| l.into_iter().max());
+    let mut arcs = oriented(false);
+    let mut deep = false;
+    if !leaning.is_empty() {
+        let leant = oriented(true);
+        if let (Some(lean), Some(plain)) = (depth(&leant), depth(&arcs)) {
+            // One level more at most, and only on the deeper retry.
+            let more = plain.map(|p| p + 1);
+            deep = !deeper && lean == more;
+            if lean <= plain || (deeper && lean == more) {
+                arcs = leant;
+            }
         }
-        tie
-    }));
+    }
     let lost = |arcs: &[rank::Arc]| -> i64 { (arcs.iter().filter(|a| a.reversed)).map(|a| a.weight - 1).sum() };
     if let Some(together) = together
         && lost(&together) < lost(&arcs)
@@ -780,7 +870,7 @@ fn levels(hypers: &[Hyper], ranges: &[(f64, f64)], clearance: f64, orders: Order
         arcs = together;
     }
     let levels = rank::longest_path(hypers.len(), &arcs).ok()?;
-    Some((levels, dropped))
+    Some((levels, dropped, deep))
 }
 
 #[cfg(test)]

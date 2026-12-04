@@ -243,6 +243,15 @@ impl Shape {
             }
         }
     }
+    /// Whether the outline crosses itself at `p` (a self-crossing polygon's
+    /// crossing, the hourglass's waist, which can be a side's only point).
+    pub(crate) fn crosses_at(&self, r: Rect, p: Point) -> bool {
+        let Self::Polygon(vertices) = self else {
+            return false;
+        };
+        let real: Vec<Point> = vertices.iter().map(|v| Point::new(r.x + v.x * r.width, r.y + v.y * r.height)).collect();
+        leaves_crossing(&real, p, Point::new(1.0, 0.0), EPSILON * 10.0 * r.width.max(r.height).max(1.0)).is_some()
+    }
     /// Whether a route leaving the outline at `p` in `direction` moves away
     /// from it: along the outward normal on a smooth part (positive
     /// component). At a corner it must point outward from both adjacent
@@ -583,5 +592,11 @@ mod tests {
         ] {
             assert_eq!(hourglass.faces_outward(square, waist, Point::new(out.0, out.1)), ok, "{out:?}");
         }
+        // Only the waist is a crossing; a corner or a slant is not.
+        assert!(hourglass.crosses_at(square, waist));
+        for p in [(0.0, 0.0), (24.0, 6.0), (30.0, 30.0)] {
+            assert!(!hourglass.crosses_at(square, Point::new(p.0, p.1)), "{p:?}");
+        }
+        assert!(!Shape::Rectangle.crosses_at(square, waist));
     }
 }
