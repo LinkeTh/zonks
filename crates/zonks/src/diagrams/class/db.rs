@@ -357,7 +357,6 @@ impl<'c> ClassDb<'c> {
     }
 
     pub(super) fn set_link(&mut self, ids: &str, link: &str, target: Option<&str>) -> Res<()> {
-        let sandbox = self.config.get("securityLevel").and_then(Value::as_str) == Some("sandbox");
         for id in ids.split(',') {
             let id = if starts_with_digit(id) {
                 format!("{DOM_ID_PREFIX}{id}")
@@ -370,13 +369,7 @@ impl<'c> ClassDb<'c> {
             }
             // Sanitized when written (`text::sanitize::checked_link`).
             let url = format_url(link);
-            let link_target = if sandbox {
-                "_top".to_owned()
-            } else if let Some(t) = target {
-                self.sanitize(t)?
-            } else {
-                "_blank".to_owned()
-            };
+            let link_target = if let Some(t) = target { self.sanitize(t)? } else { "_blank".to_owned() };
             let class = self.class_mut(&name).expect("checked");
             class.link = url;
             class.link_target = Some(link_target);

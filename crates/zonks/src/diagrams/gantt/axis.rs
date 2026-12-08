@@ -21,7 +21,7 @@ pub(super) fn custom_ticks(text: Option<&str>, weekday: &str, domain: (f64, f64)
         "minute" => Unit::Minute,
         "hour" => Unit::Hour,
         "day" => Unit::Day,
-        "week" => ticks::weekday_unit(weekday)?,
+        "week" => ticks::weekday_unit(weekday),
         "month" => Unit::Month,
         _ => return Ok(None),
     };

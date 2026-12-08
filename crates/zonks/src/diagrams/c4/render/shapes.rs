@@ -9,13 +9,13 @@ use crate::diagrams::graph::measure::MeasuredNode;
 use crate::diagrams::graph::placed::PlacedNode;
 use crate::output::dom::{Dom, NodeId, num};
 use crate::text::fonts::FontBook;
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 
 /// `calculateTextWidth`/`calculateTextHeight` of the unwrapped text: the
 /// widest line and the summed line heights.
 fn text_wh(book: &FontBook, text: &str, font: &Font) -> Result<(f64, f64)> {
-    let weight = font.weight_number()?;
+    let weight = font.weight_number();
     let mut width: f64 = 0.0;
     let mut height = 0.0;
     for line in crate::text::measure::split_line_breaks(text) {
@@ -146,10 +146,9 @@ impl<'a> Renderer<'a> {
         // The stylesheet's `.c4-shape.c4-<type> .label` font.
         let family = c4[format!("{kind}FontFamily")].as_str().filter(|s| !s.is_empty()).map(str::to_owned);
         let size = match &c4[format!("{kind}FontSize")] {
-            // The stylesheet sets only truthy values; others inherit.
+            // The stylesheet sets only truthy numbers; others inherit.
             Value::Number(n) => n.as_f64().filter(|v| *v != 0.0 && !v.is_nan()),
-            Value::Null => None,
-            other => bail!("c4.{kind}FontSize {other} is not implemented"),
+            _ => None,
         };
         let weight = js_string(&c4[format!("{kind}FontWeight")]).filter(|w| !w.is_empty() && w != "0");
         let theme = &self.cfg["themeVariables"];
@@ -165,14 +164,13 @@ impl<'a> Renderer<'a> {
                 .context("themeVariables.fontSize")?,
         };
         let weight = match weight {
-            Some(w) => css_weight(&w)?,
+            Some(w) => css_weight(&w),
             None => 400,
         };
         let descr = match bag.get("descr") {
             Some(Val::Text(t)) if !t.is_empty() => vec![t.clone()],
             _ => vec![],
         };
-        let look = self.cfg.get("look").and_then(Value::as_str).unwrap_or("classic");
         Ok(LayoutNode {
             id: alias.clone(),
             label: bag.text("label").unwrap_or("").to_owned(),
@@ -181,7 +179,7 @@ impl<'a> Renderer<'a> {
             css_classes: classes.join(" "),
             css_styles: Some(styles),
             padding: Value::from(self.conf.shape_padding),
-            look: Some(Value::from(look)),
+            look: Some(Value::from("default")),
             dom_id: Some(alias),
             preset: Some(Box::new(Preset {
                 width: Some(self.conf.width).filter(|w| *w != 0.0),
@@ -255,7 +253,6 @@ impl<'a> Renderer<'a> {
                     title_x: None,
                     grown: (0.0, 0.0),
                 },
-                false,
                 true,
             )?;
             self.dom.append_raw(group, shape.markup(element));
@@ -274,7 +271,7 @@ impl<'a> Renderer<'a> {
     /// `calcC4ShapeTextWH(textType, c4Shape, wrap, textConf, textLimitWidth)`.
     pub(super) fn text(&self, text: &str, font: &Font, wrap: bool, limit: f64) -> Result<Text> {
         if wrap {
-            let weight = font.weight_number()?;
+            let weight = font.weight_number();
             let measure =
                 |t: &str| -> Result<f64> { Ok(crate::text::measure::calculate_text_dimensions(self.book, t, &font.family, font.size, weight)?.0) };
             let wrapped = crate::text::measure::wrap_label(text, limit, &measure)?;
@@ -297,7 +294,7 @@ impl<'a> Renderer<'a> {
 
     /// `calculateTextWidth(text, font)`.
     pub(super) fn text_width(&self, text: &str, font: &Font) -> Result<f64> {
-        Ok(crate::text::measure::calculate_text_dimensions(self.book, text, &font.family, font.size, font.weight_number()?)?.0)
+        Ok(crate::text::measure::calculate_text_dimensions(self.book, text, &font.family, font.size, font.weight_number())?.0)
     }
 
     /// `byTspan(content, g, x, y, width, height, textAttrs, conf)`.

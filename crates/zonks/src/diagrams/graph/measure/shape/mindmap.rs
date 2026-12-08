@@ -1,6 +1,5 @@
 //! Mindmap node shapes: circles, clouds, bangs and the default node.
-use super::super::rough::{sketch, sketched};
-use super::super::style::{css_style, styles_to_strings};
+use super::super::style::styles_to_strings;
 use super::super::{Measure, Outline, Painted};
 use super::{ShapeInput, ShapeState};
 use crate::output::dom::Fragment;
@@ -10,52 +9,22 @@ use anyhow::{Context, Result};
 impl Measure<'_> {
     /// `mindmapCircle`.
     pub(super) fn mindmap_circle(&self, input: &ShapeInput<'_>, state: &mut ShapeState) -> Result<(Outline, Painted)> {
-        let ShapeInput {
-            node,
-            bw,
-            bh,
-            padding,
-            neo,
-            hand_drawn,
-            ..
-        } = *input;
-        let ShapeState { bounds, rough_size, .. } = state;
+        let ShapeInput { bw, bh, .. } = *input;
+        let ShapeState { bounds, .. } = state;
         // `circle(parent, node, {padding: node.padding ?? 0})`.
         let label_radius = (bw * bw + bh * bh).sqrt() / 2.0;
-        let radius = label_radius + if neo { 16.0 } else { padding };
-        let painted = if hand_drawn {
-            // `rc.circle(0, 0, radius * 2)`: class and `cssStyles`.
-            let (svg, own) = sketch(crate::svg::sketch::Shape::Circle([0.0, 0.0, radius * 2.0]), &self.rough_paint(node)?)?;
-            bounds.add(own);
-            *rough_size = Some((own.w, own.h));
-            Painted::Sketch {
-                svg: sketched(&svg, &[("class", Some("basic label-container")), ("style", css_style(node).as_deref())]),
-            }
-        } else {
-            bounds.rect(-radius, -radius, 2.0 * radius, 2.0 * radius);
-            Painted::Circle { r: radius }
-        };
+        let radius = label_radius + 16.0;
+        bounds.rect(-radius, -radius, 2.0 * radius, 2.0 * radius);
+        let painted = Painted::Circle { r: radius };
         Ok((Outline::Circle(radius), painted))
     }
 
     /// `cloud | bang`.
     pub(super) fn cloud_or_bang(&self, input: &ShapeInput<'_>, state: &mut ShapeState) -> Result<(Outline, Painted)> {
         let ShapeInput {
-            node,
-            handler,
-            label,
-            bw,
-            bh,
-            padding,
-            hand_drawn,
-            ..
+            handler, bw, bh, padding, ..
         } = *input;
-        let ShapeState {
-            bounds,
-            rough_size,
-            label_translate,
-            ..
-        } = state;
+        let ShapeState { bounds, rough_size, .. } = state;
         let half = padding / 2.0;
         let (d, w, h) = if handler == "cloud" {
             let w = bw + 2.0 * half;
@@ -125,28 +94,6 @@ impl Measure<'_> {
             (d, w, h)
         };
         let (tx, ty) = (-w / 2.0, -h / 2.0);
-        if hand_drawn {
-            // `rc.path(path)`: class, `cssStyles`, then the transform.
-            let (svg, own) = sketch(crate::svg::sketch::Shape::Path(&d), &self.rough_paint(node)?)?;
-            bounds.add(own.translated(tx, ty));
-            *rough_size = Some((own.w, own.h));
-            // `translate(-bbox.width / 2, -bbox.height / 2)`, for SVG
-            // labels too.
-            let t = (-bw / 2.0, -bh / 2.0);
-            bounds.label_at(label, t.0, t.1);
-            *label_translate = Some(t);
-            let painted = Painted::Sketch {
-                svg: sketched(
-                    &svg,
-                    &[
-                        ("class", Some("basic label-container")),
-                        ("style", css_style(node).as_deref()),
-                        ("transform", Some(&format!("translate({}, {})", n(tx), n(ty)))),
-                    ],
-                ),
-            };
-            return Ok((Outline::Rect, painted));
-        }
         let shape = crate::svg::path::bounding_box(&d).translated(tx, ty);
         bounds.add(shape);
         *rough_size = Some((shape.w, shape.h));
@@ -159,41 +106,22 @@ impl Measure<'_> {
 
     /// `defaultMindmapNode`.
     pub(super) fn default_mindmap_node(&self, input: &ShapeInput<'_>, state: &mut ShapeState) -> Result<(Outline, Painted)> {
-        let ShapeInput {
-            node, bw, bh, padding, neo, ..
-        } = *input;
+        let ShapeInput { node, bw, bh, padding, .. } = *input;
         let ShapeState { bounds, rough_size, .. } = state;
         let half = padding / 2.0;
         let w = bw + 8.0 * half;
         let h = bh + 2.0 * half;
         let rd = 5.0;
-        let d = if neo {
-            format!(
-                "\n    M{} {}\n    v{}\n    q0,-{rd} {rd},-{rd}\n    h{}\n    q{rd},0 {rd},{rd}\n    v{}\n    H{}\n    Z\n  ",
-                n(-w / 2.0),
-                n(h / 2.0 - rd),
-                n(-h + 2.0 * rd),
-                n(w - 2.0 * rd),
-                n(h - rd),
-                n(-w / 2.0),
-                rd = n(rd),
-            )
-        } else {
-            format!(
-                "\n    M{} {}\n    v{}\n    q0,-{rd} {rd},-{rd}\n    h{}\n    q{rd},0 {rd},{rd}\n    v{}\n    q0,{rd} {},{rd}\n    h{}\n    q{},0 {},{}\n    Z\n  ",
-                n(-w / 2.0),
-                n(h / 2.0 - rd),
-                n(-h + 2.0 * rd),
-                n(w - 2.0 * rd),
-                n(h - 2.0 * rd),
-                n(-rd),
-                n(-(w - 2.0 * rd)),
-                n(-rd),
-                n(-rd),
-                n(-rd),
-                rd = n(rd),
-            )
-        };
+        let d = format!(
+            "\n    M{} {}\n    v{}\n    q0,-{rd} {rd},-{rd}\n    h{}\n    q{rd},0 {rd},{rd}\n    v{}\n    H{}\n    Z\n  ",
+            n(-w / 2.0),
+            n(h / 2.0 - rd),
+            n(-h + 2.0 * rd),
+            n(w - 2.0 * rd),
+            n(h - rd),
+            n(-w / 2.0),
+            rd = n(rd),
+        );
         let shape = crate::svg::path::bounding_box(&d);
         bounds.add(shape);
         bounds.rect(-w / 2.0, h / 2.0, w, 0.0);

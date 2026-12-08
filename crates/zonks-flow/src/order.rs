@@ -4,10 +4,6 @@ use crate::attribution::{bucket, order as tally};
 use crate::ix::{IxVec, LayerIx, VertexIx};
 use crate::{diagnostics::*, geometry::*, model::*};
 
-/// The weight of an item's distance from its declaration position in the
-/// ordering score (and the rounds' quality).
-pub(crate) const DECLARATION_ORDER_WEIGHT: f64 = 0.05;
-
 mod cache;
 mod exchange;
 mod hierarchy;
@@ -93,9 +89,6 @@ pub(crate) struct Layered {
     /// Long-edge transit vertices (indexed like `nodes`; vertices beyond the
     /// end are no transits).
     pub transits: IxVec<VertexIx, bool>,
-    /// The large layout structure's free gaps between two transits and
-    /// between a transit and another vertex (instead of the node gap).
-    pub transit_gaps: Option<(f64, f64)>,
     /// Half the free room the line docking at a zero-size vertex needs on
     /// each side (an open group's anchor: half its arrowhead and half a
     /// clearance); neighbours keep at least the sum apart. Indexed like
@@ -106,9 +99,14 @@ pub(crate) struct Layered {
     /// `BorderPort`), indexed like `nodes` (vertices beyond the end are
     /// none). Neighbouring ports keep only their `line_room` apart.
     pub ports: IxVec<VertexIx, bool>,
-    /// Whether this layering uses the large layout structure (a transit at
-    /// every layer a long visible connector crosses).
-    pub large: bool,
+    /// Border ports on a side that also takes edges to the group itself
+    /// (indexed like `ports`): the parent slots those edges between the
+    /// ports (`attach::keep_border_places`), in room the child cannot see,
+    /// so placement leaves these ports where compaction put them; so too
+    /// the ports of an edge to a group itself (its end takes such a slot)
+    /// and those whose inner end is a closed child (its offset is an even
+    /// slot's estimate). Ordering ignores it.
+    pub held_ports: IxVec<VertexIx, bool>,
     /// Each cluster's lane index (lane mode; a shorter list: no lanes).
     /// Lanes keep their declared order in every layer, and neighbouring
     /// lanes share one border block.

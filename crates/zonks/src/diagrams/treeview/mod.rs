@@ -99,11 +99,9 @@ struct Draw<'a> {
 impl Draw<'_> {
     /// `getBBox()` `(width, height)` of a `dominant-baseline: middle` text.
     fn bbox(&self, font: Font, shift: f64, text: &str) -> Result<(f64, f64)> {
-        ensure!(
-            !text.contains(['\t', '\n', '\r']),
-            "tree view labels with tabs or line breaks are not implemented"
-        );
-        Ok(match crate::text::measure::svg_line_edges_pre(self.book, font, text, shift)? {
+        // Tabs and line breaks draw as spaces.
+        let text = text.replace(['\t', '\n', '\r'], " ");
+        Ok(match crate::text::measure::svg_line_edges_pre(self.book, font, &text, shift)? {
             Some(e) => (e.width, e.bottom - e.top),
             None => (0.0, 0.0),
         })
@@ -158,22 +156,17 @@ pub(crate) fn render(
     add(&mut nodes, db.root);
 
     let tc = &cfg["treeView"];
-    let n = |key: &str, default: f64| -> Result<f64> {
-        match tc.get(key) {
-            None | Some(Value::Null) => Ok(default),
-            Some(Value::Number(v)) => v.as_f64().context("number"),
-            Some(other) => bail!("non-numeric treeView.{key} {other} is not implemented"),
-        }
-    };
+    // A value that is not a number is the default.
+    let n = |key: &str, default: f64| crate::config::number_or(tc.get(key), default);
     let map = |key: &str| match tc.get(key) {
         Some(Value::Object(o)) => o.clone(),
         _ => serde_json::Map::new(),
     };
     let c = Config {
-        row_indent: n("rowIndent", 10.0)?,
-        padding_x: n("paddingX", 5.0)?,
-        padding_y: n("paddingY", 5.0)?,
-        line_thickness: n("lineThickness", 1.0)?,
+        row_indent: n("rowIndent", 10.0),
+        padding_x: n("paddingX", 5.0),
+        padding_y: n("paddingY", 5.0),
+        line_thickness: n("lineThickness", 1.0),
         show_icons: tc.get("showIcons").is_some_and(crate::config::js::truthy),
         default_pack: tc["defaultIconPack"].as_str().unwrap_or("").to_owned(),
         filename_icons: map("filenameIcons"),
@@ -183,18 +176,9 @@ pub(crate) fn render(
     let use_max_width = tc.get("useMaxWidth").is_none_or(crate::config::js::truthy);
     let tv = &cfg["themeVariables"];
     let family = tv["fontFamily"].as_str().context("themeVariables.fontFamily")?;
-    // A positive pixel size; others (0, negative, unitless) are not
-    // reproduced (Chromium ignores invalid declarations).
-    let size_text = match &tv["treeView"]["labelFontSize"] {
-        Value::Null => "16px".to_owned(),
-        Value::String(s) => s.clone(),
-        other => bail!("unsupported themeVariables.treeView.labelFontSize {other}"),
-    };
-    let size: f64 = size_text
-        .strip_suffix("px")
-        .and_then(|v| v.parse().ok())
-        .filter(|v: &f64| v.is_finite() && *v > 0.0)
-        .with_context(|| format!("treeView labelFontSize {size_text:?} (not a positive px size) is not implemented"))?;
+    // A positive pixel size; others (0, negative, unitless) are 16px, as
+    // Chromium ignores the invalid declaration.
+    let size = crate::diagrams::theme_px(&tv["treeView"], "labelFontSize", 16.0);
     let book = fonts.book()?;
     let regular = book.font_or_standard(family, 400, false, size)?;
     let bold = book.font_or_standard(family, 700, false, size)?;

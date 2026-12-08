@@ -359,3 +359,24 @@ fn facing_stubs_meet_instead_of_crossing() {
     meet_facing_stubs(&mut offset);
     assert_eq!(offset[&(edge, scope, true)].dock.stub, Point::new(248.0, 120.0));
 }
+
+#[test]
+fn remembered_diagonals_are_the_searched_ones() {
+    let memo = Diagonals::default();
+    let hexagon = Shape::Polygon(
+        [(0.2, 0.0), (0.8, 0.0), (1.0, 0.5), (0.8, 1.0), (0.2, 1.0), (0.0, 0.5)]
+            .map(|(x, y)| Point::new(x, y))
+            .to_vec(),
+    );
+    let boxes = [Rect::new(0.0, 0.0, 120.0, 40.0), Rect::new(13.5, -7.25, 120.0, 40.0)];
+    for _ in 0..2 {
+        for shape in [Shape::Diamond, Shape::Ellipse, hexagon.clone()] {
+            for r in boxes {
+                for (v, h) in [(Side::Top, Side::Left), (Side::Bottom, Side::Right)] {
+                    let (a, b) = (memo.get(&shape, r, v, h), sides::diagonal(&shape, r, v, h));
+                    assert_eq!((a.0.to_bits(), a.1.to_bits()), (b.0.to_bits(), b.1.to_bits()), "{shape:?} {r:?}");
+                }
+            }
+        }
+    }
+}

@@ -19,8 +19,8 @@ pub(super) fn draw_swimlanes(dom: &mut Dom, boxes: &mut Boxes, state: &State, tv
         .and_then(|s| s.parse().ok())
         .context("themeVariables.fontSize in px")?;
     let lane_font = book.font_or_standard(family, 700, false, css_size)?;
-    let odd = theme_attr(tv, "emSwimlaneBackgroundOdd", "rgb(250,250,250)")?;
-    let lane_stroke = theme_attr(tv, "emSwimlaneBackgroundStroke", "rgb(240,240,240)")?;
+    let odd = theme_attr(tv, "emSwimlaneBackgroundOdd", "rgb(250,250,250)");
+    let lane_stroke = theme_attr(tv, "emSwimlaneBackgroundStroke", "rgb(240,240,240)");
     for i in state.sorted() {
         let lane = &state.lanes[i];
         let g = dom.append(root, "g");
@@ -166,7 +166,7 @@ pub(super) fn draw_relations(dom: &mut Dom, boxes: &mut Boxes, state: &State, tv
         for (k, v) in [
             ("class", "em-relation".to_owned()),
             ("fill", "none".into()),
-            ("stroke", relation_stroke("#000")?),
+            ("stroke", relation_stroke("#000")),
             ("stroke-width", "1".into()),
             ("marker-end", format!("url(#{arrowhead})")),
             ("d", format!("M{} {} L{} {}", num(sx), num(sy), num(tx), num(ty))),
@@ -195,7 +195,7 @@ pub(super) fn draw_marker(dom: &mut Dom, tv: &Value, arrowhead: &str) -> Result<
     }
     let poly = dom.append(marker, "polygon");
     dom.attr(poly, "points", "0 0, 10 3.5, 0 7");
-    dom.attr(poly, "fill", theme_attr(tv, "emArrowhead", "#000000")?);
+    dom.attr(poly, "fill", theme_attr(tv, "emArrowhead", "#000000"));
     Ok(())
 }
 
@@ -214,8 +214,8 @@ pub(super) fn draw_title(dom: &mut Dom, boxes: &mut Boxes, title: &str, tv: &Val
         .context("themeVariables.fontSize in px")?;
     let size = css_size * 1.25;
     let font = book.font_or_standard(family, 700, false, size)?;
-    let fill = match theme_attr(tv, "titleColor", "")? {
-        c if c.is_empty() => theme_attr(tv, "textColor", "#333")?,
+    let fill = match theme_attr(tv, "titleColor", "") {
+        c if c.is_empty() => theme_attr(tv, "textColor", "#333"),
         c => c,
     };
     let drawn = boxes.of(dom, root).unwrap_or(rect(0.0, 0.0, 0.0, 0.0));

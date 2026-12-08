@@ -10,7 +10,7 @@ fn png_size(png: &[u8]) -> (u32, u32) {
 fn a_rendered_diagram_rasterizes_at_its_size_and_scale() {
     let fonts = zonks::fonts::default();
     let svg = zonks::Options::default().render("flowchart LR\n  A[Start] --> B[End]").unwrap();
-    let tree = usvg::Tree::from_str(&svg, &usvg::Options::default()).unwrap();
+    let tree = usvg::Tree::from_str(&svg, &usvg::Options::default(), &usvg::Resolvers::default()).unwrap();
     let (w, h) = (tree.size().width(), tree.size().height());
     let one = rasterize(&svg, &fonts, 1.0).unwrap();
     assert_eq!(png_size(&one), (w.ceil() as u32, h.ceil() as u32));

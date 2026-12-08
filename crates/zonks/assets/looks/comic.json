@@ -1,0 +1,13 @@
+{
+ "name": "comic",
+ "description": "Study G: heavy ink with a hard drop shadow.",
+ "css": [
+  "[data-look=\"comic\"].node rect,[data-look=\"comic\"].node polygon,[data-look=\"comic\"].node circle,[data-look=\"comic\"].node ellipse,[data-look=\"comic\"].node path{stroke-width:4.4px;stroke-linejoin:round;filter:url(${svgId}-look-shadow);}"
+ ],
+ "shadow": {
+  "dx": 5,
+  "dy": 5,
+  "blur": 0,
+  "color": "${nodeBorder}"
+ }
+}

@@ -1,5 +1,5 @@
-// The settings panel: render settings beyond the source (theme and look as
-// configuration keys, the raw configuration, background, layout width,
+// The settings panel: render settings beyond the source (the theme as a
+// configuration key, the raw configuration, background, layout width,
 // clock, font embedding), Iconify icon packs and the
 // engine's build and load figures.
 import { useEffect, useState } from "react";
@@ -11,20 +11,18 @@ import { engineText } from "../metrics";
 import { PALETTE_LABELS, rendererTheme } from "../theme";
 import { ToolButton } from "./controls";
 
-const THEMES: Record<string, string> = {
-  ...Object.fromEntries(Object.entries(PALETTE_LABELS).flatMap(([family, label]) => [
-    [rendererTheme(family, false), label + " Light"],
-    [rendererTheme(family, true), label + " Dark"],
-  ])),
-  default: "default", dark: "dark", forest: "forest", neutral: "neutral", base: "base",
-};
+/** Labels for the native palettes' themes; other themes show their names. */
+const THEME_LABELS: Record<string, string> = Object.fromEntries(Object.entries(PALETTE_LABELS).flatMap(([family, label]) => [
+  [rendererTheme(family, false), label + " Light"],
+  [rendererTheme(family, true), label + " Dark"],
+]));
+const capitalized = (name: string) => name.charAt(0).toUpperCase() + name.slice(1);
 /** Automatic leaves the saved configuration free of an explicit theme. */
 const AUTO = "";
 /** Raised Mermaid limits for large diagrams;
  * only the site configuration can set them (not front matter). The engine's
  * own 1 MiB source limit stays. */
 export const LIFTED = { maxTextSize: 100_000_000, maxEdges: 1_000_000 };
-const LOOKS = ["classic", "handDrawn"];
 
 export function SettingsPanel({ app, state }: { app: AppController; state: AppState }) {
   const settings = state.session.settings;
@@ -35,7 +33,10 @@ export function SettingsPanel({ app, state }: { app: AppController; state: AppSt
   useEffect(() => backend.onEngine(setEngine), []);
 
   const theme = config.ok && typeof config.value.theme === "string" ? config.value.theme : AUTO;
-  const look = config.ok && typeof config.value.look === "string" ? config.value.look : "classic";
+  const look = config.ok && typeof config.value.look === "string" ? config.value.look : AUTO;
+  // The engine reports what `theme` and `look` accept once it is ready.
+  const themes = engine.status === "ready" ? engine.themes : [];
+  const looks = engine.status === "ready" ? engine.looks.filter((name) => name !== "default") : [];
   const limitsLifted = config.ok && config.value.maxTextSize === LIFTED.maxTextSize && config.value.maxEdges === LIFTED.maxEdges;
   const liftLimits = (on: boolean) => {
     if (!config.ok) return;
@@ -83,14 +84,16 @@ export function SettingsPanel({ app, state }: { app: AppController; state: AppSt
         <select value={theme} disabled={!config.ok}
           onChange={(e) => setKey("theme", e.target.value === AUTO ? undefined : e.target.value)}>
           <option value={AUTO}>Automatic (follow app appearance)</option>
-          {theme !== AUTO && !Object.hasOwn(THEMES, theme) && <option value={theme}>{theme}</option>}
-          {Object.entries(THEMES).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          {theme !== AUTO && !themes.includes(theme) && <option value={theme}>{theme}</option>}
+          {themes.map((name) => <option key={name} value={name}>{THEME_LABELS[name] ?? name}</option>)}
         </select>
       </label>
       <label>Look
         <select value={look} disabled={!config.ok}
-          onChange={(e) => setKey("look", e.target.value === "classic" ? undefined : e.target.value)}>
-          {LOOKS.map((l) => <option key={l}>{l}</option>)}
+          onChange={(e) => setKey("look", e.target.value === AUTO ? undefined : e.target.value)}>
+          <option value={AUTO}>Default</option>
+          {look !== AUTO && !looks.includes(look) && <option value={look}>{look}</option>}
+          {looks.map((name) => <option key={name} value={name}>{capitalized(name)}</option>)}
         </select>
       </label>
       <label>Background

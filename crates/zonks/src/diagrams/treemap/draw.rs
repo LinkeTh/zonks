@@ -13,10 +13,15 @@ use anyhow::{Context, Result, ensure};
 use std::fmt::Write;
 use zonks_num::math::round as js_round;
 
-/// `textNode.getComputedTextLength()` of `text`: its advance.
+/// `textNode.getComputedTextLength()` of `text`: its advance, white
+/// space collapsed as SVG text collapses it.
 fn text_length(book: &FontBook, family: &str, bold: bool, size: f64, text: &str) -> Result<f64> {
     let font = book.font_or_standard(family, if bold { 700 } else { 400 }, false, size)?;
-    crate::text::measure::advance(book, font, text)
+    let collapsed: String = crate::text::measure::svg_collapse(&[text.to_owned()])?
+        .into_iter()
+        .map(|(_, run)| run)
+        .collect();
+    crate::text::measure::advance(book, font, &collapsed)
 }
 
 /// An inline `style` that CSSOM edits re-serialize: the original text
@@ -45,18 +50,6 @@ impl InlineStyle {
         }
         Ok(out)
     }
-}
-
-/// SVG text collapses white space; names needing it fail.
-fn plain(s: &str) -> Result<()> {
-    ensure!(
-        !s.starts_with(char::is_whitespace)
-            && !s.ends_with(char::is_whitespace)
-            && !s.contains("  ")
-            && !s.chars().any(|c| c.is_whitespace() && c != ' '),
-        "treemap names and values with collapsible white space are not implemented"
-    );
-    Ok(())
 }
 
 /// What drawing the sections and leaves reads.
@@ -133,7 +126,6 @@ impl Draw<'_> {
             let mut label = String::new();
             if !root {
                 let original = self.name(i).to_owned();
-                plain(&original)?;
                 let space = if self.show_values && number_truthy(node.value) {
                     w - 10.0 - 30.0 - 10.0 - 6.0
                 } else {
@@ -192,7 +184,6 @@ impl Draw<'_> {
                     hidden.to_owned()
                 } else {
                     // The value text is not measured; it must stay inside.
-                    plain(&value_text)?;
                     let width = text_length(self.book, self.family, false, 10.0, &value_text)?;
                     ensure!(
                         w - 10.0 - width >= 0.0,
@@ -265,7 +256,6 @@ impl Draw<'_> {
             if aw < threshold || ah < threshold {
                 label.hidden = true;
             } else {
-                plain(&leaf_name)?;
                 let mut fs = base_label;
                 while measure(fs)? > aw && fs > min_label {
                     fs -= 1.0;
@@ -335,7 +325,6 @@ impl Draw<'_> {
                     let actual = value_of(label.size);
                     value.size = actual;
                     y = hh / 2.0 + label.size / 2.0 + spacing;
-                    plain(&value_text)?;
                     let width = text_length(self.book, self.family, false, actual, &value_text)?;
                     value.hidden = width > aw || y + actual > hh - 4.0 || actual < min_value;
                 }

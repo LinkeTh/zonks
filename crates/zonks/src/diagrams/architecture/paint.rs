@@ -325,8 +325,6 @@ pub(crate) fn svg(
     icons: &crate::engine::IconPacks,
 ) -> Result<String> {
     let cfg = &config.resolved.config;
-    // Mermaid's architecture renderer does not read `look`: a handDrawn
-    // diagram is drawn as the classic one.
     engine_svg::id_attributes(id)?;
     let (common, db) = super::parse_db_with(&*config.code_for(source)?, cfg)?;
     let conf: Conf = conf(&cfg["architecture"])?;
@@ -337,6 +335,7 @@ pub(crate) fn svg(
         icons,
         merged_svg: false,
         stylesheet: None,
+        derived: None,
     };
     // The labels' font, as `createText` measures it.
     let root_font = measure.label_font()?;

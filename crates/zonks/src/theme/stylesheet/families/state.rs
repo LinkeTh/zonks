@@ -1,5 +1,5 @@
 //! `diagrams/state/styles.js`.
-use super::palette::{is_color_theme, palette, safe_look};
+use super::palette::{is_color_theme, palette};
 use super::{Options, Res, Sheet};
 use crate::theme::stylesheet::drop_shadow;
 use crate::theme::vars::key as K;
@@ -15,7 +15,7 @@ pub(super) fn styles(s: &mut Sheet, o: &Options) -> Res<()> {
     } else {
         "#efefef".into()
     };
-    let neo_border = if o.truthy(K::USE_GRADIENT) {
+    let border_paint = if o.truthy(K::USE_GRADIENT) {
         format!("url({}-gradient)", o.text(K::SVG_ID))
     } else {
         border.clone()
@@ -66,8 +66,8 @@ g.stateGroup line{stroke:${lineColor};stroke-width:${stroke};}
 .statediagram .edgeLabel{color:red;}
 [id$="-dependencyStart"],[id$="-dependencyEnd"]{fill:${lineColor};stroke:${lineColor};stroke-width:${stroke};}
 .statediagramTitleText{text-anchor:middle;font-size:18px;fill:${textColor};}
-[data-look="neo"].statediagram-cluster rect{fill:${mainBkg};stroke:${neoBorder};stroke-width:${neoStroke};}
-[data-look="neo"].statediagram-cluster rect.outer{rx:${radius}px;ry:${radius}px;filter:${shadow};}
+[data-look].statediagram-cluster rect{fill:${mainBkg};stroke:${borderPaint};stroke-width:${borderWidth};}
+[data-look].statediagram-cluster rect.outer{rx:${radius}px;ry:${radius}px;filter:${shadow};}
 "#,
         o,
         &[
@@ -77,25 +77,24 @@ g.stateGroup line{stroke:${lineColor};stroke-width:${stroke};}
             ("transitionLabel", &either("transitionLabelColor", "tertiaryTextColor")),
             ("composite", &either("compositeBackground", "background")),
             ("stateBkg", &either("stateBkg", "mainBkg")),
-            ("neoBorder", &neo_border),
-            ("neoStroke", &to_string(&nullish(o.get(K::STROKE_WIDTH), Some(1.into())))),
+            ("borderPaint", &border_paint),
+            ("borderWidth", &to_string(&nullish(o.get(K::STROKE_WIDTH), Some(1.into())))),
             ("shadow", &drop_shadow(o, &o.text(K::SVG_ID))?),
         ],
     )
 }
 
 /// `genColor(options)`: composite states' and regions' borders (and title
-/// tint) per palette slot, for the plain and the hand-drawn shapes.
+/// tint) per palette slot.
 fn colors(s: &mut Sheet, o: &Options) -> Res<()> {
     let border = o.get(K::BORDER_COLOR_ARRAY);
     if !is_color_theme(&o.get(K::THEME), &border) {
         return Ok(());
     }
-    let look = safe_look(&o.get(K::LOOK));
     let fills = palette(&o.get(K::BKG_COLOR_ARRAY))?;
     for (i, color) in palette(&border)?.unwrap_or_default().iter().enumerate() {
         let tint = fills.as_ref().map_or(String::new(), |f| format!("fill:{};", f[i % f.len()]));
-        let slot = format!(r#"[data-look="{look}"][data-color-id="color-{i}"].statediagram-cluster"#);
+        let slot = format!(r#"[data-look][data-color-id="color-{i}"].statediagram-cluster"#);
         let stroke = format!("stroke:{color};");
         for (selector, body) in [
             ("rect.outer", format!("{stroke}{tint}")),

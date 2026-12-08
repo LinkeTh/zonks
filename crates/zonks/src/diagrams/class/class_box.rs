@@ -4,13 +4,12 @@
 //! final at measurement (only the node group moves), so it is built as a
 //! fragment ([`Painted::Split`]).
 use crate::diagrams::graph::data::{ClassMember, LayoutNode};
-use crate::diagrams::graph::measure::{LabelBox, Measure, MeasuredNode, Outline, Painted, sketch_into};
-use crate::output::dom::{Dom, Fragment, NodeId};
+use crate::diagrams::graph::measure::{LabelBox, Measure, MeasuredNode, Outline, Painted};
+use crate::output::dom::Fragment;
 use crate::svg::Bounds;
 use crate::svg::common::number as n;
 use crate::text::measure::TextStyle;
-use anyhow::{Context, Result, ensure};
-use serde_json::Value;
+use anyhow::{Context, Result};
 
 /// `getBBox()` of an SVG container: its children's boxes in its own
 /// coordinates, united even when empty; empty containers count as nothing.
@@ -67,14 +66,6 @@ impl Group {
     }
 }
 
-/// The `index`-th `<path>` below `g` (document order) styled with `style`.
-fn style_nth_path(dom: &mut Dom, g: NodeId, index: usize, style: &str) {
-    let path = dom.descendants(g).into_iter().filter(|&p| dom.tag(p) == Some("path")).nth(index);
-    if let Some(path) = path {
-        dom.attr(path, "style", style);
-    }
-}
-
 impl Measure<'_> {
     /// `addText(group, item, yOffset, styles)`.
     fn class_text(&self, text: &str, y_offset: f64, styles: &[&str]) -> Result<Text> {
@@ -102,34 +93,15 @@ impl Measure<'_> {
     /// `classBox(parent, node)`.
     pub(crate) fn class_box(&self, node: &LayoutNode) -> Result<MeasuredNode> {
         let class = node.class_box.as_ref().context("class box data")?;
-        let look = node.look.as_ref().and_then(Value::as_str).unwrap_or("");
-        let hand_drawn = look == "handDrawn";
         let class_conf = self.config.get("class");
-        let padding = match class_conf.and_then(|c| c.get("padding")) {
-            None | Some(Value::Null) => 12.0,
-            Some(Value::Number(v)) => v.as_f64().context("class.padding")?,
-            Some(other) => {
-                return Err(crate::diagnostics::unsupported_setting("class.padding", other));
-            }
-        };
+        let padding = crate::config::number_or(class_conf.and_then(|c| c.get("padding")), 12.0);
         let gap = padding;
         let hide_empty = class_conf
             .and_then(|c| c.get("hideEmptyMembersBox"))
             .is_some_and(crate::config::js::truthy);
-        ensure!(
-            node.css_compiled_styles.is_empty() && node.css_styles.is_none(),
-            "styled class boxes are not implemented"
-        );
         // `styles`: on the paths, the dividers and the label spans; the
-        // rough paint reads them as `cssStyles`. Properties that would change
-        // the labels' metrics are not supported.
-        for style in &class.styles {
-            let key = style.split(':').next().unwrap_or("").trim();
-            ensure!(
-                matches!(key, "fill" | "stroke" | "stroke-width" | "stroke-dasharray" | "color" | ""),
-                "class box style {key} is not implemented"
-            );
-        }
+        // rough paint reads them as `cssStyles`. Properties that change the
+        // labels' metrics are not measured.
         let styles = class.styles.join(";");
 
         // `textHelper`.
@@ -205,8 +177,7 @@ impl Measure<'_> {
             0.0
         };
         let (rx, ry, rw, rh) = (x - padding, y - padding - shift, w + 2.0 * padding, h + 2.0 * padding + extra_height);
-        // `userNodeOverrides(node, {})`, at roughness 0 with a solid fill
-        // unless hand-drawn; each drawing restarts the seeded stream.
+        // `userNodeOverrides(node, {})`, at roughness 0 with a solid fill.
         let paint = crate::diagrams::graph::measure::rough_paint(
             self.config,
             &LayoutNode {
@@ -215,21 +186,7 @@ impl Measure<'_> {
             },
         )?;
         let mut out = Fragment::new();
-        let rect_box = if hand_drawn {
-            let (svg, b) =
-                crate::diagrams::graph::measure::sketch_paths_weighted(crate::svg::sketch::Shape::Rectangle([rx, ry, rw, rh]), &paint, 1.5)?;
-            // `rect.select(":nth-child(2)")` (the outline) takes the
-            // styles; the hachure keeps none.
-            let g = sketch_into(
-                &mut out,
-                Fragment::ROOT,
-                &svg,
-                &[("class", Some("basic label-container outer-path"))],
-                None,
-            );
-            style_nth_path(&mut out, g, 1, &styles);
-            b
-        } else {
+        let rect_box = {
             let points = [(rx, ry), (rx + rw, ry), (rx + rw, ry + rh), (rx, ry + rh)];
             let stroke_d = crate::diagrams::graph::measure::polyline(&points, true);
             let fill_d = stroke_d.clone();
@@ -317,8 +274,8 @@ impl Measure<'_> {
             }
             bbox.add(g.bbox().translated(new_x, new_y));
         }
-        let neo_line = if look == "neo" && !self.config.pointer("/themeVariables/useGradient").is_some_and(crate::config::js::truthy) {
-            " neo-line"
+        let solid_line = if !self.config.pointer("/themeVariables/useGradient").is_some_and(crate::config::js::truthy) {
+            " solid-line"
         } else {
             ""
         };
@@ -330,27 +287,9 @@ impl Measure<'_> {
             for ly in line_ys {
                 let x1 = rect_box.x;
                 let x2 = rect_box.x + rect_box.w;
-                if hand_drawn {
-                    let (svg, b) = crate::diagrams::graph::measure::sketch_paths_weighted(
-                        crate::svg::sketch::Shape::Line([x1, ly, x2, ly + 1e-3]),
-                        &paint,
-                        1.5,
-                    )?;
-                    bbox.add(Some(b));
-                    // `.divider path` takes the styles.
-                    let g = sketch_into(
-                        &mut out,
-                        Fragment::ROOT,
-                        &svg,
-                        &[("class", Some(&format!("divider{neo_line}"))), ("style", Some(&style))],
-                        None,
-                    );
-                    style_nth_path(&mut out, g, 0, &style);
-                    continue;
-                }
                 let d = crate::diagrams::graph::measure::line_path(x1, ly, x2, ly + 1e-3);
                 bbox.add(Some(crate::svg::path::path(&d)?));
-                let g = out.append_with(Fragment::ROOT, "g", &[("class", &format!("divider{neo_line}")), ("style", &style)]);
+                let g = out.append_with(Fragment::ROOT, "g", &[("class", &format!("divider{solid_line}")), ("style", &style)]);
                 out.append_with(
                     g,
                     "path",
@@ -388,7 +327,6 @@ impl Measure<'_> {
             labelled: false,
             label_styles: String::new(),
             node_styles: String::new(),
-            insertion: Default::default(),
         })
     }
 }

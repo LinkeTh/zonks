@@ -43,6 +43,21 @@ fn hair_thin_label() -> MeasuredGraph {
     g
 }
 
+#[test]
+fn independent_validation_requires_exactly_one_hidden_label() {
+    let mut graph = hair_thin_label();
+    graph.semantic.edges[0].visible = false;
+    graph.edges[0].label = Some(Size::new(32.0, 12.0));
+    let options = LayoutOptions::default();
+    let mut scene = layout(LayoutRequest::new(&graph, &options)).unwrap().scene;
+    let label = scene.labels.pop().expect("a placed hidden label");
+    for count in [0, 2] {
+        scene.labels = vec![label.clone(); count];
+        assert!(matches!(validate::scene(&graph, &options, &scene),
+            Err(LayoutError::InvalidGeometry(ds)) if ds.iter().any(|d| d.code == "label-coverage")));
+    }
+}
+
 /// Two 1e-10 x 1e-10 nodes and one unmarked edge (`docking`).
 fn dust_nodes() -> MeasuredGraph {
     let mut g = MeasuredGraph::default();
@@ -59,10 +74,15 @@ fn dust_nodes() -> MeasuredGraph {
     g
 }
 
-/// The outcome with the default options, nested or with shared layers.
+/// The outcome, nested or with shared layers, at the spacing these limits
+/// were found at (the defaults before 2026-12-07; the tighter defaults
+/// place the crowded siblings apart).
 fn outcome(g: &MeasuredGraph, nested_groups: bool) -> String {
     let options = LayoutOptions {
         nested_groups,
+        node_spacing: 32.0,
+        rank_spacing: 48.0,
+        component_spacing: 48.0,
         ..Default::default()
     };
     match layout(LayoutRequest::new(g, &options)) {

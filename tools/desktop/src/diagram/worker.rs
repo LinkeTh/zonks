@@ -93,7 +93,7 @@ fn answer(renderer: &mut Renderer, request: Request) -> Value {
                 );
             }
             renderer.set_fonts(fonts);
-            json!({"type":"ready","version":api::version(),"native":true,"fonts":{"source":"bundled"}})
+            json!({"type":"ready","version":api::version(),"themes":api::themes(),"looks":api::looks(),"native":true,"fonts":{"source":"bundled"}})
         }
         Request::Render {
             req_id,

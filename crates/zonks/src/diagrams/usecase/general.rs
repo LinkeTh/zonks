@@ -42,11 +42,8 @@ fn label_font(node: &Node, conf: &Value) -> Result<Option<(String, f64, bool)>> 
     } else {
         return Ok(None);
     };
-    let bold = match conf[format!("{prefix}FontWeight")].as_str() {
-        Some("normal" | "400") => false,
-        Some("bold" | "700") => true,
-        _ => bail!("use-case font weights other than normal and bold are not implemented"),
-    };
+    // Weights other than bold are measured normal.
+    let bold = matches!(conf[format!("{prefix}FontWeight")].as_str(), Some("bold" | "700"));
     let family = conf[format!("{prefix}FontFamily")]
         .as_str()
         .with_context(|| format!("usecase.{prefix}FontFamily"))?;
@@ -200,7 +197,7 @@ fn annotate(dom: &mut Dom, data: &Data, id: &str) -> Result<()> {
 /// with).
 fn apply_fonts(dom: &mut Dom, conf: &Value) -> Result<()> {
     let px = |key: &str| -> Result<String> {
-        let v = conf[key].as_f64().with_context(|| format!("numeric usecase.{key}"))?;
+        let v = crate::config::number_or_default(conf.get(key), &format!("usecase.{key}"));
         Ok(format!("{}px", crate::svg::common::number(v)))
     };
     let s = |key: &str| -> Result<String> { Ok(conf[key].as_str().with_context(|| format!("usecase.{key}"))?.to_owned()) };
@@ -221,14 +218,12 @@ fn apply_fonts(dom: &mut Dom, conf: &Value) -> Result<()> {
     };
     // The CSSOM serializes the declarations it re-writes: `max-width` with
     // six significant digits.
-    let value = match value
+    // Another root style is dropped.
+    let value = value
         .strip_prefix("max-width: ")
         .and_then(|v| v.strip_suffix("px;"))
         .and_then(|v| v.parse::<f64>().ok())
-    {
-        Some(width) => format!("max-width: {}px;", crate::svg::values::css_number(width)),
-        None => bail!("use-case root style {value:?} is not implemented"),
-    };
+        .map_or_else(String::new, |width| format!("max-width: {}px;", crate::svg::values::css_number(width)));
     dom.attr(Dom::ROOT, "style", format!("{value}{vars}"));
     Ok(())
 }

@@ -7,7 +7,7 @@ use super::db::{CHERRY_PICK, Commit, GitDb, HIGHLIGHT, MERGE, NORMAL, REVERSE};
 use crate::output::dom::{Dom, NodeId, num};
 use crate::svg::Bounds;
 use crate::text::fonts::FontBook;
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 use std::collections::HashMap;
 
@@ -90,26 +90,18 @@ struct GitConfig {
 }
 
 impl GitConfig {
-    /// Reads the `gitGraph` options, rejecting values of other types.
+    /// Reads the `gitGraph` options; values of other types are the defaults.
     fn from_config(git: &Value) -> Result<Self> {
-        let flag = |k: &str, default: bool| match &git[k] {
-            Value::Bool(b) => Ok(*b),
-            Value::Null => Ok(default),
-            other => Err(crate::diagnostics::unsupported_setting(&format!("gitGraph.{k}"), other)),
-        };
-        let number = |k: &str, default: f64| match &git[k] {
-            Value::Number(n) => n.as_f64().context("number"),
-            Value::Null => Ok(default),
-            other => Err(crate::diagnostics::unsupported_setting(&format!("gitGraph.{k}"), other)),
-        };
+        let flag = |k: &str, default: bool| git[k].as_bool().unwrap_or(default);
+        let number = |k: &str, default: f64| crate::config::number_or(git.get(k), default);
         Ok(GitConfig {
-            show_branches: flag("showBranches", true)?,
-            show_commit_label: flag("showCommitLabel", true)?,
-            rotate_commit_label: flag("rotateCommitLabel", true)?,
-            parallel_commits: flag("parallelCommits", false)?,
-            title_top_margin: number("titleTopMargin", 0.0)?,
-            diagram_padding: number("diagramPadding", 8.0)?,
-            use_max_width: flag("useMaxWidth", true)?,
+            show_branches: flag("showBranches", true),
+            show_commit_label: flag("showCommitLabel", true),
+            rotate_commit_label: flag("rotateCommitLabel", true),
+            parallel_commits: flag("parallelCommits", false),
+            title_top_margin: number("titleTopMargin", 0.0),
+            diagram_padding: number("diagramPadding", 8.0),
+            use_max_width: flag("useMaxWidth", true),
         })
     }
 }
@@ -125,16 +117,15 @@ pub(crate) struct Renderer<'a> {
     max_pos: f64,
     dir: String,
     theme: String,
-    look: String,
-    theme_vars: Value,
+    theme_vars: &'a Value,
     conf: GitConfig,
     id: String,
 }
 
 impl<'a> Renderer<'a> {
-    pub(crate) fn render(db: &GitDb, id: &str, cfg: &Value, stylesheet: &str, book: &'a FontBook<'a>) -> Result<String> {
+    pub(crate) fn render(db: &GitDb, id: &str, cfg: &'a Value, stylesheet: &str, book: &'a FontBook<'a>) -> Result<String> {
         let conf = GitConfig::from_config(&cfg["gitGraph"])?;
-        let theme_vars = cfg["themeVariables"].clone();
+        let theme_vars = &cfg["themeVariables"];
         let family = theme_vars["fontFamily"].as_str().context("themeVariables.fontFamily")?.to_owned();
         let mut r = Renderer {
             dom: Dom::new("svg"),
@@ -147,7 +138,6 @@ impl<'a> Renderer<'a> {
             max_pos: 0.0,
             dir: db.direction.clone(),
             theme: cfg["theme"].as_str().unwrap_or("default").to_owned(),
-            look: cfg["look"].as_str().unwrap_or("classic").to_owned(),
             theme_vars,
             conf,
             id: id.to_owned(),
@@ -206,7 +196,7 @@ impl<'a> Renderer<'a> {
     /// The gradient and drop-shadow definitions of the themes that use them.
     fn draw_defs(&mut self) {
         let root = Dom::ROOT;
-        let tv = self.theme_vars.clone();
+        let tv = self.theme_vars;
         if crate::config::js::truthy(&tv["useGradient"]) {
             let defs = self.dom.append(root, "defs");
             let g = self.dom.append(defs, "linearGradient");
@@ -222,7 +212,7 @@ impl<'a> Renderer<'a> {
                 self.dom.attr(stop, "stop-opacity", "1");
             }
         }
-        if self.look == "neo" && redux_geometry(&self.theme) {
+        if redux_geometry(&self.theme) {
             let defs = self.dom.append(root, "defs");
             let f = self.dom.append(defs, "filter");
             self.dom.attr(f, "id", format!("{}-drop-shadow", self.id));
@@ -295,13 +285,14 @@ impl<'a> Renderer<'a> {
         }
     }
 
-    fn label_size(&self, key: &str) -> Result<f64> {
-        crate::diagrams::theme_px(&self.theme_vars, key)
+    fn label_size(&self, key: &str) -> f64 {
+        let default = if key == "fontSize" { 16.0 } else { 10.0 };
+        crate::diagrams::theme_px(self.theme_vars, key, default)
     }
 
     /// The box of `drawText(rows)` (tspans at `x = 0`, `dy = 1em` each).
     fn rows_box(&self, text: &str, weight: u16) -> Result<Bounds> {
-        let size = self.label_size("fontSize")?;
+        let size = self.label_size("fontSize");
         self.text_bounds(
             &TextInfo {
                 kind: TextKind::Rows(rows(text)),
@@ -318,10 +309,6 @@ impl<'a> Renderer<'a> {
     fn text_bounds(&self, info: &TextInfo, x: f64, y: f64) -> Result<Bounds> {
         let font = self.book.font_or_standard(&self.family, info.weight, false, info.size)?;
         let measure = |text: &str, baseline: f64| -> Result<Bounds> {
-            ensure!(
-                !text.contains("  ") && !text.contains('\t'),
-                "git labels with runs of white space are not implemented"
-            );
             let b = crate::text::measure::svg_text_box_at(self.book, &[(font, text.to_owned())], baseline)?;
             Ok(Bounds {
                 x: if info.middle { b.x } else { b.start_x },
@@ -335,8 +322,8 @@ impl<'a> Renderer<'a> {
             TextKind::Plain(text) => measure(text, y),
             TextKind::Rows(rows) => {
                 let mut out: Option<Bounds> = None;
-                for (i, row) in rows.iter().enumerate() {
-                    ensure!(!row.is_empty(), "empty git label rows are not implemented");
+                // An empty row draws nothing but still moves the next.
+                for (i, row) in rows.iter().enumerate().filter(|(_, row)| !row.is_empty()) {
                     crate::output::dom::bbox::grow(&mut out, measure(row, y + (i + 1) as f64 * info.size)?);
                 }
                 out.context("empty git label")
@@ -345,23 +332,17 @@ impl<'a> Renderer<'a> {
     }
 
     /// `themeVariables.noteFontWeight` as a CSS `font-weight`: keywords
-    /// and numbers; relative or invalid values fail.
+    /// and numbers; relative or invalid values are normal (400).
     fn note_weight(&self) -> Result<u16> {
-        let v = &self.theme_vars["noteFontWeight"];
-        let text = match v {
+        let text = match &self.theme_vars["noteFontWeight"] {
             Value::String(s) => s.trim().to_owned(),
             Value::Number(n) => n.to_string(),
-            other => bail!("noteFontWeight {other} is not implemented"),
+            _ => String::new(),
         };
-        match text.as_str() {
-            "normal" => Ok(400),
-            "bold" => Ok(700),
-            t => t
-                .parse::<u16>()
-                .ok()
-                .filter(|w| (1..=1000).contains(w))
-                .with_context(|| format!("noteFontWeight {t} is not implemented")),
-        }
+        Ok(match text.as_str() {
+            "bold" => 700,
+            t => t.parse::<u16>().ok().filter(|w| (1..=1000).contains(w)).unwrap_or(400),
+        })
     }
 }
 

@@ -6,7 +6,7 @@ use super::db::C4Db;
 use crate::diagrams::graph::measure::{Measure, Outline};
 use crate::output::dom::{Dom, num};
 use crate::text::fonts::FontBook;
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 use serde_json::Value;
 
 mod boundaries;
@@ -37,20 +37,16 @@ struct Font {
 }
 
 impl Font {
-    fn weight_number(&self) -> Result<u16> {
+    fn weight_number(&self) -> u16 {
         css_weight(&self.weight)
     }
 }
 
-fn css_weight(w: &str) -> Result<u16> {
+/// A CSS font weight as a number; an unreadable one is normal (400).
+fn css_weight(w: &str) -> u16 {
     match w {
-        "normal" => Ok(400),
-        "bold" => Ok(700),
-        other => other
-            .parse::<u16>()
-            .ok()
-            .filter(|w| (1..=1000).contains(w))
-            .with_context(|| format!("C4 font weight {other} is not implemented")),
+        "bold" => 700,
+        other => other.parse::<u16>().ok().filter(|w| (1..=1000).contains(w)).unwrap_or(400),
     }
 }
 
@@ -62,46 +58,43 @@ fn js_string(v: &Value) -> Option<String> {
 impl Conf {
     fn new(cfg: &Value) -> Result<Self> {
         let c4 = &cfg["c4"];
-        let number = |k: &str| c4[k].as_f64().with_context(|| format!("numeric c4.{k} required"));
-        let font = |prefix: &str| -> Result<Font> {
-            Ok(Font {
-                family: c4[format!("{prefix}FontFamily")]
-                    .as_str()
-                    .with_context(|| format!("c4.{prefix}FontFamily"))?
-                    .to_owned(),
-                size: number(&format!("{prefix}FontSize"))?,
-                weight: js_string(&c4[format!("{prefix}FontWeight")]).with_context(|| format!("c4.{prefix}FontWeight"))?,
-            })
+        // A value of the wrong type falls back to its default.
+        let number = |k: &str| crate::config::number_or_default(c4.get(k), &format!("c4.{k}"));
+        let default = |k: &str| crate::config::default_value(&format!("c4.{k}")).unwrap_or(&Value::Null);
+        let font = |prefix: &str| -> Font {
+            let family = format!("{prefix}FontFamily");
+            let weight = format!("{prefix}FontWeight");
+            Font {
+                family: c4[&family].as_str().or(default(&family).as_str()).unwrap_or_default().to_owned(),
+                size: number(&format!("{prefix}FontSize")),
+                weight: js_string(&c4[&weight]).or_else(|| js_string(default(&weight))).unwrap_or_default(),
+            }
         };
-        ensure!(
-            c4.get("textPlacement").is_none_or(|v| v.as_str() == Some("tspan")),
-            "C4 text placements other than tspan are not implemented"
-        );
         // `setConf`: `fontFamily`, `fontSize` and `fontWeight` of the c4
         // section replace the person, system and message fonts (only the
         // message font is the renderer's own; elements take theirs from
         // the stylesheet).
-        let mut message = font("message")?;
+        let mut message = font("message");
         let truthy = crate::config::js::truthy;
-        if truthy(&c4["fontFamily"]) {
-            message.family = c4["fontFamily"].as_str().context("string c4.fontFamily required")?.to_owned();
+        if let Some(family) = c4["fontFamily"].as_str().filter(|s| !s.is_empty()) {
+            message.family = family.to_owned();
         }
-        if truthy(&c4["fontSize"]) {
-            message.size = c4["fontSize"].as_f64().context("numeric c4.fontSize required")?;
+        if let Some(size) = c4["fontSize"].as_f64().filter(|n| crate::config::js::number_truthy(*n)) {
+            message.size = size;
         }
-        if truthy(&c4["fontWeight"]) {
-            message.weight = js_string(&c4["fontWeight"]).context("c4.fontWeight")?;
+        if let Some(weight) = js_string(&c4["fontWeight"]).filter(|_| truthy(&c4["fontWeight"])) {
+            message.weight = weight;
         }
         Ok(Self {
-            diagram_margin_x: number("diagramMarginX")?,
-            diagram_margin_y: number("diagramMarginY")?,
-            shape_margin: number("c4ShapeMargin")?,
-            shape_padding: number("c4ShapePadding")?,
-            width: number("width")?,
-            next_line_padding_x: number("nextLinePaddingX")?,
+            diagram_margin_x: number("diagramMarginX"),
+            diagram_margin_y: number("diagramMarginY"),
+            shape_margin: number("c4ShapeMargin"),
+            shape_padding: number("c4ShapePadding"),
+            width: number("width"),
+            next_line_padding_x: number("nextLinePaddingX"),
             wrap: c4["wrap"].as_bool().unwrap_or(false),
             use_max_width: crate::config::js::truthy(&c4["useMaxWidth"]),
-            boundary: font("boundary")?,
+            boundary: font("boundary"),
             message,
             c4: c4.clone(),
         })
@@ -214,6 +207,7 @@ pub(crate) fn draw(
             }
         }
     }
+    let derived = Default::default();
     let mut r = Renderer {
         db,
         conf,
@@ -225,6 +219,7 @@ pub(crate) fn draw(
             icons: &crate::engine::NO_ICON_PACKS,
             merged_svg: true,
             stylesheet: None,
+            derived: Some(&derived),
         },
         book,
         dom: Dom::new("svg"),

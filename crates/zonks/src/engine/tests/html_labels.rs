@@ -155,7 +155,7 @@ fn html_labels_never_carry_executable_markup() {
 }
 
 /// Under every security level the engine renders (`strict`, `antiscript`,
-/// `loose`; `sandbox` and other values fail explicitly): unknown elements
+/// `loose`, and `sandbox` as `strict`; other values fail explicitly): unknown elements
 /// are unwrapped (their text kept, the
 /// element and its attributes dropped), while known elements outside the
 /// subset and DOMPurify's `FORBID_CONTENTS` keep failing. (The escaping
@@ -164,10 +164,7 @@ fn html_labels_never_carry_executable_markup() {
 fn unknown_elements_are_unwrapped_per_security_level() {
     let unknown = "p 7<atbsuf title=qzpayload onclick=alert(1)>3 0 <x-y>wsikuib</x-y>";
     for (family, source) in FAMILIES {
-        for config in configs()
-            .into_iter()
-            .filter(|c| !matches!(c["securityLevel"].as_str(), Some("sandbox" | "unknown")))
-        {
+        for config in configs().into_iter().filter(|c| c["securityLevel"] != "unknown") {
             let mut s = EngineSession::new(crate::fonts::default());
             s.initialize(Some(&config));
             let svg = s

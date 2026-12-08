@@ -95,6 +95,7 @@ pub mod inspect;
 #[cfg(not(feature = "inspect"))]
 #[expect(dead_code)]
 pub(crate) mod inspect;
+pub(crate) mod looks;
 pub(crate) mod math;
 pub(crate) mod output;
 pub(crate) mod parse;
@@ -107,6 +108,18 @@ pub(crate) use zonks_svg as svg;
 
 /// The Mermaid release whose diagram syntax zonks follows.
 pub const MERMAID_SYNTAX_VERSION: &str = "12.4.1";
+
+/// The built-in theme names `config.theme` accepts, the native ones
+/// (`zonks`, `zonks-dark`, …) first, then Mermaid's.
+pub fn themes() -> impl Iterator<Item = &'static str> {
+    theme::names()
+}
+
+/// The look names `config.look` accepts, `default` (the default) first; any
+/// other value draws `default`.
+pub fn looks() -> impl Iterator<Item = &'static str> {
+    looks::names()
+}
 
 /// A diagram's type as Mermaid's detectors see it.
 #[derive(Debug, Clone, PartialEq, Eq)]

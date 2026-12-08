@@ -105,12 +105,14 @@ pub(crate) fn render_front_dom(
         Some(defs) => config.resolved.stylesheet_with(id, defs),
         None => config.stylesheet(id),
     }?;
+    let derived = Default::default();
     let measure = Measure {
         config: cfg,
         fonts: book,
         icons,
         merged_svg: false,
         stylesheet: Some(&stylesheet),
+        derived: Some(&derived),
     };
     // The title's box, at the baseline `insertTitle` puts it on.
     let title_box = if front.title.is_empty() {

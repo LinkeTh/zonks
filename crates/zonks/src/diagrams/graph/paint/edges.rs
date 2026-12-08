@@ -6,12 +6,14 @@ use crate::diagrams::graph::placed::{P, PlacedEdge};
 use crate::output::dom::{Dom, NodeId};
 use crate::svg::Bounds as Rect;
 use crate::svg::common::number as n;
+use crate::svg::path::PathBounds;
 use crate::svg::path_length::Measure;
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::Value;
 use std::fmt::Write;
+use zonks_num::number::push_finite;
 
 #[cfg(test)]
 mod tests;
@@ -29,7 +31,6 @@ pub(crate) fn marker_offset(arrow: &str) -> Option<f64> {
         "dependency" => Some(6.0),
         "lollipop" => Some(13.5),
         "arrow_point" => Some(4.0),
-        "arrow_barb" => Some(0.0),
         "arrow_barb_neo" => Some(5.5),
         _ => None,
     }
@@ -46,55 +47,88 @@ fn marker_offset2(arrow: &str) -> f64 {
 
 /// `applyMarkerOffsetsToPoints`: endpoints pulled back by the marker
 /// offset along their segment (an offset of 0 changes nothing).
-fn apply_marker_offsets(points: &[P], start: &str, end: &str) -> Vec<P> {
-    let mut out = points.to_vec();
-    let n = points.len();
-    if n >= 2
-        && let Some(offset) = marker_offset(start).filter(|o| *o != 0.0)
-    {
-        let angle = zonks_num::math::atan2(points[1].y - points[0].y, points[1].x - points[0].x);
-        out[0] = P {
-            x: points[0].x + offset * zonks_num::math::cos(angle),
-            y: points[0].y + offset * zonks_num::math::sin(angle),
-        };
+fn apply_marker_offsets(points: &mut [P], start: &str, end: &str) {
+    let len = points.len();
+    if len < 2 {
+        return;
     }
-    if n >= 2
-        && let Some(offset) = marker_offset(end).filter(|o| *o != 0.0)
-    {
-        let (a, b) = (points[n - 2], points[n - 1]);
+    // With two points the end offset still uses the original start.
+    let (a, b) = (points[len - 2], points[len - 1]);
+    if let Some(offset) = marker_offset(start).filter(|o| *o != 0.0) {
+        let angle = zonks_num::math::atan2(points[1].y - points[0].y, points[1].x - points[0].x);
+        points[0].x += offset * zonks_num::math::cos(angle);
+        points[0].y += offset * zonks_num::math::sin(angle);
+    }
+    if let Some(offset) = marker_offset(end).filter(|o| *o != 0.0) {
         let angle = zonks_num::math::atan2(b.y - a.y, b.x - a.x);
-        out[n - 1] = P {
+        points[len - 1] = P {
             x: b.x - offset * zonks_num::math::cos(angle),
             y: b.y - offset * zonks_num::math::sin(angle),
         };
     }
-    out
+}
+
+/// `prefix` and `point` appended to `d`; the point as its spelling reads.
+fn push_path_point(d: &mut String, prefix: char, point: P) -> P {
+    d.push(prefix);
+    push_finite(d, point.x);
+    d.push(',');
+    push_finite(d, point.y);
+    // The emitted spelling of either signed zero is "0".
+    P {
+        x: point.x + 0.0,
+        y: point.y + 0.0,
+    }
+}
+
+/// Serialize and bound each command from the same coordinates.
+#[derive(Default)]
+struct EdgeCommands {
+    data: String,
+    bounds: PathBounds,
+}
+
+impl EdgeCommands {
+    fn move_to(&mut self, p: P) {
+        let p = push_path_point(&mut self.data, 'M', p);
+        self.bounds.move_to(p.x, p.y);
+    }
+
+    fn line_to(&mut self, p: P) {
+        let p = push_path_point(&mut self.data, 'L', p);
+        self.bounds.line_to(p.x, p.y);
+    }
+
+    fn quadratic_to(&mut self, c: P, p: P) {
+        let c = push_path_point(&mut self.data, 'Q', c);
+        let p = push_path_point(&mut self.data, ' ', p);
+        self.bounds.quadratic_to(c.x, c.y, p.x, p.y);
+    }
 }
 
 /// `generateRoundedPath(points, 5)` and its `getTotalLength()`.
-fn rounded_path(points: &[P], radius: f64, need_length: bool) -> Result<(String, Option<f64>)> {
-    fn line_to(d: &mut String, measure: &mut Option<Measure>, point: P) -> std::fmt::Result {
-        write!(d, "L{},{}", n(point.x), n(point.y))?;
+fn rounded_path(points: &[P], radius: f64, need_length: bool) -> Result<(String, Option<f64>, Rect)> {
+    fn line_to(path: &mut EdgeCommands, measure: &mut Option<Measure>, point: P) {
+        path.line_to(point);
         if let Some(measure) = measure {
             measure.line_to(point.x, point.y);
         }
-        Ok(())
     }
 
     let epsilon = 1e-5;
     ensure!(points.len() >= 2, "edges need two points");
-    let mut d = String::new();
+    let mut path = EdgeCommands::default();
     let mut measure = need_length.then(Measure::default);
     for (i, cur) in points.iter().enumerate() {
         if i == 0 {
-            write!(d, "M{},{}", n(cur.x), n(cur.y))?;
+            path.move_to(*cur);
             if let Some(measure) = &mut measure {
                 measure.move_to(cur.x, cur.y);
             }
             continue;
         }
         if i == points.len() - 1 {
-            line_to(&mut d, &mut measure, *cur)?;
+            line_to(&mut path, &mut measure, *cur);
             continue;
         }
         let (prev, next) = (points[i - 1], points[i + 1]);
@@ -103,32 +137,43 @@ fn rounded_path(points: &[P], radius: f64, need_length: bool) -> Result<(String,
         let len1 = crate::diagrams::graph::placed::hypot(dx1, dy1);
         let len2 = crate::diagrams::graph::placed::hypot(dx2, dy2);
         if len1 < epsilon || len2 < epsilon {
-            line_to(&mut d, &mut measure, *cur)?;
+            line_to(&mut path, &mut measure, *cur);
             continue;
         }
         let (nx1, ny1, nx2, ny2) = (dx1 / len1, dy1 / len1, dx2 / len2, dy2 / len2);
         let dot = (nx1 * nx2 + ny1 * ny2).clamp(-1.0, 1.0);
         let angle = zonks_num::math::acos(dot);
         if angle < epsilon || (std::f64::consts::PI - angle).abs() < epsilon {
-            line_to(&mut d, &mut measure, *cur)?;
+            line_to(&mut path, &mut measure, *cur);
             continue;
         }
         let cut = (radius / zonks_num::math::sin(angle / 2.0)).min(len1 / 2.0).min(len2 / 2.0);
         let (sx, sy) = (cur.x - nx1 * cut, cur.y - ny1 * cut);
         let (ex, ey) = (cur.x + nx2 * cut, cur.y + ny2 * cut);
-        line_to(&mut d, &mut measure, P { x: sx, y: sy })?;
-        write!(d, "Q{},{} {},{}", n(cur.x), n(cur.y), n(ex), n(ey))?;
+        line_to(&mut path, &mut measure, P { x: sx, y: sy });
+        path.quadratic_to(*cur, P { x: ex, y: ey });
         if let Some(measure) = &mut measure {
             measure.quadratic_to(cur.x, cur.y, ex, ey);
         }
     }
-    Ok((d, measure.as_ref().map(Measure::length)))
+    Ok((path.data, measure.as_ref().map(Measure::length), path.bounds.bounds()))
 }
 
 /// `JSON.stringify(points)` for `data-points`.
 fn points_json(points: &[P]) -> String {
-    let items: Vec<String> = points.iter().map(|q| format!("{{\"x\":{},\"y\":{}}}", n(q.x), n(q.y))).collect();
-    format!("[{}]", items.join(","))
+    let mut json = String::from("[");
+    for (i, q) in points.iter().enumerate() {
+        if i > 0 {
+            json.push(',');
+        }
+        json.push_str(r#"{"x":"#);
+        push_finite(&mut json, q.x);
+        json.push_str(r#","y":"#);
+        push_finite(&mut json, q.y);
+        json.push('}');
+    }
+    json.push(']');
+    json
 }
 
 /// The marker id `addEdgeMarker` references.
@@ -142,7 +187,7 @@ pub(crate) fn marker_id(id: &str, diagram_type: &str, arrow: &str, start: bool, 
     let (kind, fill) = match arrow {
         "arrow_cross" => ("cross", false),
         "arrow_point" => ("point", true),
-        "arrow_barb" | "arrow_barb_neo" => ("barb", true),
+        "arrow_barb_neo" => ("barb", true),
         "arrow_circle" => ("circle", false),
         "arrow_hierarchy" => ("hierarchy", false),
         "aggregation" => ("aggregation", false),
@@ -195,28 +240,16 @@ pub(super) fn edge_path(
     clones: &mut Vec<ColoredMarker>,
 ) -> Result<(NodeId, Rect)> {
     let id = p.id;
-    ensure!(
-        matches!(placed.curve, "rounded" | "linear") || crate::svg::curves::named(placed.curve, &[(0.0, 0.0), (1.0, 0.0)]).is_some(),
-        "edge curve {} is not implemented",
-        placed.curve
-    );
     let animation_class = animation_class(edge)?;
-    // `data-look` is the string; any look but neo and handDrawn paints
-    // the plain path (no dash offsets, no marker margin).
-    // `handleUndefinedAttr(edge.look)`: no attribute when undefined
-    // (block edges).
+    // `data-look` is the string. `handleUndefinedAttr(edge.look)`: no
+    // attribute when undefined (block edges), which draw the plain path
+    // (no dash offsets, no marker margin).
     let look = match &edge.look {
         None => None,
         Some(v) => Some(v.as_str().context("edges without a string look are not painted yet")?),
     };
-    let look_attr = look;
-    let look = look.unwrap_or("");
-    let hand_drawn = look == "handDrawn";
-    let neo = look == "neo";
     // `insertEdge`'s path style: compiled class styles (every entry,
     // keyed by index) and `edge.style`.
-    // Styles that change geometry would change the viewport.
-    crate::diagrams::graph::measure::check_label_styles(edge.style.iter().chain(&edge.css_compiled_styles))?;
     let from_classes = edge.css_compiled_styles.join(";");
     let styles: String = edge.style.iter().map(|s| format!("{s};")).collect();
     let tail: String = edge.style.iter().map(|s| format!(";{s}")).collect();
@@ -225,32 +258,26 @@ pub(super) fn edge_path(
     } else {
         format!("{from_classes};{styles};;{tail}")
     };
-    // `strokeColor`: the first `stroke:` value of the path style (neo),
-    // or the first style starting with `stroke:` (handDrawn).
-    let stroke_color = if hand_drawn {
-        edge.style.iter().find(|s| s.starts_with("stroke:")).cloned()
-    } else {
-        // `/stroke:([^;]+)/`: the first occurrence with a value.
-        path_style.match_indices("stroke:").find_map(|(i, _)| {
+    // `strokeColor`: the first `stroke:` value of the path style
+    // (`/stroke:([^;]+)/`: the first occurrence with a value).
+    let stroke_color = path_style
+        .match_indices("stroke:")
+        .find_map(|(i, _)| {
             let value = &path_style[i + "stroke:".len()..];
             let value = &value[..value.find(';').unwrap_or(value.len())];
             (!value.is_empty()).then(|| value.to_owned())
         })
-    }
-    .filter(|c| !c.trim().is_empty());
-    // `animatedEdge` (neo): no dash offsets and no marker margin.
-    let animated = !hand_drawn
-        && (edge.animate == Some(Value::Bool(true)) || crate::config::js::truthy_opt(edge.animation.as_ref()) || from_classes.contains("animation"));
-    // Only unanimated neo edges draw a dash array with marker offsets.
-    let margin = neo && !animated;
-    let (d, length) = edge_path_d(edge, placed, margin)?;
+        .filter(|c| !c.trim().is_empty());
+    // `animatedEdge`: no dash offsets and no marker margin.
+    let animated =
+        edge.animate == Some(Value::Bool(true)) || crate::config::js::truthy_opt(edge.animation.as_ref()) || from_classes.contains("animation");
+    // Only unanimated edges with a look draw a dash array with marker offsets.
+    let margin = look.is_some() && !animated;
+    let (d, length, bbox) = edge_path_d(edge, placed, margin)?;
     // `insertEdge`'s switches: unknown values fall back to the defaults.
     let pattern = one_of(edge.pattern.as_deref(), &["dotted", "dashed"], "solid");
     let thickness = one_of(edge.thickness.as_deref(), &["thick", "invisible"], "normal");
     let mut classes = format!("edge-thickness-{thickness} edge-pattern-{pattern}");
-    if hand_drawn {
-        classes.push_str(" transition");
-    }
     if !edge.classes.is_empty() {
         classes.push(' ');
         classes.push_str(&edge.classes);
@@ -264,25 +291,12 @@ pub(super) fn edge_path(
     let markers = edge_markers(p, edge, stroke_color.as_deref(), margin, clones)?;
     let data_points = STANDARD.encode(points_json(placed.data_points.as_deref().unwrap_or(&placed.points)));
     let path = dom.detached("path");
-    let (style, bbox) = if hand_drawn {
-        // `rc.path(linePath, {roughness: 0.3, seed})`: its first path,
-        // with roughjs's paint attributes first; the style is
-        // `edgeStyles.reduce((acc, s) => acc + ";" + s, "")`.
-        let seed = crate::diagrams::graph::measure::drawing_seed(p.config)?;
-        let rough = crate::svg::sketch::stroke_path(&d, seed, 0.3)?;
-        let rough_box = crate::svg::path::path(&rough)?;
-        dom.attrs(path, &[("d", &rough), ("stroke", "#000"), ("stroke-width", "1"), ("fill", "none")]);
-        (tail, rough_box)
+    dom.attr(path, "d", d);
+    let style = if let Some(length) = length {
+        let dash = dash_array(edge, pattern, length);
+        format!("stroke-dasharray: {dash}; stroke-dashoffset: 0;{path_style}")
     } else {
-        let b = crate::svg::path::bounding_box(&d);
-        dom.attr(path, "d", d);
-        let style = if let Some(length) = length {
-            let dash = dash_array(edge, pattern, length);
-            format!("stroke-dasharray: {dash}; stroke-dashoffset: 0;{path_style}")
-        } else {
-            path_style
-        };
-        (style, b)
+        path_style
     };
     dom.attrs(
         path,
@@ -296,7 +310,7 @@ pub(super) fn edge_path(
             ("data-points", &data_points),
         ],
     );
-    if let Some(look) = look_attr {
+    if let Some(look) = look {
         dom.attr(path, "data-look", look);
     }
     for (name, marker) in markers {
@@ -317,44 +331,49 @@ fn animation_class(edge: &crate::diagrams::graph::data::LayoutEdge) -> Result<St
             Some(Value::String(speed)) => format!("edge-animation-{speed}"),
             Some(Value::Bool(b)) => format!("edge-animation-{b}"),
             Some(Value::Number(v)) => format!("edge-animation-{}", n(v.as_f64().context("animation number")?)),
-            _ => bail!("edge animation values other than strings are not implemented"),
+            // Arrays and objects name no speed: the class stays as it was.
+            _ => animation_class,
         };
     }
     Ok(animation_class)
 }
 
 /// The edge's path data and (when requested) its length, by curve.
-fn edge_path_d(edge: &crate::diagrams::graph::data::LayoutEdge, placed: &PlacedEdge, need_length: bool) -> Result<(String, Option<f64>)> {
-    let points: Vec<P> = placed.points.iter().copied().filter(|q| !q.y.is_nan()).collect();
+fn edge_path_d(edge: &crate::diagrams::graph::data::LayoutEdge, placed: &PlacedEdge, need_length: bool) -> Result<(String, Option<f64>, Rect)> {
+    let mut points: Vec<P> = placed.points.iter().copied().filter(|q| !q.y.is_nan()).collect();
+    if matches!(placed.curve, "linear" | "rounded") {
+        apply_marker_offsets(&mut points, &edge.arrow_type_start, &edge.arrow_type_end);
+    }
     Ok(if placed.curve == "linear" {
-        let points = apply_marker_offsets(&points, &edge.arrow_type_start, &edge.arrow_type_end);
-        let mut d = String::new();
+        let mut path = EdgeCommands::default();
         let mut length = need_length.then_some(0.0);
         for (i, q) in points.iter().enumerate() {
-            write!(d, "{}{},{}", if i == 0 { "M" } else { "L" }, n(q.x), n(q.y))?;
-            if i > 0
-                && let Some(length) = &mut length
-            {
-                *length += zonks_num::math::hypot(q.x - points[i - 1].x, q.y - points[i - 1].y);
+            if i == 0 {
+                path.move_to(*q);
+            } else {
+                path.line_to(*q);
+                if let Some(length) = &mut length {
+                    *length += zonks_num::math::hypot(q.x - points[i - 1].x, q.y - points[i - 1].y);
+                }
             }
         }
-        (d, length)
+        (path.data, length, path.bounds.bounds())
     } else if placed.curve == "rounded" {
-        rounded_path(
-            &apply_marker_offsets(&points, &edge.arrow_type_start, &edge.arrow_type_end),
-            placed.radius,
-            need_length,
-        )?
+        rounded_path(&points, placed.radius, need_length)?
     } else {
         // Block and grid edges ran `fixCorners` on their line data.
-        let d = crate::svg::curves::named(placed.curve, &offset_points(&points, &edge.arrow_type_start, &edge.arrow_type_end)?)
-            .with_context(|| format!("edge curve {} is not implemented", placed.curve))?;
+        let points = offset_points(&points, &edge.arrow_type_start, &edge.arrow_type_end)?;
+        // An unknown curve draws as `basis`.
+        let d = crate::svg::curves::named(placed.curve, &points)
+            .or_else(|| crate::svg::curves::named("basis", &points))
+            .context("basis curve")?;
         let length = need_length.then(|| crate::svg::path_length::basis_length(&d)).transpose()?;
-        (d, length)
+        let bbox = crate::svg::path::bounding_box(&d);
+        (d, length, bbox)
     })
 }
 
-/// The neo edge's `stroke-dasharray` (`generateDashArray` for dotted and
+/// The default look's edge `stroke-dasharray` (`generateDashArray` for dotted and
 /// dashed edges) between the marker offsets.
 fn dash_array(edge: &crate::diagrams::graph::data::LayoutEdge, pattern: &str, length: f64) -> String {
     let (o_start, o_end) = (marker_offset2(&edge.arrow_type_start), marker_offset2(&edge.arrow_type_end));

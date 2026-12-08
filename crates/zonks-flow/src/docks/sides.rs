@@ -172,10 +172,11 @@ pub(super) fn separate_corners(graph: &MeasuredGraph, scene: &SceneIndex, facts:
 /// corner between `vertical` (top or bottom) and `horizontal` (left or
 /// right) meets the outline, in fractions of the box: the vertical side's
 /// fraction (x) and the horizontal side's (y).
-pub(crate) fn diagonal(shape: &Shape, r: Rect, vertical: Side, horizontal: Side) -> (f64, f64) {
+pub(super) fn diagonal(shape: &Shape, r: Rect, vertical: Side, horizontal: Side) -> (f64, f64) {
     let (top, left) = (vertical == Side::Top, horizontal == Side::Left);
+    let extent = shape.extent(vertical);
     let on = |f: f64| {
-        let p = shape.attachment(r, vertical, f);
+        let p = shape.attachment_within(r, vertical, f, || extent);
         ((p.x - r.x) / r.width.max(EPSILON), (p.y - r.y) / r.height.max(EPSILON))
     };
     // The outline's height above the diagonal along the side's half toward
@@ -197,6 +198,29 @@ pub(crate) fn diagonal(shape: &Shape, r: Rect, vertical: Side, horizontal: Side)
         }
     }
     on((lo + hi) / 2.0)
+}
+
+/// `diagonal`s already searched, by outline box (its bits), corner and
+/// shape: a layout asks the same few outlines many times (`spacing`'s side
+/// room), and each search places 49 points on the outline. A hit returns
+/// the bits the search gave.
+#[derive(Default)]
+pub(crate) struct Diagonals(std::cell::RefCell<DiagonalTable>);
+type DiagonalTable = BTreeMap<([u64; 4], Side, Side), Vec<(Shape, (f64, f64))>>;
+impl Diagonals {
+    pub(crate) fn get(&self, shape: &Shape, r: Rect, vertical: Side, horizontal: Side) -> (f64, f64) {
+        let key = ([r.x, r.y, r.width, r.height].map(f64::to_bits), vertical, horizontal);
+        let hit = self
+            .0
+            .borrow()
+            .get(&key)
+            .and_then(|list| list.iter().find(|(s, _)| s == shape).map(|&(_, d)| d));
+        hit.unwrap_or_else(|| {
+            let d = diagonal(shape, r, vertical, horizontal);
+            self.0.borrow_mut().entry(key).or_default().push((shape.clone(), d));
+            d
+        })
+    }
 }
 
 /// Straightens connectors between facing sides of two items (a parallel

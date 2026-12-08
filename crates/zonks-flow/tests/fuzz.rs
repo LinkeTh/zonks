@@ -9,6 +9,8 @@
 //! `FUZZ_LANES=1` lane mode: one to four lanes holding the top-level items (likewise),
 //! `FUZZ_WRAP=1` `LayoutOptions::wrap_isolated` (isolated members of groups with a
 //! direction wrap into rows; the graphs are the plain fuzz's),
+//! `FUZZ_BASE=1` the base layout (`LayoutOptions::refinement` off; the graphs are the
+//! plain fuzz's),
 //! `FUZZ_SHARED=1` shared layers (`LayoutOptions::nested_groups` off: a linked group
 //! joins its parent's layering; the graphs are the plain fuzz's). Every other mode lays
 //! out the default, nested groups (lane mode keeps shared layers).
@@ -190,7 +192,8 @@ pub fn generate(seed: u64) -> (MeasuredGraph, LayoutOptions, WorkBudget) {
         ..Default::default()
     };
     if r.chance(30) {
-        o.large_layout_connectors = r.below(3) as usize;
+        // Once a layout structure threshold; the draw keeps the seeds' graphs.
+        r.below(3);
     }
     if r.chance(15) {
         o.node_spacing = r.f(0.0, 5.0);
@@ -230,6 +233,7 @@ pub fn generate(seed: u64) -> (MeasuredGraph, LayoutOptions, WorkBudget) {
     }
     o.wrap_isolated = std::env::var("FUZZ_WRAP").is_ok();
     o.nested_groups = std::env::var("FUZZ_SHARED").is_err();
+    o.refinement = std::env::var("FUZZ_BASE").is_err();
     (g, o, budget)
 }
 
@@ -606,6 +610,8 @@ fn run_case(seed: u64) -> (String, Option<String>) {
         let mut request = LayoutRequest::new(&g, &o);
         request.budget = budget;
         let first = layout(request);
+        // A release build returns the assembled scene unchecked: the gate checks it.
+        let first = first.and_then(|r| validate::scene(&g, &o, &r.scene).map(|()| r));
         let mut outcome = match &first {
             Ok(r) if r.diagnostics.iter().any(|d| d.code == "budget-relaxed") => "ok(relaxed)".to_string(),
             Ok(_) => "ok".to_string(),
@@ -629,7 +635,7 @@ fn run_case(seed: u64) -> (String, Option<String>) {
             };
             let mut request = LayoutRequest::new(&edited, &o);
             request.budget = budget;
-            let second = layout(request);
+            let second = layout(request).and_then(|r| validate::scene(&edited, &o, &r.scene).map(|()| r));
             if std::env::var("FUZZ_HASH").is_ok() {
                 use std::hash::{Hash, Hasher};
                 let text = match &second {
@@ -981,14 +987,12 @@ const PROPERTY_SEED_END: u64 = 160;
 /// once it lays out (or fails otherwise); never add one.
 const KNOWN_INVALID_GEOMETRY: &[u64] = &[];
 
-/// A component whose chosen order fails in every alignment of a round
-/// (requested sides leave a portal's stub blocked, `blocked-terminal`,
-/// `FUZZ_SIDES` seed 462) lays out
-/// within its budget through the other order of that round, which explores
-/// beyond the budgeted search: each round routes at most four alignments
-/// of each of its two orders.
+/// A component whose order fails in every alignment of a round (requested
+/// sides leave a portal's stub blocked, `blocked-terminal`, `FUZZ_SIDES`
+/// seed 462) lays out within its budget through its repair rounds: each
+/// round routes at most four alignments of its order.
 #[test]
-fn a_failed_order_hands_its_round_to_the_runners_up() {
+fn a_failed_order_is_repaired_within_its_budget() {
     let (mut g, o, budget) = generate(462);
     if std::env::var("FUZZ_SIDES").is_err() {
         add_requested_sides(462, &mut g);
@@ -1000,13 +1004,14 @@ fn a_failed_order_hands_its_round_to_the_runners_up() {
     assert!(r.diagnostics.iter().all(|d| d.code != "budget-relaxed"));
     validate::scene(&g, &o, &r.scene).unwrap();
     let m = &r.metrics;
-    assert!(m.exploration_expansions > 0, "{m:?}");
     let rounds = m.refinement_rounds + 1;
-    assert!(m.candidates > rounds && m.candidates <= 8 * rounds, "{}", m.candidates);
+    assert!(m.candidates > rounds && m.candidates <= 4 * rounds, "{}", m.candidates);
 }
 
-/// Seed 713 (nested groups whose repair rounds turn a linked child's
-/// portal off its border-port side) lays out without the relaxed retry.
+/// Seed 713 (nested groups whose repair rounds turned a linked child's
+/// portal off its border-port side, before searches weighed other ends'
+/// stubs as crossings; it now needs no refinement round) lays out without
+/// the relaxed retry.
 /// Its layout does not depend on taking the turned child's hierarchy out
 /// of the sweep; `engine::tests::a_turned_portal_takes_its_hierarchy_out_of_the_sweep`
 /// asserts that exclusion.
@@ -1018,7 +1023,6 @@ fn a_turned_portal_leaves_its_hierarchy_to_the_placement() {
     request.budget.retry_relaxed = false;
     let r = layout(request).expect("a layout on the first attempt");
     validate::scene(&g, &o, &r.scene).unwrap();
-    assert!(r.metrics.refinement_rounds > 0);
 }
 
 /// Seed 1972 (four nested groups, parallel connectors through all their
@@ -1034,6 +1038,25 @@ fn ends_on_a_padded_outline_keep_out_of_each_others_markers() {
     request.budget.retry_relaxed = false;
     let r = layout(request).expect("a layout on the first attempt");
     validate::scene(&g, &o, &r.scene).unwrap();
+}
+
+/// `FUZZ_CELLS` seeds 462 and 933 (authored cells, node loops) lay out
+/// only in the last pass, loops on their documented sides, which keeps the
+/// authored placement and turns the borders a topology repair names
+/// (`Repairs::apply`).
+#[test]
+fn authored_cells_lay_out_in_the_documented_loops_pass() {
+    for seed in [462, 933] {
+        let (mut g, mut o, budget) = generate(seed);
+        if std::env::var("FUZZ_CELLS").is_err() {
+            add_cells(seed, &mut g, &mut o);
+        }
+        assert_eq!(o.placement, Placement::Cells);
+        let mut request = LayoutRequest::new(&g, &o);
+        request.budget = budget;
+        let r = layout(request).unwrap_or_else(|e| panic!("seed {seed}: {e:?}"));
+        validate::scene(&g, &o, &r.scene).unwrap();
+    }
 }
 
 /// Closed groups' portals dock where their parents' port orders filed
@@ -1299,20 +1322,17 @@ fn fuzz_covers_same_rank_pairs_and_flat_edges() {
     assert!(pairs >= 200 && flat >= 150, "{pairs} pairs, {flat} flat");
 }
 
-/// In the large layout structure a labeled connector whose corridor
-/// changes column is a chain through its label's carrier: generated seeds
+/// A labeled connector whose corridor changes column is a chain through its label's carrier: generated seeds
 /// whose single candidate routes such chains lay out validly, and every
 /// labeled route runs through its label (as
 /// `labeled_chains_follow_their_order_through_the_carrier` in
-/// `tests/regressions` checks without chains). With the chain exchange
-/// (`order/exchange.rs`) the first three seeds route no chain; the later
-/// three do.
+/// `tests/regressions` checks without chains). Some of the seeds route a
+/// chain (the test requires one).
 #[test]
 fn labeled_chains_run_through_their_labels() {
     let mut chains = 0;
     for seed in [1470, 1676, 1700, 4423, 4588, 6161] {
-        let (g, mut o, budget) = generate(seed);
-        o.large_layout_connectors = 1;
+        let (g, o, budget) = generate(seed);
         let mut request = LayoutRequest::new(&g, &o);
         request.budget = budget;
         request.budget.candidates = 1;
@@ -1329,4 +1349,34 @@ fn labeled_chains_run_through_their_labels() {
         }
     }
     assert!(chains > 0, "no labeled chain exercised");
+}
+/// Lane-mode seed 8130: its label-ranked layering exceeds the working
+/// vertex budget and the dense one fits, so the first attempt places the
+/// dense one (`engine::ordering::order`) and fails only in the routing.
+#[test]
+fn a_layering_over_the_vertex_budget_falls_back_to_the_dense_one() {
+    let (mut g, mut o, budget) = generate(8130);
+    if std::env::var("FUZZ_LANES").is_err() {
+        add_lanes(8130, &mut g, &mut o);
+    }
+    let mut request = LayoutRequest::new(&g, &o);
+    request.budget = budget;
+    request.budget.retry_relaxed = false;
+    let error = layout(request).expect_err("no layout within the budget");
+    assert_eq!(code(&error), "SearchExhausted/search-state-cap");
+}
+/// Seed 1044: a short side's wide arrowhead (9.7 px across a 2.3 px tall
+/// node) reaches past the node's corner; the loop label beside the side
+/// across clears it too (`marker-label` otherwise).
+#[test]
+fn a_label_beside_a_dock_clears_arrowheads_past_the_corner() {
+    let (g, o, budget) = generate(1044);
+    let mut request = LayoutRequest::new(&g, &o);
+    request.budget = budget;
+    request.budget.retry_relaxed = false;
+    let r = layout(request).expect("a layout on the first attempt");
+    validate::scene(&g, &o, &r.scene).unwrap();
+    // A release build returns a label over the arrowhead; a debug build
+    // validates the solve and discards it, routing one candidate more.
+    assert_eq!(r.metrics.candidates, 3);
 }

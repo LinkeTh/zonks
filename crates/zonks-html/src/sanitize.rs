@@ -76,14 +76,9 @@ fn break_to_placeholder(s: &str) -> String {
 /// value whose references are decoded: trimmed, then
 /// `_isUnsafeAttributeValue`. `None` when the attribute is removed. Links
 /// take [`checked_link`] instead. Controls other than tab, line feed and
-/// carriage return fail explicitly.
+/// carriage return are stripped.
 pub fn purified_attribute_value(name: &str, value: &str) -> Result<Option<String>, String> {
-    if let Some(c) = value.chars().find(|&c| !purifiable(c)) {
-        return Err(format!(
-            "the control character U+{:04X} in an attribute value is not implemented",
-            u32::from(c)
-        ));
-    }
+    let value: String = value.chars().filter(|&c| purifiable(c)).collect();
     let value = value.trim_matches(js_space).to_owned();
     if unsafe_value(name, &value) {
         return Ok(None);

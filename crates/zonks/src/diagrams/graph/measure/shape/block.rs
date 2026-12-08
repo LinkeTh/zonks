@@ -1,33 +1,23 @@
 //! Block diagram and C4 shapes: person, composite blocks and block arrows.
-use super::super::geometry::{block_arrow_points, circle_points_n, label_origin, rounded_rect_path};
-use super::super::rough::{sketch, sketch_into};
-use super::super::style::css_style;
+use super::super::geometry::{block_arrow_points, circle_points_n, label_origin};
 use super::super::{Measure, Outline, Painted, Rect};
 use super::{ShapeInput, ShapeState};
 use crate::config::js::number_truthy;
-use crate::output::dom::Fragment;
 use anyhow::{Context, Result, ensure};
 
 impl Measure<'_> {
     /// `person`.
     pub(super) fn person(&self, input: &ShapeInput<'_>, state: &mut ShapeState) -> Result<(Outline, Painted)> {
         let ShapeInput {
-            node,
             label,
             bw,
             bh,
             pw,
             ph,
             padding,
-            hand_drawn,
             ..
         } = *input;
-        let ShapeState {
-            bounds,
-            label_translate,
-            rough_size,
-            ..
-        } = state;
+        let ShapeState { bounds, label_translate, .. } = state;
         // `node.padding ?? 20`: the C4 adapter always sets it.
         let pad = padding;
         let w = (bw + pad * 2.0).max(pw).max(100.0);
@@ -38,41 +28,18 @@ impl Measure<'_> {
         let total = body_h + 2.0 * head - overlap;
         let top = -total / 2.0;
         let body_top = top + 2.0 * head - overlap;
-        let painted = if hand_drawn {
-            // `rc.path(createRoundedRectPathD(..))` for the body and
-            // `rc.circle` for the head, each in its own group (body first)
-            // inside the `basic label-container` group, which takes
-            // `cssStyles`; its `getBBox()` is the node's size.
-            use crate::svg::sketch::Shape;
-            let paint = self.rough_paint(node)?;
-            let d = rounded_rect_path(-w / 2.0, body_top, w, body_h, body_r);
-            let (body, body_box) = sketch(Shape::Path(&d), &paint)?;
-            let (head_paths, head_box) = sketch(Shape::Circle([0.0, top + head, head * 2.0]), &paint)?;
-            let own = crate::svg::path::union(body_box, head_box);
-            bounds.add(own);
-            *rough_size = Some((own.w, own.h));
-            let mut svg = Fragment::new();
-            let group = svg.append_with(Fragment::ROOT, "g", &[("class", "basic label-container")]);
-            if let Some(style) = css_style(node) {
-                svg.attr(group, "style", style);
-            }
-            sketch_into(&mut svg, group, &body, &[], None);
-            sketch_into(&mut svg, group, &head_paths, &[], None);
-            Painted::Sketch { svg }
-        } else {
-            bounds.rect(-w / 2.0, body_top, w, body_h);
-            // A circle's box from its attributes.
-            let (cy, r) = (top + head, head);
-            bounds.add(Rect {
-                x: -r,
-                y: cy - r,
-                w: r * 2.0,
-                h: r * 2.0,
-            });
-            Painted::Person {
-                rect: (-w / 2.0, body_top, w, body_h, body_r),
-                head: (top + head, head),
-            }
+        bounds.rect(-w / 2.0, body_top, w, body_h);
+        // A circle's box from its attributes.
+        let (cy, r) = (top + head, head);
+        bounds.add(Rect {
+            x: -r,
+            y: cy - r,
+            w: r * 2.0,
+            h: r * 2.0,
+        });
+        let painted = Painted::Person {
+            rect: (-w / 2.0, body_top, w, body_h, body_r),
+            head: (top + head, head),
         };
         // The label centred on the body.
         let (lx, ly) = label_origin(label);

@@ -66,10 +66,10 @@ pub(crate) fn place(data: &LayoutData, settings: &LayoutSettings, direction: Opt
         "one measurement per node and edge required"
     );
     // dagre's precedence (`dagre::graph::prepare`): the top-level
-    // `config.nodeSpacing`, the family's setting, then `config.flowchart`,
-    // 50 by default.
+    // `config.nodeSpacing`, the family's setting, then `config.flowchart`;
+    // 10 by default (zonks's own, `config/defaults.json`, not Mermaid's 50).
     // A negative spacing is none (zonks-flow keeps its own clearances).
-    let spacing = |value: &Value, key: &str| layout_spacing(config, key, value).and_then(|v| v.as_f64()).unwrap_or(50.0).max(0.0);
+    let spacing = |value: &Value, key: &str| layout_spacing(config, key, value).and_then(|v| v.as_f64()).unwrap_or(10.0).max(0.0);
     let diagram_type = settings.diagram_type.as_str();
     let table = markers::table(diagram_type).with_context(|| format!("zonks-flow does not lay out {diagram_type} diagrams"))?;
     let index: std::collections::BTreeMap<&str, usize> = data.nodes.iter().enumerate().map(|(i, n)| (n.id.as_str(), i)).collect();
@@ -158,7 +158,11 @@ pub(crate) fn place(data: &LayoutData, settings: &LayoutSettings, direction: Opt
     let mut end_labels = Vec::with_capacity(data.edges.len());
     for (i, ((e, &(w, h)), terminal)) in data.edges.iter().zip(edge_sizes).zip(terminals).enumerate() {
         let span = e.minlen.unwrap_or(1.0);
-        ensure!(span.is_finite() && span >= 0.0 && span <= u32::MAX as f64, "invalid minimum edge span");
+        ensure!(
+            span.is_finite() && span >= 0.0 && span <= u32::MAX as f64,
+            "invalid minimum edge span {span} for {}",
+            e.id
+        );
         let mut slots = [None; 4];
         for t in &terminal.labels {
             let key = t.key;
@@ -214,6 +218,7 @@ pub(crate) fn place(data: &LayoutData, settings: &LayoutSettings, direction: Opt
         // its document's direction, and swimlanes have a layout of their own.
         wrap_isolated: diagram_type == "flowchart-v2",
         nested_groups: crate::inspect::nested_groups(),
+        refinement: crate::engine::layout_refinement(),
         ..Default::default()
     };
     if let Some(grid) = &grid {

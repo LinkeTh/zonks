@@ -12,7 +12,7 @@ mod sides;
 
 use ports::{Peer, tight};
 pub(crate) use ports::{PortAxis, PortSpec, allocate, crowded, fractions, packed_envelope, packed_gap, packs, pitch, port_fraction};
-pub(crate) use sides::diagonal;
+pub(crate) use sides::Diagonals;
 use sides::{SidePorts, align_facing, separate_corners};
 
 #[derive(Clone, Copy, Debug)]
@@ -249,11 +249,10 @@ impl Docks {
                 );
             }
         }
-        // shortcut: grids only; a layered group padding narrower than a portal
-        // and an item stub keeps its U-turn, extend when layered output may change.
-        if options.placement.is_grid() {
-            meet_facing_stubs(&mut ends);
-        }
+        // Ends facing each other closer than their stubs reach: a grid
+        // group's padding, or neighbours across the flow at a tight
+        // `node_spacing` (a flat edge).
+        meet_facing_stubs(&mut ends);
         Self { ends }
     }
     pub fn get(&self, segment: &ScopeSegment, source: bool) -> Option<&End> {
@@ -324,7 +323,8 @@ fn opposite_key(
 }
 
 /// A segment whose two ends face each other on one line, closer than their
-/// stubs reach (a grid group's padding between a border and its member):
+/// stubs reach (a grid group's padding between a border and its member, or
+/// a flat edge between neighbours at a tight `node_spacing`):
 /// the shorter stub ends where the longer one does, so the route runs
 /// straight instead of turning back. The longer stub keeps its arrowhead's
 /// room; nothing changes when the shorter one would vanish.

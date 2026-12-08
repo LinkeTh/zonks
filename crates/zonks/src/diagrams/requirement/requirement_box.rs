@@ -48,7 +48,8 @@ fn font_weight_bold(style: &str) -> Result<bool> {
         let bold = match value {
             "bold" | "700" => true,
             "normal" | "400" => false,
-            other => anyhow::bail!("font-weight {other} on requirement labels is not implemented"),
+            // Another weight is ignored.
+            _ => continue,
         };
         if weight.is_none_or(|(_, was_important)| important || !was_important) {
             weight = Some((bold, important));
@@ -100,12 +101,6 @@ impl Measure<'_> {
     /// `requirementBox(parent, node)`.
     pub(crate) fn requirement_box(&self, node: &LayoutNode) -> Result<MeasuredNode> {
         let fields = node.requirement_box.as_ref().context("requirement data")?;
-        let look = node.look.as_ref().and_then(Value::as_str).unwrap_or("");
-        let hand_drawn = look == "handDrawn";
-        // Only paint properties and `font-weight` (measured bold):
-        // other geometry-changing styles are not measured.
-        let font_weight = |s: &&String| !s.split(':').next().unwrap_or("").trim().eq_ignore_ascii_case("font-weight");
-        crate::diagrams::graph::measure::check_label_styles(node.css_styles.iter().flatten().chain(&node.css_compiled_styles).filter(font_weight))?;
         let (label_styles, node_styles) = crate::diagrams::graph::measure::styles_to_strings(node);
         let theme = &self.config["themeVariables"];
         let palette = theme.get("borderColorArray").and_then(Value::as_array).is_some_and(|a| !a.is_empty());
@@ -198,17 +193,7 @@ impl Measure<'_> {
             );
         };
         let mut out = Fragment::new();
-        let rect_box = if hand_drawn {
-            let (svg, b) = crate::diagrams::graph::measure::sketch_paths_weighted(crate::svg::sketch::Shape::Rectangle([x, y, w, h]), &paint, 1.5)?;
-            crate::diagrams::graph::measure::sketch_into(
-                &mut out,
-                Fragment::ROOT,
-                &svg,
-                &[("class", Some("basic label-container outer-path")), ("style", Some(&node_styles))],
-                None,
-            );
-            b
-        } else {
+        let rect_box = {
             let points = [(x, y), (x + w, y), (x + w, y + h), (x, y + h)];
             let stroke_d = crate::diagrams::graph::measure::polyline(&points, true);
             let fill_d = stroke_d.clone();
@@ -255,40 +240,30 @@ impl Measure<'_> {
         }
         if accumulated > type_height + name_height + GAP {
             let line_y = y + type_height + name_height + GAP;
-            if hand_drawn {
-                let (svg, _) =
-                    crate::diagrams::graph::measure::sketch_paths_weighted(crate::svg::sketch::Shape::Line([x, line_y, x + w, line_y]), &paint, 1.5)?;
-                crate::diagrams::graph::measure::sketch_into(&mut out, Fragment::ROOT, &svg, &[("class", Some("divider"))], None);
-            } else if look == "neo" {
-                let t = 1e-3;
-                let points = [(x, line_y), (x + w, line_y), (x + w, line_y + t), (x, line_y + t)];
-                let sd = crate::diagrams::graph::measure::polyline(&points, true);
-                let fd = sd.clone();
-                let g = out.append_with(Fragment::ROOT, "g", &[("class", "divider")]);
-                out.append_with(
-                    g,
-                    "path",
-                    &[
-                        ("d", &fd),
-                        ("stroke", "none"),
-                        ("stroke-width", "0"),
-                        ("fill", &paint.fill),
-                        ("fill-rule", "evenodd"),
-                    ],
-                );
-                if paint.stroke != "none" {
-                    stroke_path(&mut out, g, &sd);
-                }
-            } else {
-                let d = crate::diagrams::graph::measure::line_path(x, line_y, x + w, line_y);
-                let g = out.append_with(Fragment::ROOT, "g", &[("class", "divider")]);
-                stroke_path(&mut out, g, &d);
+            let t = 1e-3;
+            let points = [(x, line_y), (x + w, line_y), (x + w, line_y + t), (x, line_y + t)];
+            let sd = crate::diagrams::graph::measure::polyline(&points, true);
+            let fd = sd.clone();
+            let g = out.append_with(Fragment::ROOT, "g", &[("class", "divider")]);
+            out.append_with(
+                g,
+                "path",
+                &[
+                    ("d", &fd),
+                    ("stroke", "none"),
+                    ("stroke-width", "0"),
+                    ("fill", &paint.fill),
+                    ("fill-rule", "evenodd"),
+                ],
+            );
+            if paint.stroke != "none" {
+                stroke_path(&mut out, g, &sd);
             }
         }
-        // The final `nodeStyles` pass on every path (not handDrawn):
+        // The final `nodeStyles` pass on every path:
         // `selectAll('path').attr('style', nodeStyles)` replaces a path's own
         // `style` (a label icon's) in place.
-        if !node_styles.is_empty() && !hand_drawn && (edge_background || palette) {
+        if !node_styles.is_empty() && (edge_background || palette) {
             let paths: Vec<NodeId> = out
                 .descendants(Fragment::ROOT)
                 .into_iter()
@@ -320,7 +295,6 @@ impl Measure<'_> {
             labelled: false,
             label_styles,
             node_styles,
-            insertion: Default::default(),
         })
     }
 }

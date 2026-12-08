@@ -1,7 +1,7 @@
 use super::*;
 
 fn text(value: Value) -> JsonText {
-    JsonText(std::sync::Arc::new(value))
+    JsonText::new(std::sync::Arc::new(value))
 }
 
 #[test]

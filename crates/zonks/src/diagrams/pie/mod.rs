@@ -5,7 +5,7 @@ pub(crate) mod parser;
 
 use crate::output::dom::{Dom, num};
 use crate::text::fonts::FontBook;
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 use std::f64::consts::{PI, TAU};
 use zonks_num::math as jsmath;
@@ -21,10 +21,6 @@ fn client_width(book: &FontBook, family: &str, size: f64, text: &str) -> Result<
     if text.chars().all(|c| matches!(c, ' ' | '\t' | '\n' | '\r')) {
         return Ok(0.0);
     }
-    ensure!(
-        !text.contains(['\n', '\t', '\r']) && !text.contains("  "),
-        "pie texts with collapsible white space are not implemented"
-    );
     let font = book.font_or_standard(family, 400, false, size)?;
     let b = crate::text::measure::svg_text_box_at(book, &[(font, text.to_owned())], 0.0)?;
     Ok(b.width)
@@ -45,14 +41,9 @@ pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfi
     let sections: Vec<(String, f64)> = sections.into_iter().map(|s| (s.label, s.value)).collect();
     let pc = &cfg["pie"];
     let theme = &cfg["themeVariables"];
-    let number = |key: &str, default: f64| -> Result<f64> {
-        match pc.get(key) {
-            None | Some(Value::Null) => Ok(default),
-            Some(v) => v.as_f64().with_context(|| format!("numeric pie.{key}")),
-        }
-    };
-    let text_position = number("textPosition", 0.75)?;
-    let donut = number("donutHole", 0.0)?;
+    let number = |key: &str, default: f64| crate::config::number_or(pc.get(key), default);
+    let text_position = number("textPosition", 0.75);
+    let donut = number("donutHole", 0.0);
     let inner_hole = if donut > 0.0 && donut <= 0.9 { donut } else { 0.0 };
     let legend_position = pc.get("legendPosition").and_then(Value::as_str).unwrap_or("right");
     let highlight = pc.get("highlightSlice").and_then(Value::as_str);
@@ -62,13 +53,8 @@ pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfi
     let radius = HEIGHT.min(HEIGHT) / 2.0 - MARGIN;
     // Themes may leave colours undefined (dark has no `pie12`): d3 then
     // removes the attribute or style.
-    let colors: Vec<Option<String>> = (1..=12)
-        .map(|i| match &theme[format!("pie{i}")] {
-            Value::Null => Ok(None),
-            Value::String(s) => Ok(Some(s.clone())),
-            other => bail!("unsupported themeVariables.pie{i} {other}"),
-        })
-        .collect::<Result<_>>()?;
+    // A colour that is not text is left undefined too.
+    let colors: Vec<Option<String>> = (1..=12).map(|i| theme[format!("pie{i}")].as_str().map(str::to_owned)).collect();
     // `scaleOrdinal(colors).domain(labels)`.
     let color = |label: &str| -> Option<&str> {
         let i = sections.iter().position(|(l, _)| l == label).unwrap_or(0);
@@ -146,7 +132,7 @@ pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfi
     dom.attr(title_text, "x", "0");
     dom.attr(title_text, "y", num(-(HEIGHT - 50.0) / 2.0));
     dom.attr(title_text, "class", "pieTitleText");
-    let legend_size = super::theme_px(theme, "pieLegendTextSize")?;
+    let legend_size = super::theme_px(theme, "pieLegendTextSize", 17.0);
     let mut legends = vec![];
     let mut longest = f64::NEG_INFINITY;
     let labels: Vec<String> = sections
@@ -159,8 +145,8 @@ pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfi
         let rect = dom.append(g, "rect");
         dom.attr(rect, "width", num(LEGEND_RECT_SIZE));
         dom.attr(rect, "height", num(LEGEND_RECT_SIZE));
-        if let Some(c) = color(label) {
-            let c = crate::theme::classes::css_color(c).with_context(|| format!("unsupported pie colour {c}"))?;
+        // An invalid colour leaves the swatch unstyled.
+        if let Some(c) = color(label).and_then(crate::theme::classes::css_color) {
             dom.style(rect, "fill", Some(&c))?;
             dom.style(rect, "stroke", Some(&c))?;
         }
@@ -231,7 +217,7 @@ pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfi
     }
     ensure!(chart_width.is_finite(), "pie charts without sections are not implemented");
     // The title, centred by its `text-anchor: middle` class.
-    let title_size = super::theme_px(theme, "pieTitleTextSize")?;
+    let title_size = super::theme_px(theme, "pieTitleTextSize", 25.0);
     let title_width = client_width(book, &family, title_size, &title)?;
     let left = HEIGHT / 2.0 - title_width / 2.0;
     let right = HEIGHT / 2.0 + title_width / 2.0;

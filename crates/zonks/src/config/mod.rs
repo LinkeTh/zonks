@@ -60,6 +60,26 @@ pub(crate) fn user_config(site: &Value, code: &Preprocessed) -> Value {
 static DEFAULT_CONFIG: LazyLock<Value> =
     LazyLock::new(|| serde_json::from_str(include_str!("defaults.json")).expect("bundled default configuration is valid JSON"));
 
+/// The default configuration's value at a dotted `path` (`sequence.width`).
+pub(crate) fn default_value(path: &str) -> Option<&'static Value> {
+    path.split('.').try_fold(&*DEFAULT_CONFIG, |v, key| v.get(key))
+}
+
+/// A numeric setting as `Number` reads a number or a string (`"800"` is
+/// 800), or `default` when it is absent, of another type or not finite.
+pub(crate) fn number_or(value: Option<&Value>, default: f64) -> f64 {
+    value
+        .filter(|v| matches!(v, Value::Number(_) | Value::String(_)))
+        .map(js::number)
+        .filter(|n| n.is_finite())
+        .unwrap_or(default)
+}
+
+/// [`number_or`] with the default configuration's value at `path`.
+pub(crate) fn number_or_default(value: Option<&Value>, path: &str) -> f64 {
+    number_or(value, default_value(path).map_or(0.0, js::number))
+}
+
 /// `assign({}, defaultConfig)`: the site configuration before `initialize`.
 static DEFAULT_SITE: LazyLock<Value> = LazyLock::new(|| assign(json!({}), &DEFAULT_CONFIG));
 
@@ -295,7 +315,8 @@ const APPEARANCE_KEYS: [&str; 3] = ["theme", "look", "layout"];
 fn usable_appearance(key: &str, value: &Value) -> bool {
     match key {
         "theme" => value.as_str() == Some("null") || is_theme(value),
-        "look" => value.as_str().is_some_and(|v| ["classic", "handDrawn", "neo"].contains(&v)),
+        // A registered look (`crate::looks`); any other falls through to `default`.
+        "look" => value.as_str().and_then(crate::looks::find).is_some(),
         _ => true,
     }
 }
@@ -309,6 +330,23 @@ pub(crate) struct ConfigState {
     site: Site,
     site_delta: Value,
     from_initialize: Value,
+    /// The last renders' resolved configurations, most recent first: a
+    /// pure function of this state, the render's configuration and its
+    /// diagram type, so `initialize` (a new state) resets it.
+    resolved: std::cell::RefCell<Vec<ResolvedEntry>>,
+}
+
+/// The renders' resolved configurations [`ConfigState`] keeps.
+const RESOLVED_ENTRIES: usize = 4;
+
+/// One resolved configuration by its inputs.
+struct ResolvedEntry {
+    /// The render's front matter and directive configuration, as
+    /// preprocessing found it (before sanitizing).
+    input: Value,
+    diagram_type: &'static str,
+    config: crate::cache::JsonText,
+    magnitude_error: Option<String>,
 }
 
 /// The site configuration: [`DEFAULT_SITE`], or what `setSiteConfig(conf)`
@@ -379,7 +417,29 @@ impl ConfigState {
             site: Site::Default,
             site_delta: json!({}),
             from_initialize: json!({}),
+            resolved: Default::default(),
         }
+    }
+
+    /// Drops the kept resolved configurations (with the session's caches).
+    pub(crate) fn forget_resolved(&mut self) {
+        self.resolved.get_mut().clear();
+    }
+
+    /// The kept entry for `input` and `diagram_type`, moved to the front.
+    fn recall(&self, input: &Value, diagram_type: &str) -> Option<(crate::cache::JsonText, Option<String>)> {
+        let mut entries = self.resolved.borrow_mut();
+        let i = entries
+            .iter()
+            .position(|e| e.diagram_type == diagram_type && crate::cache::same_text(&e.input, input))?;
+        entries[..=i].rotate_right(1);
+        Some((entries[0].config.clone(), entries[0].magnitude_error.clone()))
+    }
+
+    fn keep(&self, entry: ResolvedEntry) {
+        let mut entries = self.resolved.borrow_mut();
+        entries.truncate(RESOLVED_ENTRIES - 1);
+        entries.insert(0, entry);
     }
 
     /// `mermaidAPI.initialize(userOptions)`.
@@ -396,6 +456,10 @@ impl ConfigState {
         let Value::Object(object) = &mut options else {
             return Ok(());
         };
+        // `sandbox` (Mermaid's iframe wrapper) renders as `strict`.
+        if object.get("securityLevel").and_then(Value::as_str) == Some("sandbox") {
+            object.insert("securityLevel".into(), "strict".into());
+        }
         // Legacy location of the font family.
         if js::truthy_opt(object.get("fontFamily")) && !js::truthy_opt(object.get("themeVariables").and_then(|v| v.get("fontFamily"))) {
             let family = object["fontFamily"].clone();
@@ -408,26 +472,33 @@ impl ConfigState {
         let from_initialize = assign(json!({}), &options);
         let object = options.as_object_mut().expect("options is an object");
         let theme = object.get("theme").cloned();
-        if theme.as_ref().is_some_and(is_theme) {
+        let user_overrides = crate::theme::has_overrides(object.get("themeVariables"));
+        let variables = if theme.as_ref().is_some_and(is_theme) {
             let name = theme.unwrap();
-            let variables = theme_variables(name.as_str().unwrap(), object.get("themeVariables"), caches)?;
-            object.insert("themeVariables".into(), variables);
+            theme_variables(name.as_str().unwrap(), object.get("themeVariables"), caches)?
         } else {
             let fallback = DEFAULT_CONFIG["theme"].as_str().unwrap_or("default").to_owned();
             if theme.as_ref().is_some_and(|t| !t.is_null() && t.as_str() != Some("null")) {
                 object.insert("theme".into(), Value::String(fallback.clone()));
             }
-            let variables = theme_variables(&fallback, object.get("themeVariables"), caches)?;
-            object.insert("themeVariables".into(), variables);
-        }
-        self.set_site(options, caches)?;
+            theme_variables(&fallback, object.get("themeVariables"), caches)?
+        };
+        // A built-in theme's own variables reproduce themselves as overrides
+        // (`builtin_variables_are_their_own_fixed_point`), so `setSiteConfig`
+        // needs no second derivation of them.
+        let derived = (!user_overrides && object.get("theme").is_some_and(is_theme)).then(|| variables.clone());
+        object.insert("themeVariables".into(), variables);
+        self.set_site(options, derived, caches)?;
         self.from_initialize = from_initialize;
         Ok(())
     }
 
-    /// `setSiteConfig(conf)`; on failure the state is unchanged.
-    fn set_site(&mut self, conf: Value, caches: Option<&Caches>) -> Result<(), String> {
+    /// `setSiteConfig(conf)`; on failure the state is unchanged. `derived`
+    /// is what deriving `conf`'s theme with its `themeVariables` gives, when
+    /// the caller knows it.
+    fn set_site(&mut self, conf: Value, derived: Option<Value>, caches: Option<&Caches>) -> Result<(), String> {
         let variables = match conf.get("theme").filter(|t| is_theme(t)) {
+            Some(_) if derived.is_some() => derived,
             Some(theme) => Some(theme_variables(
                 theme.as_str().expect("a theme name is a string"),
                 conf.get("themeVariables"),
@@ -591,8 +662,11 @@ impl ConfigState {
 /// `render`, after `initialize`, frontmatter and directives, with defaults and
 /// theme variables applied.
 pub(crate) struct Resolved<'a> {
-    /// Shared with the stylesheet cache's key.
     pub(crate) config: std::sync::Arc<Value>,
+    /// `config` as the stylesheet cache's key (sharing it).
+    key: crate::cache::JsonText,
+    /// [`setting_magnitude_error`] of `config`.
+    magnitude_error: Option<String>,
     pub(crate) diagram_type: &'static str,
     /// The session's caches (theme variables, the stylesheet).
     caches: Option<&'a Caches>,
@@ -620,7 +694,23 @@ impl<'a> Resolved<'a> {
     }
 
     /// Resolve settings with the already-preprocessed `source`.
+    /// Resolutions are kept on `state` (see [`ConfigState::recall`]) unless
+    /// the session's cache budget keeps nothing.
     pub(crate) fn from_code(state: &ConfigState, source: &str, code: Preprocessed, caches: Option<&'a Caches>) -> Result<Self, String> {
+        let resolved = |key: crate::cache::JsonText, magnitude_error, diagram_type, code| Self {
+            config: key.value.clone(),
+            key,
+            magnitude_error,
+            diagram_type,
+            caches,
+            source: source.to_owned(),
+            code,
+        };
+        if let Some(diagram_type) = code.detected
+            && let Some((key, magnitude_error)) = state.recall(&code.config, diagram_type)
+        {
+            return Ok(resolved(key, magnitude_error, diagram_type, code));
+        }
         let (directive, scope) = state.render_layers(&code);
         if let Some(error) = theme_color_limit_error(&directive) {
             return Err(error);
@@ -638,13 +728,22 @@ impl<'a> Resolved<'a> {
                 }
             }
         }
-        Ok(Self {
-            config: std::sync::Arc::new(config),
-            diagram_type,
-            caches,
-            source: source.to_owned(),
-            code,
-        })
+        let magnitude_error = setting_magnitude_error(&config);
+        let key = crate::cache::JsonText::new(std::sync::Arc::new(config));
+        if caches.is_none_or(Caches::keeps) {
+            state.keep(ResolvedEntry {
+                input: code.config.clone(),
+                diagram_type,
+                config: key.clone(),
+                magnitude_error: magnitude_error.clone(),
+            });
+        }
+        Ok(resolved(key, magnitude_error, diagram_type, code))
+    }
+
+    /// [`setting_magnitude_error`] of the configuration.
+    pub(crate) fn magnitude_error(&self) -> Option<&str> {
+        self.magnitude_error.as_deref()
     }
 
     /// `preprocessDiagram(source)`: the render's own preprocessing when
@@ -665,15 +764,10 @@ impl<'a> Resolved<'a> {
         match self.caches {
             Some(caches) => caches.remember(
                 &caches.styles,
-                (
-                    crate::cache::JsonText(self.config.clone()),
-                    self.diagram_type,
-                    classes.to_vec(),
-                    svg_id.to_owned(),
-                ),
+                (self.key.clone(), self.diagram_type, classes.to_vec(), svg_id.to_owned()),
                 compute,
                 |(config, _, classes, id), css| {
-                    crate::cache::json_bytes(&config.0) + id.len() + css.len() + classes.iter().map(|c| c.bytes()).sum::<usize>()
+                    crate::cache::json_bytes(&config.value) + id.len() + css.len() + classes.iter().map(|c| c.bytes()).sum::<usize>()
                 },
             ),
             None => compute(),

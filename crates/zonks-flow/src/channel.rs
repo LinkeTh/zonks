@@ -124,7 +124,7 @@ pub(crate) fn coordinate_labels<K: Copy + Ord>(
     if carriers.is_empty() {
         return Ok(());
     }
-    let trial = meter::optional(meter::Stage::Routing, 0, || -> Result<_, meter::WorkLimit> {
+    let trial = meter::optional(meter::Stage::Routing, || -> Result<_, meter::WorkLimit> {
         let comparisons = (carriers.len() as u64).saturating_mul(connectors.len() as u64);
         meter::charge(1 + comparisons / meter::PAIRS_PER_UNIT, meter::Stage::Routing)?;
         let orders = label_orders(direction, connectors, carriers, paths);
@@ -640,8 +640,9 @@ fn group(frame: &[Frame], band: (f64, f64), bending: &[usize]) -> Vec<Hyper> {
 /// dropped when each forces the other. A piece's end at a carrier, against
 /// an end of the other kind on its line beyond it, orders them as `orders`
 /// says. Disjoint ranges force an order (`ranges`), in the exact orders
-/// also between hypers apart; other overlapping pairs are oriented by fewer
-/// crossings. Cycles are broken among the orders with a
+/// also between hypers apart, and so do ranges that hold a piece leaving a
+/// carrier only after the other; other overlapping pairs are oriented by
+/// fewer crossings. Cycles are broken among the orders with a
 /// preference only; ties (pairs that cross equally often either way) then
 /// follow the levels those give, so a cycle through ties never reverses a
 /// preference (unless breaking the cycles together with the ties gives up
@@ -690,6 +691,17 @@ fn levels_with(
     // other's label layer); kept hard unless they close a cycle.
     let mut ranged = Vec::new();
     let mut dropped = vec![false; hypers.len()];
+    // Whether `second`, a piece leaving a carrier with room for its track
+    // (more than a clearance), can only run after `first`: their ranges
+    // hold that order a least spacing apart and not the other. The
+    // crossings below count a carrier end as a port on the band's edge and
+    // can prefer the other order, which no track takes: one of the pair
+    // would be left to the general router (captured labels in two rows).
+    let tight = clearance * TRACK_SPACING;
+    let follows = |first: usize, second: usize| {
+        let (r, s) = (ranges[first], ranges[second]);
+        hypers[second].ends.0.iter().any(|e| e.1.is_some()) && s.1 - s.0 > clearance && r.0 <= s.1 - tight + EPSILON && s.0 > r.1 - tight + EPSILON
+    };
     for a in 0..hypers.len() {
         for b in a + 1..hypers.len() {
             let (ha, hb) = (&hypers[a], &hypers[b]);
@@ -726,6 +738,8 @@ fn levels_with(
                 (false, false) if ranges[b].0 > ranges[a].1 + EPSILON => {
                     ranged.push(hard(a, b, 1));
                 }
+                (false, false) if follows(b, a) => ranged.push(hard(b, a, 1)),
+                (false, false) if follows(a, b) => ranged.push(hard(a, b, 1)),
                 (false, false) => {
                     // The member routes' crossings with `top`'s track
                     // first: a member of `bottom` crosses a member of `top`

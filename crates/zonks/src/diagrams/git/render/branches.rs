@@ -5,23 +5,19 @@ use super::{
     redux_geometry, rows,
 };
 use crate::output::dom::{Dom, NodeId, num};
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 
 impl<'a> Renderer<'a> {
     pub(super) fn draw_branches(&mut self, branches: &[String]) -> Result<()> {
         let redux = redux_geometry(&self.theme);
         let color_theme = color_theme(&self.theme);
         let limit = if redux {
-            let limit = self.theme_vars["THEME_COLOR_LIMIT"]
-                .as_i64()
-                .context("themeVariables.THEME_COLOR_LIMIT")?;
             // `calcColorIndex` divides by the limit (less one for the
-            // colour themes); smaller limits give NaN classes.
-            ensure!(
-                limit >= if color_theme { 2 } else { 1 },
-                "themeVariables.THEME_COLOR_LIMIT {limit} is not implemented"
-            );
-            limit
+            // colour themes); a smaller or unreadable limit is 12.
+            self.theme_vars["THEME_COLOR_LIMIT"]
+                .as_i64()
+                .filter(|limit| *limit >= if color_theme { 2 } else { 1 })
+                .unwrap_or(12)
         } else {
             THEME_COLOR_LIMIT
         };
@@ -79,7 +75,7 @@ impl<'a> Renderer<'a> {
         }
         let info = TextInfo {
             kind: TextKind::Rows(rows),
-            size: self.label_size("fontSize")?,
+            size: self.label_size("fontSize"),
             weight: self.branch_label_weight()?,
             middle: false,
         };
@@ -89,23 +85,17 @@ impl<'a> Renderer<'a> {
         let radius = if redux { 0.0 } else { 4.0 };
         let pad_x = if redux { 16.0 } else { 0.0 };
         let pad_y = if redux { REDUX_BRANCH_LABEL_PADDING_Y } else { 0.0 };
-        if self.look == "neo" {
-            self.dom.attr(bkg, "data-look", "neo");
-        }
+        self.dom.attr(bkg, "data-look", "default");
         let shift = if rotate { 30.0 } else { 0.0 };
         self.dom.attr(bkg, "class", format!("branchLabelBkg label{adjust}"));
-        let style = if self.look == "neo" {
-            format!(
-                "filter:{}",
-                if redux {
-                    format!("url(#{}-drop-shadow)", self.id)
-                } else {
-                    attr_string(&self.theme_vars["dropShadow"])
-                }
-            )
-        } else {
-            String::new()
-        };
+        let style = format!(
+            "filter:{}",
+            if redux {
+                format!("url(#{}-drop-shadow)", self.id)
+            } else {
+                attr_string(&self.theme_vars["dropShadow"])
+            }
+        );
         self.dom.attr(bkg, "style", style);
         self.dom.attr_num(bkg, "rx", radius);
         self.dom.attr_num(bkg, "ry", radius);

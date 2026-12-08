@@ -1,7 +1,7 @@
 //! `diagrams/usecase/styles.ts`: role colours (`usecase*` variables over the
 //! generic ones) and, under the colour themes, the palette per boundary (and
 //! per element with `usecase.colorScheme: rotate`).
-use super::palette::{is_color_theme, palette, safe_look};
+use super::palette::{is_color_theme, palette};
 use super::{Options, Res, Sheet};
 use crate::theme::vars::key as K;
 use crate::theme::vars::{nullish, to_string};
@@ -16,8 +16,6 @@ pub(super) fn styles(s: &mut Sheet, o: &Options) -> Res<()> {
         }
         to_string(&value)
     };
-    let look = safe_look(&o.get(K::LOOK));
-    let hand_drawn = look == "handDrawn";
     let actor_border = chain(&["usecaseActorBorder", "actorBorder", "primaryColor"]);
     let bkg = chain(&["usecaseBkg", "mainBkg"]);
     let border = chain(&["usecaseBorder", "nodeBorder", "primaryColor"]);
@@ -34,7 +32,6 @@ pub(super) fn styles(s: &mut Sheet, o: &Options) -> Res<()> {
         ("extendLine", chain(&["usecaseExtendLine", "lineColor"])),
         ("title", chain(&["titleColor", "primaryTextColor"])),
         ("tableBorder", chain(&["nodeBorder", "primaryColor"])),
-        ("look", look),
     ];
     let locals: Vec<(&str, &str)> = locals.iter().map(|(k, v)| (*k, v.as_str())).collect();
     s.template(
@@ -45,13 +42,11 @@ pub(super) fn styles(s: &mut Sheet, o: &Options) -> Res<()> {
         o,
         &locals,
     )?;
-    if !hand_drawn {
-        s.template(
-            ".node.usecase-actor .usecase-actor-glyph path,.node.usecase-actor .usecase-actor-glyph circle{stroke:${roleActorBorder};}",
-            o,
-            &locals,
-        )?;
-    }
+    s.template(
+        ".node.usecase-actor .usecase-actor-glyph path,.node.usecase-actor .usecase-actor-glyph circle{stroke:${roleActorBorder};}",
+        o,
+        &locals,
+    )?;
     s.template(
         r#"
 .usecase-actor .nodeLabel,.actor-label{color:${actorText};fill:${actorText};font-family:var(--mermaid-usecase-actor-font-family, ${fontFamily});font-size:var(--mermaid-usecase-actor-font-size, 14px);font-weight:var(--mermaid-usecase-actor-font-weight, normal);}
@@ -60,16 +55,14 @@ pub(super) fn styles(s: &mut Sheet, o: &Options) -> Res<()> {
         o,
         &locals,
     )?;
-    if !hand_drawn {
-        s.template(
-            r#"
-[data-look="${look}"].node.usecase-element ellipse,[data-look="${look}"].node.usecase-element rect{fill:${roleBkg};stroke:${roleBorder};}
-[data-look="${look}"].node.usecase-element .usecase-business-marker{stroke:${roleBorder};}
+    s.template(
+        r#"
+[data-look].node.usecase-element ellipse,[data-look].node.usecase-element rect{fill:${roleBkg};stroke:${roleBorder};}
+[data-look].node.usecase-element .usecase-business-marker{stroke:${roleBorder};}
 "#,
-            o,
-            &locals,
-        )?;
-    }
+        o,
+        &locals,
+    )?;
     s.template(
         r#"
 .usecase-element .nodeLabel,.usecase-label{color:${primaryTextColor};fill:${primaryTextColor};font-family:var(--mermaid-usecase-font-family, ${fontFamily});font-size:var(--mermaid-usecase-font-size, 12px);font-weight:var(--mermaid-usecase-font-weight, normal);}
@@ -106,11 +99,10 @@ fn colors(s: &mut Sheet, o: &Options) -> Res<()> {
         return Ok(());
     }
     let rotate = o.config.pointer("/usecase/colorScheme").and_then(|v| v.as_str()) == Some("rotate");
-    let look = safe_look(&o.get(K::LOOK));
     let fills = palette(&o.get(K::BKG_COLOR_ARRAY))?;
     for (i, color) in palette(&border)?.unwrap_or_default().iter().enumerate() {
         let fill = fills.as_ref().map_or(String::new(), |f| format!("fill:{};", f[i % f.len()]));
-        let slot = format!(r#"[data-look="{look}"][data-color-id="color-{i}"]"#);
+        let slot = format!(r#"[data-look][data-color-id="color-{i}"]"#);
         let list = |parts: &[&str]| parts.iter().map(|p| format!("{slot}{p}")).collect::<Vec<_>>().join(",");
         let stroke = format!("stroke:{color};");
         s.rule(
@@ -136,12 +128,10 @@ fn colors(s: &mut Sheet, o: &Options) -> Res<()> {
             ]),
             &format!("{stroke}{fill}"),
         )?;
-        if look != "handDrawn" {
-            s.rule(
-                &list(&[".usecase-actor .usecase-actor-glyph path", ".usecase-actor .usecase-actor-glyph circle"]),
-                &stroke,
-            )?;
-        }
+        s.rule(
+            &list(&[".usecase-actor .usecase-actor-glyph path", ".usecase-actor .usecase-actor-glyph circle"]),
+            &stroke,
+        )?;
     }
     Ok(())
 }

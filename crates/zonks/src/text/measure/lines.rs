@@ -1,9 +1,9 @@
 //! The lines of a measured HTML label box, for drawing it as SVG text, and
 //! the lines of text a family sets in a fixed box.
-use super::html::{HtmlBlock, HtmlLayout, PaintedRun, TextStyle, block_lines, line_box, positions, script_offset, style_font, wrap, wrapped_width};
+use super::html::{HtmlBlock, HtmlLayout, PaintedRun, TextStyle, html_blocks_box, line_box, positions, script_offset, style_font, wrap};
 use crate::output::svg_text::{Align, BlockFill, Paint, TextLabel, TextLine, TextRun};
 use crate::text::fonts::{Font, FontBook};
-use anyhow::{Result, bail, ensure};
+use anyhow::{Result, ensure};
 
 /// The lines of simple inline HTML (text, `b`/`strong`, `i`/`em`, `br`,
 /// attribute-free `span`s), as a family's fixed-box text holds it (already
@@ -17,12 +17,9 @@ pub(crate) fn inline_html_lines(html: &str) -> Result<Vec<Vec<(String, TextStyle
         for &child in &tree.nodes[id].children {
             match &tree.nodes[child].kind {
                 Kind::Text(text) => lines.last_mut().expect("a line").push((text.clone(), style)),
+                // Attributes are ignored; unknown elements are their
+                // children as text.
                 Kind::Element(e) => {
-                    ensure!(
-                        e.attrs.is_empty(),
-                        "element <{}> in labels is not implemented",
-                        crate::text::html_tree::start_tag(e)
-                    );
                     let inner = match e.name.as_str() {
                         "br" => {
                             lines.push(vec![]);
@@ -34,8 +31,7 @@ pub(crate) fn inline_html_lines(html: &str) -> Result<Vec<Vec<(String, TextStyle
                             ..style
                         },
                         "i" | "em" => TextStyle { italic: true, ..style },
-                        "span" => style,
-                        _ => bail!("element <{}> in labels is not implemented", crate::text::html_tree::start_tag(e)),
+                        _ => style,
                     };
                     walk(tree, child, inner, lines, depth + 1)?;
                 }
@@ -160,29 +156,27 @@ pub(super) fn text_line(book: &FontBook, fonts: &dyn Fn(TextStyle) -> Result<Fon
     Ok(TextLine { baseline, width, runs: out })
 }
 
-/// The lines of an HTML label box as `html_blocks_box` laid them out
-/// (`measured` is its result for `max_width`): each line's runs, width and
-/// baseline from the box top (the line box's half-leading above the regular
-/// face's ascent), and the paragraph backgrounds.
+/// An HTML label's text lines and paragraph backgrounds.
+pub(crate) type HtmlText = (Vec<TextLine>, Vec<BlockFill>);
+
+/// The box of an HTML label of `blocks` (`html_blocks_box` for `max_width`
+/// and `min_width`) and its lines: each line's runs, width and baseline from
+/// the box top (the line box's half-leading above the regular face's
+/// ascent), and the paragraph backgrounds.
 pub(crate) fn html_blocks_text(
     book: &FontBook,
     fonts: &dyn Fn(TextStyle) -> Result<Font>,
     blocks: &[HtmlBlock],
     max_width: f64,
-    measured: (f64, f64, HtmlLayout),
-) -> Result<(Vec<TextLine>, Vec<BlockFill>)> {
+    min_width: f64,
+) -> Result<((f64, f64, HtmlLayout), HtmlText)> {
+    let (measured, per_block) = html_blocks_box(book, fonts, blocks, max_width, min_width)?;
     // Text in zero-height line boxes is still drawn (only empty content
     // has no lines).
-    let (_, height, layout) = measured;
+    let (_, height, _) = measured;
     let regular = fonts(TextStyle::default())?;
     let size = regular.size;
     let (ascent, descent) = super::ascent_descent(book, regular)?;
-    let width = if layout == HtmlLayout::Wrapped {
-        Some(wrapped_width(book, fonts, blocks, max_width)?)
-    } else {
-        None
-    };
-    let per_block = block_lines(book, fonts, blocks, width)?;
     let (mut y, mut group) = (0.0, 0.0f64);
     let mut lines = vec![];
     let mut fills = vec![];
@@ -215,5 +209,5 @@ pub(crate) fn html_blocks_text(
         "the label's text layout ({}) does not reproduce its measured height ({height})",
         y + group
     );
-    Ok((lines, fills))
+    Ok((measured, (lines, fills)))
 }

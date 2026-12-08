@@ -70,6 +70,7 @@ struct SubGraph {
     title: String,
     classes: Vec<String>,
     dir: Option<String>,
+    inherited_root_dir: bool,
     label_type: String,
     metadata: Option<Map<String, Value>>,
 }
@@ -665,7 +666,8 @@ impl<'c> FlowDb<'c> {
             }
         }
         let flowchart = self.config.get("flowchart");
-        if dir.is_none() && js::truthy_opt(flowchart.and_then(|f| f.get("inheritDir"))) {
+        let inherited_root_dir = dir.is_none() && js::truthy_opt(flowchart.and_then(|f| f.get("inheritDir")));
+        if inherited_root_dir {
             dir = match self.direction() {
                 Some(d) => Some(d.to_owned()),
                 None => match self.config.get("direction") {
@@ -701,6 +703,7 @@ impl<'c> FlowDb<'c> {
                     title: trim(&title).to_owned(),
                     classes: vec![],
                     dir,
+                    inherited_root_dir,
                     label_type,
                     metadata: None,
                 });
@@ -862,7 +865,7 @@ impl<'c> FlowDb<'c> {
                 css_styles: None,
                 css_compiled_styles: self.compiled_styles(sg.classes.iter().map(String::as_str)),
                 css_classes: sg.classes.join(" "),
-                dir: sg.dir.clone(),
+                dir: sg.dir.clone().filter(|_| !sg.inherited_root_dir || !parent_db.contains_key(&sg.id)),
                 dom_id: None,
                 look: look.clone(),
                 link: None,
@@ -887,10 +890,6 @@ impl<'c> FlowDb<'c> {
             v if js::truthy_opt(v) => v.cloned().unwrap(),
             _ => Value::from(8),
         };
-        let vertex_look = match &look {
-            v if js::truthy_opt(v.as_ref()) => v.clone(),
-            _ => Some(Value::from("classic")),
-        };
         for vertex in &self.vertices {
             if hidden.contains(&vertex.id) {
                 continue;
@@ -913,7 +912,7 @@ impl<'c> FlowDb<'c> {
                 css_classes: format!("default {}", vertex.classes.join(" ")),
                 dir: vertex.dir.clone(),
                 dom_id: Some(vertex.dom_id.clone()),
-                look: vertex_look.clone(),
+                look: look.clone(),
                 link: vertex.link.clone(),
                 link_target: vertex.link_target.clone(),
                 tooltip: self.tooltips.get(&vertex.id).cloned(),

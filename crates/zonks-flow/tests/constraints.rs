@@ -268,6 +268,85 @@ fn same_rank_items_share_a_rank_and_flat_edges_face_each_other() {
     }
 }
 
+/// A short sink shares a layer with a tall, two-input sink. Its direct
+/// attachment stays straight at the near edge of the rank. An authored
+/// equality between the sinks pins them to one feasible centre.
+#[test]
+fn an_aligned_terminal_can_use_the_slack_in_its_rank() {
+    for direction in [Direction::Down, Direction::Up, Direction::Right, Direction::Left] {
+        let options = LayoutOptions {
+            direction,
+            ..Default::default()
+        };
+        let mut g = MeasuredGraph::default();
+        for (i, (across, along)) in [(64., 40.), (70., 90.), (48., 24.), (90., 32.)].into_iter().enumerate() {
+            let (w, h) = if direction.horizontal() { (along, across) } else { (across, along) };
+            g.add_node(Node::new(i as u32), NodeMeasurement::new(i as u32, w, h));
+        }
+        for (i, (from, to)) in [(0, 1), (3, 2), (3, 1)].into_iter().enumerate() {
+            let id = i as u32;
+            let mut measure = EdgeMeasurement::new(id);
+            measure.target_marker = Marker {
+                length: 14.5,
+                width: 14.,
+                stacks: true,
+            };
+            g.add_edge(Edge::new(id, node(from), node(to)), measure);
+        }
+        let displacement = |g: &MeasuredGraph| {
+            let result = layout(LayoutRequest::new(g, &options)).unwrap();
+            validate::scene(g, &options, &result.scene).unwrap();
+            let at = |i: usize| result.scene.nodes[i].bounds.center();
+            let delta = if direction.horizontal() { at(1).x - at(2).x } else { at(1).y - at(2).y };
+            let route = result.scene.edges.iter().find(|e| e.id == EdgeId(1));
+            (delta, route.map(|e| e.points.len()), result.metrics.crossings)
+        };
+        let sign = if matches!(direction, Direction::Down | Direction::Right) {
+            1.
+        } else {
+            -1.
+        };
+        assert_eq!(displacement(&g), (sign * 33., Some(2), 0), "{direction:?}");
+        g.semantic.same_rank_constraints.push(SameRankConstraint {
+            first: node(1),
+            second: node(2),
+            provenance: None,
+        });
+        let (delta, _, crossings) = displacement(&g);
+        assert_eq!((delta, crossings), (0., 0), "{direction:?}");
+        g.semantic.same_rank_constraints.clear();
+        // A second visible link keeps the node centred.
+        let mut two = g.clone();
+        two.add_edge(Edge::new(3, node(0), node(2)), EdgeMeasurement::new(3));
+        assert_eq!(displacement(&two).0, 0., "{direction:?}, two links");
+
+        g.semantic.edges[1].visible = false;
+        assert_eq!(displacement(&g), (0., None, 0), "{direction:?}");
+        g.semantic.edges[1].visible = true;
+        // Hold the ranks while reversing the semantic arrow: the downstream
+        // vertex then carries the source end, with the opposite dock face.
+        g.semantic.rank_constraints.push(RankConstraint {
+            source: node(3),
+            target: node(2),
+            min_span: 1,
+            provenance: None,
+        });
+        for feedback in [false, true] {
+            let edge = &mut g.semantic.edges[1];
+            if feedback {
+                std::mem::swap(&mut edge.source, &mut edge.target);
+            }
+            let facing = if feedback { direction.opposite() } else { direction };
+            edge.source_side = Some(facing.outgoing());
+            edge.target_side = Some(facing.incoming());
+            assert_eq!(displacement(&g).0, sign * 33., "{direction:?}, feedback {feedback}");
+            let away = if direction.horizontal() { Side::Bottom } else { Side::Right };
+            g.semantic.edges[1].target_side = Some(away);
+            assert_eq!(displacement(&g).0, 0., "{direction:?}, feedback {feedback}");
+        }
+    }
+}
+
 #[test]
 fn flat_edges_need_an_order_constraint_and_no_span() {
     let (mut g, options) = noted(Direction::Down, false, false);

@@ -1,0 +1,13 @@
+{
+ "name": "relief",
+ "description": "Study C: a raised face on an offset base (the default shapes over a hard offset shadow).",
+ "css": [
+  "[data-look=\"relief\"].node rect,[data-look=\"relief\"].node polygon,[data-look=\"relief\"].node circle,[data-look=\"relief\"].node ellipse,[data-look=\"relief\"].node path{filter:url(${svgId}-look-shadow);}"
+ ],
+ "shadow": {
+  "dx": 5,
+  "dy": 6,
+  "blur": 0,
+  "color": "rgba(0, 0, 0, 0.3)"
+ }
+}

@@ -192,6 +192,20 @@ struct Simplified {
     /// The first points of every other segment.
     slanted: Vec<usize>,
 }
+/// A parallel segment's fixed coordinate, open range, point and route indices.
+type IndexedSegment = (f64, f64, f64, usize, usize);
+
+struct CrossingIndex {
+    vertical: Vec<IndexedSegment>,
+    horizontal: Vec<IndexedSegment>,
+    /// Crossings with the current route, saturated at two for each other route.
+    counts: Vec<u8>,
+}
+
+/// Upper bound for a binary search and its final range-bound check.
+fn probe_cost(entries: usize) -> u64 {
+    u64::from(usize::BITS - entries.leading_zeros()) + 1
+}
 impl Simplified {
     fn new(points: &[Point]) -> Self {
         let points = crossing_points(points);
@@ -221,12 +235,22 @@ impl Simplified {
     fn segment(&self, i: usize) -> (Point, Point) {
         (self.points[i], self.points[i + 1])
     }
+    /// Bounds separated by a whole unit are safely outside rounding noise.
+    /// For an overlapping pair charge every segment pair, whichever directions cross.
+    fn overlapping(&self, other: &Self, tests: &mut u64) -> bool {
+        let (p, q) = (self.bounds, other.bounds);
+        if p[0] > q[2] + 1.0 || q[0] > p[2] + 1.0 || p[1] > q[3] + 1.0 || q[1] > p[3] + 1.0 {
+            return false;
+        }
+        let segments = |r: &Simplified| r.points.len().saturating_sub(1) as u64;
+        *tests = tests.saturating_add(segments(self).saturating_mul(segments(other)));
+        true
+    }
     /// The crossings of this route's horizontal segments with `other`'s
     /// vertical ones. `segments_cross` holds for such a pair only where
     /// each segment's line lies strictly inside the other's range (the
     /// sides it compares are that coordinate's differences, times one
     /// sign), so only those pairs are tested.
-    #[cfg(test)]
     fn across(&self, other: &Self) -> usize {
         let mut count = 0;
         for &(y, left, right, i) in &self.horizontal {
@@ -269,28 +293,85 @@ impl SimplifiedRoutes {
     /// of one and the other are tested, with every slanted segment's.
     /// It adds the segment pairs of the two routes to `tests` (for the
     /// work meter), whichever of them it tested.
-    #[cfg(test)]
-    pub(crate) fn crossings_tested(&self, i: usize, j: usize, tests: &mut u64) -> usize {
+    fn crossings_tested(&self, i: usize, j: usize, tests: &mut u64) -> usize {
         let (a, b) = (&self.routes[i], &self.routes[j]);
-        let (p, q) = (a.bounds, b.bounds);
-        if p[0] > q[2] + 1.0 || q[0] > p[2] + 1.0 || p[1] > q[3] + 1.0 || q[1] > p[3] + 1.0 {
+        if !a.overlapping(b, tests) {
             return 0;
         }
-        let segments = |r: &Simplified| r.points.len().saturating_sub(1) as u64;
-        *tests = tests.saturating_add(segments(a).saturating_mul(segments(b)));
         a.across(b) + b.across(a) + a.slanting(b)
+    }
+    /// Count each repeatedly crossing pair once. Work is bounded by the
+    /// same pair and overlapping-segment charges as total measurement.
+    /// No table proportional to the number of crossing pairs is needed.
+    pub(crate) fn double_pairs(&self) -> Result<usize, crate::diagnostics::LayoutError> {
+        use crate::meter::{self, Stage};
+        let n = self.routes.len();
+        meter::charge(meter::pair_units(n), Stage::Measurement)?;
+        let segments = self.routes.iter().map(|r| r.horizontal.len() + r.vertical.len()).sum::<usize>();
+        // Pay for the two sorted axes only after the pairwise scan has done
+        // comparable overlapping-segment work. Disjoint routes never need them.
+        let mut setup_work = (segments as u64).saturating_mul(probe_cost(segments));
+        let mut index: Option<CrossingIndex> = None;
+        let mut doubles = 0;
+        for i in 0..n {
+            let mut tests = 0;
+            doubles += match &mut index {
+                None => self.pairwise_doubles(i, &mut tests),
+                Some(index) => self.indexed_doubles(i, &index.vertical, &index.horizontal, &mut index.counts, &mut tests),
+            };
+            meter::charge(tests / meter::SEGMENT_TESTS_PER_UNIT, Stage::Measurement)?;
+            if index.is_none() && tests > 0 && segments > 0 && i + 2 < n {
+                setup_work = setup_work.saturating_sub(tests);
+                if setup_work == 0 {
+                    index = Some(CrossingIndex {
+                        vertical: self.ordered_segments(|r| &r.vertical),
+                        horizontal: self.ordered_segments(|r| &r.horizontal),
+                        counts: vec![0u8; n],
+                    });
+                }
+            }
+        }
+        Ok(doubles)
+    }
+
+    fn pairwise_doubles(&self, i: usize, tests: &mut u64) -> usize {
+        (i + 1..self.routes.len()).filter(|&j| self.crossings_tested(i, j, tests) >= 2).count()
+    }
+
+    fn indexed_doubles(&self, i: usize, vertical: &[IndexedSegment], horizontal: &[IndexedSegment], counts: &mut [u8], tests: &mut u64) -> usize {
+        let route = &self.routes[i];
+        let mut doubles = 0;
+        for (j, count) in counts.iter_mut().enumerate().skip(i + 1) {
+            let slanted = self.slanted_tested(i, j, tests);
+            *count = slanted.min(2) as u8;
+            doubles += usize::from(*count == 2);
+        }
+        if *tests == 0 {
+            return 0;
+        }
+        let mut crossed = |j| {
+            let count: &mut u8 = &mut counts[j];
+            if *count < 2 {
+                *count += 1;
+                doubles += usize::from(*count == 2);
+            }
+        };
+        // A range on one axis can also contain distant routes on the other.
+        // Bound its binary searches and visits by the row's pair and segment work.
+        let mut remaining = (self.routes.len() as u64).saturating_add(*tests);
+        if self.scan_crossings(route, &route.horizontal, vertical, |j| j > i, &mut crossed, Some(&mut remaining))
+            && self.scan_crossings(route, &route.vertical, horizontal, |j| j > i, &mut crossed, Some(&mut remaining))
+        {
+            doubles
+        } else {
+            self.pairwise_doubles(i, &mut 0)
+        }
     }
     /// `crossings_tested` without the crossings of exactly horizontal with
     /// exactly vertical segments (`straight_crossings` counts those).
     pub(crate) fn slanted_tested(&self, i: usize, j: usize, tests: &mut u64) -> usize {
         let (a, b) = (&self.routes[i], &self.routes[j]);
-        let (p, q) = (a.bounds, b.bounds);
-        if p[0] > q[2] + 1.0 || q[0] > p[2] + 1.0 || p[1] > q[3] + 1.0 || q[1] > p[3] + 1.0 {
-            return 0;
-        }
-        let segments = |r: &Simplified| r.points.len().saturating_sub(1) as u64;
-        *tests = tests.saturating_add(segments(a).saturating_mul(segments(b)));
-        if a.slanted.is_empty() && b.slanted.is_empty() {
+        if !a.overlapping(b, tests) || (a.slanted.is_empty() && b.slanted.is_empty()) {
             return 0;
         }
         a.slanting(b)
@@ -302,56 +383,98 @@ impl SimplifiedRoutes {
     /// sorted by x, give each horizontal one those strictly inside its
     /// range (`across`'s test) without visiting the others.
     pub(crate) fn straight_crossings(&self) -> usize {
-        let mut vertical: Vec<(f64, f64, f64, usize, usize)> = (self.routes.iter().enumerate())
-            .flat_map(|(r, route)| (route.vertical.iter()).map(move |&(x, top, bottom, j)| (x, top, bottom, j, r)))
-            // A NaN x passes no range test (and would break the order).
-            .filter(|v| !v.0.is_nan())
-            .collect();
-        vertical.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+        let vertical = self.ordered_segments(|r| &r.vertical);
         let mut count = 0;
-        for (r, route) in self.routes.iter().enumerate() {
-            for &(y, left, right, i) in &route.horizontal {
-                let start = vertical.partition_point(|v| v.0 <= left);
-                let inside = vertical[start..].iter().take_while(|v| v.0 < right);
-                for &(x, top, bottom, j, s) in inside {
-                    if s != r && x > left && y > top && y < bottom {
-                        let ((a, b), (c, d)) = (route.segment(i), self.routes[s].segment(j));
-                        count += usize::from(segments_cross(a, b, c, d));
+        for (i, route) in self.routes.iter().enumerate() {
+            self.scan_crossings(route, &route.horizontal, &vertical, |j| j != i, |_| count += 1, None);
+        }
+        count
+    }
+
+    /// All parallel segments, sorted by their fixed coordinate.
+    fn ordered_segments(&self, axis: impl Fn(&Simplified) -> &[(f64, f64, f64, usize)]) -> Vec<IndexedSegment> {
+        let mut segments: Vec<_> = self
+            .routes
+            .iter()
+            .enumerate()
+            .flat_map(|(r, route)| axis(route).iter().map(move |&(at, lo, hi, j)| (at, lo, hi, j, r)))
+            .filter(|s| !s.0.is_nan())
+            .collect();
+        segments.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+        segments
+    }
+
+    /// Visit each proper crossing of one route's parallel segments, in either axis.
+    fn scan_crossings(
+        &self,
+        route: &Simplified,
+        segments: &[(f64, f64, f64, usize)],
+        perpendicular: &[IndexedSegment],
+        include: impl Fn(usize) -> bool,
+        mut crossed: impl FnMut(usize),
+        mut remaining: Option<&mut u64>,
+    ) -> bool {
+        if perpendicular.is_empty() {
+            return true;
+        }
+        let probes = probe_cost(perpendicular.len());
+        for &(at, low, high, i) in segments {
+            if let Some(left) = remaining.as_deref_mut() {
+                let Some(next) = left.checked_sub(probes) else { return false };
+                *left = next;
+            }
+            let start = perpendicular.partition_point(|s| s.0 <= low);
+            for &(other_at, other_low, other_high, j, other) in perpendicular[start..].iter().take_while(|s| s.0 < high) {
+                if let Some(left) = remaining.as_deref_mut() {
+                    if *left == 0 {
+                        return false;
+                    }
+                    *left -= 1;
+                }
+                if include(other) && other_at > low && at > other_low && at < other_high {
+                    let ((a, b), (c, d)) = (route.segment(i), self.routes[other].segment(j));
+                    if segments_cross(a, b, c, d) {
+                        crossed(other);
                     }
                 }
             }
         }
-        count
+        true
     }
 }
 /// Remove duplicate points and straight continuations on an orthogonal route, preserving U-turns.
 pub fn simplify(points: &mut Vec<Point>) {
-    *points = simplified(points, |a, _, c| orthogonal(a, c));
+    simplify_in_place(points, |a, _, c| orthogonal(a, c));
 }
 
 /// Crossing measurements also accept slanted segments.
 pub(crate) fn crossing_points(points: &[Point]) -> Vec<Point> {
-    simplified(points, |a, b, c| orthogonal(a, c) || line_side(a, c, b).abs() <= EPSILON)
+    let mut points = points.to_vec();
+    simplify_in_place(&mut points, |a, b, c| orthogonal(a, c) || line_side(a, c, b).abs() <= EPSILON);
+    points
 }
 
-fn simplified(points: &[Point], aligned: impl Fn(Point, Point, Point) -> bool) -> Vec<Point> {
-    let mut out: Vec<Point> = Vec::with_capacity(points.len());
-    for &p in points {
-        if out.last().is_some_and(|q| p.distance(*q) <= EPSILON) {
+fn simplify_in_place(points: &mut Vec<Point>, aligned: impl Fn(Point, Point, Point) -> bool) {
+    // The points kept so far form a stack in the already-read prefix.
+    let mut kept = 0;
+    for i in 0..points.len() {
+        let p = points[i];
+        if kept > 0 && p.distance(points[kept - 1]) <= EPSILON {
             continue;
         }
-        while out.len() >= 2 {
-            let a = out[out.len() - 2];
-            let b = out[out.len() - 1];
+        while kept >= 2 {
+            let a = points[kept - 2];
+            let b = points[kept - 1];
             if aligned(a, b, p) && (a.distance(b) + b.distance(p) - a.distance(p)).abs() <= EPSILON {
-                out.pop();
+                kept -= 1;
             } else {
                 break;
             }
         }
-        out.push(p);
+        points[kept] = p;
+        kept += 1;
     }
-    out
+    points.truncate(kept);
 }
 
 #[cfg(test)]

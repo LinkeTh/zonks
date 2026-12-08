@@ -44,9 +44,7 @@ impl Renderer<'_> {
             "stickTopArrowHead",
             "stickBottomArrowHead",
         ]);
-        if c.look == "neo" {
-            self.draw.insert_drop_shadow();
-        }
+        self.draw.insert_drop_shadow();
         let (to_draw, backgrounds) = self.layout_messages(messages, c, &loop_widths, &index_map)?;
         self.draw_actors(&keys, false, &index_map)?;
         for (mut m, y) in to_draw {
@@ -304,10 +302,10 @@ impl Renderer<'_> {
             self.draw.dom.attr_num(root, "width", width);
         }
         let extra_title = if self.title.is_empty() { 0.0 } else { 40.0 };
-        let extra_neo = if !self.actors.is_empty() && c.look == "neo" { 30.0 } else { 0.0 };
+        let extra_actors = if self.actors.is_empty() { 0.0 } else { 30.0 };
         // Mermaid's unended lifelines run to y = 2000, far below the
         // viewBox; they end at its bottom instead (the same visible line).
-        let bottom = height + extra_neo - c.diagram_margin_y;
+        let bottom = height + extra_actors - c.diagram_margin_y;
         for &line in open_lifelines {
             self.draw.dom.attr_num(line, "y2", bottom);
         }
@@ -319,7 +317,7 @@ impl Renderer<'_> {
                 num(startx - c.diagram_margin_x),
                 num(c.diagram_margin_y + extra_title),
                 num(width),
-                num(height + extra_title + extra_neo)
+                num(height + extra_title + extra_actors)
             ),
         );
     }

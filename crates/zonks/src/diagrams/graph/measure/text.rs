@@ -8,23 +8,21 @@ use super::markdown::{
 use super::{HtmlMarkup, LabelBox, Measure, Rect};
 use crate::output::svg_text::{Align, TextLabel};
 use crate::text::fonts::Font;
-use crate::text::measure::{HtmlLayout, TextStyle, ascent_descent, html_blocks_box, html_blocks_text};
+use crate::text::measure::{HtmlLayout, HtmlText, TextStyle, ascent_descent, html_blocks_text};
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 
 impl Measure<'_> {
-    /// The text lines of a measured HTML label box (`measured`, laid out
-    /// with `fonts` for `max_width`), centred, in `family`.
+    /// The text of a measured HTML label box (`measured`, its `lines` and
+    /// `fills` laid out with `fonts`), centred, in `family`.
     pub(crate) fn text_label(
         &self,
         fonts: &dyn Fn(TextStyle) -> Result<Font>,
-        blocks: &[crate::text::measure::HtmlBlock],
-        max_width: f64,
+        (lines, fills): HtmlText,
         measured: (f64, f64, HtmlLayout),
         family: &str,
     ) -> Result<TextLabel> {
         let regular = fonts(TextStyle::default())?;
-        let (lines, fills) = html_blocks_text(self.fonts, fonts, blocks, max_width, measured)?;
         let (ascent, descent) = ascent_descent(self.fonts, regular)?;
         Ok(TextLabel {
             family: self.fonts.drawn_family(family, regular.weight, regular.italic)?,
@@ -163,12 +161,12 @@ impl Measure<'_> {
                 non_markdown_to_html(text)
             };
             let (inner, blocks) = html_lines(&html, self.config, self.icons, base, self.stylesheet, font.size)?;
-            let measured = html_blocks_box(self.fonts, &fonts, &blocks, width, min_width)?;
+            let (measured, text) = html_blocks_text(self.fonts, &fonts, &blocks, width, min_width)?;
             let (w, h, layout) = measured;
             let family = self.config["themeVariables"]["fontFamily"]
                 .as_str()
                 .context("themeVariables.fontFamily")?;
-            let text = self.text_label(&fonts, &blocks, width, measured, family)?;
+            let text = self.text_label(&fonts, text, measured, family)?;
             return Ok(LabelBox {
                 width: w,
                 height: h,
@@ -274,32 +272,19 @@ impl Measure<'_> {
         if text.is_empty() {
             return Ok(0.0);
         }
+        // Unreadable values are the defaults.
         let size = match self.config.get("fontSize") {
-            None | Some(Value::Null) => 12.0,
-            Some(Value::Number(v)) => v.as_f64().context("fontSize")?,
-            Some(Value::String(s)) => s
-                .strip_suffix("px")
-                .unwrap_or(s)
-                .parse()
-                .ok()
-                .filter(|v: &f64| v.is_finite())
-                .with_context(|| format!("fontSize {s:?} is not implemented"))?,
-            Some(other) => return Err(crate::diagnostics::unsupported_setting("fontSize", other)),
-        };
+            Some(Value::Number(v)) => v.as_f64(),
+            Some(Value::String(s)) => s.strip_suffix("px").unwrap_or(s).parse().ok(),
+            _ => None,
+        }
+        .filter(|v: &f64| v.is_finite() && *v >= 0.0)
+        .unwrap_or(12.0);
         let weight = match self.config.get("fontWeight") {
-            None | Some(Value::Null) => 400,
-            Some(Value::Number(v)) => v.as_u64().filter(|w| (1..=1000).contains(w)).context("fontWeight")? as u16,
-            Some(other) => {
-                return Err(crate::diagnostics::unsupported_setting("fontWeight", other));
-            }
+            Some(Value::Number(v)) => v.as_u64().filter(|w| (1..=1000).contains(w)).map_or(400, |w| w as u16),
+            _ => 400,
         };
-        let family = match self.config.get("fontFamily") {
-            None | Some(Value::Null) => "Arial",
-            Some(Value::String(s)) => s.as_str(),
-            Some(other) => {
-                return Err(crate::diagnostics::unsupported_setting("fontFamily", other));
-            }
-        };
+        let family = self.config.get("fontFamily").and_then(Value::as_str).unwrap_or("Arial");
         let (width, _, _) = crate::text::measure::calculate_text_dimensions(self.fonts, text, family, size, weight)?;
         Ok(width)
     }

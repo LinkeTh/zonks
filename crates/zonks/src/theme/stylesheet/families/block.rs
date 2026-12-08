@@ -1,6 +1,6 @@
 //! `diagrams/block/styles.ts`.
 use super::flowchart::fade;
-use super::palette::{color_slot_count, is_color_theme, palette, safe_look};
+use super::palette::{color_slot_count, is_color_theme, palette};
 use super::{ICON_STYLES, Options, Res, Sheet};
 use crate::theme::vars::key as K;
 use crate::theme::vars::{nullish, or, to_string};
@@ -47,13 +47,12 @@ fn colors(s: &mut Sheet, o: &Options) -> Res<()> {
     if !is_color_theme(&o.get(K::THEME), &border) {
         return Ok(());
     }
-    let look = safe_look(&o.get(K::LOOK));
     let borders = palette(&border)?.unwrap_or_default();
     let fills = palette(&o.get(K::BKG_COLOR_ARRAY))?;
     for i in 0..color_slot_count(&o.get(K::THEME_COLOR_LIMIT), &border) {
         let fill = fills.as_ref().map_or(String::new(), |f| format!("fill:{};", f[i % f.len()]));
         s.rule(
-            &format!(r#"[data-look="{look}"][data-color-id="color-{i}"].node rect.composite"#),
+            &format!(r#"[data-look][data-color-id="color-{i}"].node rect.composite"#),
             &format!("stroke:{};{fill}", borders[i % borders.len()]),
         )?;
     }

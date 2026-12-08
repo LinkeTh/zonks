@@ -38,11 +38,12 @@ pub(super) fn attribute(
     attach: &crate::attach::Attach<'_>,
     placement: &crate::attach::Placement,
     routed: bool,
-    index: &SceneIndex,
+    ports: (&Docks, &SceneIndex),
     routes: &BTreeMap<(EdgeId, ScopeId), Vec<Point>>,
     probe: &crate::attribution::RouteProbe,
     record: &mut crate::attribution::CandidateRecord,
 ) {
+    let (docks, index) = ports;
     let crate::attach::Placement {
         geometries,
         scene,
@@ -109,6 +110,7 @@ pub(super) fn attribute(
             let key = (edge.edge, segment.scope);
             let reversed = matches!((source, target), (Some(a), Some(b)) if b < a);
             let (upper, lower) = if reversed { (target, source) } else { (source, target) };
+            let placed = geometries[&segment.scope].record.get().expect("scope records exist with the feature");
             record.edges.push(EdgeRecord {
                 edge: edge.edge,
                 scope: segment.scope,
@@ -116,11 +118,26 @@ pub(super) fn attribute(
                 lower,
                 reversed,
                 labeled: reservations.contains_key(&edge.edge),
+                docks: [true, false].map(|source| docks.get(segment, source).map(|p| (p.side, p.dock.point))),
+                order_segments: placed.order_segments.get(&edge.edge).cloned().unwrap_or_default(),
+                carrier: reservations
+                    .get(&edge.edge)
+                    .filter(|l| l.scope == segment.scope)
+                    .map(|l| crate::attribution::CarrierRecord {
+                        rank: placed.label_ranks.get(&edge.edge).copied(),
+                        envelope: l.envelope,
+                        start: l.carrier_start,
+                        end: l.carrier_end,
+                    }),
                 method: probe.methods.get(&key).cloned().unwrap_or_default(),
                 flags: probe.flags.get(&key).cloned().unwrap_or_default(),
                 middles: probe.middles.get(&key).map_or(vec![], |m| m.iter().map(|r| 2 * r).collect()),
             });
         }
+    }
+    // After the edges: only connectors with order segments can mismatch.
+    if let Some(events) = record.stages.get("routed") {
+        record.first_mismatch = record.mismatch(events);
     }
 }
 

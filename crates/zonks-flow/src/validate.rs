@@ -27,7 +27,7 @@ mod sides;
 mod terminals;
 
 pub(crate) use boxes::Boxes;
-pub(crate) use lookup::{Area, Extent, Labels, Lines, covers, first, same_coordinate, span_ends};
+pub(crate) use lookup::{Area, Extent, Labels, Lines, first, same_coordinate, span_ends};
 use routes::{common_run, crowded_ends, flat_docking, same_marker, shares_terminal};
 
 /// The largest conservative layout extent `input` accepts (see there).
@@ -264,9 +264,22 @@ pub fn input(graph: &MeasuredGraph, options: &LayoutOptions) -> Result<(), Layou
     // row and one column) keeps them there.
     let extent = layout_extent(graph, options);
     if extent.is_nan() || extent > MAX_EXTENT {
-        issue(format!(
-            "Measured dimensions, spacing and spans exceed the supported layout extent {MAX_EXTENT}"
-        ));
+        let mut diagnostic = Diagnostic::new(
+            "invalid-input",
+            format!("Measured dimensions, spacing and spans exceed the supported layout extent {MAX_EXTENT}"),
+        );
+        let unit = options.rank_spacing + options.edge_clearance * 4.0;
+        if let Some(edge) = sem.edges.iter().filter(|e| e.min_span > 1).find(|e| {
+            let span = f64::from(e.min_span);
+            span * unit > MAX_EXTENT || extent - (span - 1.0) * unit <= MAX_EXTENT
+        }) {
+            diagnostic.edge = Some(edge.id);
+            diagnostic.provenance = edge.source_span.clone();
+            diagnostic
+                .message
+                .push_str(&format!(" (minimum span {} on {:?})", edge.min_span, edge.id));
+        }
+        issues.push(diagnostic);
     }
     if issues.is_empty() {
         Ok(())
@@ -520,7 +533,7 @@ pub fn scene(graph: &MeasuredGraph, options: &LayoutOptions, scene: &LayoutScene
         d.scope = context_scope.get();
         errors.push(d);
     };
-    if !covers(graph, scene) {
+    if !lookup::covers(graph, scene) {
         return Err(LayoutError::InvalidGeometry(vec![Diagnostic::new(
             "coverage",
             "Scene identities do not match the semantic graph",
@@ -561,30 +574,25 @@ pub fn scene(graph: &MeasuredGraph, options: &LayoutOptions, scene: &LayoutScene
             if let Some((a, b, d, span)) = span_ends(&hierarchy, edge, &same_rank)
                 && (boxes.placement(a).0.abs_diff(boxes.placement(b).0) < u64::from(span) || boxes.overlap_along(a, b, d))
             {
-                issue("minimum-span", format!("Minimum span violated for {:?}", edge.edge));
+                context_edge.set(Some(edge.edge));
+                context_scope.set(Some(hierarchy.layout_owner(edge)));
+                issue(
+                    "minimum-span",
+                    format!("Minimum span {span} violated for {:?} between {a:?} and {b:?}", edge.edge),
+                );
+                context_edge.set(None);
+                context_scope.set(None);
             }
         }
     }
-    let expected_labels: BTreeSet<_> = graph
-        .semantic
-        .edges
-        .iter()
-        .filter(|e| e.visible && boxes.measured_edges[&e.id].label.is_some())
-        .map(|e| e.id)
-        .collect();
-    let labels: BTreeSet<_> = scene.labels.iter().map(|l| l.edge).collect();
-    // An invisible edge's label may appear (on its label vertex), at most once.
-    let hidden = |e: &EdgeId| graph.semantic_edge(*e).is_some_and(|s| !s.visible) && boxes.measured_edges.get(e).is_some_and(|m| m.label.is_some());
-    if !expected_labels.is_subset(&labels) || labels.iter().any(|e| !expected_labels.contains(e) && !hidden(e)) || labels.len() != scene.labels.len()
-    {
-        issue(
-            "label-coverage",
-            "Each visible measured edge label must appear once (an invisible one at most once)".into(),
-        );
+    let expected_labels: BTreeSet<_> = graph.edges.iter().filter(|e| e.label.is_some()).map(|e| e.id).collect();
+    let actual_labels: BTreeSet<_> = scene.labels.iter().map(|l| l.edge).collect();
+    if expected_labels != actual_labels || actual_labels.len() != scene.labels.len() {
+        issue("label-coverage", "Each measured edge label must appear once".into());
     }
     let labels = Labels::new(scene.labels.iter().collect(), options.edge_clearance);
     for (i, label) in scene.labels.iter().enumerate() {
-        if !expected_labels.contains(&label.edge) && !hidden(&label.edge) {
+        if !expected_labels.contains(&label.edge) {
             continue;
         }
         boxes.label(

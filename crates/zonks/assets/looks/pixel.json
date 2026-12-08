@@ -1,0 +1,14 @@
+{
+ "name": "pixel",
+ "description": "Study E: the default shapes stepped on a 5 px grid.",
+ "rules": [
+  {
+   "pixel": {
+    "grid": 5
+   }
+  }
+ ],
+ "css": [
+  "[data-look=\"pixel\"].node rect,[data-look=\"pixel\"].node polygon,[data-look=\"pixel\"].node circle,[data-look=\"pixel\"].node ellipse,[data-look=\"pixel\"].node path{shape-rendering:crispEdges;}"
+ ]
+}

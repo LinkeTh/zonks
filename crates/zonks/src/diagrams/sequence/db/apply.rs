@@ -18,7 +18,7 @@ impl SequenceDb {
             Some((_, t)) if !t.is_empty() => Some(t.trim_matches(js_space).to_owned()),
             _ => None,
         };
-        if !css_supports_color(&color)? {
+        if !css_supports_color(&color) {
             color = "transparent".into();
             title = Some(text.trim_matches(js_space).to_owned());
         }
@@ -161,31 +161,12 @@ fn set_entry(map: &mut Vec<(String, usize)>, key: &str, value: usize) {
 }
 
 /// `CSS.supports('color', value)` for `parseBoxData`'s candidates (a word
-/// or an `rgb()`/`hsl()` function); values whose answer depends on the
-/// browser's colour vocabulary beyond the named colours fail explicitly.
-fn css_supports_color(value: &str) -> Res<bool> {
-    let lower = value.to_ascii_lowercase();
-    if lower.starts_with("rgb") || lower.starts_with("hsl") {
-        // Legacy comma syntax: `rgb[a](n, n, n[, a])`, `hsl[a](h, s%, l%[, a])`.
-        static FUNCTIONS: std::sync::LazyLock<[regex::Regex; 2]> = std::sync::LazyLock::new(|| {
-            let n = r"[+-]?(?:\d+\.?\d*|\.\d+)";
-            let alpha = format!(r"(?:\s*,\s*{n}%?)?");
-            let rgb = format!(r"^rgba?\(\s*{n}\s*,\s*{n}\s*,\s*{n}{alpha}\s*\)$");
-            let hsl = format!(r"^hsla?\(\s*{n}\s*,\s*{n}%\s*,\s*{n}%{alpha}\s*\)$");
-            [rgb, hsl].map(|pattern| regex::Regex::new(&pattern).expect("colour function regex"))
-        });
-        if FUNCTIONS.iter().any(|re| re.is_match(&lower)) {
-            return Ok(true);
-        }
-        return Err(format!("box colour {value} is not implemented"));
-    }
-    if lower.is_empty() {
-        return Ok(false);
-    }
-    if zonks_html::style_attribute::is_named_colour(&lower) || matches!(lower.as_str(), "transparent" | "currentcolor") {
-        return Ok(true);
-    }
-    const BROWSER_DEPENDENT: &[&str] = &[
+/// or an `rgb()`/`hsl()` function): a colour function, a named colour or
+/// a CSS-wide or system colour keyword, taken as written.
+fn css_supports_color(value: &str) -> bool {
+    const KEYWORDS: &[&str] = &[
+        "transparent",
+        "currentcolor",
         "inherit",
         "initial",
         "unset",
@@ -233,8 +214,9 @@ fn css_supports_color(value: &str) -> Res<bool> {
         "windowframe",
         "windowtext",
     ];
-    if BROWSER_DEPENDENT.contains(&lower.as_str()) {
-        return Err(format!("box colour keyword {value} is not implemented"));
-    }
-    Ok(false)
+    let lower = value.to_ascii_lowercase();
+    // A word such as `rgbfoo` is no function.
+    ((lower.starts_with("rgb") || lower.starts_with("hsl")) && lower.ends_with(')'))
+        || zonks_html::style_attribute::is_named_colour(&lower)
+        || KEYWORDS.contains(&lower.as_str())
 }

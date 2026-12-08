@@ -18,7 +18,12 @@ pub(crate) struct Repairs {
     placement: Placement,
     /// Every loop on its documented side (`spacing::end_sides` without
     /// spilling): the engine's last repair when no candidate succeeds.
+    /// This pass also turns the grid borders that topology repairs name
+    /// (`apply`).
     pub documented_loops: bool,
+    /// The layout's outline searches (no repair state): the repairs reach
+    /// every question of a node side's room (`spacing::end_sides`).
+    pub diagonals: crate::docks::Diagonals,
 }
 impl Repairs {
     pub fn new(placement: Placement) -> Self {
@@ -59,8 +64,12 @@ impl Repairs {
                     let scope = h[d.scope].layout;
                     *self.edges.entry((scope, edge)).or_default() += 1;
                     for p in h.portals.iter().filter(|p| p.edge == edge) {
-                        // A grid border follows its connector's requested side.
-                        if self.placement == Placement::Layered {
+                        // A grid border follows its connector's requested side,
+                        // except in the last pass (`documented_loops`), where
+                        // the border turns too: a failure there reports the
+                        // spilled layout's error, so turning cannot cost a layout
+                        // (measured: authored cells fail without it).
+                        if self.placement == Placement::Layered || self.documented_loops {
                             *self.portals.entry(p.id).or_default() += 1;
                         }
                         self.invalidate(h, h.scope(Some(p.group)));
@@ -116,4 +125,42 @@ fn rotate(mut side: Side, times: usize) -> Side {
         };
     }
     side
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// A topology repair turns a grid's border only in the last pass
+    /// (`documented_loops`), whose `Repairs` keep the layout's placement.
+    #[test]
+    fn a_grid_border_turns_only_in_the_documented_loops_pass() {
+        let mut g = MeasuredGraph::default();
+        g.add_group(Group::new(100), GroupMeasurement::new(100));
+        let mut inner = Node::new(1);
+        inner.parent = Some(GroupId(100));
+        g.add_node(inner, NodeMeasurement::new(1, 60.0, 30.0));
+        g.add_node(Node::new(0), NodeMeasurement::new(0, 60.0, 30.0));
+        g.add_edge(
+            Edge::new(0, Endpoint::Node(NodeId(0)), Endpoint::Node(NodeId(1))),
+            EdgeMeasurement::new(0),
+        );
+        let h = Hierarchy::build(&g, &LayoutOptions::default()).unwrap();
+        let portal = h.portals.iter().find(|p| p.edge == EdgeId(0)).unwrap().id;
+        let demand = LayoutFeedback::NeedTopologyRevision(TopologyDemand {
+            scope: ScopeId(0),
+            edge: Some(EdgeId(0)),
+            reason: String::new(),
+        });
+        let turned = |placement: Placement, documented_loops: bool| {
+            let mut repairs = Repairs::new(placement);
+            repairs.documented_loops = documented_loops;
+            repairs.apply(&h, &demand);
+            assert_eq!(repairs.placement(), placement);
+            repairs.turned(portal)
+        };
+        assert!(turned(Placement::Layered, false));
+        assert!(!turned(Placement::Cells, false));
+        assert!(turned(Placement::Cells, true));
+        assert!(!turned(Placement::Grid, false));
+        assert!(turned(Placement::Grid, true));
+    }
 }

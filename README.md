@@ -27,7 +27,7 @@ out by zonks' own layout engine, [zonks-flow](https://github.com/LinkeTh/zonks/b
 [IDE plugin](https://plugins.jetbrains.com/plugin/36656-zonks-mermaid) ·
 [Changelog](https://github.com/LinkeTh/zonks/blob/main/CHANGELOG.md)
 
-> **Pre-alpha (0.1.2).** Expect bugs. Output, the library API and the command line may still change.
+> **Alpha (0.2.0).** Expect bugs. Output, the library API and the command line may still change.
 
 ## Install
 
@@ -42,7 +42,7 @@ The library:
 
 ```toml
 [dependencies]
-zonks = "0.1.2"
+zonks = "0.2.0"
 ```
 
 JavaScript hosts (browsers, Web Workers, Node): `npm install @zonks/wasm`.
@@ -145,7 +145,7 @@ Rust 1.95 or later. The playground and the desktop app have their own build inst
 
 ## Contributing
 
-zonks is pre-alpha. Bug reports are welcome as
+zonks is alpha. Bug reports are welcome as
 [GitHub issues](https://github.com/LinkeTh/zonks/issues); please include the diagram source and the zonks version.
 
 ## License

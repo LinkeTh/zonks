@@ -10,7 +10,7 @@ mod parser;
 pub(crate) use paint::svg;
 
 use crate::svg::Bounds;
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Result, bail, ensure};
 use db::Db;
 use serde_json::Value;
 
@@ -58,15 +58,11 @@ pub(crate) struct Conf {
 
 /// The configuration.
 pub(crate) fn conf(c: &Value) -> Result<Conf> {
-    let n = |k: &str| -> Result<f64> {
-        c.get(k)
-            .and_then(Value::as_f64)
-            .with_context(|| format!("non-numeric architecture.{k} is not implemented"))
-    };
+    let n = |k: &str| crate::config::number_or_default(c.get(k), &format!("architecture.{k}"));
     Ok(Conf {
-        padding: n("padding")?,
-        icon_size: n("iconSize")?,
-        font_size: n("fontSize")?,
+        padding: n("padding"),
+        icon_size: n("iconSize"),
+        font_size: n("fontSize"),
         use_max_width: c.get("useMaxWidth").is_none_or(crate::config::js::truthy),
     })
 }

@@ -20,14 +20,6 @@ fn flowchart_inputs_outside_the_verified_subset_fail_or_stay_escaped() {
     assert!(render(json!({}), "flowchart TD\n  A[Hello]:::x\n  classDef x border:5px solid red\n").is_ok());
     // Fractional font sizes need Blink's line-height rounding.
     assert!(render(json!({}), "flowchart TD\n  A[Hello]:::x\n  classDef x font-size:16.1px\n").is_err());
-    // JavaScript number literals roughjs would read differently.
-    assert!(
-        render(
-            json!({"look": "handDrawn", "handDrawnSeed": 1}),
-            "flowchart TD\n  A[Hello]\n  style A stroke-dasharray:0b10 0o10\n"
-        )
-        .is_err()
-    );
     // An icon shape without an icon paints no fallback icon upstream.
     assert!(render(json!({}), "flowchart TB\n  A@{ shape: icon, label: \"Hi\" }\n").is_err());
     // themeCSS comments need CSS tokenization.
@@ -54,10 +46,10 @@ fn errors_name_the_cause_and_where_it_happened() {
         session.initialize(Some(&config));
         session.render_svg(source, "e").unwrap_err()
     };
-    // An unsupported node style: the node's id, position and stage.
+    // A failing node label: the node's id, position and stage.
     let e = render(
         json!({}),
-        "flowchart TD\n  A[Start] --> B\n  B --> C@{ shape: bow-rect, label: \"x\" }\n  style C stroke-dasharray:0x5\n",
+        "flowchart TD\n  A[Start] --> B\n  B --> C@{ shape: bow-rect, label: \"$$\\frac{$$\" }\n",
     );
     assert_eq!(e.category, ErrorCategory::Unsupported);
     // The message is the cause; the sites are fields, and `Display`
@@ -96,7 +88,7 @@ fn errors_name_the_cause_and_where_it_happened() {
     assert_eq!(e.sites.diagram.as_deref(), Some("pie"), "{e:?}");
     assert_eq!(e.sites.configured, ["maxTextSize", "theme"]);
     // Once configured, errors report the processed diagram and all user settings.
-    let e = render(json!({"securityLevel": "sandbox"}), source);
+    let e = render(json!({"securityLevel": "bogus"}), source);
     assert_eq!(e.category, ErrorCategory::Unsupported);
     assert_eq!(e.sites.config.as_deref(), Some("securityLevel"));
     assert_eq!(e.sites.diagram.as_deref(), Some("flowchart"));
@@ -111,11 +103,11 @@ fn errors_name_the_cause_and_where_it_happened() {
     // the label naming `B` do not move them.
     let e = render(
         json!({}),
-        "flowchart TD\n  %% B is special\n  A[\"B\"] --> C\n  C --> B@{ shape: bow-rect }\n  style B stroke-dasharray:0x5\n",
+        "flowchart TD\n  %% B is special\n  A[\"B\"] --> C\n  C --> B@{ shape: bow-rect, label: \"$$\\frac{$$\" }\n",
     );
     assert_eq!(at(&e), Some((4, 9)), "{e:?}");
     // The failing one of two edges between the same nodes.
-    let e = render(json!({}), "flowchart TD\n  A --> B\n  A e1@--> B\n  e1@{ animation: [slow] }\n");
+    let e = render(json!({}), "flowchart TD\n  A --> B\n  A e1@-->|\"$$\\frac{$$\"| B\n");
     assert_eq!(e.sites.edge.as_ref().map(|e| e.id.as_str()), Some("e1"), "{e:?}");
     assert_eq!(at(&e).map(|l| l.0), Some(3), "{e:?}");
     // A failing statement: its own position.
@@ -131,11 +123,11 @@ fn errors_name_the_cause_and_where_it_happened() {
     // The dagre path names the element too.
     let e = render(
         json!({"layout": "dagre"}),
-        "flowchart TD\n  A --> B@{ shape: bow-rect }\n  style B stroke-dasharray:0x5\n",
+        "flowchart TD\n  A --> B@{ shape: bow-rect, label: \"$$\\frac{$$\" }\n",
     );
     assert_eq!(e.sites.node.as_deref(), Some("B"));
     // Ids are unique per element kind: edge `e1` is not node `e1`.
-    let e = render(json!({}), "flowchart TD\n  e1\n  A e1@--> B\n  e1@{ animation: [slow] }\n");
+    let e = render(json!({}), "flowchart TD\n  e1\n  A e1@-->|\"$$\\frac{$$\"| B\n");
     assert_eq!(at(&e).map(|l| l.0), Some(3), "{e}");
     // A syntax error at the end of the input.
     for source in ["flowchart TD\nA[", "flowchart TD\nA[\n"] {
@@ -323,15 +315,16 @@ fn negative_spacing_and_ignored_settings_render() {
         session.render_svg(source, "e").map_err(|e| e.message)
     };
     // A negative spacing is none (other renderers accept it): every negative
-    // value lays out alike, closer than the default. (A `0` is unset under
-    // Mermaid's `||` and takes the default.)
+    // value lays out alike, closer than Mermaid's default of 50 (zonks's own
+    // default is below a connector's stubs, which then set the gap alike).
+    // (A `0` is unset under Mermaid's `||` and takes the default.)
     let source = "flowchart TD; A --> B";
     for key in ["nodeSpacing", "rankSpacing"] {
         let small = render(json!({"flowchart": {key: -1}}), source).unwrap();
         assert_eq!(render(json!({"flowchart": {key: -1000}}), source).unwrap(), small, "{key}");
     }
-    let default = render(json!({}), source).unwrap();
-    assert_ne!(render(json!({"flowchart": {"rankSpacing": -1}}), source).unwrap(), default);
+    let wide = render(json!({"flowchart": {"rankSpacing": 50}}), source).unwrap();
+    assert_ne!(render(json!({"flowchart": {"rankSpacing": -1}}), source).unwrap(), wide);
     // The top-level setting, read by every family.
     assert!(render(json!({"nodeSpacing": -2}), "stateDiagram-v2\n  A --> B\n").is_ok());
     assert!(render(json!({"er": {"rankSpacing": -5}}), "erDiagram\n  A ||--o{ B : has\n").is_ok());

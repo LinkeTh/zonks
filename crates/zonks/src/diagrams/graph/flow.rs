@@ -75,16 +75,11 @@ pub(super) fn graph(data: &LayoutData, items: &[Item], lanes: &[usize]) -> flow:
                         m.size = flow::Size::new(*w, *h);
                         if *diamond { flow::Shape::Diamond } else { flow::Shape::Rectangle }
                     }
-                    Outline::Polygon(points) => {
-                        let x = points.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
-                        let y = points.iter().map(|p| p.1).fold(f64::INFINITY, f64::min);
-                        flow::Shape::Polygon(
-                            points
-                                .iter()
-                                .map(|p| flow::Point::new(((p.0 - x) / w).clamp(0.0, 1.0), ((p.1 - y) / h).clamp(0.0, 1.0)))
-                                .collect(),
-                        )
+                    Outline::BodyPolygon { w, h, points } => {
+                        m.size = flow::Size::new(*w, *h);
+                        polygon(points, *w, *h)
                     }
+                    Outline::Polygon(points) => polygon(points, w, h),
                 };
                 m.margins = flow::Insets {
                     left: (w - m.size.width).max(0.0) / 2.0,
@@ -99,6 +94,18 @@ pub(super) fn graph(data: &LayoutData, items: &[Item], lanes: &[usize]) -> flow:
         }
     }
     graph
+}
+
+/// A polygon outline in its `w` × `h` box, as unit coordinates.
+fn polygon(points: &[(f64, f64)], w: f64, h: f64) -> flow::Shape {
+    let x = points.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
+    let y = points.iter().map(|p| p.1).fold(f64::INFINITY, f64::min);
+    flow::Shape::Polygon(
+        points
+            .iter()
+            .map(|p| flow::Point::new(((p.0 - x) / w).clamp(0.0, 1.0), ((p.1 - y) / h).clamp(0.0, 1.0)))
+            .collect(),
+    )
 }
 
 /// `graph` laid out by zonks-flow, validated, with the paint order: per
@@ -122,7 +129,7 @@ pub(super) fn apply(
     let result = flow::layout(request)?;
     #[cfg(feature = "trace")]
     crate::inspect::record_candidates(&result);
-    // zonks-flow validates every scene it returns (`validate::scene`).
+    // zonks-flow validates every scene it returns in a debug build (`validate::scene`); a release build trusts it.
     let node = indexed(&result.scene.nodes, items.len(), |n| n.id.0 as usize);
     let node_box = |i| node(i).map(|n| n.bounds);
     let group = indexed(&result.scene.groups, items.len(), |g| g.id.0 as usize);
@@ -166,6 +173,7 @@ pub(super) fn apply(
                         let (ow, oh) = match outline {
                             Outline::Circle(radius) => (radius * 2.0, radius * 2.0),
                             Outline::Ellipse { rx, ry } => (rx * 2.0, ry * 2.0),
+                            Outline::BodyPolygon { w, h, .. } => (*w, *h),
                             _ => (0.0, 0.0),
                         };
                         (r.width - size.width.max(ow), r.height - size.height.max(oh))
@@ -210,12 +218,15 @@ pub(super) fn apply(
                     &endpoints
                 }
             };
-            // A label without a laid-out box (zero width, as `<br>` alone, or
-            // on an invisible link without a label vertex, such as a loop)
-            // sits at the middle of its path.
-            let label = label(i)
-                .map(|l| l.bounds.center())
-                .or_else(|| (!e.label.is_empty()).then(|| route_midpoint(points)).flatten());
+            let label = match label(i) {
+                Some(l) => Some(l.bounds.center()),
+                None if graph.edge(flow::EdgeId(i as u32)).label.is_some() => {
+                    anyhow::bail!("missing measured label for edge {}", e.id)
+                }
+                // A zero-area label such as a lone line break still needs a paint anchor.
+                None if !e.label.is_empty() => route_midpoint(points),
+                None => None,
+            };
             let line: Vec<P> = points.iter().map(|p| P { x: p.x, y: p.y }).collect();
             let (curve, radius) = match grid_curve {
                 // The grid's curve on every routed edge.

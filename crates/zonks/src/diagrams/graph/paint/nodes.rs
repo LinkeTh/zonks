@@ -12,13 +12,10 @@ use crate::svg::common::number as n;
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 
-/// `themeVariables.nodeShadow`: small nodes take the small drop shadow.
-fn node_shadow(config: &Value) -> Result<bool> {
-    match &config["themeVariables"]["nodeShadow"] {
-        Value::Null | Value::Bool(false) => Ok(false),
-        Value::Bool(true) => Ok(true),
-        other => Err(crate::diagnostics::unsupported_setting("themeVariables.nodeShadow", other)),
-    }
+/// `themeVariables.nodeShadow`: small nodes take the small drop shadow
+/// (only `true` turns it on).
+fn node_shadow(config: &Value) -> bool {
+    config["themeVariables"]["nodeShadow"] == Value::Bool(true)
 }
 
 /// `stampColorSlot`: the `data-color-id` attribute of a coloured element
@@ -43,7 +40,6 @@ pub(crate) fn color_slot_id(config: &Value, color_index: Option<usize>) -> Optio
 
 /// One node as `insertNode` (or, `bare`, the shape handler called directly:
 /// no `data-look` and no position) draws it, outside the tree.
-#[expect(clippy::too_many_arguments)]
 pub(crate) fn paint_node(
     dom: &mut Dom,
     config: &Value,
@@ -51,7 +47,6 @@ pub(crate) fn paint_node(
     node: &LayoutNode,
     measured: &MeasuredNode,
     placed: &PlacedNode,
-    background: bool,
     bare: bool,
 ) -> Result<NodeId> {
     let look = node.look.as_ref().and_then(Value::as_str).unwrap_or("");
@@ -65,28 +60,14 @@ pub(crate) fn paint_node(
         Some("stateStart" | "stateEnd")
     ) {
         "node default".to_owned()
-    } else if look == "handDrawn" && node.shape == "rectWithTitle" {
-        // `rectWithTitle` writes its own classes in every look (the
-        // classic look reaches the same text through `getNodeClasses`).
-        let classes = if node.css_classes.is_empty() {
-            "node default".to_owned()
-        } else {
-            format!("node {}", node.css_classes)
-        };
-        classes.trim_matches(crate::parse::js_space).to_owned()
     } else {
         // `getNodeClasses(node)`: `extra` is empty; `insertNode` adds
         // `clickable` for nodes with a callback.
         let callback = node.class_box.as_ref().is_some_and(|c| c.have_callback == Some(true));
         ensure!(!callback || node.link.is_none(), "linked out with callbacks are not implemented");
-        format!(
-            "{} {} {}",
-            if look == "handDrawn" { "rough-node" } else { "node" },
-            node.css_classes,
-            if callback { " clickable" } else { "" }
-        )
-        .trim_matches(crate::parse::js_space)
-        .to_owned()
+        format!("node {} {}", node.css_classes, if callback { " clickable" } else { "" })
+            .trim_matches(crate::parse::js_space)
+            .to_owned()
     };
     // `insertNode`: the tooltip is the shape's `title`, decoded to its
     // characters; the final DOMPurify pass keeps what passes its checks of
@@ -130,9 +111,7 @@ pub(crate) fn paint_node(
             dom.attr(g, "data-color-id", slot.as_str());
         }
         if !bare {
-            if !background {
-                dom.attr(g, "data-look", look);
-            }
+            dom.attr(g, "data-look", look);
             if measured.color_slot_after_look
                 && let Some(slot) = color_slot_id(config, node.color_index)
             {
@@ -147,9 +126,15 @@ pub(crate) fn paint_node(
         }
         (g, g)
     };
+    let look = (!bare).then(|| crate::looks::of(config)).filter(|l| !l.rules.is_empty());
+    let face = || face_colour(config, &measured.node_styles);
+    let from = dom.children(g).len();
     match grown_scale(measured, placed) {
         Some(scale) => paint_grown_shape(dom, g, config, id, node, measured, dom_id, scale)?,
         None => paint_shape(dom, g, config, id, node, measured, dom_id)?,
+    }
+    if let Some(look) = look {
+        super::look::apply(dom, g, from, look, &face(), node.c4.is_none());
     }
     let (lx, ly) = measured.label_translate;
     if !measured.labelled {
@@ -174,9 +159,26 @@ pub(crate) fn paint_node(
         append_html_label(dom, group, label, "nodeLabel", measured.label_background, &measured.label_styles)?;
     }
     if let Painted::Split { after, .. } = &measured.painted {
+        let from = dom.children(g).len();
         dom.append_fragment(g, after);
+        if let Some(look) = look {
+            super::look::apply(dom, g, from, look, &face(), node.c4.is_none());
+        }
     }
     Ok(element)
+}
+
+/// A node's face colour: its own `fill` style, else the theme's `mainBkg`.
+fn face_colour(config: &Value, node_styles: &str) -> String {
+    node_styles
+        .split(';')
+        .filter_map(|d| d.split_once(':'))
+        .filter(|(k, _)| k.trim() == "fill")
+        .map(|(_, v)| v.trim().trim_end_matches("!important").trim().to_owned())
+        .next_back()
+        .filter(|v| !v.is_empty())
+        .or_else(|| config.pointer("/themeVariables/mainBkg").and_then(Value::as_str).map(str::to_owned))
+        .unwrap_or_else(|| "white".to_owned())
 }
 
 /// How the layout grew a node beyond its measured outline to give each
@@ -189,6 +191,7 @@ pub(crate) fn grown_scale(measured: &MeasuredNode, placed: &PlacedNode) -> Optio
     let (ow, oh) = match measured.outline {
         Outline::Circle(r) => (r * 2.0, r * 2.0),
         Outline::Ellipse { rx, ry } => (rx * 2.0, ry * 2.0),
+        Outline::BodyPolygon { w, h, .. } => (w, h),
         _ => (measured.width, measured.height),
     };
     let (sx, sy) = (grown_factor(placed.grown.0, ow), grown_factor(placed.grown.1, oh));
@@ -198,7 +201,7 @@ pub(crate) fn grown_scale(measured: &MeasuredNode, placed: &PlacedNode) -> Optio
 /// The factor an outline `outline` long grew by `grown`. Only the layout's
 /// growth scales, which is at least one port pitch (half a clearance): a
 /// placed size that differs from the painted one by a fraction of a pixel
-/// (a hand-drawn outline, a state end) stays as measured.
+/// (a state end) stays as measured.
 pub(super) fn grown_factor(grown: f64, outline: f64) -> f64 {
     if outline > 0.0 && grown > 0.5 {
         (outline + grown) / outline
@@ -253,7 +256,7 @@ fn paint_shape(dom: &mut Dom, g: NodeId, config: &Value, id: &str, node: &Layout
             dom.append_fragment(g, svg);
         }
         Painted::StateEnd { body } => {
-            let shadow = node_shadow(config)?;
+            let shadow = node_shadow(config);
             let outer = dom.append_with(g, "g", &[("class", "outer-path")]);
             if shadow {
                 dom.attr(outer, "style", format!("filter:url(#{id}-drop-shadow-small)"));
@@ -263,7 +266,7 @@ fn paint_shape(dom: &mut Dom, g: NodeId, config: &Value, id: &str, node: &Layout
         Painted::StateStart => {
             // Small nodes take the small drop shadow when the theme
             // has node shadows.
-            let shadow = node_shadow(config)?;
+            let shadow = node_shadow(config);
             let circle = dom.append_with(g, "circle", &[("class", "state-start"), ("r", "7"), ("width", "14"), ("height", "14")]);
             if shadow {
                 dom.attr(circle, "style", format!("filter:url(#{id}-drop-shadow-small)"));
@@ -505,17 +508,13 @@ pub(super) fn gradient_defs(dom: &mut Dom, parent: NodeId, config: &Value, id: &
         return Ok(());
     }
     // `attr(name, value)`: `null`/`undefined` removes the attribute.
-    let color = |key: &str| -> Result<Option<String>> {
-        Ok(match config.pointer(&format!("/themeVariables/{key}")) {
-            None | Some(Value::Null) => None,
-            Some(Value::String(c)) => Some(c.clone()),
-            Some(Value::Number(v)) => Some(n(v.as_f64().context("number")?)),
-            Some(other) => {
-                return Err(crate::diagnostics::unsupported_setting(&format!("themeVariables.{key}"), other));
-            }
-        })
+    // Another type removes it too.
+    let color = |key: &str| match config.pointer(&format!("/themeVariables/{key}")) {
+        Some(Value::String(c)) => Some(c.clone()),
+        Some(Value::Number(v)) => v.as_f64().map(n),
+        _ => None,
     };
-    let (start, stop) = (color("gradientStart")?, color("gradientStop")?);
+    let (start, stop) = (color("gradientStart"), color("gradientStop"));
     let gradient = dom.append_with(
         parent,
         "linearGradient",

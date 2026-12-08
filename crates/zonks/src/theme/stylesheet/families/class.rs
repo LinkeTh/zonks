@@ -1,5 +1,5 @@
 //! `diagrams/class/styles.js`.
-use super::palette::{color_slot_count, is_color_theme, palette, safe_look};
+use super::palette::{color_slot_count, is_color_theme, palette};
 use super::{ICON_STYLES, Options, Res, Sheet};
 use crate::theme::vars::key as K;
 use crate::theme::vars::{or, to_string};
@@ -46,9 +46,9 @@ g.classGroup line{stroke:${nodeBorder};stroke-width:1;}
 [id$="-lollipopEnd"],.lollipop{fill:${mainBkg}!important;stroke:${lineColor}!important;stroke-width:1;}
 .edgeTerminals{font-size:11px;line-height:initial;}
 .classTitleText{text-anchor:middle;font-size:18px;fill:${textColor};}
-.edgeLabel[data-look="neo"]{background-color:${edgeLabelBackground};text-align:center;}
-.edgeLabel[data-look="neo"] p{background-color:${edgeLabelBackground};}
-.edgeLabel[data-look="neo"] rect{opacity:0.5;background-color:${edgeLabelBackground};fill:${edgeLabelBackground};}
+.edgeLabel[data-look]{background-color:${edgeLabelBackground};text-align:center;}
+.edgeLabel[data-look] p{background-color:${edgeLabelBackground};}
+.edgeLabel[data-look] rect{opacity:0.5;background-color:${edgeLabelBackground};fill:${edgeLabelBackground};}
 "#,
         o,
         &[("groupText", &group_text)],
@@ -63,13 +63,12 @@ fn colors(s: &mut Sheet, o: &Options) -> Res<()> {
     if !is_color_theme(&o.get(K::THEME), &border) {
         return Ok(());
     }
-    let look = safe_look(&o.get(K::LOOK));
     let borders = palette(&border)?.unwrap_or_default();
     let fills = palette(&o.get(K::BKG_COLOR_ARRAY))?;
     for i in 0..color_slot_count(&o.get(K::THEME_COLOR_LIMIT), &border) {
         let color = &borders[i % borders.len()];
         let fill = fills.as_ref().map_or(String::new(), |f| format!("fill:{};", f[i % f.len()]));
-        let slot = format!(r#"[data-look="{look}"][data-color-id="color-{i}"].node"#);
+        let slot = format!(r#"[data-look][data-color-id="color-{i}"].node"#);
         s.rule(&format!("{slot} .outer-path path"), &format!("stroke:{color};{fill}"))?;
         s.rule(&format!("{slot} .divider path"), &format!("stroke:{color};"))?;
     }

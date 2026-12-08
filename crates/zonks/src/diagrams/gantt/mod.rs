@@ -76,12 +76,6 @@ pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfi
             categories.push(s.clone());
         }
     }
-    // The section style numbers: each category's index modulo this value.
-    ensure!(
-        categories.is_empty() || conf.number_section_styles != 0.0,
-        "gantt.numberSectionStyles 0 with tasks (where Mermaid's section classes read NaN) \
-         is not implemented"
-    );
     let gap = conf.bar_height + conf.bar_gap;
     let (h, heights) = category_heights(&mut db, &conf, &non_vert, &categories, gap);
 

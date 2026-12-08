@@ -43,6 +43,13 @@ pub(super) fn styles(s: &mut Sheet, o: &Options) -> Res<()> {
         "8".into()
     };
     let merge = pick(&o.text(K::MAIN_BKG), &o.text(K::PRIMARY_COLOR));
+    // The label sizes the renderer measures with (invalid ones are the
+    // defaults); an invalid root size is replaced by the 16px it measures.
+    let px = |key: Key, default: f64| crate::diagrams::px_size_css(o.get(key).as_ref(), default);
+    let (commit_size, tag_size) = (px(K::COMMIT_LABEL_FONT_SIZE, 10.0), px(K::TAG_LABEL_FONT_SIZE, 10.0));
+    if crate::diagrams::px_size(o.get(K::FONT_SIZE).as_ref()).is_none() {
+        s.template("&{font-size:16px;}", o, &[])?;
+    }
     s.template(
         r#"
 .branch{stroke-width:${strokeWidth};stroke:${branch};stroke-dasharray:${dash};}
@@ -71,6 +78,8 @@ pub(super) fn styles(s: &mut Sheet, o: &Options) -> Res<()> {
             ("merge", &merge),
             ("reverseWidth", &pick(&o.text(K::STROKE_WIDTH), "3")),
             ("arrow", &arrow),
+            ("commitLabelFontSize", &commit_size),
+            ("tagLabelFontSize", &tag_size),
         ],
     )
 }

@@ -277,7 +277,7 @@ impl<'a> Renderer<'a> {
         self.dom.text(text, &commit.id);
         let info = TextInfo {
             kind: TextKind::Plain(commit.id.clone()),
-            size: self.label_size("commitLabelFontSize")?,
+            size: self.label_size("commitLabelFontSize"),
             weight: self.commit_label_weight()?,
             middle: false,
         };
@@ -318,7 +318,7 @@ impl<'a> Renderer<'a> {
         if commit.tags.is_empty() {
             return Ok(());
         }
-        let size = self.label_size("tagLabelFontSize")?;
+        let size = self.label_size("tagLabelFontSize");
         let mut y_offset = 0.0;
         let (mut max_w, mut max_h) = (0.0f64, 0.0f64);
         let mut elements = vec![];

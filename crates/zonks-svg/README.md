@@ -10,7 +10,6 @@ It owns:
 - `Bounds` and `path`: `getBBox()` boxes and exact path bounds (line, Bézier and arc extrema; the private `bezier` ports kurbo's curve math).
 - `path_length`: `getTotalLength()` of lines, Béziers and basis paths (f64, kurbo's adaptive arc lengths, ported).
 - `curves`, `d3_arc`: d3-shape's basis curve and `arc()`.
-- `sketch`: seeded Rough.js shapes, on rough-rs 0.1.0 (vendored as the private `rough_rs` module with its MIT license, its math on libm).
 - `ids`: one SVG's element id allocator (source ids reserved first, so repeats' suffixes and derived ids never collide).
 - `escape()`: XML escaping.
 
@@ -18,4 +17,4 @@ Arc centres, angles, extrema and arc lengths take their transcendental functions
 the platform's math, whatever features other crates enable (the CLI's PNG output builds `svgtypes` with `std`);
 `svgtypes` itself only parses path data here, which needs no transcendental math.
 
-The tests compare with Chromium and Rough.js captures checked in under `fixtures/`.
+The tests compare with Chromium captures (some of Rough.js path data) checked in under `fixtures/`.

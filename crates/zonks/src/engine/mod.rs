@@ -62,7 +62,9 @@ pub struct IconData {
 /// ([`WorkBudget::Default`]) is this times `maxTextSize / 50,000` when the
 /// session's `maxTextSize` (an initialize-only setting) is larger than
 /// Mermaid's default of 50,000, else this (also for a `maxTextSize` that
-/// coerces to NaN). Units track time only within about an order of
+/// coerces to NaN). A layout's units stand for about 40 ns each
+/// ([`zonks_flow::meter`]), so this is about 1.3 s of layout; over whole
+/// renders (text, output) units track time only within about an order of
 /// magnitude.
 pub const DEFAULT_WORK_BUDGET: u64 = 1 << 25;
 /// The `maxTextSize` [`DEFAULT_WORK_BUDGET`] is the budget for (Mermaid's
@@ -335,6 +337,19 @@ pub struct EngineSession {
     work_budget: WorkBudget,
     /// The work units the last render spent.
     last_work: u64,
+    /// Whether layered layouts run their quality passes
+    /// (`zonks_flow::LayoutOptions::refinement`).
+    layout_refinement: bool,
+}
+std::thread_local! {
+    /// The render's `layout_refinement` on its thread (`render_svg`), read
+    /// where the families build their layout options.
+    static LAYOUT_REFINEMENT: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+}
+/// Whether the render on this thread runs the layered layouts' quality
+/// passes ([`EngineSession::set_layout_refinement`]).
+pub(crate) fn layout_refinement() -> bool {
+    LAYOUT_REFINEMENT.with(std::cell::Cell::get)
 }
 // A session moves between threads (one owner at a time).
 const _: fn() = || {
@@ -359,6 +374,7 @@ impl EngineSession {
             caches: crate::cache::Caches::new(DEFAULT_CACHE_BUDGET),
             work_budget: WorkBudget::Default,
             last_work: 0,
+            layout_refinement: true,
         }
     }
     /// Sets the work units each render may spend
@@ -396,17 +412,20 @@ impl EngineSession {
     pub fn set_fonts(&mut self, fonts: impl Into<crate::fonts::FontSet>) {
         self.fonts = fonts.into();
         self.caches.clear();
+        self.config_state.forget_resolved();
     }
     /// The byte budget of the session's caches ([`DEFAULT_CACHE_BUDGET`]
     /// unless set), over estimated entry sizes; a cache that would exceed
     /// it is cleared. Clears the caches; 0 keeps nothing.
     pub fn set_cache_budget(&mut self, bytes: usize) {
         self.caches = crate::cache::Caches::new(bytes);
+        self.config_state.forget_resolved();
     }
     /// Empties the session's caches (renders stay the same, only slower
     /// until they fill again).
     pub fn clear_caches(&mut self) {
         self.caches.clear();
+        self.config_state.forget_resolved();
     }
     /// The estimated bytes the session's caches hold.
     pub fn cache_bytes(&self) -> usize {
@@ -523,11 +542,30 @@ impl EngineSession {
     pub fn set_embed_fonts(&mut self, embed: bool) {
         self.embed_fonts = embed;
     }
+    /// Runs the layered layouts' quality passes on top of their base
+    /// layout (`zonks_flow::LayoutOptions::refinement`); on by default. Off,
+    /// layouts are faster and may take more crossings and bends: for
+    /// measuring the base layout.
+    pub fn set_layout_refinement(&mut self, refine: bool) {
+        self.layout_refinement = refine;
+    }
     /// Renders one diagram to SVG (well-formed XML) or a [`RenderError`];
     /// the bytes equal a fresh session's with the same settings.
     pub fn render_svg(&mut self, source: &str, render_id: &str) -> std::result::Result<String, RenderError> {
         let meter = std::sync::Arc::new(zonks_flow::meter::Meter::new(self.effective_work_budget()));
-        let result = zonks_flow::meter::scope(Some(meter.clone()), || self.render_metered(source, render_id));
+        let result = {
+            // Restores the thread's flag even when the render panics (and the panic is caught).
+            struct Restore(bool);
+            impl Drop for Restore {
+                fn drop(&mut self) {
+                    LAYOUT_REFINEMENT.with(|r| r.set(self.0));
+                }
+            }
+            let _restore = Restore(LAYOUT_REFINEMENT.with(|r| r.replace(self.layout_refinement)));
+            zonks_flow::meter::scope(Some(meter.clone()), || {
+                zonks_html::label::markup_memo(|| self.render_metered(source, render_id))
+            })
+        };
         self.last_work = meter.spent();
         // A crossed limit fails the render whatever its result: a charge
         // that failed inside a fallback may have been taken for an

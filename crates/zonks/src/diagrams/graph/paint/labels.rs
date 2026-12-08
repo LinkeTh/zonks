@@ -9,7 +9,7 @@ use crate::output::dom::{Dom, NodeId};
 use crate::output::svg_text::Background;
 use crate::svg::Bounds as Rect;
 use crate::svg::common::number as n;
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 
 /// `createText`'s `nodeLabelTextStyle` for SVG node labels: strokes and
 /// fills removed, `color` as `fill`.
@@ -67,7 +67,7 @@ fn html_edge_label(dom: &mut Dom, parent: NodeId, label: &LabelBox, has_text: bo
 /// `insertEdgeLabel`'s `edgeTerminals` groups of edge `k` (outside the
 /// tree), placed by `positionRenderedEdgeLabel` (`terminalLabelTranslate`:
 /// the ELK centres) or `positionEdgeLabel` (along the path).
-fn terminal_labels(p: &Painting, dom: &mut Dom, k: usize, label_style: &str, labels_box: &mut Option<Rect>) -> Result<Vec<NodeId>> {
+fn terminal_labels(p: &Painting, dom: &mut Dom, k: usize, labels_box: &mut Option<Rect>) -> Result<Vec<NodeId>> {
     let mut all = vec![];
     let measure = || p.measure.terminal_labels(&p.data.edges[k], &p.settings.diagram_type);
     let measured;
@@ -92,7 +92,6 @@ fn terminal_labels(p: &Painting, dom: &mut Dom, k: usize, label_style: &str, lab
                 ("transform", &format!("translate({}, {})", n(centre.x), n(centre.y))),
             ],
         );
-        ensure!(label_style.is_empty(), "styled HTML terminal labels are not implemented");
         let (w, h) = (label.width, label.height);
         // `setTerminalWidth`: the foreignObject's CSS size.
         let css_w = (text.encode_utf16().count() as f64 * 9.0).max(w);
@@ -166,7 +165,6 @@ pub(super) fn edge_labels(
     p: &Painting,
     dom: &mut Dom,
     current: &std::cell::RefCell<Option<Site>>,
-    title_margin: f64,
     labels_box: &mut Option<Rect>,
 ) -> Result<Vec<(usize, Vec<NodeId>)>> {
     let data = p.data;
@@ -183,7 +181,7 @@ pub(super) fn edge_labels(
         // label too.
         let (label_style, _) = crate::diagrams::graph::measure::edge_styles_to_strings(edge);
         // The terminal labels, edge by edge.
-        let terminals = terminal_labels(p, dom, k, &label_style, labels_box)?;
+        let terminals = terminal_labels(p, dom, k, labels_box)?;
         let mut elements = vec![];
         if edge.label.is_empty() {
             // Not positioned (`positionEdgeLabel` skips edges without text).
@@ -205,7 +203,9 @@ pub(super) fn edge_labels(
         }
         let (x, y) = (
             placed.x.context("edge label position")?,
-            placed.y.context("edge label position")? + title_margin / 2.0,
+            // Not `positionRenderedEdgeLabel`'s half title margins: the
+            // layout places the label on its route.
+            placed.y.context("edge label position")?,
         );
         let outer = dom.detached_with("g", &[("class", "edgeLabel"), ("transform", &format!("translate({}, {})", n(x), n(y)))]);
         let inner = dom.append_with(

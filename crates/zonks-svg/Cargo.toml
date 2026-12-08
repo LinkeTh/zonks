@@ -1,6 +1,6 @@
 [package]
 name = "zonks-svg"
-description = "Shared SVG building blocks (attributes, values, path bounds and lengths, curves, Rough.js primitives) for zonks"
+description = "Shared SVG building blocks (attributes, values, path bounds and lengths, curves) for zonks"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -17,7 +17,6 @@ svgtypes = { workspace = true }
 
 [dev-dependencies]
 serde_json = { workspace = true }
-roxmltree = { workspace = true }
 
 [lints]
 workspace = true

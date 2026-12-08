@@ -1,9 +1,9 @@
 //! Drawing notes, messages and actors into the bounds model.
 use super::{CENTRAL, Font, L, LoopWidth, Msg, MsgModel, NoteModel, REVERSE, Renderer, get_max, round};
-use crate::diagrams::sequence::svg_draw::{ACTOR_TYPE_WIDTH, RActor, Rect, TextData, has_katex};
+use crate::diagrams::sequence::svg_draw::{ACTOR_TYPE_WIDTH, RActor, Rect, TextData};
 use crate::output::dom::{Dom, NodeId, num};
 use crate::text::measure::split_line_breaks;
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 use std::collections::HashMap;
 
 impl Renderer<'_> {
@@ -23,7 +23,6 @@ impl Renderer<'_> {
         self.draw.dom.attr(g, "data-et", "note");
         self.draw.dom.attr(g, "data-id", format!("i{id}"));
         let rect_elem = self.draw.draw_rect(g, &rect);
-        ensure!(!has_katex(&m.message), "KaTeX in sequence notes is not implemented");
         let mut t = TextData {
             x: m.startx,
             y: m.starty,
@@ -55,7 +54,6 @@ impl Renderer<'_> {
         let c = self.draw.conf;
         self.bump_vertical_pos(10.0);
         let lines = split_line_breaks(&m.message).len() as f64;
-        ensure!(!has_katex(&m.message), "KaTeX in sequence messages is not implemented");
         let (text_width, text_height, _) = self.font_dims(&m.message, Font::Message)?;
         let line_height = text_height / lines;
         m.height += line_height;
@@ -175,7 +173,6 @@ impl Renderer<'_> {
             tspan: false,
             ..TextData::default()
         };
-        ensure!(!has_katex(&t.text), "KaTeX in sequence messages is not implemented");
         let root = self.draw.root();
         self.draw.draw_text(root, &mut t)?;
         let reverse = REVERSE.contains(&m.kind);

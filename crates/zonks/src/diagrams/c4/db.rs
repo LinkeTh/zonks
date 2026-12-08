@@ -88,12 +88,13 @@ pub(crate) struct C4Db {
     pub(crate) shape_in_row: i64,
     pub(crate) boundary_in_row: i64,
     pub(crate) c4_type: String,
-    config: Value,
+    /// The render's configuration, shared.
+    config: std::sync::Arc<Value>,
 }
 
 impl C4Db {
     /// `clear()`, then `init`'s `setWrap(wrap)`.
-    pub(crate) fn new(config: Value) -> Self {
+    pub(crate) fn new(config: std::sync::Arc<Value>) -> Self {
         let mut global = Bag::default();
         global.set("alias", Val::Str("global".into()));
         global.set("label", Val::Text("global".into()));

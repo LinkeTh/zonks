@@ -6,14 +6,12 @@ use super::edges::{ColoredMarker, edge_path, edge_site};
 use super::labels::{append_html_label, edge_labels};
 use super::nodes::paint_node;
 use crate::diagnostics::{At, Site};
-use crate::diagrams::graph::data::LayoutNode;
 use crate::diagrams::graph::measure::Painted;
 use crate::output::dom::bbox::grow;
 use crate::output::dom::{Dom, NodeId};
 use crate::svg::Bounds as Rect;
 use crate::svg::common::number as n;
 use anyhow::{Context, Result, ensure};
-use serde_json::Value;
 
 /// The groups of a `root` element (`createLayoutElementGroups`: clusters,
 /// edge paths, edge labels, nodes), outside the tree, and their bounding
@@ -31,13 +29,6 @@ pub(crate) fn root_content(p: &Painting, dom: &mut Dom) -> Result<(Vec<NodeId>, 
 fn root_elements(p: &Painting, dom: &mut Dom, current: &std::cell::RefCell<Option<Site>>) -> Result<(Vec<NodeId>, Option<Rect>, Vec<ColoredMarker>)> {
     let data = p.data;
     let mut clones: Vec<ColoredMarker> = vec![];
-    // `positionRenderedEdgeLabel`: half the subgraph title margins.
-    let margin = |key: &str| {
-        p.config
-            .pointer(&format!("/flowchart/subGraphTitleMargin/{key}"))
-            .map_or(Ok(0.0), |v| v.as_f64().context("numeric subGraphTitleMargin"))
-    };
-    let title_margin = margin("top")? + margin("bottom")?;
     // Chromium unites each container's children in DOM order: the four
     // groups first on their own, then the groups.
     let (mut clusters_box, mut paths_box, mut labels_box, mut nodes_box): (Option<Rect>, Option<Rect>, Option<Rect>, Option<Rect>) =
@@ -54,7 +45,7 @@ fn root_elements(p: &Painting, dom: &mut Dom, current: &std::cell::RefCell<Optio
         grow(&mut paths_box, *b);
     }
 
-    let labels = edge_labels(p, dom, current, title_margin, &mut labels_box)?;
+    let labels = edge_labels(p, dom, current, &mut labels_box)?;
 
     let clusters = dom.detached("g");
     let nodes = node_elements(p, dom, current, clusters, &mut clusters_box, &mut nodes_box)?;
@@ -109,33 +100,9 @@ fn node_elements(
     let data = p.data;
     let mut nodes = vec![];
     *current.borrow_mut() = None;
-    // DOM order: the background copies (`Insertion`) first, then the
-    // nodes, each in paint order.
-    let backgrounds = p.order.iter().filter(|&&i| {
-        p.measured
-            .get(i)
-            .and_then(Option::as_ref)
-            .is_some_and(|m| m.insertion.background.is_some())
-    });
-    let items = backgrounds.map(|&i| (i, true)).chain(p.order.iter().map(|&i| (i, false)));
-    for (i, background) in items {
+    // DOM order: the nodes in paint order.
+    for &i in p.order {
         let (node, placed) = (&data.nodes[i], &p.nodes[i]);
-        // The background copy: `look: default`, `<domId>-background`, not
-        // inserted by `insertNode` (no `data-look`), and no link of its own.
-        let copy;
-        let node = if background {
-            copy = LayoutNode {
-                look: Some(Value::from("default")),
-                dom_id: Some(format!("{}-background", node.dom_id.as_deref().unwrap_or(&node.id))),
-                link: None,
-                tooltip: None,
-                ..node.clone()
-            };
-
-            &copy
-        } else {
-            node
-        };
         *current.borrow_mut() = Some(if node.is_group {
             Site::Subgraph { id: node.id.clone() }
         } else {
@@ -147,11 +114,6 @@ fn node_elements(
             continue;
         }
         let measured = p.measured[i].as_ref().context("node measurement")?;
-        let measured = if background {
-            measured.insertion.background.as_deref().context("background measurement")?
-        } else {
-            measured
-        };
         if let Painted::LabelRect = measured.painted {
             // `labelHelper` keeps the raw `domId`; the shape renames the
             // group's class.
@@ -173,7 +135,7 @@ fn node_elements(
             grow(nodes_box, measured.bbox.translated(placed.x, placed.y));
             continue;
         }
-        let element = paint_node(dom, p.config, id, node, measured, placed, background, false)?;
+        let element = paint_node(dom, p.config, id, node, measured, placed, false)?;
         nodes.push((i, Some(element)));
         // A grown shape's box scales with it, about the node's centre.
         let mut bbox = measured.bbox;

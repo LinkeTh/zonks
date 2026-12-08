@@ -8,13 +8,11 @@ use svgtypes::PathSegment as S;
 
 /// The largest coordinate magnitude of the path data measured here.
 pub const MAX_COORDINATE: f64 = 1_000_000.0;
-/// The most segments of measured path data: room for the largest
-/// hand-drawn drawing ([`crate::sketch`]'s operation bound, one segment
-/// each).
+/// The most segments of measured path data.
 pub const MAX_SEGMENTS: usize = 1 << 18;
 /// The longest measured path data: 128 bytes per segment on average (a
-/// sketch's cubic of six 19-character numbers takes 123, a move 41; numbers
-/// near zero can take up to 25 characters, and overlong data fails here).
+/// cubic of six 19-character numbers takes 123, a move 41; numbers near
+/// zero can take up to 25 characters, and overlong data fails here).
 pub const MAX_LEN: usize = MAX_SEGMENTS * 128;
 
 pub fn path(d: &str) -> Result<Bounds> {
@@ -74,7 +72,7 @@ fn finite(v: &[f64]) -> bool {
 #[derive(Default)]
 struct Measured {
     count: usize,
-    walk: Walk,
+    walk: PathBounds,
 }
 
 impl Measured {
@@ -93,42 +91,12 @@ impl Measured {
     }
 }
 
-/// [`path`] of absolute `M`/`L`/`C` path data as its numbers, without
-/// writing and reading back its text: each command with its coordinates
-/// (two for `M` and `L`, six for `C`), as the shortest round-trip spelling
-/// reads back (negative zero is `0`), and the text's length `len`.
-pub(crate) fn path_of_commands<'a>(commands: impl IntoIterator<Item = (char, &'a [f64])>, len: usize) -> Result<Bounds> {
-    ensure!(len <= MAX_LEN, "SVG path exceeds native bounds");
-    let mut measured = Measured::default();
-    for (command, numbers) in commands {
-        // `0.0 + -0.0` is `0.0`; every other number is unchanged.
-        let v = |k: usize| 0.0 + numbers[k];
-        let segment = match (command, numbers.len()) {
-            ('M', 2) => S::MoveTo { abs: true, x: v(0), y: v(1) },
-            ('L', 2) => S::LineTo { abs: true, x: v(0), y: v(1) },
-            ('C', 6) => S::CurveTo {
-                abs: true,
-                x1: v(0),
-                y1: v(1),
-                x2: v(2),
-                y2: v(3),
-                x: v(4),
-                y: v(5),
-            },
-            _ => anyhow::bail!("unsupported path command {command:?}"),
-        };
-        ensure!(finite(numbers), "only verified bounded absolute M/L/C paths are supported");
-        measured.segment(segment)?;
-    }
-    measured.finish()
-}
-
 /// The exact bounds of the path data `d` (every command, relative ones and
 /// arcs included; every point counts, a lone `M` too), without [`path`]'s
 /// input validation. Path data stops at its first error, as SVG renders it;
 /// a path without segments has the empty box at the origin.
 pub fn bounding_box(d: &str) -> Bounds {
-    let mut walk = Walk::default();
+    let mut walk = PathBounds::default();
     for segment in svgtypes::PathParser::from(d) {
         let Ok(segment) = segment else { break };
         walk.segment(segment);
@@ -136,19 +104,21 @@ pub fn bounding_box(d: &str) -> Bounds {
     walk.bounds()
 }
 
-/// The SVG path state: current point, subpath start, and the control point
-/// the next smooth curve reflects (with whether it was a cubic's).
+/// The exact bounds of the SVG path commands drawn so far ([`bounding_box`]
+/// of the path they spell). Its state is SVG's: current point, subpath start,
+/// and the control point the next smooth curve reflects (with whether it
+/// was a cubic's).
 #[derive(Default)]
-struct Walk {
+pub struct PathBounds {
     current: Point,
     start: Point,
     control: Option<(bool, Point)>,
     bounds: Option<Rect>,
 }
 
-impl Walk {
+impl PathBounds {
     /// The bounds walked so far (the empty box at the origin for none).
-    fn bounds(&self) -> Bounds {
+    pub fn bounds(&self) -> Bounds {
         self.bounds.map_or_else(Bounds::default, |r| Bounds {
             x: r.x0,
             y: r.y0,
@@ -188,6 +158,18 @@ impl Walk {
         self.add(quad_bounds([self.current, c, p]));
         self.current = p;
         self.control = Some((false, c));
+    }
+    /// An absolute `M`.
+    pub fn move_to(&mut self, x: f64, y: f64) {
+        self.segment(S::MoveTo { abs: true, x, y });
+    }
+    /// An absolute `L`.
+    pub fn line_to(&mut self, x: f64, y: f64) {
+        self.segment(S::LineTo { abs: true, x, y });
+    }
+    /// An absolute `Q` with the control point (`x1`, `y1`).
+    pub fn quadratic_to(&mut self, x1: f64, y1: f64, x: f64, y: f64) {
+        self.segment(S::Quadratic { abs: true, x1, y1, x, y });
     }
     fn segment(&mut self, segment: S) {
         let previous = self.control.take();

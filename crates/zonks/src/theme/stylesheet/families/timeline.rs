@@ -22,8 +22,8 @@ pub(super) fn styles(s: &mut Sheet, o: &Options) -> Res<()> {
         for i in 0..slots {
             s.template(
                 r#"
-.section-${n}[data-look="neo"] rect,.section-${n}[data-look="neo"] path,.section-${n}[data-look="neo"] circle{fill:${mainBkg};stroke:url(#${id}-gradient);stroke-width:2;}
-.section-${n}[data-look="neo"] line{stroke:url(#${id}-gradient);stroke-width:2;}
+.section-${n}[data-look] rect,.section-${n}[data-look] path,.section-${n}[data-look] circle{fill:${mainBkg};stroke:url(#${id}-gradient);stroke-width:2;}
+.section-${n}[data-look] line{stroke:url(#${id}-gradient);stroke-width:2;}
 "#,
                 o,
                 &[("n", &(i as i64 - 1).to_string()), ("id", &raw_id)],

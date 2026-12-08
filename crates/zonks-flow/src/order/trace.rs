@@ -6,7 +6,8 @@ use super::*;
 #[derive(Clone, Debug)]
 pub(crate) struct OrderTrace {
     pub layers: IxVec<LayerIx, Vec<VertexIx>>,
-    /// The layering itself, kept to derive patched orders (`patches`).
+    /// The layering before port placement, for the tests to inspect.
+    #[cfg(test)]
     pub graph: Option<Box<Layered>>,
     /// The root of the hierarchy whose sweep took these orders, if one did
     /// (`ScopeGeometry::swept_root`; replays keep it).
@@ -16,6 +17,7 @@ impl Layered {
     pub fn trace(&self) -> OrderTrace {
         OrderTrace {
             layers: self.layers.clone(),
+            #[cfg(test)]
             graph: Some(Box::new(self.clone())),
             swept_root: None,
         }

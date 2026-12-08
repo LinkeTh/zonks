@@ -171,6 +171,8 @@ const svg = renderer.render(source, JSON.stringify({ id: 'd1', config: { theme: 
 - `detect(source)`: `{keyword, family}` or `null`.
 - `setFonts(files)`: the free `render`'s fonts, see Fonts.
 - `version()`: `{zonks, mermaidSyntax, bundledFonts, noto}`.
+- `themes()`: the built-in theme names `config.theme` accepts (`zonks`, `zonks-dark`, …, then Mermaid's).
+- `looks()`: the look names `config.look` accepts, `default` first; any other value draws `default`.
 - `iconPackFromIconify(name, iconifyJsonText)`: a resolved pack for
   `iconPacks` (or `Renderer.registerIconPack`, stringified).
 

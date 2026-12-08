@@ -10,23 +10,43 @@ pub fn layout(request: LayoutRequest<'_>) -> Result<LayoutResult, LayoutError> {
     // a caller's thread may hold).
     let meter = request.meter.clone();
     crate::meter::scope(meter.clone(), || {
-        let result = layout_unmetered(request);
-        // A charge that failed inside a fallback may have been taken for an
-        // ordinary failure: a crossed limit fails the layout whatever it
-        // gave.
-        match meter {
-            Some(meter) if meter.exceeded() => Err(crate::meter::WorkLimit {
-                limit: meter.limit(),
-                stage: meter.stage().unwrap_or(crate::meter::Stage::Layout),
-            }
-            .into()),
-            _ => result,
-        }
+        // Intermediate scenes unvalidated (`Validation::Deferred`), the
+        // assembled scene still validated: any failure but a crossed limit
+        // reruns the layout validating each, from the same budget. The
+        // attempt charges a copy of the meter (`meter::tentative`): it may
+        // charge only the thread's meter, never `request.meter` directly.
+        // Attribution records every candidate's verdict, so it always
+        // validates each.
+        let deferred = || {
+            let request = LayoutRequest {
+                meter: request.meter.clone(),
+                ..request
+            };
+            layout_unmetered(request, Validation::Deferred)
+        };
+        let result = match (!crate::recorder::RECORDING).then(|| crate::meter::tentative(deferred)).flatten() {
+            Some(result) => result,
+            None => layout_unmetered(request, Validation::Each),
+        };
+        limited(meter, result)
     })
+}
+/// `result`, unless `meter` crossed its limit: a charge that failed inside
+/// a fallback may have been taken for an ordinary failure, so a crossed
+/// limit fails the layout whatever it gave.
+fn limited(meter: Option<std::sync::Arc<crate::meter::Meter>>, result: Result<LayoutResult, LayoutError>) -> Result<LayoutResult, LayoutError> {
+    match meter {
+        Some(meter) if meter.exceeded() => Err(crate::meter::WorkLimit {
+            limit: meter.limit(),
+            stage: meter.stage().unwrap_or(crate::meter::Stage::Layout),
+        }
+        .into()),
+        _ => result,
+    }
 }
 /// The budget of a component that is a lone node or empty (no group, edge
 /// or constraint): one candidate, placed and routed once
-/// (`engine::rounds`). Every ordering option and alignment of a lone node
+/// (`engine::rounds`). Every layering and alignment of a lone node
 /// places it alike, and so does the bending track floor, which a single
 /// candidate skips. Any other component keeps `budget` (and a relaxed
 /// retry runs the whole attempt).
@@ -48,7 +68,18 @@ fn alone(graph: &MeasuredGraph, budget: WorkBudget) -> WorkBudget {
         budget
     }
 }
-fn layout_unmetered(request: LayoutRequest<'_>) -> Result<LayoutResult, LayoutError> {
+/// Which scenes a layout validates.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Validation {
+    /// Every scene it judges: candidates, the uncross trial, the assembled
+    /// scene.
+    Each,
+    /// Only the assembled scene: every intermediate scene is taken as
+    /// valid (`select::Unchecked`), so the layout equals
+    /// `Each`'s when they are.
+    Deferred,
+}
+fn layout_unmetered(request: LayoutRequest<'_>, validation: Validation) -> Result<LayoutResult, LayoutError> {
     validate::input(request.graph, request.options)?;
     let full_hierarchy = Hierarchy::build_checked(request.graph, request.options)?;
     // Authored cells: ends face their other end's cell.
@@ -56,7 +87,7 @@ fn layout_unmetered(request: LayoutRequest<'_>) -> Result<LayoutResult, LayoutEr
         && let Some(sided) = crate::scope::grid::sided(request.graph, request.options, &full_hierarchy)?
     {
         validate::input(&sided, request.options)?;
-        return layout_sized(LayoutRequest { graph: &sided, ..request }, full_hierarchy);
+        return layout_sized(LayoutRequest { graph: &sided, ..request }, full_hierarchy, validation);
     }
     // Crowded nodes grow to their port demand (`grow`), once, from the
     // measured sizes; everything after sees only the grown copy (the
@@ -65,14 +96,14 @@ fn layout_unmetered(request: LayoutRequest<'_>) -> Result<LayoutResult, LayoutEr
         Some(grown) => {
             // The grown sizes count toward the layout extent too.
             validate::input(&grown, request.options)?;
-            layout_sized(LayoutRequest { graph: &grown, ..request }, full_hierarchy)
+            layout_sized(LayoutRequest { graph: &grown, ..request }, full_hierarchy, validation)
         }
-        None => layout_sized(request, full_hierarchy),
+        None => layout_sized(request, full_hierarchy, validation),
     }
 }
 
 /// `layout_unmetered` on the sizes it settled.
-fn layout_sized(request: LayoutRequest<'_>, full_hierarchy: Hierarchy) -> Result<LayoutResult, LayoutError> {
+fn layout_sized(request: LayoutRequest<'_>, full_hierarchy: Hierarchy, validation: Validation) -> Result<LayoutResult, LayoutError> {
     let mut diagnostics = Vec::new();
     let mut metrics = QualityMetrics::default();
     let mut feedback = Vec::new();
@@ -98,7 +129,7 @@ fn layout_sized(request: LayoutRequest<'_>, full_hierarchy: Hierarchy) -> Result
             budget: alone(graph, budget),
             meter: request.meter.clone(),
         };
-        let (result, charged) = relaxing(part, hierarchy).map_err(|error| remap_error(error, hierarchy, &full_hierarchy))?;
+        let (result, charged) = relaxing(part, hierarchy, validation).map_err(|error| remap_error(error, hierarchy, &full_hierarchy))?;
         remaining = remaining.saturating_sub(charged);
         attribution.with(|records| {
             component.with(|component| {
@@ -182,18 +213,21 @@ fn layout_sized(request: LayoutRequest<'_>, full_hierarchy: Hierarchy) -> Result
     }
     engine::sort_declared(request.graph, &mut scene);
     scene.portals.sort_by_key(|p| p.id);
-    // The assembled scene, every component's candidate already valid:
-    // a failure here is the assembly's (`validate::built`).
-    validate::built(request.graph, request.options, &scene)?;
-    engine::measure(&scene, &mut metrics)?;
-    if ![metrics.area, metrics.route_length].iter().all(|v| v.is_finite()) {
-        return Err(LayoutError::ConstraintConflict(Diagnostic::new(
-            "metric-overflow",
-            "Layout extents exceed the finite numerical range",
-        )));
+    // The assembled scene, every component's candidate already valid
+    // (or taken as valid: `Validation::Deferred`, whose failure here reruns
+    // the layout in a debug build): a failure here is the assembly's
+    // (`validate::built`). A release build's deferred layout returns it
+    // unchecked, so it never reruns for a failed check: the check
+    // costs about 5 % of a layout; it rejects 23 of 2,000 fuzz layouts,
+    // whose causes are to be fixed instead (maintainer, 2026-12-06).
+    if validation == Validation::Each || cfg!(debug_assertions) {
+        validate::built(request.graph, request.options, &scene)?;
     }
+    engine::measure(&scene, &mut metrics)?;
+    // The base keeps the exchanges at shared nodes (they remove crossings);
+    // the refinement adds the turn splits and the detour shortening.
     uncross::finish(request.graph, request.options, &mut scene, &mut metrics)?;
-    // Compaction, balance and uncrossing can move a crossing even when its
+    // Uncrossing can move a crossing even when its
     // count stays the same. The selected trial reports the finished routes.
     attribution.with(|records| {
         packed.read(|components| {
@@ -512,13 +546,14 @@ impl Grid {
 /// diagnostics, a failure (the retry's error) relates it.
 /// Both attempts' work counts in the metrics, and both charge their search
 /// expansions (`engine::layout_component`).
-fn relaxing(request: LayoutRequest<'_>, hierarchy: &Hierarchy) -> Result<(LayoutResult, usize), LayoutError> {
+fn relaxing(request: LayoutRequest<'_>, hierarchy: &Hierarchy, validation: Validation) -> Result<(LayoutResult, usize), LayoutError> {
     let (first, work) = engine::layout_component(
         LayoutRequest {
             meter: request.meter.clone(),
             ..request
         },
         hierarchy,
+        validation,
     );
     // A scene's failure retries whatever its kind (an input limit, or an
     // engine invariant of the scene: `validate::scene_failures`).
@@ -541,7 +576,7 @@ fn relaxing(request: LayoutRequest<'_>, hierarchy: &Hierarchy) -> Result<(Layout
         message: format!("The layout within the budget failed ({}: {}); {outcome}", first.code, first.message),
         ..first.clone()
     };
-    let (retry, retry_work) = engine::layout_component(LayoutRequest { budget, ..request }, hierarchy);
+    let (retry, retry_work) = engine::layout_component(LayoutRequest { budget, ..request }, hierarchy, validation);
     match retry {
         Ok(mut result) => {
             work.add_to(&mut result.metrics);
@@ -833,3 +868,6 @@ mod pack_tests;
 
 #[cfg(test)]
 mod split_tests;
+
+#[cfg(test)]
+mod deferral_tests;

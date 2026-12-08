@@ -332,3 +332,8 @@ fn checks_deeply_nested_urls_in_linear_time() {
     let elapsed = start.elapsed();
     assert!(elapsed < std::time::Duration::from_secs(10), "{elapsed:?}");
 }
+
+#[test]
+fn strips_control_characters_from_attribute_values() {
+    assert_eq!(purified_attribute_value("title", "a\u{1}b\u{7f}\tc").unwrap().as_deref(), Some("ab\tc"));
+}

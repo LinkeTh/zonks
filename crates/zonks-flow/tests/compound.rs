@@ -191,7 +191,6 @@ fn spread_border_ports_have_room_for_their_channel_tracks() {
             direction,
             node_spacing: 50.0,
             rank_spacing: 50.0,
-            large_layout_connectors: 1,
             ..Default::default()
         };
         let mut request = LayoutRequest::new(&graph, &options);

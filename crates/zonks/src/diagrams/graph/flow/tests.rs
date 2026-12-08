@@ -508,6 +508,8 @@ fn invisible_link_labels_take_room_clear_of_nodes() {
     let overlap =
         |a: (f64, f64, f64, f64), b: (f64, f64, f64, f64)| (a.0 - b.0).abs() < (a.2 + b.2) / 2.0 - 0.5 && (a.1 - b.1).abs() < (a.3 + b.3) / 2.0 - 0.5;
     for (source, count) in [
+        ("flowchart LR\nA ~~~|loop text| A\n", 1),
+        ("---\nconfig:\n  layout: grid\n---\nflowchart LR\nA ~~~|loop text| A\nA --> B\n", 1),
         ("flowchart LR\nA ~~~|a rather long hidden label| B\n", 1),
         ("flowchart LR\nA --> B --> C\nA ~~~|hidden label text| C\n", 1),
         ("flowchart LR\nA ~~~|hidden one| B\nA ~~~|hidden two| B\n", 2),
@@ -520,6 +522,35 @@ fn invisible_link_labels_take_room_clear_of_nodes() {
         }
     }
 }
+#[test]
+fn authored_arrow_spans_reach_the_layout_and_separate_the_endpoints() {
+    for header in ["flowchart TB", "agentflow TB"] {
+        let mut previous = 0.0;
+        for span in [1, 2, 3, 10] {
+            let arrow = "-".repeat(span + 1);
+            let source = format!("{header}\nA {arrow}> B\n");
+            let (svg, inspection) = crate::inspect::capture(|| crate::render(&source, "span"));
+            svg.unwrap();
+            assert_eq!(inspection.graphs[0].edges[0].minlen, Some(span as f64), "{source}");
+            let nodes = &inspection.layouts[0].nodes;
+            let y = |id| nodes.iter().find(|n| n.id == id).unwrap().y;
+            let gap = y("B") - y("A");
+            assert!(gap > previous, "{source}: {gap} <= {previous}");
+            previous = gap;
+        }
+    }
+}
+
+#[test]
+fn stroke_and_label_syntax_keep_their_own_span_units() {
+    for (arrow, expected) in [("====>", 3), ("-...->", 3), ("~~~~", 2), ("-- text ---->", 3), ("---->|text|", 3)] {
+        let source = format!("flowchart TB\nA {arrow} B");
+        let graph = inspected(&source, "spans").graphs.pop().unwrap();
+        assert_eq!(graph.edges[0].minlen, Some(f64::from(expected)), "{source}");
+        assert_eq!(graph.edges[0].has_label, arrow.contains("text"));
+    }
+}
+
 /// Node centers of a render of `source` with `config`.
 fn centers_with(source: &str, config: Value) -> BTreeMap<String, (f64, f64)> {
     let options = Options {
@@ -600,7 +631,7 @@ fn keep_entry_node_on_top_leaves_state_notes_beside_their_state() {
 
 /// A route with no visibility path in its first alignment goes straight to
 /// the repair it asks for (`engine::finish::alignment_independent`): no
-/// other alignment or runner-up order is routed first. The source is the
+/// other alignment is routed first. The source is the
 /// suite case fuzz-elk-random-613: two repair rounds, at most two solves
 /// in each of its three rounds.
 #[test]

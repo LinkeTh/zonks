@@ -23,6 +23,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
 
+#[cfg(test)]
+mod tests;
+
 /// Stage names, in pipeline order.
 #[cfg_attr(not(feature = "attribution"), expect(dead_code))]
 pub const STAGES: [&str; 4] = ["order", "placement", "channels", "routed"];
@@ -33,9 +36,7 @@ pub struct CandidateRecord {
     /// sequence number within it.
     pub component: usize,
     pub trial: usize,
-    /// `initial` (a round's candidate) or `runner-up`, and the
-    /// round.
-    pub phase: String,
+    /// The refinement round.
     pub round: usize,
     /// The candidate's alignment (`candidate`, kept for older readers,
     /// equals `alignment`) and its variant.
@@ -54,8 +55,9 @@ pub struct CandidateRecord {
     /// failure).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure: Option<crate::Diagnostic>,
-    /// Whether the trial passed the trade rule against its incumbent (always
-    /// true for a round's candidates) and whether it is the component's result.
+    /// Whether the trial passed the selection rule against its incumbent
+    /// (always true for a round's candidates) and whether it is the
+    /// component's result.
     pub admitted: bool,
     pub selected: bool,
     pub crossings: usize,
@@ -69,6 +71,11 @@ pub struct CandidateRecord {
     /// Events per stage (`STAGES`); a stage a failed candidate did not
     /// reach is absent.
     pub stages: BTreeMap<String, Vec<Event>>,
+    /// The first pair of connectors the layer orders model whose routed
+    /// crossings exceed those of its order: pairs crossing more than once
+    /// first, then in id order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_mismatch: Option<PairMismatch>,
     /// Each routed connector segment.
     pub edges: Vec<EdgeRecord>,
     /// Each placed scope's layers: rank and along-flow position.
@@ -86,6 +93,67 @@ pub struct Event {
     /// Where the segments cross (none for `order`).
     pub point: Option<Point>,
 }
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PairMismatch {
+    pub pair: [EdgeId; 2],
+    /// The stage that introduces the excess that lasts to the final geometry
+    /// (`placement`, `channels`, `routed` or `improvement`).
+    pub stage: String,
+    /// Order, placement, channels, routed before improvements, and final.
+    pub crossings: [usize; 5],
+}
+
+impl CandidateRecord {
+    /// The first mismatched pair (`first_mismatch`) of a routed candidate
+    /// whose final crossings are `finished`: its routed stage's, or the
+    /// finished drawing's once improvements moved its routes. Only among
+    /// connectors with order segments (`EdgeRecord::order_segments`, so after
+    /// the edges are recorded): one the orders do not model (a loop, a
+    /// connector within one rank or beside a portal, any on a grid) has no
+    /// order to exceed.
+    pub(crate) fn mismatch(&self, finished: &[Event]) -> Option<PairMismatch> {
+        let baseline = self.stages.get("order")?;
+        let routed = self.stages.get("routed")?;
+        let modeled: std::collections::BTreeSet<EdgeId> = (self.edges.iter()).filter(|e| !e.order_segments.is_empty()).map(|e| e.edge).collect();
+        let counts = |events: &[Event]| {
+            let mut pairs = BTreeMap::<_, usize>::new();
+            for e in events {
+                *pairs.entry([e.a, e.b]).or_default() += 1;
+            }
+            pairs
+        };
+        let ordered = counts(baseline);
+        let (pair, total) = counts(finished)
+            .into_iter()
+            .filter(|(p, n)| *n > ordered.get(p).copied().unwrap_or(0) && p.iter().all(|e| modeled.contains(e)))
+            .min_by_key(|(p, n)| (*n < 2, *p))?;
+        let occurrences = |events: &[Event]| events.iter().filter(|e| [e.a, e.b] == pair).count();
+        let crossings = [
+            ordered.get(&pair).copied().unwrap_or(0),
+            occurrences(self.stages.get("placement")?),
+            occurrences(self.stages.get("channels")?),
+            occurrences(routed),
+            total,
+        ];
+        let last_agreement = crossings[..4]
+            .iter()
+            .rposition(|&n| n <= crossings[0])
+            .expect("the order agrees with itself");
+        Some(PairMismatch {
+            pair,
+            stage: ["placement", "channels", "routed", "improvement"][last_agreement].into(),
+            crossings,
+        })
+    }
+}
+
+/// A working link as it crosses one occupied rank gap, including port offsets.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct OrderSegment {
+    pub ranks: [i64; 2],
+    pub positions: [f64; 2],
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct EdgeRecord {
     pub edge: EdgeId,
@@ -97,6 +165,20 @@ pub struct EdgeRecord {
     pub lower: Option<i64>,
     pub reversed: bool,
     pub labeled: bool,
+    /// Physical sides and dock positions of the source and target in the
+    /// pre-routing component frame.
+    #[serde(default)]
+    pub docks: [Option<(Side, Point)>; 2],
+    /// Normalized positions in the settled layer orders, one per rank gap
+    /// its links span, in the layering's ranks: at an open group's end the
+    /// chain starts at the group's anchor, not at `upper` or `lower`, and a
+    /// border port's layer is a rank of its own.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub order_segments: Vec<OrderSegment>,
+    /// Only the segment in the layout owner holds the reservation. A carrier
+    /// beside a dock or on a shelf has no working rank.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub carrier: Option<CarrierRecord>,
     /// How the segment was routed (a `RoutingMethods` field name).
     pub method: String,
     /// Planning outcomes before the final router (`lane_unaligned`,
@@ -107,6 +189,14 @@ pub struct EdgeRecord {
     /// changes column (a label layer may lie inside such a gap).
     pub middles: Vec<i64>,
 }
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct CarrierRecord {
+    pub rank: Option<i64>,
+    pub envelope: Rect,
+    pub start: Point,
+    pub end: Point,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ScopeLayers {
     pub scope: ScopeId,
@@ -119,6 +209,8 @@ pub struct ScopeLayers {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct ScopeRecord {
     pub events: Vec<Event>,
+    pub order_segments: BTreeMap<EdgeId, Vec<OrderSegment>>,
+    pub label_ranks: BTreeMap<EdgeId, i64>,
     pub scorer: (usize, usize),
     pub rank_hash: u64,
     pub order_hash: u64,
@@ -249,10 +341,11 @@ pub(crate) fn method(before: &RoutingMethods, after: &RoutingMethods) -> String 
         .join("+")
 }
 
-/// Link inversions between adjacent layers of the final orders, positions
+/// Link inversions between adjacent layers of the final orders (`events`)
+/// and every link's positions in each gap (`order_segments`), positions
 /// shifted to their ports and long links interpolated as the ordering scorer does.
 /// Pairs of links of one edge are skipped.
-pub(crate) fn order_events(g: &Layered, scope: ScopeId) -> Vec<Event> {
+pub(crate) fn record_order(g: &Layered, scope: ScopeId, record: &mut ScopeRecord) {
     use crate::ix::{IxVec, LayerIx, VertexIx};
     let n = g.nodes.len();
     // Layer positions (window `w` lies between layers `w` and `w + 1`).
@@ -267,7 +360,6 @@ pub(crate) fn order_events(g: &Layered, scope: ScopeId) -> Vec<Event> {
         }
     }
     let at = |v: VertexIx, port| (pos[v] as f64 + 0.5) / width[v] as f64 + crate::order::port_shift(port, width[v]);
-    let mut events = vec![];
     for w in 0..g.layers.len().saturating_sub(1) {
         let (low, high) = (g.nodes[g.layers[LayerIx::new(w)][0]].rank, g.nodes[g.layers[LayerIx::new(w + 1)][0]].rank);
         let segments: Vec<(EdgeId, f64, f64)> = g
@@ -282,11 +374,17 @@ pub(crate) fn order_events(g: &Layered, scope: ScopeId) -> Vec<Event> {
                 (l.edge, x + (y - x) * (low - s) as f64 / length, x + (y - x) * (high - s) as f64 / length)
             })
             .collect();
+        for &(edge, x, y) in &segments {
+            record.order_segments.entry(edge).or_default().push(OrderSegment {
+                ranks: [low, high],
+                positions: [x, y],
+            });
+        }
         for (p, q) in crossing_pairs(segments) {
             if p == q {
                 continue;
             }
-            events.push(Event {
+            record.events.push(Event {
                 a: p.min(q),
                 b: p.max(q),
                 scope,
@@ -296,7 +394,6 @@ pub(crate) fn order_events(g: &Layered, scope: ScopeId) -> Vec<Event> {
             });
         }
     }
-    events
 }
 
 /// The crossing pairs of one window's segments `(edge, start, end)`, with
@@ -374,6 +471,7 @@ impl PackedComponent {
         let routes = self.edges.iter().map(|id| (*id, routes[id].points.as_slice()));
         record.bends = routes.clone().map(|(_, p)| p.len().saturating_sub(2)).sum();
         let events = locator.events(routes, undo);
+        record.first_mismatch = record.mismatch(&events);
         record.crossings = events.len();
         record.stages.insert("routed".into(), events);
     }

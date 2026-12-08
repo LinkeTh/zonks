@@ -250,7 +250,7 @@ fn an_outline_short_of_its_box_has_positive_parts() {
     ]);
     let outline = Rect::new(0.0, 0.0, 153.68716430664062, 60.56575012207031);
     for side in [Side::Top, Side::Right, Side::Bottom, Side::Left] {
-        assert!(own_part(&shape, outline, side) > 0.0, "{side:?}");
+        assert!(own_part(&shape, outline, side, &Diagonals::default()) > 0.0, "{side:?}");
     }
 }
 
@@ -268,7 +268,7 @@ fn own_part_floor_is_a_lower_bound() {
         ] {
             let outline = Rect::new(0.0, 0.0, w, h);
             for side in [Side::Top, Side::Right, Side::Bottom, Side::Left] {
-                let part = own_part(&shape, outline, side);
+                let part = own_part(&shape, outline, side, &Diagonals::default());
                 assert!(part >= own_part_floor(&shape, outline, side), "{shape:?} {w}x{h} {side:?}: {part}");
             }
         }

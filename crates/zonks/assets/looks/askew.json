@@ -1,0 +1,22 @@
+{
+ "name": "askew",
+ "description": "Study I: sheared forward over a long soft shadow (the label stays upright).",
+ "rules": [
+  {
+   "skew": {
+    "x": -9,
+    "rotate": -2
+   }
+  }
+ ],
+ "css": [
+  "[data-look=\"askew\"].node rect,[data-look=\"askew\"].node polygon,[data-look=\"askew\"].node circle,[data-look=\"askew\"].node ellipse,[data-look=\"askew\"].node path{filter:none;}",
+  "[data-look=\"askew\"].node .look-skew{filter:url(${svgId}-look-shadow);}"
+ ],
+ "shadow": {
+  "dx": 6,
+  "dy": 7,
+  "blur": 2,
+  "color": "rgba(0, 0, 0, 0.28)"
+ }
+}

@@ -188,7 +188,8 @@ pub(crate) struct Note {
 }
 
 pub(crate) struct SequenceDb {
-    config: Value,
+    /// The render's configuration, shared.
+    config: std::sync::Arc<Value>,
     prev_actor: Option<String>,
     /// `actors` (a `Map`: insertion order).
     pub(crate) actors: Vec<(String, Actor)>,
@@ -207,9 +208,9 @@ pub(crate) struct SequenceDb {
 }
 
 impl SequenceDb {
-    pub(crate) fn new(config: Value) -> Self {
+    pub(crate) fn new(config: std::sync::Arc<Value>) -> Self {
         // `this.setWrap(getConfig().wrap)`.
-        let wrap_enabled = config.get("wrap").and_then(Value::as_bool);
+        let wrap_enabled = config.get("wrap").filter(|v| !v.is_null()).map(crate::config::js::truthy);
         Self {
             config,
             prev_actor: None,
@@ -231,8 +232,7 @@ impl SequenceDb {
 
     /// `Diagram.fromText` for a sequence diagram, in either syntax
     /// (`sequenceDiagram` or ZenUML).
-    pub(crate) fn from_input(input: &str, title: Option<&str>, config: Value) -> Result<Self, crate::diagnostics::ParseFailure> {
-        Self::check_wrap(&config)?;
+    pub(crate) fn from_input(input: &str, title: Option<&str>, config: std::sync::Arc<Value>) -> Result<Self, crate::diagnostics::ParseFailure> {
         let mut db = Self::new(config);
         if let Some(title) = title.filter(|t| !t.is_empty()) {
             db.diagram_title = crate::text::sanitize::text_value(&sanitize_text(title, &db.config)?);
@@ -242,20 +242,6 @@ impl SequenceDb {
             _ => super::parser::parse(input, &mut db)?,
         }
         Ok(db)
-    }
-
-    /// `wrap` and `sequence.wrap` are used for their truthiness; values
-    /// other than booleans are not implemented.
-    fn check_wrap(config: &Value) -> Res<()> {
-        for p in ["/wrap", "/sequence/wrap"] {
-            match config.pointer(p) {
-                None | Some(Value::Null) | Some(Value::Bool(_)) => {}
-                Some(other) => {
-                    return Err(format!("configuration {p} = {other} is not implemented"));
-                }
-            }
-        }
-        Ok(())
     }
 
     pub(super) fn set_diagram_title(&mut self, text: &str) -> Res<()> {
@@ -280,7 +266,7 @@ impl SequenceDb {
         if let Some(w) = self.wrap_enabled {
             return w;
         }
-        self.config.pointer("/sequence/wrap").and_then(Value::as_bool).unwrap_or(false)
+        crate::config::js::truthy_opt(self.config.pointer("/sequence/wrap"))
     }
 
     pub(crate) fn actor(&self, id: &str) -> Option<&Actor> {

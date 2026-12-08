@@ -4,7 +4,9 @@ use super::*;
 
 impl Router {
     /// An unobstructed straight or L-shaped route that crosses no committed
-    /// track: an exact lower bound for length and bends.
+    /// track, meets no other end's dock-to-stub run (a route still to come
+    /// would cross it there) and crosses no other connector's pending run:
+    /// an exact lower bound for length and bends.
     pub fn direct(
         &mut self,
         space: &RoutingSpace,
@@ -14,7 +16,7 @@ impl Router {
         entry: Option<Point>,
         exit: Option<Point>,
     ) -> Option<Vec<Point>> {
-        if space.interior(edge, start) || space.interior(edge, end) {
+        if !space.region.contains(start) || !space.region.contains(end) || space.interior(edge, start) || space.interior(edge, end) {
             return None;
         }
         if start.distance(end) <= EPSILON {
@@ -28,14 +30,14 @@ impl Router {
             if entry.is_some_and(|d| opposite(d, first)) || exit.is_some_and(|d| opposite(last, d)) {
                 continue;
             }
-            if path.iter().all(|p| space.region.contains(*p))
-                && path.windows(2).all(|p| {
-                    !space.blocked(edge, p[0], p[1], &mut self.work.obstacle_tests)
-                        && !space.tracks_near(segment_bounds(p[0], p[1]), |_, a, b| {
-                            proper_crossing(p[0], p[1], a, b) || shared_length(p[0], p[1], a, b) > EPSILON
-                        })
-                })
-            {
+            if path.windows(2).all(|p| {
+                !space.blocked(edge, p[0], p[1], &mut self.work.obstacle_tests)
+                    && !space.meets_stub(p[0], p[1], [start, end])
+                    && !space.meets_pending(edge, p[0], p[1])
+                    && !space.tracks_near(segment_bounds(p[0], p[1]), |_, a, b| {
+                        proper_crossing(p[0], p[1], a, b) || shared_length(p[0], p[1], a, b) > EPSILON
+                    })
+            }) {
                 return Some(path);
             }
         }

@@ -10,6 +10,7 @@ mod edges;
 mod elements;
 mod labels;
 mod lanes;
+mod look;
 pub(super) mod marker_shapes;
 mod markers;
 mod nodes;
@@ -149,7 +150,6 @@ pub(crate) fn chrome(diagram_type: &str) -> Result<Chrome> {
             title_class: "statediagramTitleText",
             title_font_size: Some(18.0),
             section: "state",
-            // `barbNeo` for the neo look, `barb` otherwise (`draw`).
             markers: marker_shapes::STATE,
         },
         other => bail!("diagram type {other} is not painted by the shared renderer"),
@@ -162,14 +162,13 @@ pub(crate) fn title_top_margin(diagram_type: &str, config: &Value) -> Result<f64
     let section = chrome(diagram_type)?.section;
     let value = config.pointer(&format!("/{section}/titleTopMargin"));
     Ok(match (diagram_type, value) {
-        ("flowchart-v2" | "swimlane", Some(v)) if crate::config::js::truthy(v) => v.as_f64().context("numeric flowchart.titleTopMargin")?,
+        ("flowchart-v2" | "swimlane", Some(v)) if crate::config::js::truthy(v) => crate::config::number_or(Some(v), 0.0),
         ("flowchart-v2" | "swimlane", _) => 0.0,
         // `conf?.titleTopMargin ?? 0`.
         ("agentflow", None | Some(Value::Null)) => 0.0,
         // `insertTitle(svg, 'usecaseDiagramTitleText', 0, title)`.
         ("usecase", _) => 0.0,
-        (_, None | Some(Value::Null)) => 25.0,
-        (_, Some(v)) => v.as_f64().with_context(|| format!("numeric {section}.titleTopMargin"))?,
+        (_, v) => crate::config::number_or(v, 25.0),
     })
 }
 
@@ -209,11 +208,6 @@ pub(crate) fn paint(p: &Painting) -> Result<Dom> {
             });
         }
     }
-    // `sandbox` wraps the SVG in an iframe (not painted yet).
-    let security = p.config.get("securityLevel").and_then(Value::as_str);
-    if !matches!(security, None | Some("strict" | "antiscript" | "loose")) {
-        return Err(crate::diagnostics::unsupported_setting("securityLevel", security.unwrap_or_default()));
-    }
     let diagram_type = p.settings.diagram_type.as_str();
     let mut dom = Dom::new("svg");
     let (content, mut bbox, clones) = root_content(p, &mut dom)?;
@@ -246,20 +240,13 @@ pub(crate) fn paint(p: &Painting) -> Result<Dom> {
     // `setupViewPortForSVG(svg, padding, svgClass, useMaxWidth)`.
     let chrome = chrome(diagram_type)?;
     let padding = match diagram_type {
-        "flowchart-v2" | "swimlane" => p.config.pointer("/flowchart/diagramPadding").and_then(Value::as_f64).unwrap_or(8.0),
+        "flowchart-v2" | "swimlane" => crate::config::number_or(p.config.pointer("/flowchart/diagramPadding"), 8.0),
         // `conf?.diagramPadding ?? 8`.
-        "agentflow" => match p.config.pointer("/agentflow/diagramPadding") {
-            None | Some(Value::Null) => 8.0,
-            Some(v) => v.as_f64().context("numeric agentflow.diagramPadding")?,
-        },
+        "agentflow" => crate::config::number_or(p.config.pointer("/agentflow/diagramPadding"), 8.0),
         // `data4Layout.diagramPadding` (`config.usecase.diagramPadding`).
-        "usecase" => p
-            .config
-            .pointer("/usecase/diagramPadding")
-            .and_then(Value::as_f64)
-            .context("numeric usecase.diagramPadding")?,
+        "usecase" => crate::config::number_or_default(p.config.pointer("/usecase/diagramPadding"), "usecase.diagramPadding"),
         // `config.mindmap?.padding ?? defaultConfig.mindmap.padding`.
-        "mindmap" => p.config.pointer("/mindmap/padding").and_then(Value::as_f64).unwrap_or(10.0),
+        "mindmap" => crate::config::number_or(p.config.pointer("/mindmap/padding"), 10.0),
         _ => 8.0,
     };
     let b = bbox.unwrap_or_default();
@@ -274,13 +261,7 @@ pub(crate) fn paint(p: &Painting) -> Result<Dom> {
         None | Some(Value::Null) => !matches!(diagram_type, "flowchart-v2" | "swimlane"),
         Some(v) => crate::config::js::truthy(v),
     };
-    let markers = match (diagram_type, p.settings.markers) {
-        ("stateDiagram", ["barbNeo"]) => marker_shapes::STATE_NEO,
-        ("requirement", [first, ..]) if first.ends_with("_neo") => marker_shapes::REQUIREMENT_NEO,
-        ("er", [first, ..]) if first.ends_with("_neo") => marker_shapes::ER_NEO,
-        _ => chrome.markers,
-    };
-    let markers = marker_assets(markers, p.config, id, (diagram_type == "swimlane").then_some(diagram_type))?;
+    let markers = marker_assets(chrome.markers, p.config, id, (diagram_type == "swimlane").then_some(diagram_type))?;
     // `addEdgeMarker` appends coloured clones to the markers' parent.
     let colored = clones.iter().map(|c| clone_marker(&markers, c)).collect::<Result<Vec<_>>>()?;
 
@@ -360,7 +341,7 @@ pub(crate) fn paint(p: &Painting) -> Result<Dom> {
 }
 
 /// roughjs's `svg` drawing appended to `parent`: its `<g>` and paths.
-pub(crate) fn append_sketch(dom: &mut Dom, parent: NodeId, paths: &[crate::svg::sketch::SketchPath]) -> (NodeId, Vec<NodeId>) {
+pub(crate) fn append_sketch(dom: &mut Dom, parent: NodeId, paths: &[crate::diagrams::graph::measure::SketchPath]) -> (NodeId, Vec<NodeId>) {
     let g = dom.append(parent, "g");
     let paths = paths
         .iter()
@@ -373,16 +354,6 @@ pub(crate) fn append_sketch(dom: &mut Dom, parent: NodeId, paths: &[crate::svg::
         })
         .collect();
     (g, paths)
-}
-
-/// `selection.attr("style", style)` on the first paths of a roughjs
-/// drawing, in order; `what` names the drawing when it has fewer paths.
-pub(crate) fn style_sketch_paths(dom: &mut Dom, paths: &[NodeId], styles: &[&str], what: &str) -> Result<()> {
-    for (k, style) in styles.iter().enumerate() {
-        let path = paths.get(k).with_context(|| format!("roughjs {what} path {k}"))?;
-        dom.attr(*path, "style", *style);
-    }
-    Ok(())
 }
 
 /// The SVG namespace of every document.
@@ -423,6 +394,31 @@ fn drop_shadows(dom: &mut Dom, parent: NodeId, id: &str, config: &Value) {
             ],
         );
     }
+    theme_shadow(dom, parent, id, config);
+    // The look's shadow (its flood colour comes from the look's CSS).
+    if let Some(s) = crate::looks::of(config).shadow {
+        shadow_filter(dom, parent, &format!("{id}-look-shadow"), s.dx, s.dy, s.deviation);
+    }
+}
+
+/// The theme's CSS `drop-shadow()` as the filter `{id}-theme-shadow` the
+/// stylesheet's `[data-look]` rules point at (see `stylesheet::drop_shadow`).
+pub(crate) fn theme_shadow(dom: &mut Dom, parent: NodeId, id: &str, config: &Value) {
+    if let Some(s) = crate::theme::stylesheet::theme_shadow(config) {
+        let filter = shadow_filter(dom, parent, &format!("{id}-theme-shadow"), s.dx, s.dy, s.deviation);
+        dom.attr(filter, "flood-color", s.color);
+    }
+}
+
+/// `<defs><filter id><feDropShadow/></filter></defs>`; returns the `<feDropShadow>`.
+fn shadow_filter(dom: &mut Dom, parent: NodeId, id: &str, dx: f64, dy: f64, deviation: f64) -> NodeId {
+    let defs = dom.append(parent, "defs");
+    let filter = dom.append_with(
+        defs,
+        "filter",
+        &[("id", id), ("x", "-50%"), ("y", "-50%"), ("width", "200%"), ("height", "200%")],
+    );
+    dom.append_with(filter, "feDropShadow", &[("dx", &n(dx)), ("dy", &n(dy)), ("stdDeviation", &n(deviation))])
 }
 
 /// The finished document (see [`Dom::serialize`]).

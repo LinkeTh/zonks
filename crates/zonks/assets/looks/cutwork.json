@@ -1,0 +1,3107 @@
+{
+ "name": "cutwork",
+ "description": "Study A: cut corners and planar edges. Ported from the shape review app (tools/shape-review).",
+ "geometry": {
+  "PLATE": [
+   [
+    17,
+    25
+   ],
+   [
+    144,
+    25
+   ],
+   [
+    144,
+    75
+   ],
+   [
+    39,
+    75
+   ],
+   [
+    16,
+    52
+   ],
+   [
+    16,
+    26
+   ]
+  ],
+  "DIAMOND": [
+   [
+    70,
+    13
+   ],
+   [
+    90,
+    13
+   ],
+   [
+    146,
+    44
+   ],
+   [
+    146,
+    56
+   ],
+   [
+    90,
+    87
+   ],
+   [
+    70,
+    87
+   ],
+   [
+    14,
+    56
+   ],
+   [
+    14,
+    44
+   ]
+  ],
+  "PILL": [
+   [
+    40,
+    23
+   ],
+   [
+    144,
+    23
+   ],
+   [
+    144,
+    56
+   ],
+   [
+    120,
+    77
+   ],
+   [
+    40,
+    77
+   ],
+   [
+    16,
+    57
+   ],
+   [
+    16,
+    43
+   ]
+  ],
+  "ROUND": [
+   [
+    31,
+    22
+   ],
+   [
+    129,
+    22
+   ],
+   [
+    133.889,
+    22.444
+   ],
+   [
+    137.889,
+    23.778
+   ],
+   [
+    141,
+    26
+   ],
+   [
+    143.222,
+    29.111
+   ],
+   [
+    144.556,
+    33.111
+   ],
+   [
+    145,
+    38
+   ],
+   [
+    145,
+    63
+   ],
+   [
+    144.556,
+    67.583
+   ],
+   [
+    143.222,
+    71.333
+   ],
+   [
+    141,
+    74.25
+   ],
+   [
+    137.889,
+    76.333
+   ],
+   [
+    133.889,
+    77.583
+   ],
+   [
+    129,
+    78
+   ],
+   [
+    40,
+    78
+   ],
+   [
+    15,
+    53
+   ],
+   [
+    15,
+    38
+   ],
+   [
+    15.444,
+    33.111
+   ],
+   [
+    16.778,
+    29.111
+   ],
+   [
+    19,
+    26
+   ],
+   [
+    22.111,
+    23.778
+   ],
+   [
+    26.111,
+    22.444
+   ]
+  ],
+  "SUBROUTINE_MARK": [
+   [
+    32,
+    25
+   ],
+   [
+    32,
+    51
+   ],
+   [
+    50,
+    71
+   ]
+  ],
+  "SUBROUTINE_MARK_2": [
+   [
+    133,
+    25
+   ],
+   [
+    133,
+    74
+   ]
+  ],
+  "HEX": [
+   [
+    35,
+    20
+   ],
+   [
+    127,
+    20
+   ],
+   [
+    147,
+    50
+   ],
+   [
+    127,
+    80
+   ],
+   [
+    45,
+    80
+   ],
+   [
+    22,
+    65
+   ],
+   [
+    13,
+    50
+   ]
+  ],
+  "CIRCLE": [
+   [
+    65,
+    13
+   ],
+   [
+    95,
+    13
+   ],
+   [
+    117,
+    35
+   ],
+   [
+    117,
+    65
+   ],
+   [
+    95,
+    87
+   ],
+   [
+    65,
+    87
+   ],
+   [
+    43,
+    65
+   ],
+   [
+    43,
+    35
+   ]
+  ],
+  "CIRCLE_RING": [
+   [
+    68.15,
+    20.77
+   ],
+   [
+    91.85,
+    20.77
+   ],
+   [
+    109.23,
+    38.15
+   ],
+   [
+    109.23,
+    61.85
+   ],
+   [
+    91.85,
+    79.23
+   ],
+   [
+    68.15,
+    79.23
+   ],
+   [
+    50.77,
+    61.85
+   ],
+   [
+    50.77,
+    38.15
+   ]
+  ],
+  "FLAG": [
+   [
+    16,
+    22
+   ],
+   [
+    143,
+    22
+   ],
+   [
+    143,
+    78
+   ],
+   [
+    16,
+    78
+   ],
+   [
+    36,
+    57
+   ],
+   [
+    36,
+    44
+   ]
+  ],
+  "SLANT": [
+   [
+    40,
+    21
+   ],
+   [
+    145,
+    21
+   ],
+   [
+    120,
+    79
+   ],
+   [
+    32,
+    79
+   ],
+   [
+    15,
+    65
+   ]
+  ],
+  "LEAN_LEFT": [
+   [
+    120,
+    21
+   ],
+   [
+    32,
+    21
+   ],
+   [
+    15,
+    35
+   ],
+   [
+    40,
+    79
+   ],
+   [
+    128,
+    79
+   ],
+   [
+    145,
+    65
+   ]
+  ],
+  "TRAP": [
+   [
+    42,
+    21
+   ],
+   [
+    116,
+    21
+   ],
+   [
+    137,
+    53
+   ],
+   [
+    145,
+    77
+   ],
+   [
+    15,
+    77
+   ],
+   [
+    23,
+    53
+   ]
+  ],
+  "INV_TRAPEZOID": [
+   [
+    42,
+    79
+   ],
+   [
+    116,
+    79
+   ],
+   [
+    137,
+    47
+   ],
+   [
+    145,
+    23
+   ],
+   [
+    15,
+    23
+   ],
+   [
+    23,
+    47
+   ]
+  ],
+  "CYLINDER": [
+   [
+    25,
+    29
+   ],
+   [
+    46,
+    15
+   ],
+   [
+    115,
+    15
+   ],
+   [
+    136,
+    29
+   ],
+   [
+    136,
+    72
+   ],
+   [
+    115,
+    86
+   ],
+   [
+    46,
+    86
+   ],
+   [
+    25,
+    72
+   ]
+  ],
+  "CYLINDER_MARK": [
+   [
+    25,
+    29
+   ],
+   [
+    46,
+    42
+   ],
+   [
+    115,
+    42
+   ],
+   [
+    136,
+    29
+   ]
+  ],
+  "DRUM": [
+   [
+    31,
+    22
+   ],
+   [
+    129,
+    22
+   ],
+   [
+    144,
+    36
+   ],
+   [
+    144,
+    65
+   ],
+   [
+    129,
+    79
+   ],
+   [
+    31,
+    79
+   ],
+   [
+    16,
+    64
+   ],
+   [
+    16,
+    36
+   ]
+  ],
+  "TILTED_CYLINDER_MARK": [
+   [
+    31,
+    22
+   ],
+   [
+    42,
+    35
+   ],
+   [
+    42,
+    65
+   ],
+   [
+    31,
+    79
+   ]
+  ],
+  "LINED_CYLINDER_MARK_2": [
+   [
+    25,
+    40
+   ],
+   [
+    46,
+    53
+   ],
+   [
+    115,
+    53
+   ],
+   [
+    136,
+    40
+   ]
+  ],
+  "DATASTORE": [
+   [
+    19,
+    37
+   ],
+   [
+    19,
+    26
+   ],
+   [
+    141,
+    26
+   ],
+   [
+    141,
+    37
+   ]
+  ],
+  "DATASTORE_2": [
+   [
+    19,
+    63
+   ],
+   [
+    32,
+    74
+   ],
+   [
+    141,
+    74
+   ],
+   [
+    141,
+    63
+   ]
+  ],
+  "DATASTORE_CONTOUR": [
+   [
+    19,
+    26
+   ],
+   [
+    141,
+    26
+   ],
+   [
+    141,
+    74
+   ],
+   [
+    19,
+    74
+   ]
+  ],
+  "BOW": [
+   [
+    16,
+    22
+   ],
+   [
+    143,
+    22
+   ],
+   [
+    128,
+    44
+   ],
+   [
+    128,
+    56
+   ],
+   [
+    143,
+    78
+   ],
+   [
+    16,
+    78
+   ],
+   [
+    31,
+    56
+   ],
+   [
+    31,
+    44
+   ]
+  ],
+  "WINDOW_PANE_MARK": [
+   [
+    41,
+    25
+   ],
+   [
+    41,
+    71
+   ]
+  ],
+  "WINDOW_PANE_MARK_2": [
+   [
+    21,
+    39
+   ],
+   [
+    132,
+    39
+   ]
+  ],
+  "FOLDER": [
+   [
+    16,
+    21
+   ],
+   [
+    58,
+    21
+   ],
+   [
+    73,
+    32
+   ],
+   [
+    144,
+    32
+   ],
+   [
+    144,
+    78
+   ],
+   [
+    31,
+    78
+   ],
+   [
+    16,
+    63
+   ]
+  ],
+  "BUCKET": [
+   [
+    22,
+    28
+   ],
+   [
+    40,
+    17
+   ],
+   [
+    120,
+    17
+   ],
+   [
+    139,
+    28
+   ],
+   [
+    119,
+    76
+   ],
+   [
+    105,
+    84
+   ],
+   [
+    54,
+    84
+   ],
+   [
+    39,
+    75
+   ]
+  ],
+  "BUCKET_MARK": [
+   [
+    24,
+    27
+   ],
+   [
+    42.667,
+    33.111
+   ],
+   [
+    61.333,
+    36.778
+   ],
+   [
+    80,
+    38
+   ],
+   [
+    98.667,
+    36.778
+   ],
+   [
+    117.333,
+    33.111
+   ],
+   [
+    136,
+    27
+   ]
+  ],
+  "DOC": [
+   [
+    22,
+    18
+   ],
+   [
+    138,
+    18
+   ],
+   [
+    138,
+    72
+   ],
+   [
+    105,
+    67
+   ],
+   [
+    60,
+    85
+   ],
+   [
+    22,
+    77
+   ]
+  ],
+  "DOC_BACK": [
+   [
+    31,
+    8
+   ],
+   [
+    147,
+    8
+   ],
+   [
+    147,
+    62
+   ],
+   [
+    114,
+    57
+   ],
+   [
+    69,
+    75
+   ],
+   [
+    31,
+    67
+   ]
+  ],
+  "DOC_MIDDLE": [
+   [
+    27,
+    13
+   ],
+   [
+    143,
+    13
+   ],
+   [
+    143,
+    67
+   ],
+   [
+    110,
+    62
+   ],
+   [
+    65,
+    80
+   ],
+   [
+    27,
+    72
+   ]
+  ],
+  "MULTI_WAVE_EDGED_RECTANGLE_CONTOUR": [
+   [
+    31,
+    8
+   ],
+   [
+    31,
+    13
+   ],
+   [
+    27,
+    13
+   ],
+   [
+    27,
+    18
+   ],
+   [
+    22,
+    18
+   ],
+   [
+    22,
+    77
+   ],
+   [
+    60,
+    85
+   ],
+   [
+    105,
+    67
+   ],
+   [
+    138,
+    72
+   ],
+   [
+    138,
+    66.242
+   ],
+   [
+    143,
+    67
+   ],
+   [
+    143,
+    61.395
+   ],
+   [
+    147,
+    62
+   ],
+   [
+    147,
+    8
+   ]
+  ],
+  "LINED_WAVE_EDGED_RECT_MARK": [
+   [
+    40,
+    20
+   ],
+   [
+    40,
+    75
+   ]
+  ],
+  "TAGGED_WAVE_EDGED_RECTANGLE_MARK": [
+   [
+    118,
+    70
+   ],
+   [
+    138,
+    52
+   ]
+  ],
+  "PAPER": [
+   [
+    20,
+    25
+   ],
+   [
+    55,
+    33
+   ],
+   [
+    104,
+    17
+   ],
+   [
+    140,
+    25
+   ],
+   [
+    140,
+    75
+   ],
+   [
+    104,
+    67
+   ],
+   [
+    55,
+    83
+   ],
+   [
+    20,
+    75
+   ]
+  ],
+  "CARD": [
+   [
+    48,
+    19
+   ],
+   [
+    138,
+    19
+   ],
+   [
+    138,
+    65
+   ],
+   [
+    124,
+    81
+   ],
+   [
+    20,
+    81
+   ],
+   [
+    20,
+    45
+   ]
+  ],
+  "SLOPE": [
+   [
+    18,
+    42
+   ],
+   [
+    119,
+    18
+   ],
+   [
+    142,
+    18
+   ],
+   [
+    142,
+    65
+   ],
+   [
+    126,
+    81
+   ],
+   [
+    18,
+    81
+   ]
+  ],
+  "DISPLAY": [
+   [
+    36,
+    21
+   ],
+   [
+    107,
+    21
+   ],
+   [
+    130,
+    31
+   ],
+   [
+    145,
+    48
+   ],
+   [
+    145,
+    53
+   ],
+   [
+    128,
+    71
+   ],
+   [
+    107,
+    79
+   ],
+   [
+    36,
+    79
+   ],
+   [
+    14,
+    56
+   ],
+   [
+    14,
+    44
+   ]
+  ],
+  "SHADED_PROCESS_MARK": [
+   [
+    37,
+    26
+   ],
+   [
+    37,
+    67
+   ]
+  ],
+  "SHADED_PROCESS_MARK_2": [
+   [
+    41,
+    27
+   ],
+   [
+    41,
+    71
+   ]
+  ],
+  "DIVIDED_RECTANGLE_MARK": [
+   [
+    18,
+    37
+   ],
+   [
+    141,
+    37
+   ]
+  ],
+  "PLATE_BACK": [
+   [
+    26,
+    15
+   ],
+   [
+    153,
+    15
+   ],
+   [
+    153,
+    65
+   ],
+   [
+    48,
+    65
+   ],
+   [
+    25,
+    42
+   ],
+   [
+    25,
+    16
+   ]
+  ],
+  "PLATE_MIDDLE": [
+   [
+    22,
+    20
+   ],
+   [
+    149,
+    20
+   ],
+   [
+    149,
+    70
+   ],
+   [
+    44,
+    70
+   ],
+   [
+    21,
+    47
+   ],
+   [
+    21,
+    21
+   ]
+  ],
+  "MULTI_RECT_CONTOUR": [
+   [
+    26,
+    15
+   ],
+   [
+    25,
+    16
+   ],
+   [
+    25,
+    20
+   ],
+   [
+    22,
+    20
+   ],
+   [
+    21,
+    21
+   ],
+   [
+    21,
+    25
+   ],
+   [
+    17,
+    25
+   ],
+   [
+    16,
+    26
+   ],
+   [
+    16,
+    52
+   ],
+   [
+    39,
+    75
+   ],
+   [
+    144,
+    75
+   ],
+   [
+    144,
+    70
+   ],
+   [
+    149,
+    70
+   ],
+   [
+    149,
+    65
+   ],
+   [
+    153,
+    65
+   ],
+   [
+    153,
+    15
+   ]
+  ],
+  "TAGGED_RECT_MARK": [
+   [
+    120,
+    75
+   ],
+   [
+    142,
+    54
+   ]
+  ],
+  "LIMIT": [
+   [
+    43,
+    17
+   ],
+   [
+    115,
+    17
+   ],
+   [
+    143,
+    44
+   ],
+   [
+    143,
+    66
+   ],
+   [
+    130,
+    80
+   ],
+   [
+    18,
+    80
+   ],
+   [
+    18,
+    43
+   ]
+  ],
+  "TRIANGLE": [
+   [
+    71,
+    17
+   ],
+   [
+    89,
+    17
+   ],
+   [
+    144,
+    72
+   ],
+   [
+    144,
+    84
+   ],
+   [
+    16,
+    84
+   ],
+   [
+    16,
+    72
+   ]
+  ],
+  "FLIPPED_TRIANGLE": [
+   [
+    71,
+    83
+   ],
+   [
+    89,
+    83
+   ],
+   [
+    144,
+    28
+   ],
+   [
+    144,
+    16
+   ],
+   [
+    16,
+    16
+   ],
+   [
+    16,
+    28
+   ]
+  ],
+  "COLLATE": [
+   [
+    38,
+    15
+   ],
+   [
+    122,
+    15
+   ],
+   [
+    119,
+    26
+   ],
+   [
+    90,
+    45
+   ],
+   [
+    90,
+    55
+   ],
+   [
+    119,
+    75
+   ],
+   [
+    122,
+    85
+   ],
+   [
+    38,
+    85
+   ],
+   [
+    41,
+    75
+   ],
+   [
+    70,
+    55
+   ],
+   [
+    70,
+    45
+   ],
+   [
+    41,
+    26
+   ]
+  ],
+  "DELAY": [
+   [
+    20,
+    21
+   ],
+   [
+    108,
+    21
+   ],
+   [
+    129,
+    29
+   ],
+   [
+    143,
+    48
+   ],
+   [
+    143,
+    53
+   ],
+   [
+    130,
+    71
+   ],
+   [
+    110,
+    79
+   ],
+   [
+    20,
+    79
+   ]
+  ],
+  "CONSOLE_WINDOW_MARK": [
+   [
+    30,
+    46
+   ],
+   [
+    37,
+    51
+   ],
+   [
+    30,
+    56
+   ]
+  ],
+  "CONSOLE_WINDOW_MARK_2": [
+   [
+    36,
+    58
+   ],
+   [
+    44,
+    58
+   ]
+  ],
+  "BROWSER_MARK": [
+   [
+    23,
+    40
+   ],
+   [
+    139,
+    40
+   ]
+  ],
+  "BROWSER_MARK_2": [
+   [
+    40,
+    32
+   ],
+   [
+    45,
+    32
+   ]
+  ],
+  "BROWSER_MARK_3": [
+   [
+    50,
+    32
+   ],
+   [
+    55,
+    32
+   ]
+  ],
+  "PERSON": [
+   [
+    74,
+    12
+   ],
+   [
+    86,
+    12
+   ],
+   [
+    94,
+    20
+   ],
+   [
+    94,
+    32
+   ],
+   [
+    86,
+    40
+   ],
+   [
+    74,
+    40
+   ],
+   [
+    66,
+    32
+   ],
+   [
+    66,
+    20
+   ]
+  ],
+  "PERSON_2": [
+   [
+    40,
+    72
+   ],
+   [
+    40,
+    62
+   ],
+   [
+    58,
+    43
+   ],
+   [
+    102,
+    43
+   ],
+   [
+    120,
+    62
+   ],
+   [
+    120,
+    72
+   ]
+  ],
+  "PERSON_CONTOUR": [
+   [
+    74,
+    12
+   ],
+   [
+    86,
+    12
+   ],
+   [
+    94,
+    20
+   ],
+   [
+    94,
+    32
+   ],
+   [
+    86,
+    40
+   ],
+   [
+    86,
+    43
+   ],
+   [
+    102,
+    43
+   ],
+   [
+    120,
+    62
+   ],
+   [
+    120,
+    72
+   ],
+   [
+    40,
+    72
+   ],
+   [
+    40,
+    62
+   ],
+   [
+    58,
+    43
+   ],
+   [
+    74,
+    43
+   ],
+   [
+    74,
+    40
+   ],
+   [
+    66,
+    32
+   ],
+   [
+    66,
+    20
+   ]
+  ],
+  "CIRCLE_CENTER": [
+   [
+    72.65,
+    31.87
+   ],
+   [
+    87.35,
+    31.87
+   ],
+   [
+    98.13,
+    42.65
+   ],
+   [
+    98.13,
+    57.35
+   ],
+   [
+    87.35,
+    68.13
+   ],
+   [
+    72.65,
+    68.13
+   ],
+   [
+    61.87,
+    57.35
+   ],
+   [
+    61.87,
+    42.65
+   ]
+  ],
+  "CROSSED_CIRCLE_MARK": [
+   [
+    56,
+    26
+   ],
+   [
+    104,
+    74
+   ]
+  ],
+  "CROSSED_CIRCLE_MARK_2": [
+   [
+    104,
+    26
+   ],
+   [
+    56,
+    74
+   ]
+  ],
+  "BAR": [
+   [
+    27,
+    41
+   ],
+   [
+    143,
+    41
+   ],
+   [
+    134,
+    59
+   ],
+   [
+    17,
+    59
+   ]
+  ],
+  "BOLT": [
+   [
+    85,
+    10
+   ],
+   [
+    114,
+    10
+   ],
+   [
+    92,
+    36
+   ],
+   [
+    120,
+    36
+   ],
+   [
+    61,
+    89
+   ],
+   [
+    52,
+    89
+   ],
+   [
+    68,
+    58
+   ],
+   [
+    42,
+    58
+   ]
+  ],
+  "CLOUD": [
+   [
+    28,
+    75
+   ],
+   [
+    12,
+    58
+   ],
+   [
+    16,
+    39
+   ],
+   [
+    34,
+    34
+   ],
+   [
+    38,
+    20
+   ],
+   [
+    60,
+    14
+   ],
+   [
+    73,
+    24
+   ],
+   [
+    88,
+    12
+   ],
+   [
+    108,
+    14
+   ],
+   [
+    118,
+    29
+   ],
+   [
+    136,
+    27
+   ],
+   [
+    149,
+    42
+   ],
+   [
+    146,
+    59
+   ],
+   [
+    132,
+    66
+   ],
+   [
+    124,
+    79
+   ],
+   [
+    101,
+    82
+   ],
+   [
+    91,
+    75
+   ],
+   [
+    58,
+    82
+   ]
+  ],
+  "BURST": [
+   [
+    11,
+    46
+   ],
+   [
+    35,
+    36
+   ],
+   [
+    28,
+    17
+   ],
+   [
+    57,
+    24
+   ],
+   [
+    72,
+    10
+   ],
+   [
+    85,
+    24
+   ],
+   [
+    112,
+    14
+   ],
+   [
+    111,
+    32
+   ],
+   [
+    142,
+    24
+   ],
+   [
+    132,
+    47
+   ],
+   [
+    149,
+    57
+   ],
+   [
+    124,
+    66
+   ],
+   [
+    131,
+    83
+   ],
+   [
+    99,
+    75
+   ],
+   [
+    83,
+    89
+   ],
+   [
+    68,
+    76
+   ],
+   [
+    40,
+    84
+   ],
+   [
+    42,
+    68
+   ],
+   [
+    17,
+    71
+   ],
+   [
+    29,
+    56
+   ]
+  ],
+  "TEXT": [
+   [
+    25,
+    63
+   ],
+   [
+    32,
+    70
+   ],
+   [
+    52,
+    70
+   ]
+  ],
+  "TEXT_2": [
+   [
+    108,
+    30
+   ],
+   [
+    135,
+    30
+   ],
+   [
+    135,
+    37
+   ]
+  ],
+  "TEXT_CONTOUR": [
+   [
+    25,
+    30
+   ],
+   [
+    135,
+    30
+   ],
+   [
+    135,
+    70
+   ],
+   [
+    25,
+    70
+   ]
+  ],
+  "CURLY_BRACE_LEFT": [
+   [
+    43,
+    19
+   ],
+   [
+    31,
+    19
+   ],
+   [
+    27,
+    25
+   ],
+   [
+    27,
+    41
+   ],
+   [
+    16,
+    50
+   ],
+   [
+    27,
+    59
+   ],
+   [
+    27,
+    74
+   ],
+   [
+    32,
+    81
+   ],
+   [
+    43,
+    81
+   ]
+  ],
+  "CURLY_BRACE_LEFT_CONTOUR": [
+   [
+    16,
+    19
+   ],
+   [
+    144,
+    19
+   ],
+   [
+    144,
+    81
+   ],
+   [
+    16,
+    81
+   ]
+  ],
+  "CURLY_BRACE_RIGHT": [
+   [
+    117,
+    19
+   ],
+   [
+    129,
+    19
+   ],
+   [
+    133,
+    25
+   ],
+   [
+    133,
+    41
+   ],
+   [
+    144,
+    50
+   ],
+   [
+    133,
+    59
+   ],
+   [
+    133,
+    74
+   ],
+   [
+    128,
+    81
+   ],
+   [
+    117,
+    81
+   ]
+  ],
+  "NOTE": [
+   [
+    21,
+    19
+   ],
+   [
+    138,
+    19
+   ],
+   [
+    138,
+    69
+   ],
+   [
+    124,
+    82
+   ],
+   [
+    21,
+    82
+   ]
+  ],
+  "COMPOSITE_MARK": [
+   [
+    32,
+    33
+   ],
+   [
+    61,
+    33
+   ]
+  ],
+  "COMPOSITE_MARK_2": [
+   [
+    32,
+    36
+   ],
+   [
+    32,
+    40
+   ]
+  ],
+  "ICON_CONTOUR": [
+   [
+    52,
+    22
+   ],
+   [
+    108,
+    22
+   ],
+   [
+    108,
+    78
+   ],
+   [
+    52,
+    78
+   ]
+  ],
+  "BPMN_BOUNDARY_MARK": [
+   [
+    53,
+    74
+   ],
+   [
+    59,
+    82
+   ],
+   [
+    101,
+    82
+   ],
+   [
+    107,
+    74
+   ]
+  ],
+  "BPMN_ANNOTATION": [
+   [
+    46,
+    20
+   ],
+   [
+    32,
+    20
+   ],
+   [
+    20,
+    32
+   ],
+   [
+    20,
+    68
+   ],
+   [
+    32,
+    80
+   ],
+   [
+    46,
+    80
+   ]
+  ],
+  "BPMN_ANNOTATION_CONTOUR": [
+   [
+    20,
+    20
+   ],
+   [
+    140,
+    20
+   ],
+   [
+    140,
+    80
+   ],
+   [
+    20,
+    80
+   ]
+  ]
+ },
+ "symbols": {
+  "bang": {
+   "contour": "@BURST",
+   "label": [
+    49,
+    37,
+    111,
+    63
+   ],
+   "layers": [
+    {
+     "style": "body",
+     "points": "@BURST"
+    }
+   ]
+  },
+  "bowTieRect": {
+   "contour": "@BOW",
+   "label": [
+    37,
+    32,
+    123,
+    68
+   ],
+   "layers": [
+    {
+     "style": "body",
+     "points": "@BOW"
+    }
+   ]
+  },
+  "bpmnAnnotation": {
+   "contour": "@BPMN_ANNOTATION_CONTOUR",
+   "label": [
+    48,
+    30,
+    112,
+    70
+   ],
+   "layers": [
+    {
+     "style": "line",
+     "points": "@BPMN_ANNOTATION"
+    }
+   ]
+  },
+  "bpmnBoundary": {
+   "contour": "@CIRCLE",
+   "layers": [
+    {
+     "style": "body",
+     "points": "@CIRCLE"
+    },
+    {
+     "style": "ring",
+     "points": "@CIRCLE_RING"
+    },
+    {
+     "style": "line",
+     "points": "@BPMN_BOUNDARY_MARK"
+    }
+   ]
+  },
+  "bpmnDataObject": {
+   "contour": "@NOTE",
+   "layers": [
+    {
+     "style": "body",
+     "points": "@NOTE"
+    }
+   ]
+  },
+  "bpmnDataStore": {
+   "contour": "@CYLINDER",
+   "layers": [
+    {
+     "style": "body",
+     "points": "@CYLINDER"
+    },
+    {
+     "style": "line",
+     "points": "@CYLINDER_MARK"
+    }
+   ]
+  },
+  "bpmnIntermediate": {
+   "contour": "@CIRCLE",
+   "layers": [
+    {
+     "style": "body",
+     "points": "@CIRCLE"
+    },
+    {
+     "style": "ring",
+     "points": "@CIRCLE_RING"
+    }
+   ]
+  },
+  "browser": {
+   "contour": "@ROUND",
+   "label": [
+    38,
+    43,
+    122,
+    73
+   ],
+   "layers": [
+    {
+     "style": "body",
+     "points": "@ROUND"
+    },
+    {
+     "style": "line",
+     "points": "@BROWSER_MARK"
+    },
+    {
+     "style": "line",
+     "points": "@BROWSER_MARK_2"
+    },
+    {
+     "style": "line",
+     "points": "@BROWSER_MARK_3"
+    }
+   ]
+  },
+  "bucket": {
+   "contour": "@BUCKET",
+   "label": [
+    45,
+    42,
+    115,
+    70
+   ],
+   "layers": [
+    {
+     "style": "body",
+     "points": "@BUCKET"
+    },
+    {
+     "style": "line",
+     "points": "@BUCKET_MARK"
+    }
+   ]
+  },
+  "card": {
+   "contour": "@CARD",
+   "label": [
+    40,
+    33,
+    120,
+    67
+   ],
+   "layers": [
+    {
+     "style": "body",
+     "points": "@CARD"
+    }
+   ]
+  },
+  "choice": {
+   "contour": "@DIAMOND",
+   "layers": [
+    {
+     "style": "body",
+     "points": "@DIAMOND"
+    }
+   ]
+  },
+  "circle": {
+   "contour": "@CIRCLE",
+   "label": [
+    57,
+    27,
+    103,
+    73
+   ],
+   "layers": [
+    {
+     "style": "body",
+     "points": "@CIRCLE"
+    }
+   ]
+  },
+  "cloud": {
+   "contour": "@CLOUD",
+   "label": [
+    40,
+    34,
+    120,
+    66
+   ],
+   "layers": [
+    {
+     "style": "body",
+     "points": "@CLOUD"
+    }
+   ]
+  },
+  "composite": {
+   "contour": "@PLATE",
+   "label": [
+    40,
+    43,
+    120,
+    69
+   ],
+   "layers": [
+    {
+     "style": "body",
+     "points": "@PLATE"
+    },
+    {
+     "style": "line",
+     "points": "@COMPOSITE_MARK"
+    },
+    {
+     "style": "line",
+     "points": "@COMPOSITE_MARK_2"
+    }
+   ]
+  },
+  "consoleWindow": {
+   "contour": "@PLATE",
+   "label": [
+    48,
+    34,
+    112,
+    66
+   ],
+   "layers": [
+    {
+     "style": "body",
+     "points": "@PLATE"
+    },
+    {
+     "style": "line",
+     "points": "@CONSOLE_WINDOW_MARK"
+    },
+    {
+     "style": "line",
+     "points": "@CONSOLE_WINDOW_MARK_2"
+    }
+   ]
+  },
+  "crossedCircle": {
+   "contour": "@CIRCLE",
+   "layers": [
+    {
+     "style": "body",
+     "points": "@CIRCLE"
+    },
+    {
+     "style": "line",
+     "points": "@CROSSED_CIRCLE_MARK"
+    },
+    {
+     "style": "line",
+     "points": "@CROSSED_CIRCLE_MARK_2"
+    }
+   ]
+  },
+  "curlyBraceLeft": {
+   "contour": "@CURLY_BRACE_LEFT_CONTOUR",
+   "label": [
+    47,
+    30,
+    113,
+    70
+   ],
+   "layers": [
+    {
+     "style": "line",
+     "points": "@CURLY_BRACE_LEFT"
+    }
+   ]
+  },
+  "curlyBraceRight": {
+   "contour": "@CURLY_BRACE_LEFT_CONTOUR",
+   "label": [
+    47,
+    30,
+    113,
+    70
+   ],
+   "layers": [
+    {
+     "style": "line",
+     "points": "@CURLY_BRACE_RIGHT"
+    }
+   ]
+  },
+  "curlyBraces": {
+   "contour": "@CURLY_BRACE_LEFT_CONTOUR",
+   "label": [
+    47,
+    30,
+    113,
+    70
+   ],
+   "layers": [
+    {
+     "style": "line",
+     "points": "@CURLY_BRACE_LEFT"
+    },
+    {
+     "style": "line",
+     "points": "@CURLY_BRACE_RIGHT"
+    }
+   ]
+  },
+  "curvedTrapezoid": {
+   "contour": "@DISPLAY",
+   "label": [
+    36,
+    33,
+    124,
+    67
+   ],
+   "layers": [
+    {
+     "style": "body",
+     "points": "@DISPLAY"
+    }
+   ]
+  },
+  "cylinder": {
+   "contour": "@CYLINDER",
+   "label": [
+    39,
+    45,
+    121,
+    71
+   ],
+   "layers": [
+    {
+     "style": "body",
+     "points": "@CYLINDER"
+    },
+    {
+     "style": "line",
+     "points": "@CYLINDER_MARK"
+    }
+   ]
+  },
+  "datastore": {
+   "contour": "@DATASTORE_CONTOUR",
+   "label": [
+    30,
+    34,
+    130,
+    66
+   ],
+   "layers": [
+    {
+     "style": "line",
+     "points": "@DATASTORE"
+    },
+    {
+     "style": "line",
+     "points": "@DATASTORE_2"
+    }
+   ]
+  },
+  "dividedRectangle": {
+   "contour": "@PLATE",
+   "label": [
+    41,
+    44,
+    119,
+    72
+   ],
+   "layers": [
+    {
+     "style": "body",
+     "points": "@PLATE"
+    },
+    {
+     "style": "line",
+     "points": "@DIVIDED_RECTANGLE_MARK"
+    }
+   ]
+  },
+  "doublecircle": {
+   "contour": "@CIRCLE",
+   "label": [
+    64,
+    34,
+    96,
+    66
+   ],
+   "layers": [
+    {
+     "style": "body",
+     "points": "@CIRCLE"
+    },
+    {
+     "style": "ring",
+     "points": "@CIRCLE_RING"
+    }
+   ]
+  },
+  "flippedTriangle": {
+   "contour": "@FLIPPED_TRIANGLE",
+   "label": [
+    58,
+    23,
+    102,
+    51
+   ],
+   "layers": [
+    {
+     "style": "body",
+     "points": "@FLIPPED_TRIANGLE"
+    }
+   ]
+  },
+  "folder": {
+   "contour": "@FOLDER",
+   "label": [
+    29,
+    42,
+    131,
+    72
+   ],
+   "layers": [
+    {
+     "style": "body",
+     "points": "@FOLDER"
+    }
+   ]
+  },
+  "forkJoin": {
+   "contour": "@BAR",
+   "layers": [
+    {
+     "style": "solid",
+     "points": "@BAR"
+    }
+   ]
+  },
+  "halfRoundedRectangle": {
+   "contour": "@DELAY",
+   "label": [
+    29,
+    33,
+    131,
+    67
+   ],
+   "layers": [
+    {
+     "style": "body",
+     "points": "@DELAY"
+    }
+   ]
+  },
+  "hexagon": {
+   "contour": "@HEX",
+   "label": [
+    35,
+    34,
+    125,
+    66
+   ],
+   "layers": [
+    {
+     "style": "body",
+     "points": "@HEX"
+    }
+   ]
+  },
+  "hourglass": {
+   "contour": "@COLLATE",
+   "layers": [
+    {
+     "style": "body",
+     "points": "@COLLATE"
+    }
+   ]
+  },
+  "icon": {
+   "contour": "@ICON_CONTOUR",
+   "layers": []
+  },
+  "iconCircle": {
+   "contour": "@CIRCLE",
+   "layers": [
+    {
+     "style": "body",
+     "points": "@CIRCLE"
+    }
+   ]
+  },
+  "iconRounded": {
+   "contour": "@ROUND",
+   "layers": [
+    {
+     "style": "body",
+     "points": "@ROUND"
+    }
+   ]
+  },
+  "iconSquare": {
+   "contour": "@PLATE",
+   "layers": [
+    {
+     "style": "body",
+     "points": "@PLATE"
+    }
+   ]
+  },
+  "inv_trapezoid": {
+   "contour": "@INV_TRAPEZOID",
+   "label": [
+    43,
+    32,
+    117,
+    68
+   ],
+   "layers": [
+    {
+     "style": "body",
+     "points": "@INV_TRAPEZOID"
+    }
+   ]
+  },
+  "lean_left": {
+   "contour": "@LEAN_LEFT",
+   "label": [
+    39,
+    33,
+    121,
+    67
+   ],
+   "layers": [
+    {
+     "style": "body",
+     "points": "@LEAN_LEFT"
+    }
+   ]
+  },
+  "lean_right": {
+   "contour": "@SLANT",
+   "label": [
+    39,
+    33,
+    121,
+    67
+   ],
+   "layers": [
+    {
+     "style": "body",
+     "points": "@SLANT"
+    }
+   ]
+  },
+  "lightningBolt": {
+   "contour": "@BOLT",
+   "layers": [
+    {
+     "style": "body",
+     "points": "@BOLT"
+    }
+   ]
+  },
+  "linedCylinder": {
+   "contour": "@CYLINDER",
+   "label": [
+    44,
+    55,
+    116,
+    77
+   ],
+   "layers": [
+    {
+     "style": "body",
+     "points": "@CYLINDER"
+    },
+    {
+     "style": "line",
+     "points": "@CYLINDER_MARK"
+    },
+    {
+     "style": "line",
+     "points": "@LINED_CYLINDER_MARK_2"
+    }
+   ]
+  },
+  "linedWaveEdgedRect": {
+   "contour": "@DOC",
+   "label": [
+    45,
+    34,
+    115,
+    66
+   ],
+   "layers": [
+    {
+     "style": "body",
+     "points": "@DOC"
+    },
+    {
+     "style": "line",
+     "points": "@LINED_WAVE_EDGED_RECT_MARK"
+    }
+   ]
+  },
+  "multiRect": {
+   "contour": "@MULTI_RECT_CONTOUR",
+   "label": [
+    39,
+    32,
+    121,
+    58
+   ],
+   "layers": [
+    {
+     "style": "body",
+     "points": "@PLATE_BACK"
+    },
+    {
+     "style": "body",
+     "points": "@PLATE_MIDDLE"
+    },
+    {
+     "style": "body",
+     "points": "@PLATE"
+    }
+   ]
+  },
+  "multiWaveEdgedRectangle": {
+   "contour": "@MULTI_WAVE_EDGED_RECTANGLE_CONTOUR",
+   "label": [
+    35,
+    30,
+    125,
+    60
+   ],
+   "layers": [
+    {
+     "style": "body",
+     "points": "@DOC_BACK"
+    },
+    {
+     "style": "body",
+     "points": "@DOC_MIDDLE"
+    },
+    {
+     "style": "body",
+     "points": "@DOC"
+    }
+   ]
+  },
+  "note": {
+   "contour": "@NOTE",
+   "label": [
+    47,
+    37,
+    113,
+    63
+   ],
+   "layers": [
+    {
+     "style": "body",
+     "points": "@NOTE"
+    }
+   ]
+  },
+  "person": {
+   "contour": "@PERSON_CONTOUR",
+   "layers": [
+    {
+     "style": "body",
+     "points": "@PERSON"
+    },
+    {
+     "style": "body",
+     "points": "@PERSON_2"
+    }
+   ]
+  },
+  "question": {
+   "contour": "@DIAMOND",
+   "label": [
+    51,
+    34,
+    109,
+    66
+   ],
+   "layers": [
+    {
+     "style": "body",
+     "points": "@DIAMOND"
+    }
+   ]
+  },
+  "rect_left_inv_arrow": {
+   "contour": "@FLAG",
+   "label": [
+    40,
+    34,
+    120,
+    66
+   ],
+   "layers": [
+    {
+     "style": "body",
+     "points": "@FLAG"
+    }
+   ]
+  },
+  "roundedRect": {
+   "contour": "@ROUND",
+   "label": [
+    34,
+    34,
+    126,
+    66
+   ],
+   "layers": [
+    {
+     "style": "body",
+     "points": "@ROUND"
+    }
+   ]
+  },
+  "shadedProcess": {
+   "contour": "@PLATE",
+   "label": [
+    45,
+    34,
+    115,
+    66
+   ],
+   "layers": [
+    {
+     "style": "body",
+     "points": "@PLATE"
+    },
+    {
+     "style": "line",
+     "points": "@SHADED_PROCESS_MARK"
+    },
+    {
+     "style": "line",
+     "points": "@SHADED_PROCESS_MARK_2"
+    }
+   ]
+  },
+  "slopedRect": {
+   "contour": "@SLOPE",
+   "label": [
+    31,
+    43,
+    129,
+    69
+   ],
+   "layers": [
+    {
+     "style": "body",
+     "points": "@SLOPE"
+    }
+   ]
+  },
+  "squareRect": {
+   "contour": "@PLATE",
+   "label": [
+    41,
+    36,
+    119,
+    64
+   ],
+   "layers": [
+    {
+     "style": "body",
+     "points": "@PLATE"
+    }
+   ]
+  },
+  "stadium": {
+   "contour": "@PILL",
+   "label": [
+    42,
+    33,
+    118,
+    67
+   ],
+   "layers": [
+    {
+     "style": "body",
+     "points": "@PILL"
+    }
+   ]
+  },
+  "stateEnd": {
+   "contour": "@CIRCLE",
+   "layers": [
+    {
+     "style": "body",
+     "points": "@CIRCLE"
+    },
+    {
+     "style": "solid",
+     "points": "@CIRCLE_CENTER"
+    }
+   ]
+  },
+  "stateStart": {
+   "contour": "@CIRCLE",
+   "layers": [
+    {
+     "style": "solid",
+     "points": "@CIRCLE"
+    }
+   ]
+  },
+  "subroutine": {
+   "contour": "@PLATE",
+   "label": [
+    45,
+    37,
+    115,
+    63
+   ],
+   "layers": [
+    {
+     "style": "body",
+     "points": "@PLATE"
+    },
+    {
+     "style": "line",
+     "points": "@SUBROUTINE_MARK"
+    },
+    {
+     "style": "line",
+     "points": "@SUBROUTINE_MARK_2"
+    }
+   ]
+  },
+  "taggedRect": {
+   "contour": "@PLATE",
+   "label": [
+    39,
+    34,
+    121,
+    66
+   ],
+   "layers": [
+    {
+     "style": "body",
+     "points": "@PLATE"
+    },
+    {
+     "style": "line",
+     "points": "@TAGGED_RECT_MARK"
+    }
+   ]
+  },
+  "taggedWaveEdgedRectangle": {
+   "contour": "@DOC",
+   "label": [
+    42,
+    35,
+    118,
+    65
+   ],
+   "layers": [
+    {
+     "style": "body",
+     "points": "@DOC"
+    },
+    {
+     "style": "line",
+     "points": "@TAGGED_WAVE_EDGED_RECTANGLE_MARK"
+    }
+   ]
+  },
+  "text": {
+   "contour": "@TEXT_CONTOUR",
+   "label": [
+    40,
+    36,
+    120,
+    64
+   ],
+   "layers": [
+    {
+     "style": "line",
+     "points": "@TEXT"
+    },
+    {
+     "style": "line",
+     "points": "@TEXT_2"
+    }
+   ]
+  },
+  "tiltedCylinder": {
+   "contour": "@DRUM",
+   "label": [
+    46,
+    32,
+    114,
+    68
+   ],
+   "layers": [
+    {
+     "style": "body",
+     "points": "@DRUM"
+    },
+    {
+     "style": "line",
+     "points": "@TILTED_CYLINDER_MARK"
+    }
+   ]
+  },
+  "trapezoid": {
+   "contour": "@TRAP",
+   "label": [
+    43,
+    32,
+    117,
+    68
+   ],
+   "layers": [
+    {
+     "style": "body",
+     "points": "@TRAP"
+    }
+   ]
+  },
+  "trapezoidalPentagon": {
+   "contour": "@LIMIT",
+   "label": [
+    36,
+    34,
+    124,
+    66
+   ],
+   "layers": [
+    {
+     "style": "body",
+     "points": "@LIMIT"
+    }
+   ]
+  },
+  "triangle": {
+   "contour": "@TRIANGLE",
+   "label": [
+    58,
+    48,
+    102,
+    76
+   ],
+   "layers": [
+    {
+     "style": "body",
+     "points": "@TRIANGLE"
+    }
+   ]
+  },
+  "waveEdgedRectangle": {
+   "contour": "@DOC",
+   "label": [
+    32,
+    34,
+    128,
+    66
+   ],
+   "layers": [
+    {
+     "style": "body",
+     "points": "@DOC"
+    }
+   ]
+  },
+  "waveRectangle": {
+   "contour": "@PAPER",
+   "label": [
+    29,
+    38,
+    131,
+    62
+   ],
+   "layers": [
+    {
+     "style": "body",
+     "points": "@PAPER"
+    }
+   ]
+  },
+  "windowPane": {
+   "contour": "@PLATE",
+   "label": [
+    46,
+    44,
+    114,
+    72
+   ],
+   "layers": [
+    {
+     "style": "body",
+     "points": "@PLATE"
+    },
+    {
+     "style": "line",
+     "points": "@WINDOW_PANE_MARK"
+    },
+    {
+     "style": "line",
+     "points": "@WINDOW_PANE_MARK_2"
+    }
+   ]
+  }
+ },
+ "aliases": {
+  "choice": [
+   "bpmnGateway"
+  ],
+  "iconCircle": [
+   "bpmnStart",
+   "bpmnEnd"
+  ],
+  "iconRounded": [
+   "imageSquare"
+  ],
+  "roundedRect": [
+   "state",
+   "bpmnActivity"
+  ],
+  "stateStart": [
+   "filledCircle",
+   "anchor"
+  ]
+ }
+}

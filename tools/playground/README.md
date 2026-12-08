@@ -64,7 +64,7 @@ Rebuild the package after library changes, then reload the page.
   `src/backend.ts` stands in for the Tauri commands: the session in
   localStorage (each field checked), files through the file input and
   downloads, PNG export through a canvas.
-- Settings (gear button): theme and look write into the configuration JSON,
+- Settings (gear button): the theme writes into the configuration JSON,
   and so does "Lift Mermaid's size limits" (`maxTextSize` 100,000,000 and
   `maxEdges` 1,000,000; Mermaid takes them from the
   site configuration only, not from front matter; the engine's own limit of

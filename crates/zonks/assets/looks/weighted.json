@@ -1,0 +1,13 @@
+{
+ "name": "weighted",
+ "description": "Study H: a hairline, heavy below and to the right.",
+ "css": [
+  "[data-look=\"weighted\"].node rect,[data-look=\"weighted\"].node polygon,[data-look=\"weighted\"].node circle,[data-look=\"weighted\"].node ellipse,[data-look=\"weighted\"].node path{stroke-width:1.3px;filter:url(${svgId}-look-shadow);}"
+ ],
+ "shadow": {
+  "dx": 2.2,
+  "dy": 2.2,
+  "blur": 0,
+  "color": "${nodeBorder}"
+ }
+}

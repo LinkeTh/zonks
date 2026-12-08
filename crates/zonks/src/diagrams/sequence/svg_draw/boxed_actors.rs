@@ -21,21 +21,15 @@ impl Draw<'_> {
         rect.width = a.width;
         rect.height = a.height;
         rect.class = Some(class);
-        rect.rx = 3.0;
-        rect.ry = 3.0;
         rect.name = Some(a.name.clone());
-        if self.neo() {
-            rect.rx = 6.0;
-            rect.ry = 6.0;
-        }
+        rect.rx = 6.0;
+        rect.ry = 6.0;
         let rect_elem = self.draw_rect(g, &rect);
         if self.color_theme() {
             self.palette(rect_elem, index, true)?;
         }
-        if self.neo() {
-            let shadow = self.drop_shadow();
-            self.dom.attr(rect_elem, "filter", shadow);
-        }
+        let shadow = self.drop_shadow();
+        self.dom.attr(rect_elem, "filter", shadow);
         a.rect_data = Some(rect.clone());
         Self::check_icon(a)?;
         if !footer {
@@ -46,11 +40,7 @@ impl Draw<'_> {
         let description = a.description.clone();
         self.text_candidate(&description, g, rect.x, rect.y, rect.width, rect.height, "actor actor-box")?;
         // `rectElem.getBBox().height`: the rect's height.
-        let mut height = a.height;
-        if !self.neo() {
-            a.height = rect.height;
-            height = rect.height;
-        }
+        let height = a.height;
         Ok(height)
     }
 
@@ -72,9 +62,7 @@ impl Draw<'_> {
         rect.class = Some(class);
         rect.name = Some(a.name.clone());
         let offset = 6.0;
-        if self.neo() {
-            rect.height = a.height - offset;
-        }
+        rect.height = a.height - offset;
         let mut shadow = rect.clone();
         shadow.x = rect.x - offset;
         shadow.y = rect.y + offset;
@@ -82,10 +70,8 @@ impl Draw<'_> {
         let rect_elem = self.draw_rect(g, &rect);
         let stacked = self.draw_rect(g, &shadow);
         a.rect_data = Some(rect.clone());
-        if self.neo() {
-            let s = self.drop_shadow();
-            self.dom.attr(g, "filter", s);
-        }
+        let s = self.drop_shadow();
+        self.dom.attr(g, "filter", s);
         if self.color_theme() {
             self.palette(rect_elem, index, true)?;
             self.palette(stacked, index, true)?;
@@ -101,11 +87,7 @@ impl Draw<'_> {
             rect.height,
             "actor actor-box",
         )?;
-        let mut height = a.height;
-        if !self.neo() {
-            a.height = rect.height;
-            height = rect.height;
-        }
+        let height = a.height;
         if !footer {
             self.dom.attr(g, "data-et", "participant");
             self.dom.attr(g, "data-type", "collections");
@@ -169,10 +151,8 @@ impl Draw<'_> {
             format!("translate({}, {})", num(rect.width - rx), num(-rect.height / 2.0)),
         );
         a.rect_data = Some(rect.clone());
-        if self.neo() {
-            let s = self.drop_shadow();
-            self.dom.attr(cylinder, "filter", s);
-        }
+        let s = self.drop_shadow();
+        self.dom.attr(cylinder, "filter", s);
         if self.color_theme() {
             self.palette(cylinder, index, true)?;
             self.palette(arc, index, true)?;
@@ -180,12 +160,7 @@ impl Draw<'_> {
         Self::check_icon(a)?;
         let description = a.description.clone();
         self.text_candidate(&description, g, rect.x, rect.y, rect.width, rect.height, "actor actor-box")?;
-        let mut height = a.height;
-        if !self.neo() {
-            let b = crate::svg::path::bounding_box(&body);
-            a.height = b.h;
-            height = a.height;
-        }
+        let height = a.height;
         if !footer {
             self.dom.attr(g, "data-et", "participant");
             self.dom.attr(g, "data-type", "queue");
@@ -244,10 +219,8 @@ impl Draw<'_> {
         );
         let p = self.dom.append(cylinder, "path");
         self.dom.attr(p, "d", d.clone());
-        if self.neo() {
-            let s = self.drop_shadow();
-            self.dom.attr(cylinder, "filter", s);
-        }
+        let s = self.drop_shadow();
+        self.dom.attr(cylinder, "filter", s);
         if self.color_theme() {
             self.palette(cylinder, index, true)?;
         } else {

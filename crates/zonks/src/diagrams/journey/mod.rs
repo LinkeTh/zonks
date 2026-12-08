@@ -5,7 +5,7 @@ mod parser;
 
 use crate::output::dom::{Dom, num};
 use crate::text::fonts::{Font, FontBook};
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use draw::{Bounds, actor_legend, draw_tasks, init_graphics};
 #[cfg(test)]
 use serde::Serialize;
@@ -213,19 +213,19 @@ pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfi
     let title_color = match &jc["titleColor"] {
         Value::Null => None,
         Value::Bool(b) => Some(b.to_string()),
-        v => Some(js_attr(v)?),
+        _ => Some(js_attr(jc, "titleColor")),
     };
     if !db.title.is_empty() {
         let t = d.dom.append(root, "text");
         d.dom.text(t, &db.title);
         d.dom.attr(t, "x", num(left_margin));
-        d.dom.attr(t, "font-size", js_attr(&jc["titleFontSize"])?);
+        d.dom.attr(t, "font-size", js_attr(jc, "titleFontSize"));
         d.dom.attr(t, "font-weight", "bold");
         d.dom.attr(t, "y", "25");
         if let Some(c) = title_color {
             d.dom.attr(t, "fill", c);
         }
-        d.dom.attr(t, "font-family", js_attr(&jc["titleFontFamily"])?);
+        d.dom.attr(t, "font-family", js_attr(jc, "titleFontFamily"));
     }
     let height = box_[3] - box_[1] + 2.0 * my;
     let width = left_margin + box_[2] + 2.0 * mx;
@@ -259,7 +259,7 @@ pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfi
 impl Conf {
     /// Reads `journey`; the colour lists must not be empty.
     fn new(jc: &Value) -> Result<Self> {
-        let n = |k: &str| -> Result<f64> { jc.get(k).and_then(Value::as_f64).with_context(|| format!("numeric journey.{k}")) };
+        let n = |k: &str| crate::config::number_or_default(jc.get(k), &format!("journey.{k}"));
         let strings = |k: &str| -> Result<Vec<String>> {
             jc.get(k)
                 .and_then(Value::as_array)
@@ -269,22 +269,21 @@ impl Conf {
                 .collect()
         };
         let conf = Conf {
-            left_margin: n("leftMargin")?,
-            max_label_width: n("maxLabelWidth")?,
+            left_margin: n("leftMargin"),
+            max_label_width: n("maxLabelWidth"),
             // `conf.boxTextMargin ?? 5`, used as `x + textMargin * 2`.
             box_text_margin: match jc.get("boxTextMargin") {
-                None | Some(Value::Null) => 5.0,
-                Some(Value::Number(n)) => n.as_f64().context("number")?,
+                Some(Value::Number(n)) => n.as_f64().unwrap_or(5.0),
                 Some(Value::String(s)) => js_number(s),
                 Some(Value::Bool(b)) => f64::from(u8::from(*b)),
-                Some(other) => bail!("unsupported journey.boxTextMargin {other}"),
+                _ => 5.0,
             },
-            width: n("width")?,
-            height: n("height")?,
-            diagram_margin_x: n("diagramMarginX")?,
-            diagram_margin_y: n("diagramMarginY")?,
-            task_margin: n("taskMargin")?,
-            task_font_size: n("taskFontSize")?,
+            width: n("width"),
+            height: n("height"),
+            diagram_margin_x: n("diagramMarginX"),
+            diagram_margin_y: n("diagramMarginY"),
+            task_margin: n("taskMargin"),
+            task_font_size: n("taskFontSize"),
             task_font_family: jc["taskFontFamily"].as_str().context("journey.taskFontFamily")?.to_owned(),
             text_placement: jc["textPlacement"].as_str().unwrap_or("").to_owned(),
             actor_colours: strings("actorColours")?,
@@ -300,11 +299,14 @@ impl Conf {
     }
 }
 
-/// A config value written as an attribute (`String(value)`).
-fn js_attr(v: &Value) -> Result<String> {
-    match v {
-        Value::String(_) | Value::Number(_) => Ok(crate::config::js::string(v)),
-        other => bail!("unsupported journey title setting {other}"),
+/// `journey.<key>` written as an attribute (`String(value)`); a value that
+/// is neither text nor a number is the default.
+fn js_attr(jc: &Value, key: &str) -> String {
+    match &jc[key] {
+        v @ (Value::String(_) | Value::Number(_)) => crate::config::js::string(v),
+        _ => crate::config::default_value(&format!("journey.{key}"))
+            .map(crate::config::js::string)
+            .unwrap_or_default(),
     }
 }
 

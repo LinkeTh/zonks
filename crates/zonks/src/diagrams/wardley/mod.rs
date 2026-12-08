@@ -7,7 +7,7 @@ mod draw;
 mod parser;
 
 use crate::output::dom::{Dom, NodeId, num};
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use components::{draw_links, draw_nodes, draw_pipelines, draw_trends};
 use draw::{draw_accelerators, draw_annotations, draw_axes, draw_background, draw_grid, draw_markers, draw_notes, draw_stages};
 use serde_json::Value;
@@ -126,18 +126,13 @@ struct Config {
 impl Config {
     /// Reads `wardley-beta`; the map's own `size` replaces width and height.
     fn from_config(wc: &Value, size: Option<(f64, f64)>) -> Result<Self> {
-        let n = |key: &str, default: f64| -> Result<f64> {
-            match wc.get(key) {
-                None | Some(Value::Null) => Ok(default),
-                Some(Value::Number(v)) => v.as_f64().context("number"),
-                Some(other) => bail!("non-numeric wardley-beta.{key} {other} is not implemented"),
-            }
-        };
-        let padding = n("padding", 48.0)?;
-        let node_radius = n("nodeRadius", 6.0)?;
-        let node_label_offset = n("nodeLabelOffset", 8.0)?;
-        let axis_font_size = n("axisFontSize", 12.0)?;
-        let label_font_size = n("labelFontSize", 10.0)?;
+        // A value that is not a number is the default.
+        let n = |key: &str, default: f64| crate::config::number_or(wc.get(key), default);
+        let padding = n("padding", 48.0);
+        let node_radius = n("nodeRadius", 6.0);
+        let node_label_offset = n("nodeLabelOffset", 8.0);
+        let axis_font_size = n("axisFontSize", 12.0);
+        let label_font_size = n("labelFontSize", 10.0);
         let truthy = |key: &str, default: bool| match wc.get(key) {
             None | Some(Value::Null) => default,
             Some(v) => crate::config::js::truthy(v),
@@ -146,7 +141,7 @@ impl Config {
         let use_max_width = truthy("useMaxWidth", true);
         let (width, height) = match size {
             Some(s) => s,
-            None => (n("width", 900.0)?, n("height", 600.0)?),
+            None => (n("width", 900.0), n("height", 600.0)),
         };
         Ok(Self {
             padding,
@@ -205,10 +200,10 @@ impl Theme {
             candidates.extend(fallbacks.iter().map(|k| &tv[*k]));
             for c in candidates {
                 match c {
-                    Value::Null => continue,
                     Value::String(s) => return Ok(s.clone()),
                     Value::Number(v) => return Ok(num(v.as_f64().context("number")?)),
-                    other => bail!("unsupported wardley theme value {other}"),
+                    // Absent or neither text nor a number: the next candidate.
+                    _ => continue,
                 }
             }
             Ok(default.to_owned())

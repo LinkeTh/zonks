@@ -711,174 +711,6 @@
         }
       ]
     },
-    "upstream-e2e/class-diagram/nightly-check/handdrawn/hd-1-1-should-render-a-simple-class-diagram-without-htmllabels": {
-      "config": {
-        "fontFamily": "courier",
-        "fontSize": "16px",
-        "sequence": {
-          "actorFontFamily": "courier",
-          "noteFontFamily": "courier",
-          "messageFontFamily": "courier"
-        },
-        "handDrawnSeed": 1,
-        "architecture": {
-          "seed": 1
-        },
-        "cynefin": {
-          "seed": 1
-        }
-      },
-      "steps": [
-        {
-          "source": "---\ndescription: >-\n  Broad relationship/member syntax mix (inheritance, composition,\n  aggregation, dependency, association, realization, visibility markers,\n  interface stereotype, and a class body reopened with `service`)\n  rendered hand-drawn with htmlLabels disabled; the \"hd-1\" sibling repeats\n  this with htmlLabels enabled.\nconfig:\n  logLevel: 1\n  htmlLabels: false\n  look: handDrawn\n---\nclassDiagram\n  Class01 <|-- AveryLongClass : Cool\n\n  &lt;&lt;interface&gt;&gt; Class01\n  Class03 *-- Class04\n  Class05 o-- Class06\n  Class07 .. Class08\n  Class09 --> C2 : Where am i?\n  Class09 --* C3\n  Class09 --|> Class07\n  Class12 <|.. Class08\n  Class11 ..>Class12\n  Class07 : equals()\n  Class07 : Object[] elementData\n  Class01 : size()\n  Class01 : int chimp\n  Class01 : int gorilla\n  Class01 : -int privateChimp\n  Class01 : +int publicGorilla\n  Class01 : #int protectedMarmoset\n  Class08 <--> C2: Cool label\n  class Class10 {\n  &lt;&lt;service&gt;&gt;\n  int id\n  test()\n  }\n",
-          "render_id": "mermaid"
-        }
-      ]
-    },
-    "upstream-e2e/class-diagram/nightly-check/handdrawn/hd-15-should-render-a-simple-class-diagram-with-css-classes-applied-two-multiple-classes": {
-      "config": {
-        "fontFamily": "courier",
-        "fontSize": "16px",
-        "sequence": {
-          "actorFontFamily": "courier",
-          "noteFontFamily": "courier",
-          "messageFontFamily": "courier"
-        },
-        "handDrawnSeed": 1,
-        "architecture": {
-          "seed": 1
-        },
-        "cynefin": {
-          "seed": 1
-        }
-      },
-      "steps": [
-        {
-          "source": "---\ndescription: >-\n  Hand-drawn class diagram applying a single CSS class to multiple classes\n  at once via a comma-separated selector list in the\n  `cssClass \"Class10, class20\" exClass2` statement.\nconfig:\n  logLevel: 1\n  htmlLabels: true\n  look: handDrawn\n---\nclassDiagram\n  class Class10\n  class Class20\n\n  cssClass \"Class10, class20\" exClass2\n",
-          "render_id": "mermaid"
-        }
-      ]
-    },
-    "upstream-e2e/class-diagram/nightly-check/handdrawn/hd-2-should-render-a-simple-class-diagrams-with-cardinality": {
-      "config": {
-        "fontFamily": "courier",
-        "fontSize": "16px",
-        "sequence": {
-          "actorFontFamily": "courier",
-          "noteFontFamily": "courier",
-          "messageFontFamily": "courier"
-        },
-        "handDrawnSeed": 1,
-        "architecture": {
-          "seed": 1
-        },
-        "cynefin": {
-          "seed": 1
-        }
-      },
-      "steps": [
-        {
-          "source": "---\ndescription: >-\n  Hand-drawn class diagram exercising two-sided multiplicity/cardinality\n  labels (e.g. `\"1\" <|--|> \"*\"`, `\"1\" *-- \"*\"`) across inheritance,\n  composition, aggregation, dependency, and association relationships,\n  rendered with htmlLabels enabled; the \"hd-2-1\" sibling repeats this with\n  htmlLabels disabled.\nconfig:\n  logLevel: 1\n  htmlLabels: true\n  look: handDrawn\n---\nclassDiagram\n  Class01 \"1\" <|--|> \"*\" AveryLongClass : Cool\n  &lt;&lt;interface&gt;&gt; Class01\n  Class03 \"1\" *-- \"*\" Class04\n  Class05 \"1\" o-- \"many\" Class06\n  Class07 \"1\" .. \"*\" Class08\n  Class09 \"1\" --> \"*\" C2 : Where am i?\n  Class09 \"*\" --* \"*\" C3\n  Class09 \"1\" --|> \"1\" Class07\n  Class07  : equals()\n  Class07  : Object[] elementData\n  Class01  : size()\n  Class01  : int chimp\n  Class01  : int gorilla\n  Class08 \"1\" <--> \"*\" C2: Cool label\n  class Class10 {\n  &lt;&lt;service&gt;&gt;\n  int id\n  test()\n  }\n",
-          "render_id": "mermaid"
-        }
-      ]
-    },
-    "upstream-e2e/class-diagram/nightly-check/handdrawn/hd-should-render-a-class-with-a-text-label-members-and-annotation": {
-      "config": {
-        "fontFamily": "courier",
-        "fontSize": "16px",
-        "sequence": {
-          "actorFontFamily": "courier",
-          "noteFontFamily": "courier",
-          "messageFontFamily": "courier"
-        },
-        "handDrawnSeed": 1,
-        "architecture": {
-          "seed": 1
-        },
-        "cynefin": {
-          "seed": 1
-        }
-      },
-      "steps": [
-        {
-          "source": "---\ndescription: >-\n  Hand-drawn class diagram combining a bracket text label with a class body\n  that contains both an interface stereotype annotation and a member\n  (+member1), plus a relationship to an undeclared class C2; the sibling\n  \"text-label\" fixture omits the body.\nconfig:\n  logLevel: 1\n  htmlLabels: true\n  look: handDrawn\n---\nclassDiagram\n  class C1[\"Class 1 with text label\"] {\n  &lt;&lt;interface&gt;&gt;\n  +member1\n  }\n  C1 -->  C2\n",
-          "render_id": "mermaid"
-        }
-      ]
-    },
-    "upstream-e2e/class-diagram/nightly-check/handdrawn/hd-should-render-a-simple-class-diagram-with-markdown-styling-without-htmllabels": {
-      "config": {
-        "fontFamily": "courier",
-        "fontSize": "16px",
-        "sequence": {
-          "actorFontFamily": "courier",
-          "noteFontFamily": "courier",
-          "messageFontFamily": "courier"
-        },
-        "handDrawnSeed": 1,
-        "architecture": {
-          "seed": 1
-        },
-        "cynefin": {
-          "seed": 1
-        }
-      },
-      "steps": [
-        {
-          "source": "---\ndescription: >-\n  Hand-drawn class diagram testing markdown-style emphasis syntax\n  (single/double underscore and asterisk markers for italic/bold) embedded\n  in attribute and method text, rendered with htmlLabels disabled; the\n  sibling without the \"-without-htmllabels\" suffix repeats this with\n  htmlLabels enabled.\nconfig:\n  logLevel: 1\n  htmlLabels: false\n  look: handDrawn\n---\nclassDiagram\n  class Class10 {\n  +attribute *italic**\n  ~attribute **bold***\n  _italicmethod_()\n  __boldmethod__()\n  _+_swim_()a_\n  __+quack() test__\n  }\n",
-          "render_id": "mermaid"
-        }
-      ]
-    },
-    "upstream-e2e/class-diagram/nightly-check/handdrawn/hd-should-render-classes-with-different-text-labels": {
-      "config": {
-        "fontFamily": "courier",
-        "fontSize": "16px",
-        "sequence": {
-          "actorFontFamily": "courier",
-          "noteFontFamily": "courier",
-          "messageFontFamily": "courier"
-        },
-        "handDrawnSeed": 1,
-        "architecture": {
-          "seed": 1
-        },
-        "cynefin": {
-          "seed": 1
-        }
-      },
-      "steps": [
-        {
-          "source": "---\ndescription: >-\n  Hand-drawn look classDiagram exercising class text labels containing commas, brackets,\n  numbers, punctuation, and non-ASCII characters (Città) to verify label text escaping and\n  rendering.\nconfig:\n  logLevel: 1\n  htmlLabels: true\n  look: handDrawn\n---\nclassDiagram\n  class C1[\"OneWord\"]\n  class C2[\"With, Comma\"]\n  class C3[\"With (Brackets)\"]\n  class C4[\"With [Brackets]\"]\n  class C5[\"With {Brackets}\"]\n  class C7[\"With 1 number\"]\n  class C8[\"With . period...\"]\n  class C9[\"With - dash\"]\n  class C10[\"With _ underscore\"]\n  class C11[\"With ' single quote\"]\n  class C12[\"With ~!@#$%^&*()_+=-/?\"]\n  class C13[\"With Città foreign language\"]\n",
-          "render_id": "mermaid"
-        }
-      ]
-    },
-    "upstream-e2e/class-diagram/nightly-check/handdrawn/should-render-a-simple-class-diagram-with-the-handdrawn-look": {
-      "config": {
-        "fontFamily": "courier",
-        "fontSize": "16px",
-        "sequence": {
-          "actorFontFamily": "courier",
-          "noteFontFamily": "courier",
-          "messageFontFamily": "courier"
-        },
-        "handDrawnSeed": 1,
-        "architecture": {
-          "seed": 1
-        },
-        "cynefin": {
-          "seed": 1
-        }
-      },
-      "steps": [
-        {
-          "source": "---\ndescription: >-\n  Minimal hand-drawn look classDiagram with a single unstyled class, htmlLabels enabled.\nconfig:\n  logLevel: 1\n  htmlLabels: true\n  look: handDrawn\n---\nclassDiagram\n  class Class10\n",
-          "render_id": "mermaid"
-        }
-      ]
-    },
     "upstream-e2e/class-diagram/nightly-check/should-add-notes-in-namespaces": {
       "config": {
         "fontFamily": "courier",
@@ -1359,30 +1191,6 @@
         }
       ]
     },
-    "upstream-e2e/er-diagram/visual-check/an-er-diagram-with-unicode-text-handdrawn-look": {
-      "config": {
-        "fontFamily": "courier",
-        "fontSize": "16px",
-        "sequence": {
-          "actorFontFamily": "courier",
-          "noteFontFamily": "courier",
-          "messageFontFamily": "courier"
-        },
-        "handDrawnSeed": 1,
-        "architecture": {
-          "seed": 1
-        },
-        "cynefin": {
-          "seed": 1
-        }
-      },
-      "steps": [
-        {
-          "source": "---\ndescription: >-\n  Unicode characters and inline markdown emphasis/bold markers in the entity\n  name, attribute types, and comments under the handDrawn look.\nconfig:\n  look: handDrawn\n---\nerDiagram\n    _**testẽζ➕Ø😀㌕ぼ**_ {\n        *__List~List~int~~sdfds__* **driversLicense** PK \"***The l😀icense #***\"\n        *string(99)~T~~~~~~* firstName \"Only __99__ <br>characters are a<br>llowed dsfsdfsdfsdfs\"\n        string last*Name*\n        string __phone__ UK\n        int _age_\n    }\n",
-          "render_id": "mermaid"
-        }
-      ]
-    },
     "upstream-e2e/er-diagram/visual-check/complex-er-diagram-with-multiple-relationships-neo-look-redux-dark-color-theme": {
       "config": {
         "fontFamily": "courier",
@@ -1403,102 +1211,6 @@
       "steps": [
         {
           "source": "---\ndescription: >-\n  ER diagram covering an 8-entity order/delivery/product model exercising many\n  relationships at once, rendered under the \"neo\" look with the\n  \"redux-dark-color\" theme.\nconfig:\n  look: neo\n  theme: redux-dark-color\n---\nerDiagram\n    CUSTOMER }|..|{ DELIVERY-ADDRESS : has\n    CUSTOMER ||--o{ ORDER : places\n    CUSTOMER ||--o{ INVOICE : \"liable for\"\n    DELIVERY-ADDRESS ||--o{ ORDER : receives\n    INVOICE ||--|{ ORDER : covers\n    ORDER ||--|{ ORDER-ITEM : includes\n    PRODUCT-CATEGORY ||--|{ PRODUCT : contains\n    PRODUCT ||--o{ ORDER-ITEM : \"ordered in\"\n",
-          "render_id": "mermaid"
-        }
-      ]
-    },
-    "upstream-e2e/er-diagram/visual-check/entities-and-attributes-with-big-and-small-entity-names-without-htmllabels-handdrawn-look": {
-      "config": {
-        "fontFamily": "courier",
-        "fontSize": "16px",
-        "sequence": {
-          "actorFontFamily": "courier",
-          "noteFontFamily": "courier",
-          "messageFontFamily": "courier"
-        },
-        "handDrawnSeed": 1,
-        "architecture": {
-          "seed": 1
-        },
-        "cynefin": {
-          "seed": 1
-        }
-      },
-      "steps": [
-        {
-          "source": "---\ndescription: >-\n  A very long entity name related to a short one, with htmlLabels disabled under\n  the handDrawn look.\nconfig:\n  look: handDrawn\n  htmlLabels: false\n---\nerDiagram\n    PRIVATE_FINANCIAL_INSTITUTION {\n      string name\n      int    turnover\n    }\n    PRIVATE_FINANCIAL_INSTITUTION ||..|{ EMPLOYEE : employs\n    EMPLOYEE { bool officer_of_firm }\n",
-          "render_id": "mermaid"
-        }
-      ]
-    },
-    "upstream-e2e/er-diagram/visual-check/entities-with-and-without-attributes-handdrawn-look": {
-      "config": {
-        "fontFamily": "courier",
-        "fontSize": "16px",
-        "sequence": {
-          "actorFontFamily": "courier",
-          "noteFontFamily": "courier",
-          "messageFontFamily": "courier"
-        },
-        "handDrawnSeed": 1,
-        "architecture": {
-          "seed": 1
-        },
-        "cynefin": {
-          "seed": 1
-        }
-      },
-      "steps": [
-        {
-          "source": "---\ndescription: >-\n  An entity (BOOK) with two separate attribute blocks merged together, alongside\n  a plain entity (AUTHOR) with no attributes under the handDrawn look.\nconfig:\n  look: handDrawn\n---\nerDiagram\n    BOOK { string title }\n    AUTHOR }|..|{ BOOK : writes\n    BOOK { float price }\n",
-          "render_id": "mermaid"
-        }
-      ]
-    },
-    "upstream-e2e/er-diagram/visual-check/entities-with-comments-handdrawn-look": {
-      "config": {
-        "fontFamily": "courier",
-        "fontSize": "16px",
-        "sequence": {
-          "actorFontFamily": "courier",
-          "noteFontFamily": "courier",
-          "messageFontFamily": "courier"
-        },
-        "handDrawnSeed": 1,
-        "architecture": {
-          "seed": 1
-        },
-        "cynefin": {
-          "seed": 1
-        }
-      },
-      "steps": [
-        {
-          "source": "---\ndescription: >-\n  Attribute-level free-text comments across two related entities under the\n  handDrawn look.\nconfig:\n  look: handDrawn\n---\nerDiagram\n  AUTHOR_WITH_LONG_ENTITY_NAME {\n    string name \"comment\"\n  }\n  AUTHOR_WITH_LONG_ENTITY_NAME }|..|{ BOOK : writes\n  BOOK {\n      string author\n      string title \"author comment\"\n      float price \"price comment\"\n    }\n",
-          "render_id": "mermaid"
-        }
-      ]
-    },
-    "upstream-e2e/er-diagram/visual-check/entities-with-generic-and-array-attributes-handdrawn-look": {
-      "config": {
-        "fontFamily": "courier",
-        "fontSize": "16px",
-        "sequence": {
-          "actorFontFamily": "courier",
-          "noteFontFamily": "courier",
-          "messageFontFamily": "courier"
-        },
-        "handDrawnSeed": 1,
-        "architecture": {
-          "seed": 1
-        },
-        "cynefin": {
-          "seed": 1
-        }
-      },
-      "steps": [
-        {
-          "source": "---\ndescription: >-\n  An entity attribute block covering an array type (string[]) and a generic type\n  (type~T~) under the handDrawn look.\nconfig:\n  look: handDrawn\n---\nerDiagram\n    BOOK {\n      string title\n      string[] authors\n      type~T~ type\n    }\n",
           "render_id": "mermaid"
         }
       ]
@@ -1551,30 +1263,6 @@
         }
       ]
     },
-    "upstream-e2e/er-diagram/visual-check/entities-with-styles-applied-from-class-statement-handdrawn-look": {
-      "config": {
-        "fontFamily": "courier",
-        "fontSize": "16px",
-        "sequence": {
-          "actorFontFamily": "courier",
-          "noteFontFamily": "courier",
-          "messageFontFamily": "courier"
-        },
-        "handDrawnSeed": 1,
-        "architecture": {
-          "seed": 1
-        },
-        "cynefin": {
-          "seed": 1
-        }
-      },
-      "steps": [
-        {
-          "source": "---\ndescription: >-\n  Entities styled via classDef + `class` statement, plus one entity's inline\n  `:::blue` shorthand under the handDrawn look.\nconfig:\n  look: handDrawn\n---\nerDiagram\n      c[CUSTOMER]\n      p[PERSON]:::blue\n      classDef bold font-size:24px, font-weight: bold\n      classDef blue stroke:lightblue, color: #0000FF\n      class c,p bold\n",
-          "render_id": "mermaid"
-        }
-      ]
-    },
     "upstream-e2e/er-diagram/visual-check/entities-with-styles-applied-from-style-statement-without-htmllabels-default": {
       "config": {
         "fontFamily": "courier",
@@ -1619,30 +1307,6 @@
       "steps": [
         {
           "source": "---\ndescription: >-\n  ER diagram covering all 5 relationship-cardinality/identifying combinations\n  mermaid supports, one pair of entities each, rendered under the \"neo\" look\n  with the \"neo\" theme.\nconfig:\n  look: neo\n  theme: neo\n---\nerDiagram\n    ENTITY_A0 ||--|| ENTITY_B0 : \"one-to-one-identifying\"\n    ENTITY_A1 ||--o{ ENTITY_B1 : \"one-to-many-identifying\"\n    ENTITY_A2 }o--o{ ENTITY_B2 : \"many-to-many-identifying\"\n    ENTITY_A3 ||..o| ENTITY_B3 : \"one-to-zero-or-one-non-identifying\"\n    ENTITY_A4 }|..o{ ENTITY_B4 : \"one-or-more-to-many-non-identifying\"\n",
-          "render_id": "mermaid"
-        }
-      ]
-    },
-    "upstream-e2e/er-diagram/visual-check/er-diagram-with-edge-labels-centered-when-htmllabels-is-false-handdrawn-look": {
-      "config": {
-        "fontFamily": "courier",
-        "fontSize": "16px",
-        "sequence": {
-          "actorFontFamily": "courier",
-          "noteFontFamily": "courier",
-          "messageFontFamily": "courier"
-        },
-        "handDrawnSeed": 1,
-        "architecture": {
-          "seed": 1
-        },
-        "cynefin": {
-          "seed": 1
-        }
-      },
-      "steps": [
-        {
-          "source": "---\ndescription: >-\n  Multiple relationships sharing entities (CUSTOMER/ORDER/ADDRESS/INVOICE),\n  verifying edge labels stay centered with htmlLabels disabled under the\n  handDrawn look.\nconfig:\n  look: handDrawn\n  htmlLabels: false\n---\nerDiagram\n    CUSTOMER ||--o{ ORDER : places\n    ORDER ||--|{ LINE-ITEM : contains\n    CUSTOMER ||--|{ ADDRESS : \"invoiced at\"\n    CUSTOMER ||--|{ ADDRESS : \"receives goods at\"\n    ORDER ||--o{ INVOICE : \"liable for\"\n",
           "render_id": "mermaid"
         }
       ]
@@ -1763,54 +1427,6 @@
       "steps": [
         {
           "source": "---\ndescription: >-\n  ER diagram covering a single entity covering every attribute type variant\n  (plain, array, varchar with length, generic), rendered under the \"neo\" look\n  with the \"redux-dark\" theme.\nconfig:\n  look: neo\n  theme: redux-dark\n---\nerDiagram\n    PRODUCT {\n        int id PK\n        string name\n        string[] tags\n        varchar(255) description\n        type~T~ genericType\n        float price\n    }\n",
-          "render_id": "mermaid"
-        }
-      ]
-    },
-    "upstream-e2e/er-diagram/visual-check/nested-er-subgraphs-with-direction-override-handdrawn-look": {
-      "config": {
-        "fontFamily": "courier",
-        "fontSize": "16px",
-        "sequence": {
-          "actorFontFamily": "courier",
-          "noteFontFamily": "courier",
-          "messageFontFamily": "courier"
-        },
-        "handDrawnSeed": 1,
-        "architecture": {
-          "seed": 1
-        },
-        "cynefin": {
-          "seed": 1
-        }
-      },
-      "steps": [
-        {
-          "source": "---\ndescription: >-\n  Nested subgraphs (a \"details\" subgraph inside \"domain\") where the inner\n  subgraph's `direction TB` overrides the outer diagram's `direction LR`, plus a\n  relationship targeting the subgraph itself rather than an entity inside it\n  under the handDrawn look.\nconfig:\n  look: handDrawn\n---\nerDiagram\n    direction LR\n\n    subgraph domain\n      direction TB\n\n      CUSTOMER\n\n      subgraph details\n        ORDER\n      end\n    end\n\n    PRODUCT\n\n    PRODUCT ||--o{ domain : links\n    CUSTOMER ||--o{ ORDER : places\n",
-          "render_id": "mermaid"
-        }
-      ]
-    },
-    "upstream-e2e/er-diagram/visual-check/simple-er-diagram-without-htmllabels-handdrawn-look": {
-      "config": {
-        "fontFamily": "courier",
-        "fontSize": "16px",
-        "sequence": {
-          "actorFontFamily": "courier",
-          "noteFontFamily": "courier",
-          "messageFontFamily": "courier"
-        },
-        "handDrawnSeed": 1,
-        "architecture": {
-          "seed": 1
-        },
-        "cynefin": {
-          "seed": 1
-        }
-      },
-      "steps": [
-        {
-          "source": "---\ndescription: >-\n  Minimal two-entity ER diagram (CUSTOMER/ORDER/LINE-ITEM) with htmlLabels\n  disabled under the handDrawn look.\nconfig:\n  look: handDrawn\n  htmlLabels: false\n---\nerDiagram\n    CUSTOMER ||--o{ ORDER : places\n    ORDER ||--|{ LINE-ITEM : contains\n",
           "render_id": "mermaid"
         }
       ]
@@ -2007,30 +1623,6 @@
         }
       ]
     },
-    "upstream-e2e/requirement/nightly-check/a-not-so-simple-requirement-diagram-handdrawn-look": {
-      "config": {
-        "fontFamily": "courier",
-        "fontSize": "16px",
-        "sequence": {
-          "actorFontFamily": "courier",
-          "noteFontFamily": "courier",
-          "messageFontFamily": "courier"
-        },
-        "handDrawnSeed": 1,
-        "architecture": {
-          "seed": 1
-        },
-        "cynefin": {
-          "seed": 1
-        }
-      },
-      "steps": [
-        {
-          "source": "---\ndescription: >-\n  All 6 requirement kinds\n  (requirement/functionalRequirement/performanceRequirement/interfaceRequirement/physicalRequirement/designConstraint),\n  3 elements, and 7 relationships of different types, in one diagram under the\n  handDrawn look.\nconfig:\n  look: handDrawn\n---\nrequirementDiagram\n\n    requirement test_req {\n    id: 1\n    text: the test text.\n    risk: high\n    verifymethod: test\n    }\n\n    functionalRequirement test_req2 {\n    id: 1.1\n    text: the second test text.\n    risk: low\n    verifymethod: inspection\n    }\n\n    performanceRequirement test_req3 {\n    id: 1.2\n    text: the third test text.\n    risk: medium\n    verifymethod: demonstration\n    }\n\n    interfaceRequirement test_req4 {\n    id: 1.2.1\n    text: the fourth test text.\n    risk: medium\n    verifymethod: analysis\n    }\n\n    physicalRequirement test_req5 {\n    id: 1.2.2\n    text: the fifth test text.\n    risk: medium\n    verifymethod: analysis\n    }\n\n    designConstraint test_req6 {\n    id: 1.2.3\n    text: the sixth test text.\n    risk: medium\n    verifymethod: analysis\n    }\n\n    element test_entity {\n    type: simulation\n    }\n\n    element test_entity2 {\n    type: word doc\n    docRef: reqs/test_entity\n    }\n\n    element test_entity3 {\n    type: \"test suite\"\n    docRef: github.com/all_the_tests\n    }\n\n    test_entity - satisfies -> test_req2\n    test_req - traces -> test_req2\n    test_req - contains -> test_req3\n    test_req3 - contains -> test_req4\n    test_req4 - derives -> test_req5\n    test_req5 - refines -> test_req6\n    test_entity3 - verifies -> test_req5\n    test_req <- copies - test_entity2\n",
-          "render_id": "mermaid"
-        }
-      ]
-    },
     "upstream-e2e/requirement/nightly-check/a-requirement-diagram-with-bt-direction-elk-layout": {
       "config": {
         "fontFamily": "courier",
@@ -2079,30 +1671,6 @@
         }
       ]
     },
-    "upstream-e2e/requirement/nightly-check/a-requirement-diagram-with-rl-direction-handdrawn-look": {
-      "config": {
-        "fontFamily": "courier",
-        "fontSize": "16px",
-        "sequence": {
-          "actorFontFamily": "courier",
-          "noteFontFamily": "courier",
-          "messageFontFamily": "courier"
-        },
-        "handDrawnSeed": 1,
-        "architecture": {
-          "seed": 1
-        },
-        "cynefin": {
-          "seed": 1
-        }
-      },
-      "steps": [
-        {
-          "source": "---\ndescription: >-\n  An explicit `direction RL` statement. Companion to the TB/BT/LR direction\n  variants under the handDrawn look.\nconfig:\n  look: handDrawn\n---\nrequirementDiagram\n      direction RL\n\n      requirement test_req {\n      id: 1\n      text: the test text.\n      risk: high\n      verifymethod: test\n      }\n\n      element test_entity {\n      type: simulation\n      }\n\n      test_entity - satisfies -> test_req\n",
-          "render_id": "mermaid"
-        }
-      ]
-    },
     "upstream-e2e/requirement/nightly-check/a-simple-requirement-diagram-elk-layout": {
       "config": {
         "fontFamily": "courier",
@@ -2147,30 +1715,6 @@
       "steps": [
         {
           "source": "---\ndescription: >-\n  Requirement diagram covering a single requirement, a single element, and one\n  satisfies relationship, rendered under the \"neo\" look with the\n  \"redux-dark-color\" theme.\nconfig:\n  look: neo\n  theme: redux-dark-color\n---\nrequirementDiagram\n    requirement test_req {\n        id: 1\n        text: the test text.\n        risk: high\n        verifymethod: test\n    }\n    element test_entity {\n        type: simulation\n    }\n    test_entity - satisfies -> test_req\n",
-          "render_id": "mermaid"
-        }
-      ]
-    },
-    "upstream-e2e/requirement/nightly-check/a-simple-requirement-diagram-without-htmllabels-handdrawn-look": {
-      "config": {
-        "fontFamily": "courier",
-        "fontSize": "16px",
-        "sequence": {
-          "actorFontFamily": "courier",
-          "noteFontFamily": "courier",
-          "messageFontFamily": "courier"
-        },
-        "handDrawnSeed": 1,
-        "architecture": {
-          "seed": 1
-        },
-        "cynefin": {
-          "seed": 1
-        }
-      },
-      "steps": [
-        {
-          "source": "---\ndescription: Minimal requirementDiagram with htmlLabels disabled under the handDrawn look.\nconfig:\n  look: handDrawn\n  htmlLabels: false\n---\nrequirementDiagram\n    requirement test_req {\n    id: 1\n    text: the test text.\n    risk: high\n    verifymethod: test\n    }\n\n    element test_entity {\n    type: simulation\n    }\n\n    test_entity - satisfies -> test_req\n",
           "render_id": "mermaid"
         }
       ]
@@ -2367,30 +1911,6 @@
         }
       ]
     },
-    "upstream-e2e/requirement/nightly-check/edge-labels-correctly-when-flowchart-htmllabels-is-false-handdrawn-look": {
-      "config": {
-        "fontFamily": "courier",
-        "fontSize": "16px",
-        "sequence": {
-          "actorFontFamily": "courier",
-          "noteFontFamily": "courier",
-          "messageFontFamily": "courier"
-        },
-        "handDrawnSeed": 1,
-        "architecture": {
-          "seed": 1
-        },
-        "cynefin": {
-          "seed": 1
-        }
-      },
-      "steps": [
-        {
-          "source": "---\ndescription: >-\n  Four relationships of different types converging on shared nodes, verifying\n  edge labels stay correctly positioned when `flowchart.htmlLabels` (not the\n  top-level htmlLabels) is disabled under the handDrawn look.\nconfig:\n  look: handDrawn\n  flowchart:\n    htmlLabels: false\n---\nrequirementDiagram\n    requirement test_req {\n    id: 1\n    text: the test text.\n    risk: high\n    verifymethod: test\n    }\n\n    functionalRequirement test_req2 {\n    id: 1.1\n    text: the second test text.\n    risk: low\n    verifymethod: inspection\n    }\n\n    element test_entity {\n    type: simulation\n    }\n\n    element test_entity2 {\n    type: word doc\n    docRef: reqs/test_entity\n    }\n\n    test_entity - satisfies -> test_req2\n    test_req - traces -> test_req2\n    test_req - contains -> test_req2\n    test_entity2 - verifies -> test_req\n    test_req <- copies - test_entity2\n",
-          "render_id": "mermaid"
-        }
-      ]
-    },
     "upstream-e2e/requirement/nightly-check/relationship-using-reverse-arrow-direction-neo-look-redux-dark-theme": {
       "config": {
         "fontFamily": "courier",
@@ -2435,30 +1955,6 @@
       "steps": [
         {
           "source": "---\ndescription: >-\n  A requirement with long body text next to an element with an extra-long name\n  but no body.\n---\nrequirementDiagram\n    requirement test_req {\n        id: 1\n        text: the test text that is long and takes up a lot of space.\n        risk: high\n        verifymethod: test\n    }\n    element test_entity_name_that_is_extra_long {\n    }\n",
-          "render_id": "mermaid"
-        }
-      ]
-    },
-    "upstream-e2e/requirement/nightly-check/requirements-and-elements-with-long-and-short-text-without-htmllabels-handdrawn-look": {
-      "config": {
-        "fontFamily": "courier",
-        "fontSize": "16px",
-        "sequence": {
-          "actorFontFamily": "courier",
-          "noteFontFamily": "courier",
-          "messageFontFamily": "courier"
-        },
-        "handDrawnSeed": 1,
-        "architecture": {
-          "seed": 1
-        },
-        "cynefin": {
-          "seed": 1
-        }
-      },
-      "steps": [
-        {
-          "source": "---\ndescription: >-\n  A requirement with long body text next to an element with an extra-long name,\n  with htmlLabels disabled under the handDrawn look.\nconfig:\n  look: handDrawn\n  htmlLabels: false\n---\nrequirementDiagram\n    requirement test_req {\n        id: 1\n        text: the test text that is long and takes up a lot of space.\n        risk: high\n        verifymethod: test\n    }\n    element test_entity_name_that_is_extra_long {\n    }\n",
           "render_id": "mermaid"
         }
       ]
@@ -2511,30 +2007,6 @@
         }
       ]
     },
-    "upstream-e2e/requirement/nightly-check/requirements-and-elements-with-styles-applied-from-class-statement-without-htmllabels-handdrawn-look": {
-      "config": {
-        "fontFamily": "courier",
-        "fontSize": "16px",
-        "sequence": {
-          "actorFontFamily": "courier",
-          "noteFontFamily": "courier",
-          "messageFontFamily": "courier"
-        },
-        "handDrawnSeed": 1,
-        "architecture": {
-          "seed": 1
-        },
-        "cynefin": {
-          "seed": 1
-        }
-      },
-      "steps": [
-        {
-          "source": "---\ndescription: >-\n  A requirement and an element styled via classDef + `class` statement, with\n  htmlLabels disabled under the handDrawn look.\nconfig:\n  look: handDrawn\n  htmlLabels: false\n---\nrequirementDiagram\n\n        requirement test_req {\n        id: 1\n        text: the test text.\n        risk: high\n        verifymethod: test\n        }\n\n        element test_entity {\n        type: simulation\n        }\n\n        test_entity - satisfies -> test_req\n        classDef bold font-weight: bold\n        classDef blue stroke:lightblue, color: #0000FF\n        class test_entity bold\n        class test_req blue, bold\n",
-          "render_id": "mermaid"
-        }
-      ]
-    },
     "upstream-e2e/requirement/nightly-check/requirements-and-elements-with-styles-applied-from-classes-with-shorthand-syntax-without-htmllabels-elk-layout": {
       "config": {
         "fontFamily": "courier",
@@ -2579,30 +2051,6 @@
       "steps": [
         {
           "source": "---\ndescription: >-\n  A requirement and an element styled via a `style` statement, with htmlLabels\n  disabled.\nconfig:\n  htmlLabels: false\n---\nrequirementDiagram\n\n      requirement test_req {\n      id: 1\n      text: the test text.\n      risk: high\n      verifymethod: test\n      }\n\n      element test_entity {\n      type: simulation\n      }\n\n      test_entity - satisfies -> test_req\n\n      style test_req,test_entity fill:#f9f,stroke:blue, color:grey, font-weight:bold\n",
-          "render_id": "mermaid"
-        }
-      ]
-    },
-    "upstream-e2e/requirement/nightly-check/requirements-and-elements-with-styles-applied-from-the-default-class-and-other-styles-handdrawn-look": {
-      "config": {
-        "fontFamily": "courier",
-        "fontSize": "16px",
-        "sequence": {
-          "actorFontFamily": "courier",
-          "noteFontFamily": "courier",
-          "messageFontFamily": "courier"
-        },
-        "handDrawnSeed": 1,
-        "architecture": {
-          "seed": 1
-        },
-        "cynefin": {
-          "seed": 1
-        }
-      },
-      "steps": [
-        {
-          "source": "---\ndescription: >-\n  Verifies precedence across three simultaneous styling mechanisms: the implicit\n  `default` classDef (applies to test_entity), an explicit `:::blue` classDef\n  (applies to test_req), and a direct `style` statement (also applies to\n  test_entity, on top of default) under the handDrawn look.\nconfig:\n  look: handDrawn\n---\nrequirementDiagram\n\n      requirement test_req:::blue {\n      id: 1\n      text: the test text.\n      risk: high\n      verifymethod: test\n      }\n\n      element test_entity {\n      type: simulation\n      }\n\n      test_entity - satisfies -> test_req\n      classDef blue stroke:lightblue, color:blue\n      classDef default fill:pink\n      style test_entity color:green\n",
           "render_id": "mermaid"
         }
       ]
@@ -2843,30 +2291,6 @@
       "steps": [
         {
           "source": "---\ndescription: >-\n  Legacy v1 state diagram using the `state \"description\" as id` syntax to\n  give states long human-readable labels distinct from their ids, with\n  XState2 also receiving an additional inline description line.\nconfig:\n  logLevel: 0\n  fontFamily: courier\n---\nstateDiagram\n  state \"Long state description\" as XState1\n  state \"Another Long state description\" as XState2\n  XState2 : New line\n  XState1 --> XState2\n",
-          "render_id": "mermaid"
-        }
-      ]
-    },
-    "upstream-e2e/state-diagram-v2/nightly-check/concurrency-composite-containers-handdrawn-look-redux-dark-color-theme": {
-      "config": {
-        "fontFamily": "courier",
-        "fontSize": "16px",
-        "sequence": {
-          "actorFontFamily": "courier",
-          "noteFontFamily": "courier",
-          "messageFontFamily": "courier"
-        },
-        "handDrawnSeed": 1,
-        "architecture": {
-          "seed": 1
-        },
-        "cynefin": {
-          "seed": 1
-        }
-      },
-      "steps": [
-        {
-          "source": "---\ndescription: >-\n  State diagram composite-container colouring under the handDrawn look (roughjs\n  shapes, not rects — a separate style codepath from the classic look): three\n  concurrency regions (NumLock/CapsLock/ScrollLock) in one composite state.\n  Rendered under the \"redux-dark-color\" theme.\nconfig:\n  theme: redux-dark-color\n  look: handDrawn\n---\nstateDiagram-v2\n    [*] --> Active\n    state Active {\n      [*] --> NumOff\n      NumOff --> NumOn\n      --\n      [*] --> CapsOff\n      CapsOff --> CapsOn\n      --\n      [*] --> ScrollOff\n      ScrollOff --> ScrollOn\n    }\n    Active --> [*]\n",
           "render_id": "mermaid"
         }
       ]
@@ -3692,79 +3116,6 @@
       ]
     },
     {
-      "id": "upstream-e2e/class-diagram/nightly-check/handdrawn/hd-1-1-should-render-a-simple-class-diagram-without-htmllabels",
-      "steps": [
-        {
-          "error": "Parse error on line 4:\n...LongClass : Cool  &lt;&lt;interface&gt\n---------------------^\nExpecting 'EOF', 'acc_title', 'acc_descr', 'acc_descr_multiline_value', 'NAMESPACE', 'ANNOTATION_START', 'CLASS', 'MEMBER', 'SEPARATOR', 'NOTE_FOR', 'NOTE', 'CLASSDEF', 'ALPHA', 'direction_tb', 'direction_bt', 'direction_rl', 'direction_lr', 'CALLBACK', 'LINK', 'CLICK', 'STYLE', 'CSSCLASS', 'NUM', 'MINUS', 'UNICODE_TEXT', 'BQUOTE_STR', got 'PUNCTUATION'",
-          "layouts": []
-        }
-      ]
-    },
-    {
-      "id": "upstream-e2e/class-diagram/nightly-check/handdrawn/hd-15-should-render-a-simple-class-diagram-with-css-classes-applied-two-multiple-classes",
-      "steps": [
-        {
-          "error": null,
-          "layouts": [
-            "{\"nodes\":[{\"id\":\"Class10\",\"label\":\"Class10\",\"text\":\"Class10\",\"shape\":\"classBox\",\"cssClasses\":\"default exClass2\",\"methods\":[],\"members\":[],\"annotations\":[],\"styles\":[],\"domId\":\"classId-Class10-0\",\"isGroup\":false,\"look\":\"handDrawn\",\"colorIndex\":\"\\u00000\"},{\"id\":\"Class20\",\"label\":\"Class20\",\"text\":\"Class20\",\"shape\":\"classBox\",\"cssClasses\":\"default\",\"methods\":[],\"members\":[],\"annotations\":[],\"styles\":[],\"domId\":\"classId-Class20-1\",\"isGroup\":false,\"look\":\"handDrawn\",\"colorIndex\":\"\\u00001\"}],\"edges\":[],\"other\":{},\"direction\":\"TB\",\"type\":\"classDiagram\",\"layoutAlgorithm\":\"elk\",\"nodeSpacing\":\"\\u000050\",\"rankSpacing\":\"\\u000050\",\"markers\":[\"aggregation\",\"extension\",\"composition\",\"dependency\",\"lollipop\"],\"diagramId\":\"mermaid\"}"
-          ]
-        }
-      ]
-    },
-    {
-      "id": "upstream-e2e/class-diagram/nightly-check/handdrawn/hd-2-should-render-a-simple-class-diagrams-with-cardinality",
-      "steps": [
-        {
-          "error": "Parse error on line 3:\n...yLongClass : Cool  &lt;&lt;interface&gt\n----------------------^\nExpecting 'EOF', 'acc_title', 'acc_descr', 'acc_descr_multiline_value', 'NAMESPACE', 'ANNOTATION_START', 'CLASS', 'MEMBER', 'SEPARATOR', 'NOTE_FOR', 'NOTE', 'CLASSDEF', 'ALPHA', 'direction_tb', 'direction_bt', 'direction_rl', 'direction_lr', 'CALLBACK', 'LINK', 'CLICK', 'STYLE', 'CSSCLASS', 'NUM', 'MINUS', 'UNICODE_TEXT', 'BQUOTE_STR', got 'PUNCTUATION'",
-          "layouts": []
-        }
-      ]
-    },
-    {
-      "id": "upstream-e2e/class-diagram/nightly-check/handdrawn/hd-should-render-a-class-with-a-text-label-members-and-annotation",
-      "steps": [
-        {
-          "error": null,
-          "layouts": [
-            "{\"nodes\":[{\"id\":\"C1\",\"label\":\"Class 1 with text label\",\"text\":\"Class 1 with text label\",\"shape\":\"classBox\",\"cssClasses\":\"default\",\"methods\":[],\"members\":[{\"memberType\":\"attribute\",\"visibility\":\"\",\"classifier\":\"\",\"text\":\"&lt;&lt;interface&gt;&gt;\",\"id\":\"&lt;&lt;interface&gt;&gt;\"},{\"memberType\":\"attribute\",\"visibility\":\"+\",\"classifier\":\"\",\"text\":\"\\\\+member1\",\"id\":\"member1\"}],\"annotations\":[],\"styles\":[],\"domId\":\"classId-C1-0\",\"isGroup\":false,\"look\":\"handDrawn\",\"colorIndex\":\"\\u00000\"},{\"id\":\"C2\",\"label\":\"C2\",\"text\":\"C2\",\"shape\":\"classBox\",\"cssClasses\":\"default\",\"methods\":[],\"members\":[],\"annotations\":[],\"styles\":[],\"domId\":\"classId-C2-1\",\"isGroup\":false,\"look\":\"handDrawn\",\"colorIndex\":\"\\u00001\"}],\"edges\":[{\"id\":\"id_C1_C2_1\",\"start\":\"C1\",\"end\":\"C2\",\"type\":\"normal\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"classes\":\"relation\",\"arrowTypeStart\":\"none\",\"arrowTypeEnd\":\"dependency\",\"startLabelRight\":\"\",\"endLabelLeft\":\"\",\"arrowheadStyle\":\"\",\"labelStyle\":[\"display: inline-block\"],\"style\":\"\",\"pattern\":\"solid\",\"look\":\"handDrawn\",\"labelType\":\"markdown\"}],\"other\":{},\"direction\":\"TB\",\"type\":\"classDiagram\",\"layoutAlgorithm\":\"elk\",\"nodeSpacing\":\"\\u000050\",\"rankSpacing\":\"\\u000050\",\"markers\":[\"aggregation\",\"extension\",\"composition\",\"dependency\",\"lollipop\"],\"diagramId\":\"mermaid\"}"
-          ]
-        }
-      ]
-    },
-    {
-      "id": "upstream-e2e/class-diagram/nightly-check/handdrawn/hd-should-render-a-simple-class-diagram-with-markdown-styling-without-htmllabels",
-      "steps": [
-        {
-          "error": null,
-          "layouts": [
-            "{\"nodes\":[{\"id\":\"Class10\",\"label\":\"Class10\",\"text\":\"Class10\",\"shape\":\"classBox\",\"cssClasses\":\"default\",\"methods\":[{\"memberType\":\"method\",\"visibility\":\"\",\"classifier\":\"\",\"text\":\"_italicmethod_()\",\"id\":\"_italicmethod_\",\"parameters\":\"\",\"returnType\":\"\"},{\"memberType\":\"method\",\"visibility\":\"\",\"classifier\":\"\",\"text\":\"__boldmethod__()\",\"id\":\"__boldmethod__\",\"parameters\":\"\",\"returnType\":\"\"},{\"memberType\":\"method\",\"visibility\":\"\",\"classifier\":\"\",\"text\":\"_+_swim_() : a_\",\"id\":\"_+_swim_\",\"parameters\":\"\",\"returnType\":\"a_\"},{\"memberType\":\"method\",\"visibility\":\"\",\"classifier\":\"\",\"text\":\"__+quack() : test__\",\"id\":\"__+quack\",\"parameters\":\"\",\"returnType\":\"test__\"}],\"members\":[{\"memberType\":\"attribute\",\"visibility\":\"+\",\"classifier\":\"*\",\"text\":\"\\\\+attribute *italic*\",\"id\":\"attribute *italic*\"},{\"memberType\":\"attribute\",\"visibility\":\"~\",\"classifier\":\"*\",\"text\":\"\\\\~attribute **bold**\",\"id\":\"attribute **bold**\"}],\"annotations\":[],\"styles\":[],\"domId\":\"classId-Class10-0\",\"isGroup\":false,\"look\":\"handDrawn\",\"colorIndex\":\"\\u00000\"}],\"edges\":[],\"other\":{},\"direction\":\"TB\",\"type\":\"classDiagram\",\"layoutAlgorithm\":\"elk\",\"nodeSpacing\":\"\\u000050\",\"rankSpacing\":\"\\u000050\",\"markers\":[\"aggregation\",\"extension\",\"composition\",\"dependency\",\"lollipop\"],\"diagramId\":\"mermaid\"}"
-          ]
-        }
-      ]
-    },
-    {
-      "id": "upstream-e2e/class-diagram/nightly-check/handdrawn/hd-should-render-classes-with-different-text-labels",
-      "steps": [
-        {
-          "error": null,
-          "layouts": [
-            "{\"nodes\":[{\"id\":\"C1\",\"label\":\"OneWord\",\"text\":\"OneWord\",\"shape\":\"classBox\",\"cssClasses\":\"default\",\"methods\":[],\"members\":[],\"annotations\":[],\"styles\":[],\"domId\":\"classId-C1-0\",\"isGroup\":false,\"look\":\"handDrawn\",\"colorIndex\":\"\\u00000\"},{\"id\":\"C2\",\"label\":\"With, Comma\",\"text\":\"With, Comma\",\"shape\":\"classBox\",\"cssClasses\":\"default\",\"methods\":[],\"members\":[],\"annotations\":[],\"styles\":[],\"domId\":\"classId-C2-1\",\"isGroup\":false,\"look\":\"handDrawn\",\"colorIndex\":\"\\u00001\"},{\"id\":\"C3\",\"label\":\"With (Brackets)\",\"text\":\"With (Brackets)\",\"shape\":\"classBox\",\"cssClasses\":\"default\",\"methods\":[],\"members\":[],\"annotations\":[],\"styles\":[],\"domId\":\"classId-C3-2\",\"isGroup\":false,\"look\":\"handDrawn\",\"colorIndex\":\"\\u00002\"},{\"id\":\"C4\",\"label\":\"With [Brackets]\",\"text\":\"With [Brackets]\",\"shape\":\"classBox\",\"cssClasses\":\"default\",\"methods\":[],\"members\":[],\"annotations\":[],\"styles\":[],\"domId\":\"classId-C4-3\",\"isGroup\":false,\"look\":\"handDrawn\",\"colorIndex\":\"\\u00003\"},{\"id\":\"C5\",\"label\":\"With {Brackets}\",\"text\":\"With {Brackets}\",\"shape\":\"classBox\",\"cssClasses\":\"default\",\"methods\":[],\"members\":[],\"annotations\":[],\"styles\":[],\"domId\":\"classId-C5-4\",\"isGroup\":false,\"look\":\"handDrawn\",\"colorIndex\":\"\\u00004\"},{\"id\":\"C7\",\"label\":\"With 1 number\",\"text\":\"With 1 number\",\"shape\":\"classBox\",\"cssClasses\":\"default\",\"methods\":[],\"members\":[],\"annotations\":[],\"styles\":[],\"domId\":\"classId-C7-5\",\"isGroup\":false,\"look\":\"handDrawn\",\"colorIndex\":\"\\u00005\"},{\"id\":\"C8\",\"label\":\"With . period...\",\"text\":\"With . period...\",\"shape\":\"classBox\",\"cssClasses\":\"default\",\"methods\":[],\"members\":[],\"annotations\":[],\"styles\":[],\"domId\":\"classId-C8-6\",\"isGroup\":false,\"look\":\"handDrawn\",\"colorIndex\":\"\\u00006\"},{\"id\":\"C9\",\"label\":\"With - dash\",\"text\":\"With - dash\",\"shape\":\"classBox\",\"cssClasses\":\"default\",\"methods\":[],\"members\":[],\"annotations\":[],\"styles\":[],\"domId\":\"classId-C9-7\",\"isGroup\":false,\"look\":\"handDrawn\",\"colorIndex\":\"\\u00007\"},{\"id\":\"C10\",\"label\":\"With _ underscore\",\"text\":\"With _ underscore\",\"shape\":\"classBox\",\"cssClasses\":\"default\",\"methods\":[],\"members\":[],\"annotations\":[],\"styles\":[],\"domId\":\"classId-C10-8\",\"isGroup\":false,\"look\":\"handDrawn\",\"colorIndex\":\"\\u00008\"},{\"id\":\"C11\",\"label\":\"With ' single quote\",\"text\":\"With ' single quote\",\"shape\":\"classBox\",\"cssClasses\":\"default\",\"methods\":[],\"members\":[],\"annotations\":[],\"styles\":[],\"domId\":\"classId-C11-9\",\"isGroup\":false,\"look\":\"handDrawn\",\"colorIndex\":\"\\u00009\"},{\"id\":\"C12\",\"label\":\"With ~!@#$%^&*()_+=-/?\",\"text\":\"With ~!@#$%^&*()_+=-/?\",\"shape\":\"classBox\",\"cssClasses\":\"default\",\"methods\":[],\"members\":[],\"annotations\":[],\"styles\":[],\"domId\":\"classId-C12-10\",\"isGroup\":false,\"look\":\"handDrawn\",\"colorIndex\":\"\\u000010\"},{\"id\":\"C13\",\"label\":\"With Città foreign language\",\"text\":\"With Città foreign language\",\"shape\":\"classBox\",\"cssClasses\":\"default\",\"methods\":[],\"members\":[],\"annotations\":[],\"styles\":[],\"domId\":\"classId-C13-11\",\"isGroup\":false,\"look\":\"handDrawn\",\"colorIndex\":\"\\u000011\"}],\"edges\":[],\"other\":{},\"direction\":\"TB\",\"type\":\"classDiagram\",\"layoutAlgorithm\":\"elk\",\"nodeSpacing\":\"\\u000050\",\"rankSpacing\":\"\\u000050\",\"markers\":[\"aggregation\",\"extension\",\"composition\",\"dependency\",\"lollipop\"],\"diagramId\":\"mermaid\"}"
-          ]
-        }
-      ]
-    },
-    {
-      "id": "upstream-e2e/class-diagram/nightly-check/handdrawn/should-render-a-simple-class-diagram-with-the-handdrawn-look",
-      "steps": [
-        {
-          "error": null,
-          "layouts": [
-            "{\"nodes\":[{\"id\":\"Class10\",\"label\":\"Class10\",\"text\":\"Class10\",\"shape\":\"classBox\",\"cssClasses\":\"default\",\"methods\":[],\"members\":[],\"annotations\":[],\"styles\":[],\"domId\":\"classId-Class10-0\",\"isGroup\":false,\"look\":\"handDrawn\",\"colorIndex\":\"\\u00000\"}],\"edges\":[],\"other\":{},\"direction\":\"TB\",\"type\":\"classDiagram\",\"layoutAlgorithm\":\"elk\",\"nodeSpacing\":\"\\u000050\",\"rankSpacing\":\"\\u000050\",\"markers\":[\"aggregation\",\"extension\",\"composition\",\"dependency\",\"lollipop\"],\"diagramId\":\"mermaid\"}"
-          ]
-        }
-      ]
-    },
-    {
       "id": "upstream-e2e/class-diagram/nightly-check/should-add-notes-in-namespaces",
       "steps": [
         {
@@ -3979,67 +3330,12 @@
       ]
     },
     {
-      "id": "upstream-e2e/er-diagram/visual-check/an-er-diagram-with-unicode-text-handdrawn-look",
-      "steps": [
-        {
-          "error": null,
-          "layouts": [
-            "{\"nodes\":[{\"id\":\"entity-_**testẽζ➕Ø😀㌕ぼ**_-0\",\"label\":\"_**testẽζ➕Ø😀㌕ぼ**_\",\"attributes\":[{\"type\":\"*__List~List~int~~sdfds__*\",\"name\":\"**driversLicense**\",\"keys\":[\"PK\"],\"comment\":\"***The l😀icense #***\"},{\"type\":\"*string(99)~T~~~~~~*\",\"name\":\"firstName\",\"comment\":\"Only __99__ <br>characters are a<br>llowed dsfsdfsdfsdfs\",\"keys\":[]},{\"type\":\"string\",\"name\":\"last*Name*\",\"keys\":[],\"comment\":\"\"},{\"type\":\"string\",\"name\":\"__phone__\",\"keys\":[\"UK\"],\"comment\":\"\"},{\"type\":\"int\",\"name\":\"_age_\",\"keys\":[],\"comment\":\"\"}],\"alias\":\"\",\"shape\":\"erBox\",\"look\":\"handDrawn\",\"cssClasses\":\"default\",\"cssStyles\":[],\"labelType\":\"markdown\",\"cssCompiledStyles\":[],\"colorIndex\":\"\\u00000\",\"isGroup\":false}],\"edges\":[],\"other\":{},\"direction\":\"TB\",\"type\":\"er\",\"layoutAlgorithm\":\"elk\",\"markers\":[\"only_one\",\"zero_or_one\",\"one_or_more\",\"zero_or_more\"],\"diagramId\":\"mermaid\"}"
-          ]
-        }
-      ]
-    },
-    {
       "id": "upstream-e2e/er-diagram/visual-check/complex-er-diagram-with-multiple-relationships-neo-look-redux-dark-color-theme",
       "steps": [
         {
           "error": null,
           "layouts": [
             "{\"nodes\":[{\"id\":\"entity-CUSTOMER-0\",\"label\":\"CUSTOMER\",\"attributes\":[],\"alias\":\"\",\"shape\":\"erBox\",\"look\":\"neo\",\"cssClasses\":\"default\",\"cssStyles\":[],\"labelType\":\"markdown\",\"cssCompiledStyles\":[],\"colorIndex\":\"\\u00000\",\"isGroup\":false},{\"id\":\"entity-DELIVERY-ADDRESS-1\",\"label\":\"DELIVERY-ADDRESS\",\"attributes\":[],\"alias\":\"\",\"shape\":\"erBox\",\"look\":\"neo\",\"cssClasses\":\"default\",\"cssStyles\":[],\"labelType\":\"markdown\",\"cssCompiledStyles\":[],\"colorIndex\":\"\\u00001\",\"isGroup\":false},{\"id\":\"entity-ORDER-2\",\"label\":\"ORDER\",\"attributes\":[],\"alias\":\"\",\"shape\":\"erBox\",\"look\":\"neo\",\"cssClasses\":\"default\",\"cssStyles\":[],\"labelType\":\"markdown\",\"cssCompiledStyles\":[],\"colorIndex\":\"\\u00002\",\"isGroup\":false},{\"id\":\"entity-INVOICE-3\",\"label\":\"INVOICE\",\"attributes\":[],\"alias\":\"\",\"shape\":\"erBox\",\"look\":\"neo\",\"cssClasses\":\"default\",\"cssStyles\":[],\"labelType\":\"markdown\",\"cssCompiledStyles\":[],\"colorIndex\":\"\\u00003\",\"isGroup\":false},{\"id\":\"entity-ORDER-ITEM-4\",\"label\":\"ORDER-ITEM\",\"attributes\":[],\"alias\":\"\",\"shape\":\"erBox\",\"look\":\"neo\",\"cssClasses\":\"default\",\"cssStyles\":[],\"labelType\":\"markdown\",\"cssCompiledStyles\":[],\"colorIndex\":\"\\u00004\",\"isGroup\":false},{\"id\":\"entity-PRODUCT-CATEGORY-5\",\"label\":\"PRODUCT-CATEGORY\",\"attributes\":[],\"alias\":\"\",\"shape\":\"erBox\",\"look\":\"neo\",\"cssClasses\":\"default\",\"cssStyles\":[],\"labelType\":\"markdown\",\"cssCompiledStyles\":[],\"colorIndex\":\"\\u00005\",\"isGroup\":false},{\"id\":\"entity-PRODUCT-6\",\"label\":\"PRODUCT\",\"attributes\":[],\"alias\":\"\",\"shape\":\"erBox\",\"look\":\"neo\",\"cssClasses\":\"default\",\"cssStyles\":[],\"labelType\":\"markdown\",\"cssCompiledStyles\":[],\"colorIndex\":\"\\u00006\",\"isGroup\":false}],\"edges\":[{\"id\":\"id_entity-CUSTOMER-0_entity-DELIVERY-ADDRESS-1_0\",\"type\":\"normal\",\"curve\":\"basis\",\"start\":\"entity-CUSTOMER-0\",\"end\":\"entity-DELIVERY-ADDRESS-1\",\"label\":\"has\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"classes\":\"relationshipLine\",\"arrowTypeStart\":\"one_or_more\",\"arrowTypeEnd\":\"one_or_more\",\"pattern\":\"dashed\",\"look\":\"neo\",\"labelType\":\"markdown\"},{\"id\":\"id_entity-CUSTOMER-0_entity-ORDER-2_1\",\"type\":\"normal\",\"curve\":\"basis\",\"start\":\"entity-CUSTOMER-0\",\"end\":\"entity-ORDER-2\",\"label\":\"places\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"classes\":\"relationshipLine\",\"arrowTypeStart\":\"only_one\",\"arrowTypeEnd\":\"zero_or_more\",\"pattern\":\"solid\",\"look\":\"neo\",\"labelType\":\"markdown\"},{\"id\":\"id_entity-CUSTOMER-0_entity-INVOICE-3_2\",\"type\":\"normal\",\"curve\":\"basis\",\"start\":\"entity-CUSTOMER-0\",\"end\":\"entity-INVOICE-3\",\"label\":\"liable for\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"classes\":\"relationshipLine\",\"arrowTypeStart\":\"only_one\",\"arrowTypeEnd\":\"zero_or_more\",\"pattern\":\"solid\",\"look\":\"neo\",\"labelType\":\"markdown\"},{\"id\":\"id_entity-DELIVERY-ADDRESS-1_entity-ORDER-2_3\",\"type\":\"normal\",\"curve\":\"basis\",\"start\":\"entity-DELIVERY-ADDRESS-1\",\"end\":\"entity-ORDER-2\",\"label\":\"receives\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"classes\":\"relationshipLine\",\"arrowTypeStart\":\"only_one\",\"arrowTypeEnd\":\"zero_or_more\",\"pattern\":\"solid\",\"look\":\"neo\",\"labelType\":\"markdown\"},{\"id\":\"id_entity-INVOICE-3_entity-ORDER-2_4\",\"type\":\"normal\",\"curve\":\"basis\",\"start\":\"entity-INVOICE-3\",\"end\":\"entity-ORDER-2\",\"label\":\"covers\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"classes\":\"relationshipLine\",\"arrowTypeStart\":\"only_one\",\"arrowTypeEnd\":\"one_or_more\",\"pattern\":\"solid\",\"look\":\"neo\",\"labelType\":\"markdown\"},{\"id\":\"id_entity-ORDER-2_entity-ORDER-ITEM-4_5\",\"type\":\"normal\",\"curve\":\"basis\",\"start\":\"entity-ORDER-2\",\"end\":\"entity-ORDER-ITEM-4\",\"label\":\"includes\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"classes\":\"relationshipLine\",\"arrowTypeStart\":\"only_one\",\"arrowTypeEnd\":\"one_or_more\",\"pattern\":\"solid\",\"look\":\"neo\",\"labelType\":\"markdown\"},{\"id\":\"id_entity-PRODUCT-CATEGORY-5_entity-PRODUCT-6_6\",\"type\":\"normal\",\"curve\":\"basis\",\"start\":\"entity-PRODUCT-CATEGORY-5\",\"end\":\"entity-PRODUCT-6\",\"label\":\"contains\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"classes\":\"relationshipLine\",\"arrowTypeStart\":\"only_one\",\"arrowTypeEnd\":\"one_or_more\",\"pattern\":\"solid\",\"look\":\"neo\",\"labelType\":\"markdown\"},{\"id\":\"id_entity-PRODUCT-6_entity-ORDER-ITEM-4_7\",\"type\":\"normal\",\"curve\":\"basis\",\"start\":\"entity-PRODUCT-6\",\"end\":\"entity-ORDER-ITEM-4\",\"label\":\"ordered in\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"classes\":\"relationshipLine\",\"arrowTypeStart\":\"only_one\",\"arrowTypeEnd\":\"zero_or_more\",\"pattern\":\"solid\",\"look\":\"neo\",\"labelType\":\"markdown\"}],\"other\":{},\"direction\":\"TB\",\"type\":\"er\",\"layoutAlgorithm\":\"elk\",\"markers\":[\"only_one_neo\",\"zero_or_one_neo\",\"one_or_more_neo\",\"zero_or_more_neo\"],\"diagramId\":\"mermaid\"}"
-          ]
-        }
-      ]
-    },
-    {
-      "id": "upstream-e2e/er-diagram/visual-check/entities-and-attributes-with-big-and-small-entity-names-without-htmllabels-handdrawn-look",
-      "steps": [
-        {
-          "error": null,
-          "layouts": [
-            "{\"nodes\":[{\"id\":\"entity-PRIVATE_FINANCIAL_INSTITUTION-0\",\"label\":\"PRIVATE_FINANCIAL_INSTITUTION\",\"attributes\":[{\"type\":\"string\",\"name\":\"name\",\"keys\":[],\"comment\":\"\"},{\"type\":\"int\",\"name\":\"turnover\",\"keys\":[],\"comment\":\"\"}],\"alias\":\"\",\"shape\":\"erBox\",\"look\":\"handDrawn\",\"cssClasses\":\"default\",\"cssStyles\":[],\"labelType\":\"markdown\",\"cssCompiledStyles\":[],\"colorIndex\":\"\\u00000\",\"isGroup\":false},{\"id\":\"entity-EMPLOYEE-1\",\"label\":\"EMPLOYEE\",\"attributes\":[{\"type\":\"bool\",\"name\":\"officer_of_firm\",\"keys\":[],\"comment\":\"\"}],\"alias\":\"\",\"shape\":\"erBox\",\"look\":\"handDrawn\",\"cssClasses\":\"default\",\"cssStyles\":[],\"labelType\":\"markdown\",\"cssCompiledStyles\":[],\"colorIndex\":\"\\u00001\",\"isGroup\":false}],\"edges\":[{\"id\":\"id_entity-PRIVATE_FINANCIAL_INSTITUTION-0_entity-EMPLOYEE-1_0\",\"type\":\"normal\",\"curve\":\"basis\",\"start\":\"entity-PRIVATE_FINANCIAL_INSTITUTION-0\",\"end\":\"entity-EMPLOYEE-1\",\"label\":\"employs\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"classes\":\"relationshipLine\",\"arrowTypeStart\":\"only_one\",\"arrowTypeEnd\":\"one_or_more\",\"pattern\":\"dashed\",\"look\":\"handDrawn\",\"labelType\":\"markdown\"}],\"other\":{},\"direction\":\"TB\",\"type\":\"er\",\"layoutAlgorithm\":\"elk\",\"markers\":[\"only_one\",\"zero_or_one\",\"one_or_more\",\"zero_or_more\"],\"diagramId\":\"mermaid\"}"
-          ]
-        }
-      ]
-    },
-    {
-      "id": "upstream-e2e/er-diagram/visual-check/entities-with-and-without-attributes-handdrawn-look",
-      "steps": [
-        {
-          "error": null,
-          "layouts": [
-            "{\"nodes\":[{\"id\":\"entity-BOOK-0\",\"label\":\"BOOK\",\"attributes\":[{\"type\":\"string\",\"name\":\"title\",\"keys\":[],\"comment\":\"\"},{\"type\":\"float\",\"name\":\"price\",\"keys\":[],\"comment\":\"\"}],\"alias\":\"\",\"shape\":\"erBox\",\"look\":\"handDrawn\",\"cssClasses\":\"default\",\"cssStyles\":[],\"labelType\":\"markdown\",\"cssCompiledStyles\":[],\"colorIndex\":\"\\u00000\",\"isGroup\":false},{\"id\":\"entity-AUTHOR-1\",\"label\":\"AUTHOR\",\"attributes\":[],\"alias\":\"\",\"shape\":\"erBox\",\"look\":\"handDrawn\",\"cssClasses\":\"default\",\"cssStyles\":[],\"labelType\":\"markdown\",\"cssCompiledStyles\":[],\"colorIndex\":\"\\u00001\",\"isGroup\":false}],\"edges\":[{\"id\":\"id_entity-AUTHOR-1_entity-BOOK-0_0\",\"type\":\"normal\",\"curve\":\"basis\",\"start\":\"entity-AUTHOR-1\",\"end\":\"entity-BOOK-0\",\"label\":\"writes\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"classes\":\"relationshipLine\",\"arrowTypeStart\":\"one_or_more\",\"arrowTypeEnd\":\"one_or_more\",\"pattern\":\"dashed\",\"look\":\"handDrawn\",\"labelType\":\"markdown\"}],\"other\":{},\"direction\":\"TB\",\"type\":\"er\",\"layoutAlgorithm\":\"elk\",\"markers\":[\"only_one\",\"zero_or_one\",\"one_or_more\",\"zero_or_more\"],\"diagramId\":\"mermaid\"}"
-          ]
-        }
-      ]
-    },
-    {
-      "id": "upstream-e2e/er-diagram/visual-check/entities-with-comments-handdrawn-look",
-      "steps": [
-        {
-          "error": null,
-          "layouts": [
-            "{\"nodes\":[{\"id\":\"entity-AUTHOR_WITH_LONG_ENTITY_NAME-0\",\"label\":\"AUTHOR_WITH_LONG_ENTITY_NAME\",\"attributes\":[{\"type\":\"string\",\"name\":\"name\",\"comment\":\"comment\",\"keys\":[]}],\"alias\":\"\",\"shape\":\"erBox\",\"look\":\"handDrawn\",\"cssClasses\":\"default\",\"cssStyles\":[],\"labelType\":\"markdown\",\"cssCompiledStyles\":[],\"colorIndex\":\"\\u00000\",\"isGroup\":false},{\"id\":\"entity-BOOK-1\",\"label\":\"BOOK\",\"attributes\":[{\"type\":\"string\",\"name\":\"author\",\"keys\":[],\"comment\":\"\"},{\"type\":\"string\",\"name\":\"title\",\"comment\":\"author comment\",\"keys\":[]},{\"type\":\"float\",\"name\":\"price\",\"comment\":\"price comment\",\"keys\":[]}],\"alias\":\"\",\"shape\":\"erBox\",\"look\":\"handDrawn\",\"cssClasses\":\"default\",\"cssStyles\":[],\"labelType\":\"markdown\",\"cssCompiledStyles\":[],\"colorIndex\":\"\\u00001\",\"isGroup\":false}],\"edges\":[{\"id\":\"id_entity-AUTHOR_WITH_LONG_ENTITY_NAME-0_entity-BOOK-1_0\",\"type\":\"normal\",\"curve\":\"basis\",\"start\":\"entity-AUTHOR_WITH_LONG_ENTITY_NAME-0\",\"end\":\"entity-BOOK-1\",\"label\":\"writes\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"classes\":\"relationshipLine\",\"arrowTypeStart\":\"one_or_more\",\"arrowTypeEnd\":\"one_or_more\",\"pattern\":\"dashed\",\"look\":\"handDrawn\",\"labelType\":\"markdown\"}],\"other\":{},\"direction\":\"TB\",\"type\":\"er\",\"layoutAlgorithm\":\"elk\",\"markers\":[\"only_one\",\"zero_or_one\",\"one_or_more\",\"zero_or_more\"],\"diagramId\":\"mermaid\"}"
-          ]
-        }
-      ]
-    },
-    {
-      "id": "upstream-e2e/er-diagram/visual-check/entities-with-generic-and-array-attributes-handdrawn-look",
-      "steps": [
-        {
-          "error": null,
-          "layouts": [
-            "{\"nodes\":[{\"id\":\"entity-BOOK-0\",\"label\":\"BOOK\",\"attributes\":[{\"type\":\"string\",\"name\":\"title\",\"keys\":[],\"comment\":\"\"},{\"type\":\"string[]\",\"name\":\"authors\",\"keys\":[],\"comment\":\"\"},{\"type\":\"type~T~\",\"name\":\"type\",\"keys\":[],\"comment\":\"\"}],\"alias\":\"\",\"shape\":\"erBox\",\"look\":\"handDrawn\",\"cssClasses\":\"default\",\"cssStyles\":[],\"labelType\":\"markdown\",\"cssCompiledStyles\":[],\"colorIndex\":\"\\u00000\",\"isGroup\":false}],\"edges\":[],\"other\":{},\"direction\":\"TB\",\"type\":\"er\",\"layoutAlgorithm\":\"elk\",\"markers\":[\"only_one\",\"zero_or_one\",\"one_or_more\",\"zero_or_more\"],\"diagramId\":\"mermaid\"}"
           ]
         }
       ]
@@ -4067,17 +3363,6 @@
       ]
     },
     {
-      "id": "upstream-e2e/er-diagram/visual-check/entities-with-styles-applied-from-class-statement-handdrawn-look",
-      "steps": [
-        {
-          "error": null,
-          "layouts": [
-            "{\"nodes\":[{\"id\":\"entity-c-0\",\"label\":\"c\",\"attributes\":[],\"alias\":\"CUSTOMER\",\"shape\":\"erBox\",\"look\":\"handDrawn\",\"cssClasses\":\"default bold\",\"cssStyles\":[],\"labelType\":\"markdown\",\"cssCompiledStyles\":[\"font-size:24px\",\"font-weight:bold\"],\"colorIndex\":\"\\u00000\",\"isGroup\":false},{\"id\":\"entity-p-1\",\"label\":\"p\",\"attributes\":[],\"alias\":\"PERSON\",\"shape\":\"erBox\",\"look\":\"handDrawn\",\"cssClasses\":\"default blue bold\",\"cssStyles\":[],\"labelType\":\"markdown\",\"cssCompiledStyles\":[\"stroke:lightblue\",\"color:#0000FF\",\"color:#0000FF\",\"font-size:24px\",\"font-weight:bold\"],\"colorIndex\":\"\\u00001\",\"isGroup\":false}],\"edges\":[],\"other\":{},\"direction\":\"TB\",\"type\":\"er\",\"layoutAlgorithm\":\"elk\",\"markers\":[\"only_one\",\"zero_or_one\",\"one_or_more\",\"zero_or_more\"],\"diagramId\":\"mermaid\"}"
-          ]
-        }
-      ]
-    },
-    {
       "id": "upstream-e2e/er-diagram/visual-check/entities-with-styles-applied-from-style-statement-without-htmllabels-default",
       "steps": [
         {
@@ -4095,17 +3380,6 @@
           "error": null,
           "layouts": [
             "{\"nodes\":[{\"id\":\"entity-ENTITY_A0-0\",\"label\":\"ENTITY_A0\",\"attributes\":[],\"alias\":\"\",\"shape\":\"erBox\",\"look\":\"neo\",\"cssClasses\":\"default\",\"cssStyles\":[],\"labelType\":\"markdown\",\"cssCompiledStyles\":[],\"colorIndex\":\"\\u00000\",\"isGroup\":false},{\"id\":\"entity-ENTITY_B0-1\",\"label\":\"ENTITY_B0\",\"attributes\":[],\"alias\":\"\",\"shape\":\"erBox\",\"look\":\"neo\",\"cssClasses\":\"default\",\"cssStyles\":[],\"labelType\":\"markdown\",\"cssCompiledStyles\":[],\"colorIndex\":\"\\u00001\",\"isGroup\":false},{\"id\":\"entity-ENTITY_A1-2\",\"label\":\"ENTITY_A1\",\"attributes\":[],\"alias\":\"\",\"shape\":\"erBox\",\"look\":\"neo\",\"cssClasses\":\"default\",\"cssStyles\":[],\"labelType\":\"markdown\",\"cssCompiledStyles\":[],\"colorIndex\":\"\\u00002\",\"isGroup\":false},{\"id\":\"entity-ENTITY_B1-3\",\"label\":\"ENTITY_B1\",\"attributes\":[],\"alias\":\"\",\"shape\":\"erBox\",\"look\":\"neo\",\"cssClasses\":\"default\",\"cssStyles\":[],\"labelType\":\"markdown\",\"cssCompiledStyles\":[],\"colorIndex\":\"\\u00003\",\"isGroup\":false},{\"id\":\"entity-ENTITY_A2-4\",\"label\":\"ENTITY_A2\",\"attributes\":[],\"alias\":\"\",\"shape\":\"erBox\",\"look\":\"neo\",\"cssClasses\":\"default\",\"cssStyles\":[],\"labelType\":\"markdown\",\"cssCompiledStyles\":[],\"colorIndex\":\"\\u00004\",\"isGroup\":false},{\"id\":\"entity-ENTITY_B2-5\",\"label\":\"ENTITY_B2\",\"attributes\":[],\"alias\":\"\",\"shape\":\"erBox\",\"look\":\"neo\",\"cssClasses\":\"default\",\"cssStyles\":[],\"labelType\":\"markdown\",\"cssCompiledStyles\":[],\"colorIndex\":\"\\u00005\",\"isGroup\":false},{\"id\":\"entity-ENTITY_A3-6\",\"label\":\"ENTITY_A3\",\"attributes\":[],\"alias\":\"\",\"shape\":\"erBox\",\"look\":\"neo\",\"cssClasses\":\"default\",\"cssStyles\":[],\"labelType\":\"markdown\",\"cssCompiledStyles\":[],\"colorIndex\":\"\\u00006\",\"isGroup\":false},{\"id\":\"entity-ENTITY_B3-7\",\"label\":\"ENTITY_B3\",\"attributes\":[],\"alias\":\"\",\"shape\":\"erBox\",\"look\":\"neo\",\"cssClasses\":\"default\",\"cssStyles\":[],\"labelType\":\"markdown\",\"cssCompiledStyles\":[],\"colorIndex\":\"\\u00007\",\"isGroup\":false},{\"id\":\"entity-ENTITY_A4-8\",\"label\":\"ENTITY_A4\",\"attributes\":[],\"alias\":\"\",\"shape\":\"erBox\",\"look\":\"neo\",\"cssClasses\":\"default\",\"cssStyles\":[],\"labelType\":\"markdown\",\"cssCompiledStyles\":[],\"colorIndex\":\"\\u00008\",\"isGroup\":false},{\"id\":\"entity-ENTITY_B4-9\",\"label\":\"ENTITY_B4\",\"attributes\":[],\"alias\":\"\",\"shape\":\"erBox\",\"look\":\"neo\",\"cssClasses\":\"default\",\"cssStyles\":[],\"labelType\":\"markdown\",\"cssCompiledStyles\":[],\"colorIndex\":\"\\u00009\",\"isGroup\":false}],\"edges\":[{\"id\":\"id_entity-ENTITY_A0-0_entity-ENTITY_B0-1_0\",\"type\":\"normal\",\"curve\":\"basis\",\"start\":\"entity-ENTITY_A0-0\",\"end\":\"entity-ENTITY_B0-1\",\"label\":\"one-to-one-identifying\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"classes\":\"relationshipLine\",\"arrowTypeStart\":\"only_one\",\"arrowTypeEnd\":\"only_one\",\"pattern\":\"solid\",\"look\":\"neo\",\"labelType\":\"markdown\"},{\"id\":\"id_entity-ENTITY_A1-2_entity-ENTITY_B1-3_1\",\"type\":\"normal\",\"curve\":\"basis\",\"start\":\"entity-ENTITY_A1-2\",\"end\":\"entity-ENTITY_B1-3\",\"label\":\"one-to-many-identifying\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"classes\":\"relationshipLine\",\"arrowTypeStart\":\"only_one\",\"arrowTypeEnd\":\"zero_or_more\",\"pattern\":\"solid\",\"look\":\"neo\",\"labelType\":\"markdown\"},{\"id\":\"id_entity-ENTITY_A2-4_entity-ENTITY_B2-5_2\",\"type\":\"normal\",\"curve\":\"basis\",\"start\":\"entity-ENTITY_A2-4\",\"end\":\"entity-ENTITY_B2-5\",\"label\":\"many-to-many-identifying\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"classes\":\"relationshipLine\",\"arrowTypeStart\":\"zero_or_more\",\"arrowTypeEnd\":\"zero_or_more\",\"pattern\":\"solid\",\"look\":\"neo\",\"labelType\":\"markdown\"},{\"id\":\"id_entity-ENTITY_A3-6_entity-ENTITY_B3-7_3\",\"type\":\"normal\",\"curve\":\"basis\",\"start\":\"entity-ENTITY_A3-6\",\"end\":\"entity-ENTITY_B3-7\",\"label\":\"one-to-zero-or-one-non-identifying\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"classes\":\"relationshipLine\",\"arrowTypeStart\":\"only_one\",\"arrowTypeEnd\":\"zero_or_one\",\"pattern\":\"dashed\",\"look\":\"neo\",\"labelType\":\"markdown\"},{\"id\":\"id_entity-ENTITY_A4-8_entity-ENTITY_B4-9_4\",\"type\":\"normal\",\"curve\":\"basis\",\"start\":\"entity-ENTITY_A4-8\",\"end\":\"entity-ENTITY_B4-9\",\"label\":\"one-or-more-to-many-non-identifying\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"classes\":\"relationshipLine\",\"arrowTypeStart\":\"one_or_more\",\"arrowTypeEnd\":\"zero_or_more\",\"pattern\":\"dashed\",\"look\":\"neo\",\"labelType\":\"markdown\"}],\"other\":{},\"direction\":\"TB\",\"type\":\"er\",\"layoutAlgorithm\":\"elk\",\"markers\":[\"only_one_neo\",\"zero_or_one_neo\",\"one_or_more_neo\",\"zero_or_more_neo\"],\"diagramId\":\"mermaid\"}"
-          ]
-        }
-      ]
-    },
-    {
-      "id": "upstream-e2e/er-diagram/visual-check/er-diagram-with-edge-labels-centered-when-htmllabels-is-false-handdrawn-look",
-      "steps": [
-        {
-          "error": null,
-          "layouts": [
-            "{\"nodes\":[{\"id\":\"entity-CUSTOMER-0\",\"label\":\"CUSTOMER\",\"attributes\":[],\"alias\":\"\",\"shape\":\"erBox\",\"look\":\"handDrawn\",\"cssClasses\":\"default\",\"cssStyles\":[],\"labelType\":\"markdown\",\"cssCompiledStyles\":[],\"colorIndex\":\"\\u00000\",\"isGroup\":false},{\"id\":\"entity-ORDER-1\",\"label\":\"ORDER\",\"attributes\":[],\"alias\":\"\",\"shape\":\"erBox\",\"look\":\"handDrawn\",\"cssClasses\":\"default\",\"cssStyles\":[],\"labelType\":\"markdown\",\"cssCompiledStyles\":[],\"colorIndex\":\"\\u00001\",\"isGroup\":false},{\"id\":\"entity-LINE-ITEM-2\",\"label\":\"LINE-ITEM\",\"attributes\":[],\"alias\":\"\",\"shape\":\"erBox\",\"look\":\"handDrawn\",\"cssClasses\":\"default\",\"cssStyles\":[],\"labelType\":\"markdown\",\"cssCompiledStyles\":[],\"colorIndex\":\"\\u00002\",\"isGroup\":false},{\"id\":\"entity-ADDRESS-3\",\"label\":\"ADDRESS\",\"attributes\":[],\"alias\":\"\",\"shape\":\"erBox\",\"look\":\"handDrawn\",\"cssClasses\":\"default\",\"cssStyles\":[],\"labelType\":\"markdown\",\"cssCompiledStyles\":[],\"colorIndex\":\"\\u00003\",\"isGroup\":false},{\"id\":\"entity-INVOICE-4\",\"label\":\"INVOICE\",\"attributes\":[],\"alias\":\"\",\"shape\":\"erBox\",\"look\":\"handDrawn\",\"cssClasses\":\"default\",\"cssStyles\":[],\"labelType\":\"markdown\",\"cssCompiledStyles\":[],\"colorIndex\":\"\\u00004\",\"isGroup\":false}],\"edges\":[{\"id\":\"id_entity-CUSTOMER-0_entity-ORDER-1_0\",\"type\":\"normal\",\"curve\":\"basis\",\"start\":\"entity-CUSTOMER-0\",\"end\":\"entity-ORDER-1\",\"label\":\"places\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"classes\":\"relationshipLine\",\"arrowTypeStart\":\"only_one\",\"arrowTypeEnd\":\"zero_or_more\",\"pattern\":\"solid\",\"look\":\"handDrawn\",\"labelType\":\"markdown\"},{\"id\":\"id_entity-ORDER-1_entity-LINE-ITEM-2_1\",\"type\":\"normal\",\"curve\":\"basis\",\"start\":\"entity-ORDER-1\",\"end\":\"entity-LINE-ITEM-2\",\"label\":\"contains\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"classes\":\"relationshipLine\",\"arrowTypeStart\":\"only_one\",\"arrowTypeEnd\":\"one_or_more\",\"pattern\":\"solid\",\"look\":\"handDrawn\",\"labelType\":\"markdown\"},{\"id\":\"id_entity-CUSTOMER-0_entity-ADDRESS-3_2\",\"type\":\"normal\",\"curve\":\"basis\",\"start\":\"entity-CUSTOMER-0\",\"end\":\"entity-ADDRESS-3\",\"label\":\"invoiced at\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"classes\":\"relationshipLine\",\"arrowTypeStart\":\"only_one\",\"arrowTypeEnd\":\"one_or_more\",\"pattern\":\"solid\",\"look\":\"handDrawn\",\"labelType\":\"markdown\"},{\"id\":\"id_entity-CUSTOMER-0_entity-ADDRESS-3_3\",\"type\":\"normal\",\"curve\":\"basis\",\"start\":\"entity-CUSTOMER-0\",\"end\":\"entity-ADDRESS-3\",\"label\":\"receives goods at\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"classes\":\"relationshipLine\",\"arrowTypeStart\":\"only_one\",\"arrowTypeEnd\":\"one_or_more\",\"pattern\":\"solid\",\"look\":\"handDrawn\",\"labelType\":\"markdown\"},{\"id\":\"id_entity-ORDER-1_entity-INVOICE-4_4\",\"type\":\"normal\",\"curve\":\"basis\",\"start\":\"entity-ORDER-1\",\"end\":\"entity-INVOICE-4\",\"label\":\"liable for\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"classes\":\"relationshipLine\",\"arrowTypeStart\":\"only_one\",\"arrowTypeEnd\":\"zero_or_more\",\"pattern\":\"solid\",\"look\":\"handDrawn\",\"labelType\":\"markdown\"}],\"other\":{},\"direction\":\"TB\",\"type\":\"er\",\"layoutAlgorithm\":\"elk\",\"markers\":[\"only_one\",\"zero_or_one\",\"one_or_more\",\"zero_or_more\"],\"diagramId\":\"mermaid\"}"
           ]
         }
       ]
@@ -4161,28 +3435,6 @@
           "error": null,
           "layouts": [
             "{\"nodes\":[{\"id\":\"entity-PRODUCT-0\",\"label\":\"PRODUCT\",\"attributes\":[{\"type\":\"int\",\"name\":\"id\",\"keys\":[\"PK\"],\"comment\":\"\"},{\"type\":\"string\",\"name\":\"name\",\"keys\":[],\"comment\":\"\"},{\"type\":\"string[]\",\"name\":\"tags\",\"keys\":[],\"comment\":\"\"},{\"type\":\"varchar(255)\",\"name\":\"description\",\"keys\":[],\"comment\":\"\"},{\"type\":\"type~T~\",\"name\":\"genericType\",\"keys\":[],\"comment\":\"\"},{\"type\":\"float\",\"name\":\"price\",\"keys\":[],\"comment\":\"\"}],\"alias\":\"\",\"shape\":\"erBox\",\"look\":\"neo\",\"cssClasses\":\"default\",\"cssStyles\":[],\"labelType\":\"markdown\",\"cssCompiledStyles\":[],\"colorIndex\":\"\\u00000\",\"isGroup\":false}],\"edges\":[],\"other\":{},\"direction\":\"TB\",\"type\":\"er\",\"layoutAlgorithm\":\"elk\",\"markers\":[\"only_one_neo\",\"zero_or_one_neo\",\"one_or_more_neo\",\"zero_or_more_neo\"],\"diagramId\":\"mermaid\"}"
-          ]
-        }
-      ]
-    },
-    {
-      "id": "upstream-e2e/er-diagram/visual-check/nested-er-subgraphs-with-direction-override-handdrawn-look",
-      "steps": [
-        {
-          "error": null,
-          "layouts": [
-            "{\"nodes\":[{\"id\":\"domain\",\"label\":\"domain\",\"labelStyle\":\"\",\"labelType\":\"markdown\",\"padding\":\"\\u00008\",\"cssCompiledStyles\":[],\"cssStyles\":[],\"cssClasses\":\"\",\"shape\":\"rect\",\"dir\":\"TB\",\"isGroup\":true,\"look\":\"handDrawn\"},{\"id\":\"details\",\"label\":\"details\",\"labelStyle\":\"\",\"labelType\":\"markdown\",\"parentId\":\"domain\",\"padding\":\"\\u00008\",\"cssCompiledStyles\":[],\"cssStyles\":[],\"cssClasses\":\"\",\"shape\":\"rect\",\"isGroup\":true,\"look\":\"handDrawn\"},{\"id\":\"entity-CUSTOMER-0\",\"label\":\"CUSTOMER\",\"attributes\":[],\"alias\":\"\",\"shape\":\"erBox\",\"look\":\"handDrawn\",\"cssClasses\":\"default\",\"cssStyles\":[],\"labelType\":\"markdown\",\"cssCompiledStyles\":[],\"colorIndex\":\"\\u00000\",\"parentId\":\"domain\",\"isGroup\":false},{\"id\":\"entity-ORDER-1\",\"label\":\"ORDER\",\"attributes\":[],\"alias\":\"\",\"shape\":\"erBox\",\"look\":\"handDrawn\",\"cssClasses\":\"default\",\"cssStyles\":[],\"labelType\":\"markdown\",\"cssCompiledStyles\":[],\"colorIndex\":\"\\u00001\",\"parentId\":\"details\",\"isGroup\":false},{\"id\":\"entity-PRODUCT-2\",\"label\":\"PRODUCT\",\"attributes\":[],\"alias\":\"\",\"shape\":\"erBox\",\"look\":\"handDrawn\",\"cssClasses\":\"default\",\"cssStyles\":[],\"labelType\":\"markdown\",\"cssCompiledStyles\":[],\"colorIndex\":\"\\u00002\",\"isGroup\":false}],\"edges\":[{\"id\":\"id_entity-PRODUCT-2_domain_0\",\"type\":\"normal\",\"curve\":\"basis\",\"start\":\"entity-PRODUCT-2\",\"end\":\"domain\",\"label\":\"links\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"classes\":\"relationshipLine\",\"arrowTypeStart\":\"only_one\",\"arrowTypeEnd\":\"zero_or_more\",\"pattern\":\"solid\",\"look\":\"handDrawn\",\"labelType\":\"markdown\"},{\"id\":\"id_entity-CUSTOMER-0_entity-ORDER-1_1\",\"type\":\"normal\",\"curve\":\"basis\",\"start\":\"entity-CUSTOMER-0\",\"end\":\"entity-ORDER-1\",\"label\":\"places\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"classes\":\"relationshipLine\",\"arrowTypeStart\":\"only_one\",\"arrowTypeEnd\":\"zero_or_more\",\"pattern\":\"solid\",\"look\":\"handDrawn\",\"labelType\":\"markdown\"}],\"other\":{},\"direction\":\"LR\",\"type\":\"er\",\"layoutAlgorithm\":\"elk\",\"markers\":[\"only_one\",\"zero_or_one\",\"one_or_more\",\"zero_or_more\"],\"diagramId\":\"mermaid\"}"
-          ]
-        }
-      ]
-    },
-    {
-      "id": "upstream-e2e/er-diagram/visual-check/simple-er-diagram-without-htmllabels-handdrawn-look",
-      "steps": [
-        {
-          "error": null,
-          "layouts": [
-            "{\"nodes\":[{\"id\":\"entity-CUSTOMER-0\",\"label\":\"CUSTOMER\",\"attributes\":[],\"alias\":\"\",\"shape\":\"erBox\",\"look\":\"handDrawn\",\"cssClasses\":\"default\",\"cssStyles\":[],\"labelType\":\"markdown\",\"cssCompiledStyles\":[],\"colorIndex\":\"\\u00000\",\"isGroup\":false},{\"id\":\"entity-ORDER-1\",\"label\":\"ORDER\",\"attributes\":[],\"alias\":\"\",\"shape\":\"erBox\",\"look\":\"handDrawn\",\"cssClasses\":\"default\",\"cssStyles\":[],\"labelType\":\"markdown\",\"cssCompiledStyles\":[],\"colorIndex\":\"\\u00001\",\"isGroup\":false},{\"id\":\"entity-LINE-ITEM-2\",\"label\":\"LINE-ITEM\",\"attributes\":[],\"alias\":\"\",\"shape\":\"erBox\",\"look\":\"handDrawn\",\"cssClasses\":\"default\",\"cssStyles\":[],\"labelType\":\"markdown\",\"cssCompiledStyles\":[],\"colorIndex\":\"\\u00002\",\"isGroup\":false}],\"edges\":[{\"id\":\"id_entity-CUSTOMER-0_entity-ORDER-1_0\",\"type\":\"normal\",\"curve\":\"basis\",\"start\":\"entity-CUSTOMER-0\",\"end\":\"entity-ORDER-1\",\"label\":\"places\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"classes\":\"relationshipLine\",\"arrowTypeStart\":\"only_one\",\"arrowTypeEnd\":\"zero_or_more\",\"pattern\":\"solid\",\"look\":\"handDrawn\",\"labelType\":\"markdown\"},{\"id\":\"id_entity-ORDER-1_entity-LINE-ITEM-2_1\",\"type\":\"normal\",\"curve\":\"basis\",\"start\":\"entity-ORDER-1\",\"end\":\"entity-LINE-ITEM-2\",\"label\":\"contains\",\"labelpos\":\"c\",\"thickness\":\"normal\",\"classes\":\"relationshipLine\",\"arrowTypeStart\":\"only_one\",\"arrowTypeEnd\":\"one_or_more\",\"pattern\":\"solid\",\"look\":\"handDrawn\",\"labelType\":\"markdown\"}],\"other\":{},\"direction\":\"TB\",\"type\":\"er\",\"layoutAlgorithm\":\"elk\",\"markers\":[\"only_one\",\"zero_or_one\",\"one_or_more\",\"zero_or_more\"],\"diagramId\":\"mermaid\"}"
           ]
         }
       ]
@@ -4276,17 +3528,6 @@
       ]
     },
     {
-      "id": "upstream-e2e/requirement/nightly-check/a-not-so-simple-requirement-diagram-handdrawn-look",
-      "steps": [
-        {
-          "error": null,
-          "layouts": [
-            "{\"nodes\":[{\"name\":\"test_req\",\"type\":\"Requirement\",\"requirementId\":\"1\",\"text\":\"the test text.\",\"risk\":\"High\",\"verifyMethod\":\"Test\",\"cssStyles\":[],\"classes\":[\"default\"],\"id\":\"test_req\",\"cssClasses\":\"default\",\"shape\":\"requirementBox\",\"look\":\"handDrawn\",\"colorIndex\":\"\\u00000\"},{\"name\":\"test_req2\",\"type\":\"Functional Requirement\",\"requirementId\":\"1.1\",\"text\":\"the second test text.\",\"risk\":\"Low\",\"verifyMethod\":\"Inspection\",\"cssStyles\":[],\"classes\":[\"default\"],\"id\":\"test_req2\",\"cssClasses\":\"default\",\"shape\":\"requirementBox\",\"look\":\"handDrawn\",\"colorIndex\":\"\\u00001\"},{\"name\":\"test_req3\",\"type\":\"Performance Requirement\",\"requirementId\":\"1.2\",\"text\":\"the third test text.\",\"risk\":\"Medium\",\"verifyMethod\":\"Demonstration\",\"cssStyles\":[],\"classes\":[\"default\"],\"id\":\"test_req3\",\"cssClasses\":\"default\",\"shape\":\"requirementBox\",\"look\":\"handDrawn\",\"colorIndex\":\"\\u00002\"},{\"name\":\"test_req4\",\"type\":\"Interface Requirement\",\"requirementId\":\"1.2.1\",\"text\":\"the fourth test text.\",\"risk\":\"Medium\",\"verifyMethod\":\"Analysis\",\"cssStyles\":[],\"classes\":[\"default\"],\"id\":\"test_req4\",\"cssClasses\":\"default\",\"shape\":\"requirementBox\",\"look\":\"handDrawn\",\"colorIndex\":\"\\u00003\"},{\"name\":\"test_req5\",\"type\":\"Physical Requirement\",\"requirementId\":\"1.2.2\",\"text\":\"the fifth test text.\",\"risk\":\"Medium\",\"verifyMethod\":\"Analysis\",\"cssStyles\":[],\"classes\":[\"default\"],\"id\":\"test_req5\",\"cssClasses\":\"default\",\"shape\":\"requirementBox\",\"look\":\"handDrawn\",\"colorIndex\":\"\\u00004\"},{\"name\":\"test_req6\",\"type\":\"Design Constraint\",\"requirementId\":\"1.2.3\",\"text\":\"the sixth test text.\",\"risk\":\"Medium\",\"verifyMethod\":\"Analysis\",\"cssStyles\":[],\"classes\":[\"default\"],\"id\":\"test_req6\",\"cssClasses\":\"default\",\"shape\":\"requirementBox\",\"look\":\"handDrawn\",\"colorIndex\":\"\\u00005\"},{\"name\":\"test_entity\",\"type\":\"simulation\",\"docRef\":\"\",\"cssStyles\":[],\"classes\":[\"default\"],\"shape\":\"requirementBox\",\"look\":\"handDrawn\",\"id\":\"test_entity\",\"cssClasses\":\"default\",\"colorIndex\":\"\\u00006\"},{\"name\":\"test_entity2\",\"type\":\"word doc\",\"docRef\":\"reqs/test_entity\",\"cssStyles\":[],\"classes\":[\"default\"],\"shape\":\"requirementBox\",\"look\":\"handDrawn\",\"id\":\"test_entity2\",\"cssClasses\":\"default\",\"colorIndex\":\"\\u00007\"},{\"name\":\"test_entity3\",\"type\":\"test suite\",\"docRef\":\"github.com/all_the_tests\",\"cssStyles\":[],\"classes\":[\"default\"],\"shape\":\"requirementBox\",\"look\":\"handDrawn\",\"id\":\"test_entity3\",\"cssClasses\":\"default\",\"colorIndex\":\"\\u00008\"}],\"edges\":[{\"id\":\"test_entity-test_req2-0\",\"start\":\"test_entity\",\"end\":\"test_req2\",\"label\":\"&lt;&lt;satisfies&gt;&gt;\",\"classes\":\"relationshipLine\",\"style\":[\"fill:none\",\"stroke-dasharray: 10,7\"],\"labelpos\":\"c\",\"thickness\":\"normal\",\"type\":\"normal\",\"pattern\":\"dashed\",\"arrowTypeStart\":\"\",\"arrowTypeEnd\":\"requirement_arrow\",\"look\":\"handDrawn\",\"labelType\":\"markdown\"},{\"id\":\"test_req-test_req2-1\",\"start\":\"test_req\",\"end\":\"test_req2\",\"label\":\"&lt;&lt;traces&gt;&gt;\",\"classes\":\"relationshipLine\",\"style\":[\"fill:none\",\"stroke-dasharray: 10,7\"],\"labelpos\":\"c\",\"thickness\":\"normal\",\"type\":\"normal\",\"pattern\":\"dashed\",\"arrowTypeStart\":\"\",\"arrowTypeEnd\":\"requirement_arrow\",\"look\":\"handDrawn\",\"labelType\":\"markdown\"},{\"id\":\"test_req-test_req3-2\",\"start\":\"test_req\",\"end\":\"test_req3\",\"label\":\"&lt;&lt;contains&gt;&gt;\",\"classes\":\"relationshipLine\",\"style\":[\"fill:none\",\"\"],\"labelpos\":\"c\",\"thickness\":\"normal\",\"type\":\"normal\",\"pattern\":\"normal\",\"arrowTypeStart\":\"requirement_contains\",\"arrowTypeEnd\":\"\",\"look\":\"handDrawn\",\"labelType\":\"markdown\"},{\"id\":\"test_req3-test_req4-3\",\"start\":\"test_req3\",\"end\":\"test_req4\",\"label\":\"&lt;&lt;contains&gt;&gt;\",\"classes\":\"relationshipLine\",\"style\":[\"fill:none\",\"\"],\"labelpos\":\"c\",\"thickness\":\"normal\",\"type\":\"normal\",\"pattern\":\"normal\",\"arrowTypeStart\":\"requirement_contains\",\"arrowTypeEnd\":\"\",\"look\":\"handDrawn\",\"labelType\":\"markdown\"},{\"id\":\"test_req4-test_req5-4\",\"start\":\"test_req4\",\"end\":\"test_req5\",\"label\":\"&lt;&lt;derives&gt;&gt;\",\"classes\":\"relationshipLine\",\"style\":[\"fill:none\",\"stroke-dasharray: 10,7\"],\"labelpos\":\"c\",\"thickness\":\"normal\",\"type\":\"normal\",\"pattern\":\"dashed\",\"arrowTypeStart\":\"\",\"arrowTypeEnd\":\"requirement_arrow\",\"look\":\"handDrawn\",\"labelType\":\"markdown\"},{\"id\":\"test_req5-test_req6-5\",\"start\":\"test_req5\",\"end\":\"test_req6\",\"label\":\"&lt;&lt;refines&gt;&gt;\",\"classes\":\"relationshipLine\",\"style\":[\"fill:none\",\"stroke-dasharray: 10,7\"],\"labelpos\":\"c\",\"thickness\":\"normal\",\"type\":\"normal\",\"pattern\":\"dashed\",\"arrowTypeStart\":\"\",\"arrowTypeEnd\":\"requirement_arrow\",\"look\":\"handDrawn\",\"labelType\":\"markdown\"},{\"id\":\"test_entity3-test_req5-6\",\"start\":\"test_entity3\",\"end\":\"test_req5\",\"label\":\"&lt;&lt;verifies&gt;&gt;\",\"classes\":\"relationshipLine\",\"style\":[\"fill:none\",\"stroke-dasharray: 10,7\"],\"labelpos\":\"c\",\"thickness\":\"normal\",\"type\":\"normal\",\"pattern\":\"dashed\",\"arrowTypeStart\":\"\",\"arrowTypeEnd\":\"requirement_arrow\",\"look\":\"handDrawn\",\"labelType\":\"markdown\"},{\"id\":\"test_entity2-test_req-7\",\"start\":\"test_entity2\",\"end\":\"test_req\",\"label\":\"&lt;&lt;copies&gt;&gt;\",\"classes\":\"relationshipLine\",\"style\":[\"fill:none\",\"stroke-dasharray: 10,7\"],\"labelpos\":\"c\",\"thickness\":\"normal\",\"type\":\"normal\",\"pattern\":\"dashed\",\"arrowTypeStart\":\"\",\"arrowTypeEnd\":\"requirement_arrow\",\"look\":\"handDrawn\",\"labelType\":\"markdown\"}],\"other\":{},\"direction\":\"TB\",\"type\":\"requirement\",\"layoutAlgorithm\":\"elk\",\"nodeSpacing\":\"\\u000050\",\"rankSpacing\":\"\\u000050\",\"markers\":[\"requirement_contains\",\"requirement_arrow\"],\"diagramId\":\"mermaid\"}"
-          ]
-        }
-      ]
-    },
-    {
       "id": "upstream-e2e/requirement/nightly-check/a-requirement-diagram-with-bt-direction-elk-layout",
       "steps": [
         {
@@ -4309,17 +3550,6 @@
       ]
     },
     {
-      "id": "upstream-e2e/requirement/nightly-check/a-requirement-diagram-with-rl-direction-handdrawn-look",
-      "steps": [
-        {
-          "error": null,
-          "layouts": [
-            "{\"nodes\":[{\"name\":\"test_req\",\"type\":\"Requirement\",\"requirementId\":\"1\",\"text\":\"the test text.\",\"risk\":\"High\",\"verifyMethod\":\"Test\",\"cssStyles\":[],\"classes\":[\"default\"],\"id\":\"test_req\",\"cssClasses\":\"default\",\"shape\":\"requirementBox\",\"look\":\"handDrawn\",\"colorIndex\":\"\\u00000\"},{\"name\":\"test_entity\",\"type\":\"simulation\",\"docRef\":\"\",\"cssStyles\":[],\"classes\":[\"default\"],\"shape\":\"requirementBox\",\"look\":\"handDrawn\",\"id\":\"test_entity\",\"cssClasses\":\"default\",\"colorIndex\":\"\\u00001\"}],\"edges\":[{\"id\":\"test_entity-test_req-0\",\"start\":\"test_entity\",\"end\":\"test_req\",\"label\":\"&lt;&lt;satisfies&gt;&gt;\",\"classes\":\"relationshipLine\",\"style\":[\"fill:none\",\"stroke-dasharray: 10,7\"],\"labelpos\":\"c\",\"thickness\":\"normal\",\"type\":\"normal\",\"pattern\":\"dashed\",\"arrowTypeStart\":\"\",\"arrowTypeEnd\":\"requirement_arrow\",\"look\":\"handDrawn\",\"labelType\":\"markdown\"}],\"other\":{},\"direction\":\"RL\",\"type\":\"requirement\",\"layoutAlgorithm\":\"elk\",\"nodeSpacing\":\"\\u000050\",\"rankSpacing\":\"\\u000050\",\"markers\":[\"requirement_contains\",\"requirement_arrow\"],\"diagramId\":\"mermaid\"}"
-          ]
-        }
-      ]
-    },
-    {
       "id": "upstream-e2e/requirement/nightly-check/a-simple-requirement-diagram-elk-layout",
       "steps": [
         {
@@ -4337,17 +3567,6 @@
           "error": null,
           "layouts": [
             "{\"nodes\":[{\"name\":\"test_req\",\"type\":\"Requirement\",\"requirementId\":\"1\",\"text\":\"the test text.\",\"risk\":\"High\",\"verifyMethod\":\"Test\",\"cssStyles\":[],\"classes\":[\"default\"],\"id\":\"test_req\",\"cssClasses\":\"default\",\"shape\":\"requirementBox\",\"look\":\"neo\",\"colorIndex\":\"\\u00000\"},{\"name\":\"test_entity\",\"type\":\"simulation\",\"docRef\":\"\",\"cssStyles\":[],\"classes\":[\"default\"],\"shape\":\"requirementBox\",\"look\":\"neo\",\"id\":\"test_entity\",\"cssClasses\":\"default\",\"colorIndex\":\"\\u00001\"}],\"edges\":[{\"id\":\"test_entity-test_req-0\",\"start\":\"test_entity\",\"end\":\"test_req\",\"label\":\"&lt;&lt;satisfies&gt;&gt;\",\"classes\":\"relationshipLine\",\"style\":[\"fill:none\",\"stroke-dasharray: 10,7\"],\"labelpos\":\"c\",\"thickness\":\"normal\",\"type\":\"normal\",\"pattern\":\"dashed\",\"arrowTypeStart\":\"\",\"arrowTypeEnd\":\"requirement_arrow\",\"look\":\"neo\",\"labelType\":\"markdown\"}],\"other\":{},\"direction\":\"TB\",\"type\":\"requirement\",\"layoutAlgorithm\":\"elk\",\"nodeSpacing\":\"\\u000050\",\"rankSpacing\":\"\\u000050\",\"markers\":[\"requirement_contains_neo\",\"requirement_arrow_neo\"],\"diagramId\":\"mermaid\"}"
-          ]
-        }
-      ]
-    },
-    {
-      "id": "upstream-e2e/requirement/nightly-check/a-simple-requirement-diagram-without-htmllabels-handdrawn-look",
-      "steps": [
-        {
-          "error": null,
-          "layouts": [
-            "{\"nodes\":[{\"name\":\"test_req\",\"type\":\"Requirement\",\"requirementId\":\"1\",\"text\":\"the test text.\",\"risk\":\"High\",\"verifyMethod\":\"Test\",\"cssStyles\":[],\"classes\":[\"default\"],\"id\":\"test_req\",\"cssClasses\":\"default\",\"shape\":\"requirementBox\",\"look\":\"handDrawn\",\"colorIndex\":\"\\u00000\"},{\"name\":\"test_entity\",\"type\":\"simulation\",\"docRef\":\"\",\"cssStyles\":[],\"classes\":[\"default\"],\"shape\":\"requirementBox\",\"look\":\"handDrawn\",\"id\":\"test_entity\",\"cssClasses\":\"default\",\"colorIndex\":\"\\u00001\"}],\"edges\":[{\"id\":\"test_entity-test_req-0\",\"start\":\"test_entity\",\"end\":\"test_req\",\"label\":\"&lt;&lt;satisfies&gt;&gt;\",\"classes\":\"relationshipLine\",\"style\":[\"fill:none\",\"stroke-dasharray: 10,7\"],\"labelpos\":\"c\",\"thickness\":\"normal\",\"type\":\"normal\",\"pattern\":\"dashed\",\"arrowTypeStart\":\"\",\"arrowTypeEnd\":\"requirement_arrow\",\"look\":\"handDrawn\",\"labelType\":\"markdown\"}],\"other\":{},\"direction\":\"TB\",\"type\":\"requirement\",\"layoutAlgorithm\":\"elk\",\"nodeSpacing\":\"\\u000050\",\"rankSpacing\":\"\\u000050\",\"markers\":[\"requirement_contains\",\"requirement_arrow\"],\"diagramId\":\"mermaid\"}"
           ]
         }
       ]
@@ -4441,17 +3660,6 @@
       ]
     },
     {
-      "id": "upstream-e2e/requirement/nightly-check/edge-labels-correctly-when-flowchart-htmllabels-is-false-handdrawn-look",
-      "steps": [
-        {
-          "error": null,
-          "layouts": [
-            "{\"nodes\":[{\"name\":\"test_req\",\"type\":\"Requirement\",\"requirementId\":\"1\",\"text\":\"the test text.\",\"risk\":\"High\",\"verifyMethod\":\"Test\",\"cssStyles\":[],\"classes\":[\"default\"],\"id\":\"test_req\",\"cssClasses\":\"default\",\"shape\":\"requirementBox\",\"look\":\"handDrawn\",\"colorIndex\":\"\\u00000\"},{\"name\":\"test_req2\",\"type\":\"Functional Requirement\",\"requirementId\":\"1.1\",\"text\":\"the second test text.\",\"risk\":\"Low\",\"verifyMethod\":\"Inspection\",\"cssStyles\":[],\"classes\":[\"default\"],\"id\":\"test_req2\",\"cssClasses\":\"default\",\"shape\":\"requirementBox\",\"look\":\"handDrawn\",\"colorIndex\":\"\\u00001\"},{\"name\":\"test_entity\",\"type\":\"simulation\",\"docRef\":\"\",\"cssStyles\":[],\"classes\":[\"default\"],\"shape\":\"requirementBox\",\"look\":\"handDrawn\",\"id\":\"test_entity\",\"cssClasses\":\"default\",\"colorIndex\":\"\\u00002\"},{\"name\":\"test_entity2\",\"type\":\"word doc\",\"docRef\":\"reqs/test_entity\",\"cssStyles\":[],\"classes\":[\"default\"],\"shape\":\"requirementBox\",\"look\":\"handDrawn\",\"id\":\"test_entity2\",\"cssClasses\":\"default\",\"colorIndex\":\"\\u00003\"}],\"edges\":[{\"id\":\"test_entity-test_req2-0\",\"start\":\"test_entity\",\"end\":\"test_req2\",\"label\":\"&lt;&lt;satisfies&gt;&gt;\",\"classes\":\"relationshipLine\",\"style\":[\"fill:none\",\"stroke-dasharray: 10,7\"],\"labelpos\":\"c\",\"thickness\":\"normal\",\"type\":\"normal\",\"pattern\":\"dashed\",\"arrowTypeStart\":\"\",\"arrowTypeEnd\":\"requirement_arrow\",\"look\":\"handDrawn\",\"labelType\":\"markdown\"},{\"id\":\"test_req-test_req2-1\",\"start\":\"test_req\",\"end\":\"test_req2\",\"label\":\"&lt;&lt;traces&gt;&gt;\",\"classes\":\"relationshipLine\",\"style\":[\"fill:none\",\"stroke-dasharray: 10,7\"],\"labelpos\":\"c\",\"thickness\":\"normal\",\"type\":\"normal\",\"pattern\":\"dashed\",\"arrowTypeStart\":\"\",\"arrowTypeEnd\":\"requirement_arrow\",\"look\":\"handDrawn\",\"labelType\":\"markdown\"},{\"id\":\"test_req-test_req2-2\",\"start\":\"test_req\",\"end\":\"test_req2\",\"label\":\"&lt;&lt;contains&gt;&gt;\",\"classes\":\"relationshipLine\",\"style\":[\"fill:none\",\"\"],\"labelpos\":\"c\",\"thickness\":\"normal\",\"type\":\"normal\",\"pattern\":\"normal\",\"arrowTypeStart\":\"requirement_contains\",\"arrowTypeEnd\":\"\",\"look\":\"handDrawn\",\"labelType\":\"markdown\"},{\"id\":\"test_entity2-test_req-3\",\"start\":\"test_entity2\",\"end\":\"test_req\",\"label\":\"&lt;&lt;verifies&gt;&gt;\",\"classes\":\"relationshipLine\",\"style\":[\"fill:none\",\"stroke-dasharray: 10,7\"],\"labelpos\":\"c\",\"thickness\":\"normal\",\"type\":\"normal\",\"pattern\":\"dashed\",\"arrowTypeStart\":\"\",\"arrowTypeEnd\":\"requirement_arrow\",\"look\":\"handDrawn\",\"labelType\":\"markdown\"},{\"id\":\"test_entity2-test_req-4\",\"start\":\"test_entity2\",\"end\":\"test_req\",\"label\":\"&lt;&lt;copies&gt;&gt;\",\"classes\":\"relationshipLine\",\"style\":[\"fill:none\",\"stroke-dasharray: 10,7\"],\"labelpos\":\"c\",\"thickness\":\"normal\",\"type\":\"normal\",\"pattern\":\"dashed\",\"arrowTypeStart\":\"\",\"arrowTypeEnd\":\"requirement_arrow\",\"look\":\"handDrawn\",\"labelType\":\"markdown\"}],\"other\":{},\"direction\":\"TB\",\"type\":\"requirement\",\"layoutAlgorithm\":\"elk\",\"nodeSpacing\":\"\\u000050\",\"rankSpacing\":\"\\u000050\",\"markers\":[\"requirement_contains\",\"requirement_arrow\"],\"diagramId\":\"mermaid\"}"
-          ]
-        }
-      ]
-    },
-    {
       "id": "upstream-e2e/requirement/nightly-check/relationship-using-reverse-arrow-direction-neo-look-redux-dark-theme",
       "steps": [
         {
@@ -4469,17 +3677,6 @@
           "error": null,
           "layouts": [
             "{\"nodes\":[{\"name\":\"test_req\",\"type\":\"Requirement\",\"requirementId\":\"1\",\"text\":\"the test text that is long and takes up a lot of space.\",\"risk\":\"High\",\"verifyMethod\":\"Test\",\"cssStyles\":[],\"classes\":[\"default\"],\"id\":\"test_req\",\"cssClasses\":\"default\",\"shape\":\"requirementBox\",\"look\":\"neo\",\"colorIndex\":\"\\u00000\"},{\"name\":\"test_entity_name_that_is_extra_long\",\"type\":\"\",\"docRef\":\"\",\"cssStyles\":[],\"classes\":[\"default\"],\"shape\":\"requirementBox\",\"look\":\"neo\",\"id\":\"test_entity_name_that_is_extra_long\",\"cssClasses\":\"default\",\"colorIndex\":\"\\u00001\"}],\"edges\":[],\"other\":{},\"direction\":\"TB\",\"type\":\"requirement\",\"layoutAlgorithm\":\"elk\",\"nodeSpacing\":\"\\u000050\",\"rankSpacing\":\"\\u000050\",\"markers\":[\"requirement_contains_neo\",\"requirement_arrow_neo\"],\"diagramId\":\"mermaid\"}"
-          ]
-        }
-      ]
-    },
-    {
-      "id": "upstream-e2e/requirement/nightly-check/requirements-and-elements-with-long-and-short-text-without-htmllabels-handdrawn-look",
-      "steps": [
-        {
-          "error": null,
-          "layouts": [
-            "{\"nodes\":[{\"name\":\"test_req\",\"type\":\"Requirement\",\"requirementId\":\"1\",\"text\":\"the test text that is long and takes up a lot of space.\",\"risk\":\"High\",\"verifyMethod\":\"Test\",\"cssStyles\":[],\"classes\":[\"default\"],\"id\":\"test_req\",\"cssClasses\":\"default\",\"shape\":\"requirementBox\",\"look\":\"handDrawn\",\"colorIndex\":\"\\u00000\"},{\"name\":\"test_entity_name_that_is_extra_long\",\"type\":\"\",\"docRef\":\"\",\"cssStyles\":[],\"classes\":[\"default\"],\"shape\":\"requirementBox\",\"look\":\"handDrawn\",\"id\":\"test_entity_name_that_is_extra_long\",\"cssClasses\":\"default\",\"colorIndex\":\"\\u00001\"}],\"edges\":[],\"other\":{},\"direction\":\"TB\",\"type\":\"requirement\",\"layoutAlgorithm\":\"elk\",\"nodeSpacing\":\"\\u000050\",\"rankSpacing\":\"\\u000050\",\"markers\":[\"requirement_contains\",\"requirement_arrow\"],\"diagramId\":\"mermaid\"}"
           ]
         }
       ]
@@ -4507,17 +3704,6 @@
       ]
     },
     {
-      "id": "upstream-e2e/requirement/nightly-check/requirements-and-elements-with-styles-applied-from-class-statement-without-htmllabels-handdrawn-look",
-      "steps": [
-        {
-          "error": null,
-          "layouts": [
-            "{\"nodes\":[{\"name\":\"test_req\",\"type\":\"Requirement\",\"requirementId\":\"1\",\"text\":\"the test text.\",\"risk\":\"High\",\"verifyMethod\":\"Test\",\"cssStyles\":[\"stroke:lightblue\",\"color:#0000FF\",\"font-weight:bold\"],\"classes\":[\"default\",\"blue\",\"bold\"],\"id\":\"test_req\",\"cssClasses\":\"default blue bold\",\"shape\":\"requirementBox\",\"look\":\"handDrawn\",\"colorIndex\":\"\\u00000\"},{\"name\":\"test_entity\",\"type\":\"simulation\",\"docRef\":\"\",\"cssStyles\":[\"font-weight:bold\"],\"classes\":[\"default\",\"bold\"],\"shape\":\"requirementBox\",\"look\":\"handDrawn\",\"id\":\"test_entity\",\"cssClasses\":\"default bold\",\"colorIndex\":\"\\u00001\"}],\"edges\":[{\"id\":\"test_entity-test_req-0\",\"start\":\"test_entity\",\"end\":\"test_req\",\"label\":\"&lt;&lt;satisfies&gt;&gt;\",\"classes\":\"relationshipLine\",\"style\":[\"fill:none\",\"stroke-dasharray: 10,7\"],\"labelpos\":\"c\",\"thickness\":\"normal\",\"type\":\"normal\",\"pattern\":\"dashed\",\"arrowTypeStart\":\"\",\"arrowTypeEnd\":\"requirement_arrow\",\"look\":\"handDrawn\",\"labelType\":\"markdown\"}],\"other\":{},\"direction\":\"TB\",\"type\":\"requirement\",\"layoutAlgorithm\":\"elk\",\"nodeSpacing\":\"\\u000050\",\"rankSpacing\":\"\\u000050\",\"markers\":[\"requirement_contains\",\"requirement_arrow\"],\"diagramId\":\"mermaid\"}"
-          ]
-        }
-      ]
-    },
-    {
       "id": "upstream-e2e/requirement/nightly-check/requirements-and-elements-with-styles-applied-from-classes-with-shorthand-syntax-without-htmllabels-elk-layout",
       "steps": [
         {
@@ -4535,17 +3721,6 @@
           "error": null,
           "layouts": [
             "{\"nodes\":[{\"name\":\"test_req\",\"type\":\"Requirement\",\"requirementId\":\"1\",\"text\":\"the test text.\",\"risk\":\"High\",\"verifyMethod\":\"Test\",\"cssStyles\":[\"fill:#f9f\",\"stroke:blue\",\"color:grey\",\"font-weight:bold\"],\"classes\":[\"default\"],\"id\":\"test_req\",\"cssClasses\":\"default\",\"shape\":\"requirementBox\",\"look\":\"neo\",\"colorIndex\":\"\\u00000\"},{\"name\":\"test_entity\",\"type\":\"simulation\",\"docRef\":\"\",\"cssStyles\":[\"fill:#f9f\",\"stroke:blue\",\"color:grey\",\"font-weight:bold\"],\"classes\":[\"default\"],\"shape\":\"requirementBox\",\"look\":\"neo\",\"id\":\"test_entity\",\"cssClasses\":\"default\",\"colorIndex\":\"\\u00001\"}],\"edges\":[{\"id\":\"test_entity-test_req-0\",\"start\":\"test_entity\",\"end\":\"test_req\",\"label\":\"&lt;&lt;satisfies&gt;&gt;\",\"classes\":\"relationshipLine\",\"style\":[\"fill:none\",\"stroke-dasharray: 10,7\"],\"labelpos\":\"c\",\"thickness\":\"normal\",\"type\":\"normal\",\"pattern\":\"dashed\",\"arrowTypeStart\":\"\",\"arrowTypeEnd\":\"requirement_arrow\",\"look\":\"neo\",\"labelType\":\"markdown\"}],\"other\":{},\"direction\":\"TB\",\"type\":\"requirement\",\"layoutAlgorithm\":\"elk\",\"nodeSpacing\":\"\\u000050\",\"rankSpacing\":\"\\u000050\",\"markers\":[\"requirement_contains_neo\",\"requirement_arrow_neo\"],\"diagramId\":\"mermaid\"}"
-          ]
-        }
-      ]
-    },
-    {
-      "id": "upstream-e2e/requirement/nightly-check/requirements-and-elements-with-styles-applied-from-the-default-class-and-other-styles-handdrawn-look",
-      "steps": [
-        {
-          "error": null,
-          "layouts": [
-            "{\"nodes\":[{\"name\":\"test_req\",\"type\":\"Requirement\",\"requirementId\":\"1\",\"text\":\"the test text.\",\"risk\":\"High\",\"verifyMethod\":\"Test\",\"cssStyles\":[\"stroke:lightblue\",\"color:blue\",\"fill:pink\"],\"classes\":[\"default\",\"blue\"],\"id\":\"test_req\",\"cssClasses\":\"default blue\",\"shape\":\"requirementBox\",\"look\":\"handDrawn\",\"colorIndex\":\"\\u00000\"},{\"name\":\"test_entity\",\"type\":\"simulation\",\"docRef\":\"\",\"cssStyles\":[\"fill:pink\",\"color:green\"],\"classes\":[\"default\"],\"shape\":\"requirementBox\",\"look\":\"handDrawn\",\"id\":\"test_entity\",\"cssClasses\":\"default\",\"colorIndex\":\"\\u00001\"}],\"edges\":[{\"id\":\"test_entity-test_req-0\",\"start\":\"test_entity\",\"end\":\"test_req\",\"label\":\"&lt;&lt;satisfies&gt;&gt;\",\"classes\":\"relationshipLine\",\"style\":[\"fill:none\",\"stroke-dasharray: 10,7\"],\"labelpos\":\"c\",\"thickness\":\"normal\",\"type\":\"normal\",\"pattern\":\"dashed\",\"arrowTypeStart\":\"\",\"arrowTypeEnd\":\"requirement_arrow\",\"look\":\"handDrawn\",\"labelType\":\"markdown\"}],\"other\":{},\"direction\":\"TB\",\"type\":\"requirement\",\"layoutAlgorithm\":\"elk\",\"nodeSpacing\":\"\\u000050\",\"rankSpacing\":\"\\u000050\",\"markers\":[\"requirement_contains\",\"requirement_arrow\"],\"diagramId\":\"mermaid\"}"
           ]
         }
       ]
@@ -4656,17 +3831,6 @@
           "error": null,
           "layouts": [
             "{\"nodes\":[{\"labelStyle\":\"\",\"shape\":\"rect\",\"label\":\"Long state description\",\"cssClasses\":\" statediagram-state\",\"cssCompiledStyles\":[],\"cssStyles\":[],\"id\":\"XState1\",\"domId\":\"state-XState1-0\",\"isGroup\":false,\"padding\":\"\\u00008\",\"rx\":\"\\u000010\",\"ry\":\"\\u000010\",\"look\":\"neo\",\"labelType\":\"markdown\",\"centerLabel\":true,\"description\":[],\"wrappingWidth\":\"\\u0000120\",\"minWidth\":\"\\u0000120\"},{\"labelStyle\":\"\",\"shape\":\"rectWithTitle\",\"label\":\"Another Long state description\",\"cssClasses\":\" statediagram-state\",\"cssCompiledStyles\":[],\"cssStyles\":[],\"id\":\"XState2\",\"domId\":\"state-XState2-0\",\"isGroup\":false,\"padding\":\"\\u00008\",\"rx\":\"\\u000010\",\"ry\":\"\\u000010\",\"look\":\"neo\",\"labelType\":\"markdown\",\"centerLabel\":true,\"description\":[\"New line\"],\"wrappingWidth\":\"\\u0000120\",\"minWidth\":\"\\u0000120\"}],\"edges\":[{\"id\":\"edge0\",\"start\":\"XState1\",\"end\":\"XState2\",\"arrowhead\":\"normal\",\"arrowTypeEnd\":\"arrow_barb_neo\",\"style\":\"fill:none\",\"labelStyle\":\"\",\"label\":\"\",\"arrowheadStyle\":\"fill: #333\",\"labelpos\":\"c\",\"labelType\":\"markdown\",\"thickness\":\"normal\",\"classes\":\"transition\",\"look\":\"neo\"}],\"other\":{},\"direction\":\"TB\",\"type\":\"stateDiagram\",\"layoutAlgorithm\":\"elk\",\"nodeSpacing\":\"\\u000050\",\"rankSpacing\":\"\\u000050\",\"markers\":[\"barbNeo\"],\"diagramId\":\"mermaid\"}"
-          ]
-        }
-      ]
-    },
-    {
-      "id": "upstream-e2e/state-diagram-v2/nightly-check/concurrency-composite-containers-handdrawn-look-redux-dark-color-theme",
-      "steps": [
-        {
-          "error": null,
-          "layouts": [
-            "{\"nodes\":[{\"labelStyle\":\"\",\"shape\":\"stateStart\",\"label\":\"root_start\",\"cssClasses\":\" statediagram-state\",\"cssCompiledStyles\":[],\"cssStyles\":[],\"id\":\"root_start\",\"domId\":\"state-root_start-0\",\"isGroup\":false,\"padding\":\"\\u00008\",\"rx\":\"\\u000010\",\"ry\":\"\\u000010\",\"look\":\"handDrawn\",\"labelType\":\"markdown\",\"centerLabel\":true,\"wrappingWidth\":\"\\u0000120\",\"minWidth\":\"\\u0000120\"},{\"labelStyle\":\"\",\"shape\":\"roundedWithTitle\",\"label\":\"Active\",\"cssClasses\":\" statediagram-state statediagram-cluster \",\"cssCompiledStyles\":[],\"cssStyles\":[],\"id\":\"Active\",\"dir\":\"TB\",\"domId\":\"state-Active-7\",\"type\":\"group\",\"isGroup\":true,\"colorIndex\":\"\\u00000\",\"padding\":\"\\u00008\",\"rx\":\"\\u000010\",\"ry\":\"\\u000010\",\"look\":\"handDrawn\",\"labelType\":\"markdown\",\"centerLabel\":true,\"wrappingWidth\":\"\\u0000120\"},{\"labelStyle\":\"\",\"shape\":\"divider\",\"label\":\"\",\"cssClasses\":\" statediagram-state statediagram-cluster statediagram-cluster-alt\",\"cssCompiledStyles\":[],\"cssStyles\":[],\"id\":\"divider-id-1\",\"dir\":\"TB\",\"domId\":\"state-divider-id-1-1\",\"type\":\"group\",\"isGroup\":true,\"colorIndex\":\"\\u00000\",\"padding\":\"\\u00008\",\"rx\":\"\\u000010\",\"ry\":\"\\u000010\",\"look\":\"handDrawn\",\"labelType\":\"markdown\",\"parentId\":\"Active\",\"centerLabel\":true,\"wrappingWidth\":\"\\u0000120\"},{\"labelStyle\":\"\",\"shape\":\"stateStart\",\"label\":\"divider-id-1_start\",\"cssClasses\":\" statediagram-state\",\"cssCompiledStyles\":[],\"cssStyles\":[],\"id\":\"divider-id-1_start\",\"domId\":\"state-divider-id-1_start-1\",\"isGroup\":false,\"padding\":\"\\u00008\",\"rx\":\"\\u000010\",\"ry\":\"\\u000010\",\"look\":\"handDrawn\",\"labelType\":\"markdown\",\"parentId\":\"divider-id-1\",\"centerLabel\":true,\"wrappingWidth\":\"\\u0000120\",\"minWidth\":\"\\u0000120\"},{\"labelStyle\":\"\",\"shape\":\"rect\",\"label\":\"NumOff\",\"cssClasses\":\" statediagram-state\",\"cssCompiledStyles\":[],\"cssStyles\":[],\"id\":\"NumOff\",\"domId\":\"state-NumOff-2\",\"isGroup\":false,\"padding\":\"\\u00008\",\"rx\":\"\\u000010\",\"ry\":\"\\u000010\",\"look\":\"handDrawn\",\"labelType\":\"markdown\",\"parentId\":\"divider-id-1\",\"centerLabel\":true,\"wrappingWidth\":\"\\u0000120\",\"minWidth\":\"\\u0000120\"},{\"labelStyle\":\"\",\"shape\":\"rect\",\"label\":\"NumOn\",\"cssClasses\":\" statediagram-state\",\"cssCompiledStyles\":[],\"cssStyles\":[],\"id\":\"NumOn\",\"domId\":\"state-NumOn-2\",\"isGroup\":false,\"padding\":\"\\u00008\",\"rx\":\"\\u000010\",\"ry\":\"\\u000010\",\"look\":\"handDrawn\",\"labelType\":\"markdown\",\"parentId\":\"divider-id-1\",\"centerLabel\":true,\"wrappingWidth\":\"\\u0000120\",\"minWidth\":\"\\u0000120\"},{\"labelStyle\":\"\",\"shape\":\"divider\",\"label\":\"\",\"cssClasses\":\" statediagram-state statediagram-cluster statediagram-cluster-alt\",\"cssCompiledStyles\":[],\"cssStyles\":[],\"id\":\"divider-id-2\",\"dir\":\"TB\",\"domId\":\"state-divider-id-2-3\",\"type\":\"group\",\"isGroup\":true,\"colorIndex\":\"\\u00000\",\"padding\":\"\\u00008\",\"rx\":\"\\u000010\",\"ry\":\"\\u000010\",\"look\":\"handDrawn\",\"labelType\":\"markdown\",\"parentId\":\"Active\",\"centerLabel\":true,\"wrappingWidth\":\"\\u0000120\"},{\"labelStyle\":\"\",\"shape\":\"stateStart\",\"label\":\"divider-id-2_start\",\"cssClasses\":\" statediagram-state\",\"cssCompiledStyles\":[],\"cssStyles\":[],\"id\":\"divider-id-2_start\",\"domId\":\"state-divider-id-2_start-3\",\"isGroup\":false,\"padding\":\"\\u00008\",\"rx\":\"\\u000010\",\"ry\":\"\\u000010\",\"look\":\"handDrawn\",\"labelType\":\"markdown\",\"parentId\":\"divider-id-2\",\"centerLabel\":true,\"wrappingWidth\":\"\\u0000120\",\"minWidth\":\"\\u0000120\"},{\"labelStyle\":\"\",\"shape\":\"rect\",\"label\":\"CapsOff\",\"cssClasses\":\" statediagram-state\",\"cssCompiledStyles\":[],\"cssStyles\":[],\"id\":\"CapsOff\",\"domId\":\"state-CapsOff-4\",\"isGroup\":false,\"padding\":\"\\u00008\",\"rx\":\"\\u000010\",\"ry\":\"\\u000010\",\"look\":\"handDrawn\",\"labelType\":\"markdown\",\"parentId\":\"divider-id-2\",\"centerLabel\":true,\"wrappingWidth\":\"\\u0000120\",\"minWidth\":\"\\u0000120\"},{\"labelStyle\":\"\",\"shape\":\"rect\",\"label\":\"CapsOn\",\"cssClasses\":\" statediagram-state\",\"cssCompiledStyles\":[],\"cssStyles\":[],\"id\":\"CapsOn\",\"domId\":\"state-CapsOn-4\",\"isGroup\":false,\"padding\":\"\\u00008\",\"rx\":\"\\u000010\",\"ry\":\"\\u000010\",\"look\":\"handDrawn\",\"labelType\":\"markdown\",\"parentId\":\"divider-id-2\",\"centerLabel\":true,\"wrappingWidth\":\"\\u0000120\",\"minWidth\":\"\\u0000120\"},{\"labelStyle\":\"\",\"shape\":\"divider\",\"label\":\"\",\"cssClasses\":\" statediagram-state statediagram-cluster statediagram-cluster-alt\",\"cssCompiledStyles\":[],\"cssStyles\":[],\"id\":\"id-0kepmrhgd43j-1\",\"dir\":\"TB\",\"domId\":\"state-id-0kepmrhgd43j-1-5\",\"type\":\"group\",\"isGroup\":true,\"colorIndex\":\"\\u00000\",\"padding\":\"\\u00008\",\"rx\":\"\\u000010\",\"ry\":\"\\u000010\",\"look\":\"handDrawn\",\"labelType\":\"markdown\",\"parentId\":\"Active\",\"centerLabel\":true,\"wrappingWidth\":\"\\u0000120\"},{\"labelStyle\":\"\",\"shape\":\"stateStart\",\"label\":\"id-0kepmrhgd43j-1_start\",\"cssClasses\":\" statediagram-state\",\"cssCompiledStyles\":[],\"cssStyles\":[],\"id\":\"id-0kepmrhgd43j-1_start\",\"domId\":\"state-id-0kepmrhgd43j-1_start-5\",\"isGroup\":false,\"padding\":\"\\u00008\",\"rx\":\"\\u000010\",\"ry\":\"\\u000010\",\"look\":\"handDrawn\",\"labelType\":\"markdown\",\"parentId\":\"id-0kepmrhgd43j-1\",\"centerLabel\":true,\"wrappingWidth\":\"\\u0000120\",\"minWidth\":\"\\u0000120\"},{\"labelStyle\":\"\",\"shape\":\"rect\",\"label\":\"ScrollOff\",\"cssClasses\":\" statediagram-state\",\"cssCompiledStyles\":[],\"cssStyles\":[],\"id\":\"ScrollOff\",\"domId\":\"state-ScrollOff-6\",\"isGroup\":false,\"padding\":\"\\u00008\",\"rx\":\"\\u000010\",\"ry\":\"\\u000010\",\"look\":\"handDrawn\",\"labelType\":\"markdown\",\"parentId\":\"id-0kepmrhgd43j-1\",\"centerLabel\":true,\"wrappingWidth\":\"\\u0000120\",\"minWidth\":\"\\u0000120\"},{\"labelStyle\":\"\",\"shape\":\"rect\",\"label\":\"ScrollOn\",\"cssClasses\":\" statediagram-state\",\"cssCompiledStyles\":[],\"cssStyles\":[],\"id\":\"ScrollOn\",\"domId\":\"state-ScrollOn-6\",\"isGroup\":false,\"padding\":\"\\u00008\",\"rx\":\"\\u000010\",\"ry\":\"\\u000010\",\"look\":\"handDrawn\",\"labelType\":\"markdown\",\"parentId\":\"id-0kepmrhgd43j-1\",\"centerLabel\":true,\"wrappingWidth\":\"\\u0000120\",\"minWidth\":\"\\u0000120\"},{\"labelStyle\":\"\",\"shape\":\"stateEnd\",\"label\":\"root_end\",\"cssClasses\":\" statediagram-state\",\"cssCompiledStyles\":[],\"cssStyles\":[],\"id\":\"root_end\",\"domId\":\"state-root_end-7\",\"isGroup\":false,\"padding\":\"\\u00008\",\"rx\":\"\\u000010\",\"ry\":\"\\u000010\",\"look\":\"handDrawn\",\"labelType\":\"markdown\",\"centerLabel\":true,\"wrappingWidth\":\"\\u0000120\",\"minWidth\":\"\\u0000120\"}],\"edges\":[{\"id\":\"edge0\",\"start\":\"root_start\",\"end\":\"Active\",\"arrowhead\":\"normal\",\"arrowTypeEnd\":\"arrow_barb\",\"style\":\"fill:none\",\"labelStyle\":\"\",\"label\":\"\",\"arrowheadStyle\":\"fill: #333\",\"labelpos\":\"c\",\"labelType\":\"markdown\",\"thickness\":\"normal\",\"classes\":\"transition\",\"look\":\"handDrawn\"},{\"id\":\"edge1\",\"start\":\"divider-id-1_start\",\"end\":\"NumOff\",\"arrowhead\":\"normal\",\"arrowTypeEnd\":\"arrow_barb\",\"style\":\"fill:none\",\"labelStyle\":\"\",\"label\":\"\",\"arrowheadStyle\":\"fill: #333\",\"labelpos\":\"c\",\"labelType\":\"markdown\",\"thickness\":\"normal\",\"classes\":\"transition\",\"look\":\"handDrawn\"},{\"id\":\"edge2\",\"start\":\"NumOff\",\"end\":\"NumOn\",\"arrowhead\":\"normal\",\"arrowTypeEnd\":\"arrow_barb\",\"style\":\"fill:none\",\"labelStyle\":\"\",\"label\":\"\",\"arrowheadStyle\":\"fill: #333\",\"labelpos\":\"c\",\"labelType\":\"markdown\",\"thickness\":\"normal\",\"classes\":\"transition\",\"look\":\"handDrawn\"},{\"id\":\"edge3\",\"start\":\"divider-id-2_start\",\"end\":\"CapsOff\",\"arrowhead\":\"normal\",\"arrowTypeEnd\":\"arrow_barb\",\"style\":\"fill:none\",\"labelStyle\":\"\",\"label\":\"\",\"arrowheadStyle\":\"fill: #333\",\"labelpos\":\"c\",\"labelType\":\"markdown\",\"thickness\":\"normal\",\"classes\":\"transition\",\"look\":\"handDrawn\"},{\"id\":\"edge4\",\"start\":\"CapsOff\",\"end\":\"CapsOn\",\"arrowhead\":\"normal\",\"arrowTypeEnd\":\"arrow_barb\",\"style\":\"fill:none\",\"labelStyle\":\"\",\"label\":\"\",\"arrowheadStyle\":\"fill: #333\",\"labelpos\":\"c\",\"labelType\":\"markdown\",\"thickness\":\"normal\",\"classes\":\"transition\",\"look\":\"handDrawn\"},{\"id\":\"edge5\",\"start\":\"id-0kepmrhgd43j-1_start\",\"end\":\"ScrollOff\",\"arrowhead\":\"normal\",\"arrowTypeEnd\":\"arrow_barb\",\"style\":\"fill:none\",\"labelStyle\":\"\",\"label\":\"\",\"arrowheadStyle\":\"fill: #333\",\"labelpos\":\"c\",\"labelType\":\"markdown\",\"thickness\":\"normal\",\"classes\":\"transition\",\"look\":\"handDrawn\"},{\"id\":\"edge6\",\"start\":\"ScrollOff\",\"end\":\"ScrollOn\",\"arrowhead\":\"normal\",\"arrowTypeEnd\":\"arrow_barb\",\"style\":\"fill:none\",\"labelStyle\":\"\",\"label\":\"\",\"arrowheadStyle\":\"fill: #333\",\"labelpos\":\"c\",\"labelType\":\"markdown\",\"thickness\":\"normal\",\"classes\":\"transition\",\"look\":\"handDrawn\"},{\"id\":\"edge7\",\"start\":\"Active\",\"end\":\"root_end\",\"arrowhead\":\"normal\",\"arrowTypeEnd\":\"arrow_barb\",\"style\":\"fill:none\",\"labelStyle\":\"\",\"label\":\"\",\"arrowheadStyle\":\"fill: #333\",\"labelpos\":\"c\",\"labelType\":\"markdown\",\"thickness\":\"normal\",\"classes\":\"transition\",\"look\":\"handDrawn\"}],\"other\":{},\"direction\":\"TB\",\"type\":\"stateDiagram\",\"layoutAlgorithm\":\"elk\",\"nodeSpacing\":\"\\u000050\",\"rankSpacing\":\"\\u000050\",\"markers\":[\"barb\"],\"diagramId\":\"mermaid\"}"
           ]
         }
       ]

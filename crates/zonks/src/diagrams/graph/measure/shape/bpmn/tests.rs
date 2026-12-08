@@ -190,23 +190,14 @@ fn edges_dock_on_the_drawn_body() {
     }
 }
 
+/// Every `look` (known or not) renders the neo look.
 #[test]
-fn every_look_draws_the_same_shapes() {
+fn every_look_draws_neo() {
     let source = format!("flowchart LR\n  {ALL}");
-    let strip = |svg: &str| {
-        let mut bodies: Vec<String> = ["s", "i", "b", "e", "g", "a", "d", "st", "n"]
-            .iter()
-            .map(|id| node(svg, id).1.to_owned())
-            .collect();
-        bodies.sort();
-        bodies
-    };
-    let (classic, _) = render(json!({"look": "classic"}), &source);
-    for look in ["handDrawn", "neo"] {
-        let (svg, _) = render(json!({"look": look, "handDrawnSeed": 1}), &source);
-        assert_eq!(strip(&svg), strip(&classic), "{look}");
-        let class = if look == "handDrawn" { "rough-node" } else { "node" };
-        assert!(svg.contains(&format!("class=\"{class} default  bpmn-gateway\"")), "{look}");
+    let (neo, _) = render(json!({}), &source);
+    assert!(neo.contains("class=\"node default  bpmn-gateway\""), "{neo}");
+    for look in ["classic", "handDrawn", "neo", "sketchy"] {
+        assert_eq!(render(json!({"look": look, "handDrawnSeed": 1}), &source).0, neo, "{look}");
     }
 }
 

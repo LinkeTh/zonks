@@ -1,15 +1,12 @@
 //! Mermaid's use-case shapes (`shapes/usecaseActor*.ts`,
 //! `usecaseEllipse.ts`, `usecaseBusiness.ts`, `usecaseJsonTable.ts`) for
-//! every look, built as fragments ([`Painted::Split`]); the handDrawn look
-//! draws their bodies with rough.js (`userNodeOverrides(node, {})`).
+//! built as fragments ([`Painted::Split`]).
 use crate::diagrams::graph::data::LayoutNode;
 use crate::diagrams::graph::measure::{Measure, MeasuredNode, Outline, Painted, styles_to_strings};
 use crate::output::dom::{Dom, Fragment, NodeId};
 use crate::svg::Bounds;
 use crate::svg::common::number as n;
-use crate::svg::sketch::{Shape, SketchPath};
 use anyhow::{Context, Result, ensure};
-use serde_json::Value;
 
 const ACTOR_FIGURE_WIDTH: f64 = 56.0;
 const ACTOR_FIGURE_HEIGHT: f64 = 72.0;
@@ -38,50 +35,16 @@ fn ellipse_fragment(class: &str, style: &str, rx: f64, ry: f64) -> Fragment {
     fragment
 }
 
-/// `getNodeClasses`' first class.
-fn node_class(node: &LayoutNode) -> &'static str {
-    match node.look.as_ref().and_then(Value::as_str) {
-        Some("handDrawn") => "rough-node",
-        _ => "node",
-    }
-}
-
-/// A rough.js drawing of `shape` with `userNodeOverrides(node, {})`, or
-/// with `{ fill: "none" }` (`hollow`), and its box.
-fn sketch(measure: &Measure<'_>, node: &LayoutNode, shape: Shape<'_>, hollow: bool) -> Result<(Vec<SketchPath>, Bounds)> {
-    let mut paint = crate::diagrams::graph::measure::rough_paint(measure.config, node)?;
-    if hollow {
-        paint.fill = "none".into();
-    }
-    // `userNodeOverrides`' `fillWeight: 1.5`.
-    crate::diagrams::graph::measure::sketch_paths_weighted(shape, &paint, 1.5)
-}
-
 /// The use-case ellipse (`usecaseEllipse`, `usecaseBusiness`) of radii
-/// `rx`, `ry`: an `<ellipse>`, or under the handDrawn look `rc.ellipse`
-/// with `class` and `rough_style` (`None`: absent), and its box
-/// (`getBBox()`).
-fn ellipse_body(
-    measure: &Measure<'_>,
-    node: &LayoutNode,
-    hand_drawn: bool,
-    class: &str,
-    style: &str,
-    rough_style: Option<&str>,
-    (rx, ry): (f64, f64),
-) -> Result<(Fragment, Bounds)> {
-    if hand_drawn {
-        let (paths, b) = sketch(measure, node, Shape::Ellipse([0.0, 0.0, rx * 2.0, ry * 2.0]), false)?;
-        let fragment = crate::diagrams::graph::measure::sketched(&paths, &[("class", Some(class)), ("style", rough_style)]);
-        return Ok((fragment, b));
-    }
+/// `rx`, `ry`: an `<ellipse>` with `class`, and its box (`getBBox()`).
+fn ellipse_body(class: &str, style: &str, (rx, ry): (f64, f64)) -> (Fragment, Bounds) {
     let ellipse = Bounds {
         x: -rx,
         y: -ry,
         w: rx * 2.0,
         h: ry * 2.0,
     };
-    Ok((ellipse_fragment(class, style, rx, ry), ellipse))
+    (ellipse_fragment(class, style, rx, ry), ellipse)
 }
 
 /// `businessMarkerPathForCircle(centerY, radius)`.
@@ -117,19 +80,10 @@ pub(crate) fn is_usecase_shape(shape: &str) -> bool {
 impl Measure<'_> {
     /// A use-case shape.
     pub(crate) fn usecase_shape(&self, node: &LayoutNode) -> Result<MeasuredNode> {
-        let look = node.look.as_ref().and_then(Value::as_str).unwrap_or("");
-        let hand_drawn = look == "handDrawn";
         let fields = node.usecase.as_deref().context("use-case node fields")?;
         // The shared checks of measured styles; sizes come from the
         // use-case fonts.
         let key = |s: &String| s.split(':').next().unwrap_or("").trim().to_owned();
-        crate::diagrams::graph::measure::check_label_styles(
-            node.css_styles
-                .iter()
-                .flatten()
-                .chain(&node.css_compiled_styles)
-                .filter(|s| key(s) != "font-weight"),
-        )?;
         ensure!(
             node.css_styles
                 .iter()
@@ -198,7 +152,6 @@ impl Measure<'_> {
             labelled: true,
             label_styles: label_styles.clone(),
             node_styles: node_styles.clone(),
-            insertion: Default::default(),
         };
         if let Some(variant) = actor_variant(&node.shape) {
             // `renderUsecaseActor`: the figure above the label, in an
@@ -236,16 +189,7 @@ impl Measure<'_> {
                 after.attr(glyph, "style", style);
             }
             after.attr(glyph, "transform", format!("translate(0,{})", n(glyph_y)));
-            // `appendActorPath`/`appendActorCircle`: under the handDrawn
-            // look a rough.js drawing inserted as the glyph's first child.
-            let rough_glyph = |after: &mut Fragment, shape: Shape<'_>, class: &str, hollow: bool| -> Result<()> {
-                let (paths, _) = sketch(self, node, shape, hollow)?;
-                let g = crate::diagrams::graph::measure::sketch_into(after, glyph, &paths, &[("class", Some(class))], None);
-                after.lower(g);
-                Ok(())
-            };
             match variant {
-                "normal" if hand_drawn => rough_glyph(&mut after, Shape::Path(STICK_FIGURE_PATH), "usecase-actor-stick", false)?,
                 "normal" => {
                     after.append_with(glyph, "path", &[("class", "usecase-actor-stick"), ("d", STICK_FIGURE_PATH)]);
                 }
@@ -253,28 +197,19 @@ impl Measure<'_> {
                     // `drawIconActor`: the frame and `getIconSVG`'s unknown
                     // icon (42 × 42, centred on y = -2); the use-case
                     // renderer rejects icons a registered pack has.
-                    if hand_drawn {
-                        rough_glyph(
-                            &mut after,
-                            Shape::Rectangle([-26.0, -28.0, 52.0, 52.0]),
-                            "usecase-actor-icon-frame",
-                            false,
-                        )?;
-                    } else {
-                        after.append_with(
-                            glyph,
-                            "rect",
-                            &[
-                                ("class", "usecase-actor-icon-frame"),
-                                ("x", "-26"),
-                                ("y", "-28"),
-                                ("width", "52"),
-                                ("height", "52"),
-                                ("rx", "4"),
-                                ("ry", "4"),
-                            ],
-                        );
-                    }
+                    after.append_with(
+                        glyph,
+                        "rect",
+                        &[
+                            ("class", "usecase-actor-icon-frame"),
+                            ("x", "-26"),
+                            ("y", "-28"),
+                            ("width", "52"),
+                            ("height", "52"),
+                            ("rx", "4"),
+                            ("ry", "4"),
+                        ],
+                    );
                     let symbol = after.append_with(
                         glyph,
                         "g",
@@ -286,11 +221,6 @@ impl Measure<'_> {
                     );
                     let inner = after.append(symbol, "g");
                     crate::diagrams::graph::measure::append_icon_svg(&mut after, inner, "42", None);
-                }
-                "hollow" if hand_drawn => {
-                    // The head first, then the body before it.
-                    rough_glyph(&mut after, Shape::Circle([0.0, -23.0, 18.0]), "usecase-actor-hollow-head", true)?;
-                    rough_glyph(&mut after, Shape::Path(HOLLOW_BODY_PATH), "usecase-actor-hollow-body", true)?;
                 }
                 "hollow" => {
                     after.append_with(
@@ -310,12 +240,6 @@ impl Measure<'_> {
                         &[("class", "usecase-actor-hollow-body"), ("d", HOLLOW_BODY_PATH), ("fill", "none")],
                     );
                 }
-                _ if hand_drawn => rough_glyph(
-                    &mut after,
-                    Shape::Path(AWESOME_SILHOUETTE_PATH),
-                    "usecase-actor-awesome-silhouette",
-                    false,
-                )?,
                 _ => {
                     after.append_with(
                         glyph,
@@ -375,11 +299,7 @@ impl Measure<'_> {
                 true,
                 "label actor-label usecase-actor-label",
             );
-            m.group_class = Some(format!(
-                "{} {} usecase-actor-variant usecase-actor-{variant}",
-                node_class(node),
-                node.css_classes
-            ));
+            m.group_class = Some(format!("node {} usecase-actor-variant usecase-actor-{variant}", node.css_classes));
             return Ok(m);
         }
         let half_padding = padding / 2.0;
@@ -387,9 +307,7 @@ impl Measure<'_> {
             "usecaseEllipse" => {
                 let rx = bw / 2.0 + half_padding * 2.0;
                 let ry = bh / 2.0 + half_padding * 2.0;
-                // `ellipseElem.attr("style", cssStyles)` when truthy.
-                let css = crate::diagrams::graph::measure::css_style(node);
-                let (before, ellipse) = ellipse_body(self, node, hand_drawn, "basic label-container", &node_styles, css.as_deref(), (rx, ry))?;
+                let (before, ellipse) = ellipse_body("basic label-container", &node_styles, (rx, ry));
                 let (lx, ly) = (-bw / 2.0, -bh / 2.0);
                 Ok(measured(
                     ellipse.w,
@@ -415,15 +333,7 @@ impl Measure<'_> {
                 let (sx, ex) = (start_x / rx, end_x / rx);
                 let start_y = ry * (1.0 - sx * sx).max(0.0).sqrt();
                 let end_y = -ry * (1.0 - ex * ex).max(0.0).sqrt();
-                let (before, ellipse) = ellipse_body(
-                    self,
-                    node,
-                    hand_drawn,
-                    "basic label-container usecase-business-ellipse",
-                    &node_styles,
-                    None,
-                    (rx, ry),
-                )?;
+                let (before, ellipse) = ellipse_body("basic label-container usecase-business-ellipse", &node_styles, (rx, ry));
                 let mut after = Fragment::new();
                 if let Some(s) = &stereotype {
                     inserted_label(
@@ -460,7 +370,7 @@ impl Measure<'_> {
                     true,
                     "label usecase-label",
                 );
-                m.group_class = Some(format!("{} {} usecase-business-shape", node_class(node), node.css_classes));
+                m.group_class = Some(format!("node {} usecase-business-shape", node.css_classes));
                 Ok(m)
             }
             "usecaseJsonTable" => self.usecase_json_table(node, label, &label_styles, &node_styles),
@@ -476,10 +386,12 @@ impl Measure<'_> {
     /// `insertLabel(parent, text, { padding: 0, centerLabel: true })`: an
     /// HTML label at `config.flowchart.wrappingWidth`.
     fn usecase_inserted_label(&self, text: &str) -> Result<crate::diagrams::graph::measure::LabelBox> {
-        let width = self.config["flowchart"]["wrappingWidth"]
-            .as_f64()
-            .filter(|w| *w > 0.0)
-            .context("numeric flowchart.wrappingWidth")?;
+        let width = Some(crate::config::number_or_default(
+            self.config["flowchart"].get("wrappingWidth"),
+            "flowchart.wrappingWidth",
+        ))
+        .filter(|w| *w > 0.0)
+        .unwrap_or(120.0);
         let sanitized = self.resolve_label(text)?;
         if sanitized.is_empty() {
             // An empty span: a zero box.
@@ -510,7 +422,6 @@ impl Measure<'_> {
         label_styles: &str,
         node_styles: &str,
     ) -> Result<MeasuredNode> {
-        ensure!(label_styles.is_empty(), "styled use-case JSON table labels are not implemented");
         let fields = node.usecase.as_deref().context("use-case node fields")?;
         let mut rows = vec![];
         for (key, _, value) in fields.json_rows.iter().flatten() {
@@ -549,15 +460,8 @@ impl Measure<'_> {
         let total_width = inner_width + border * 2.0;
         let total_height = inner_height + border * 2.0;
         let (left, top) = (-inner_width / 2.0, -inner_height / 2.0);
-        let hand_drawn = node.look.as_ref().and_then(Value::as_str) == Some("handDrawn");
-        // `insertCell`: a `<rect>`, or under the handDrawn look
-        // `rc.rectangle` with only the class; its box (`getBBox()`).
+        // `insertCell`: a `<rect>`; its box (`getBBox()`).
         let cell = |dom: &mut Dom, parent: NodeId, class: &str, x: f64, y: f64, w: f64, h: f64| -> Result<Bounds> {
-            if hand_drawn {
-                let (paths, b) = sketch(self, node, Shape::Rectangle([x, y, w, h]), false)?;
-                crate::diagrams::graph::measure::sketch_into(dom, parent, &paths, &[("class", Some(class))], None);
-                return Ok(b);
-            }
             dom.append_with(
                 parent,
                 "rect",
@@ -638,11 +542,10 @@ impl Measure<'_> {
             color_slot: false,
             color_slot_after_look: false,
             label_background: crate::output::svg_text::Background::None,
-            group_class: Some(format!("{} {} usecase-json-table", node_class(node), node.css_classes)),
+            group_class: Some(format!("node {} usecase-json-table", node.css_classes)),
             labelled: false,
             label_styles: label_styles.to_owned(),
             node_styles: node_styles.to_owned(),
-            insertion: Default::default(),
         })
     }
 }

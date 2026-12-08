@@ -49,7 +49,7 @@ use crate::{
     order::{Border, ClusterIx, Layered, Link, Separation, WorkNode},
     place, rank,
     repair::Repairs,
-    select::{CandidateSpec, Structure},
+    select::CandidateSpec,
     spacing::{self, title_margin},
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -70,7 +70,7 @@ use finish::{finish, labels};
 use layering::{layer, owns_label};
 use ordering::{order, ports};
 use orders::OrderInput;
-pub(crate) use orders::{Orders, same_layered};
+pub(crate) use orders::Orders;
 use position::{along, coordinates};
 use ranking::{ranked, ranks_ahead};
 
@@ -156,11 +156,8 @@ pub(crate) struct ScopeGeometry {
     /// The crossings of the scope's layer orders as the ordering counts
     /// them (`order::scored`, long links interpolated, cluster-side
     /// detours left out): what a solve is screened by before it is routed
-    /// (`engine::solve::solve_unchecked`) and the ordering options are judged
-    /// by (`engine::ordering`).
+    /// (`engine::solve::solve_unchecked`).
     pub(crate) order_crossings: usize,
-    /// Crossing estimate before placement settled the mixed group docks.
-    pub(crate) sweep_crossings: usize,
     /// The root of the hierarchy whose sweep ordered the scope
     /// (`hierarchy_traces`), if one did: a repair round reuses the scope only
     /// while no member of that hierarchy is dirty (`engine::solve::place`).
@@ -279,9 +276,6 @@ struct Scope<'a> {
     align_attachments: bool,
     /// `CandidateSpec::track_floor`.
     track_floor: crate::select::TrackFloor,
-    /// The component uses the large layout structure
-    /// (`LayoutOptions::large_layout_connectors`).
-    large: bool,
 }
 impl Scope<'_> {
     /// The along-flow band a group's title takes, with its clearance.
@@ -331,6 +325,7 @@ struct Layering {
     /// Per edge end on an open group's box.
     anchors: Vec<Anchor>,
     label_vertex: Vec<Option<VertexIx>>,
+    hidden_labels: BTreeMap<EdgeId, VertexIx>,
     occupied: Vec<i64>,
     reservations: spacing::Reservations,
     arc_links: Vec<Option<(usize, usize)>>,
@@ -402,8 +397,8 @@ impl Content {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub(crate) struct Variant {
     /// A labeled connector spans at least two ranks (as ELK gives its label
-    /// dummies a layer of their own); its label keeps the label layer after
-    /// the source's rank.
+    /// dummies a layer of their own); its label takes the item rank after the
+    /// label layer after the source's rank (`Clusters::label_rank`).
     pub label_ranks: bool,
 }
 
@@ -419,7 +414,6 @@ impl<'a> Scope<'a> {
         repairs: &'a Repairs,
         faces: &'a BTreeMap<PortalId, Side>,
         spec: &CandidateSpec,
-        structure: Structure,
         replay: Option<&'a crate::order::OrderTrace>,
     ) -> Self {
         let o = request.options;
@@ -443,7 +437,6 @@ impl<'a> Scope<'a> {
             replay,
             align_attachments: spec.align_attachments,
             track_floor: spec.track_floor,
-            large: structure.large(),
         }
     }
 }
@@ -523,8 +516,6 @@ fn port_points(cx: &Scope<'_>, g: &ScopeGeometry, border: &BTreeMap<PortalId, Po
 /// top (`Repairs::portal_side`). No entries
 /// when `id` has no closed child with a portal, or its ranking fails or
 /// runs out of its meter (the placement reports that).
-// The inputs of a scope's placement (`Scope::new`) and the map it fills.
-#[expect(clippy::too_many_arguments)]
 pub(crate) fn portal_faces(
     request: &LayoutRequest<'_>,
     orders: &Orders,
@@ -532,7 +523,6 @@ pub(crate) fn portal_faces(
     id: ScopeId,
     repairs: &Repairs,
     spec: &CandidateSpec,
-    structure: Structure,
     faces: &mut BTreeMap<PortalId, Side>,
 ) {
     // The segments that end on a closed child's portal, with that end.
@@ -573,7 +563,7 @@ pub(crate) fn portal_faces(
     }
     // Ranking reads no portal faces: they are what it decides.
     let (completed, none) = (BTreeMap::new(), BTreeMap::new());
-    let cx = Scope::new(request, orders, h, id, &completed, repairs, &none, spec, structure, None);
+    let cx = Scope::new(request, orders, h, id, &completed, repairs, &none, spec, None);
     ranks_ahead(&cx, |ranked| {
         // The items' ranks, and an open group's first rank (its members
         // rank here; `spacing::plan` orders an end on the group by it).
@@ -624,13 +614,12 @@ pub(crate) fn place(
     repairs: &Repairs,
     faces: &BTreeMap<PortalId, Side>,
     spec: &CandidateSpec,
-    structure: Structure,
     replay: Option<&crate::order::OrderTrace>,
     trace: &mut Option<crate::order::OrderTrace>,
     metrics: &mut QualityMetrics,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Result<ScopeGeometry, LayoutError> {
-    let cx = Scope::new(request, orders, h, id, completed, repairs, faces, spec, structure, replay);
+    let cx = Scope::new(request, orders, h, id, completed, repairs, faces, spec, replay);
     use crate::attribution::add_time;
     let mut record = Recorded::<crate::attribution::ScopeRecord>::default();
     let start = Stamp::now();
@@ -658,11 +647,16 @@ pub(crate) fn place(
     let start = Stamp::now();
     let box_links = ordering::parallel_box_links(&cx);
     let (ports, port_order, portal_sides, outer_order, x) = ports(&cx, &mut l, &box_links)?;
-    let sweep_crossings = scored.0;
     let scored = ordering::score_placed_ports(&cx, &mut l, &ports, &port_order, &portal_sides, scored)?;
     record.with(|r| {
         add_time(&mut r.timings, "coordinates", start);
-        r.events = crate::attribution::order_events(&l.layered, id);
+        crate::attribution::record_order(&l.layered, id, r);
+        r.label_ranks = l
+            .arcs
+            .iter()
+            .zip(&l.label_vertex)
+            .filter_map(|(arc, &vertex)| Some((arc.edge?, l.layered.nodes[vertex?].rank)))
+            .collect();
         r.scorer = scored;
     });
     let start = Stamp::now();
@@ -706,7 +700,6 @@ pub(crate) fn place(
         g.border_ports = (border.into_iter()).map(|(portal, p)| (portal, fraction(p))).collect();
         g.ports = port_points(&cx, &g, &g.border_ports);
         g.order_crossings = scored.0;
-        g.sweep_crossings = sweep_crossings;
         record.with(|r| {
             add_time(&mut r.timings, "along_content", start);
             layers.with(|(layers, reference)| {

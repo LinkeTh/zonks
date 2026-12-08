@@ -27,13 +27,13 @@ fn seeded_starts_keep_clusters_and_the_reduction_keeps_its_best_start() {
         // then the end of the reduction.
         let scorer = Scorer::new(&g).unwrap();
         let mut best: Option<(f64, Layered)> = None;
-        for start in seeds(g.nodes.len()) {
+        for (k, start) in seeds(g.nodes.len()).into_iter().enumerate() {
             let mut h = g.clone();
             if let Some(s) = start {
                 seed_order(&mut h, s).unwrap();
             }
             respect_precedence(&mut h);
-            sweep(&mut h, &scorer, budget).unwrap();
+            sweep(&mut h, &scorer, budget, start_ranks(k, start), start).unwrap();
             let score = scorer.total(&h, &h.positions());
             if best.as_ref().is_none_or(|b| score < b.0) {
                 best = Some((score, h));
@@ -61,12 +61,16 @@ fn larger_layerings_may_sweep_longer() {
         assert_eq!(sweep_limit(budget(8), vertices), limit, "{vertices}");
     }
     assert_eq!(sweep_limit(budget(0), 5007), 0);
-    // And more restarts: one per doubling.
-    for (vertices, starts) in [(0, 5), (255, 5), (256, 6), (512, 7), (5007, 10)] {
+    // And more restarts: one per doubling; a small layering takes more.
+    for (vertices, starts) in [(0, 13), (127, 13), (128, 5), (255, 5), (256, 6), (512, 7), (5007, 10)] {
         assert_eq!(seeds(vertices).len(), starts, "{vertices}");
     }
-    // A larger layering keeps a smaller one's starts and adds to them.
-    assert!(seeds(5007).starts_with(&seeds(0)));
+    // A layering keeps another one's starts and adds to them.
+    assert!(seeds(5007).starts_with(&seeds(128)));
+    assert!(seeds(0).starts_with(&seeds(5007)));
+    // A hierarchy sweep takes `HIERARCHY_RESTARTS` restarts at any size, from the same seeds.
+    assert_eq!(hierarchy_seeds().len(), 7);
+    assert!(hierarchy_seeds().starts_with(&seeds(128)));
     assert_eq!(sweep_limit(budget(u32::MAX), 5007), u32::MAX);
 }
 
@@ -138,7 +142,7 @@ fn larger_layerings_take_their_longer_sweep_limit() {
     let per_sweep = (g.nodes.len() + g.links.len()) as u64;
     let scorer = Scorer::new(&g).unwrap();
     let mut swept = g.clone();
-    let sweeps = units_of(|| sweep(&mut swept, &scorer, budget).unwrap()) / per_sweep;
+    let sweeps = units_of(|| sweep(&mut swept, &scorer, budget, Ranks::Plain, None).unwrap()) / per_sweep;
     assert!(sweeps > 2, "{sweeps} sweeps");
     let mut switched = g.clone();
     let passes = units_of(|| finish(&mut switched, &scorer, budget).unwrap()) / per_sweep;
@@ -181,7 +185,7 @@ fn greedy_switching_never_raises_the_score() {
         let mut g = random(seed);
         respect_precedence(&mut g);
         let scorer = Scorer::new(&g).unwrap();
-        sweep(&mut g, &scorer, budget).unwrap();
+        sweep(&mut g, &scorer, budget, Ranks::Plain, None).unwrap();
         let before = total(&g);
         finish(&mut g, &scorer, budget).unwrap();
         let after = total(&g);
@@ -235,11 +239,36 @@ fn lanes_keep_their_declared_order_in_every_start_and_sweep() {
             seed_order(&mut start, start_seed).unwrap();
             assert!(lanes_in_order(&start), "{seed}/{start_seed}");
             let scorer = Scorer::new(&start).unwrap();
-            sweep(&mut start, &scorer, WorkBudget::default()).unwrap();
+            let ranks = start_ranks(start_seed as usize, Some(start_seed));
+            sweep(&mut start, &scorer, WorkBudget::default(), ranks, Some(start_seed)).unwrap();
             assert!(lanes_in_order(&start), "{seed}/{start_seed}");
         }
         let mut g = lanes(random(seed));
         reduce(&mut g, WorkBudget::default()).unwrap();
         assert!(lanes_in_order(&g) && consistent(&g), "{seed}");
+    }
+}
+
+/// ELK's port ranks: the fixed vertex `a` has links to both free vertices
+/// (ordered by their places), `b` one to the second. Layer-total gives each
+/// link a slot of its own, node-relative shares each vertex's slot.
+#[test]
+fn port_ranks_follow_both_distributions() {
+    let g = layered(2, &[false, false], &[(0, 1), (0, 0), (1, 1)]);
+    let scorer = Scorer::new(&g).unwrap();
+    let pos = g.positions();
+    let (mut links, mut rank) = (Vec::new(), Vec::new());
+    for (ranks, expected, slot) in [
+        (Ranks::LayerTotal, [2.0 / 4.0, 1.0 / 4.0, 3.0 / 4.0], 1.0 / 4.0),
+        (Ranks::NodeRelative, [2.0 / 6.0, 1.0 / 6.0, 3.0 / 4.0], 1.0 / 2.0),
+    ] {
+        let width = port_ranks(&g, &scorer, &pos, l(0), l(1), true, ranks, &mut links, &mut rank);
+        assert_eq!(width, slot);
+        for (got, want) in rank.iter().zip(expected) {
+            assert!((got - want).abs() < 1e-12, "{rank:?}");
+        }
+        // Upwards, the free layer's links take the ranks of the lower layer.
+        port_ranks(&g, &scorer, &pos, l(1), l(0), false, ranks, &mut links, &mut rank);
+        assert!(rank.iter().all(|r| r.is_finite()), "{rank:?}");
     }
 }

@@ -7,7 +7,7 @@ pub(crate) mod vennjs;
 
 use crate::output::dom::{Dom, num};
 use crate::parse::js_sort;
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result};
 use draw::{StyleMap, draw_areas, render_text_nodes, restyle};
 use serde_json::Value;
 use vennjs::Area;
@@ -205,7 +205,6 @@ pub(super) fn parse_db_with(code: &crate::config::Preprocessed, cfg: &Value) -> 
 
 pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfig, fonts: &crate::fonts::RenderFonts) -> Result<String> {
     let cfg = &config.resolved.config;
-    let hand_drawn = cfg.get("look").and_then(Value::as_str) == Some("handDrawn");
     let db = parse_db_with(&*config.code_for(source)?, cfg)?;
     let tv = &cfg["themeVariables"];
     let palette: Vec<String> = (1..=8).filter_map(|i| theme(tv, &format!("venn{i}"))).collect();
@@ -214,24 +213,15 @@ pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfi
     let styles = StyleMap::new(&db.styles);
     let style_of = |key: &str, prop: &str| styles.get(key, prop);
     let vc = &cfg["venn"];
-    let n = |key: &str, default: f64| -> Result<f64> {
-        match vc.get(key) {
-            None | Some(Value::Null) => Ok(default),
-            Some(Value::Number(v)) => v.as_f64().context("number"),
-            Some(other) => bail!("non-numeric venn.{key} {other} is not implemented"),
-        }
-    };
-    let svg_width = n("width", 800.0)?;
-    let svg_height = n("height", 450.0)?;
-    let layout_padding = n("padding", 15.0)?;
+    // A value that is not a number is the default.
+    let n = |key: &str, default: f64| crate::config::number_or(vc.get(key), default);
+    let svg_width = n("width", 800.0);
+    let svg_height = n("height", 450.0);
+    let layout_padding = n("padding", 15.0);
     let use_max_width = match vc.get("useMaxWidth") {
         None | Some(Value::Null) => true,
         Some(v) => crate::config::js::truthy(v),
     };
-    ensure!(
-        !vc.get("useDebugLayout").is_some_and(crate::config::js::truthy),
-        "venn useDebugLayout is not implemented"
-    );
     let scale = svg_width / 1600.0;
     let title = db.title.clone();
     let title_height = if title.is_empty() { 0.0 } else { 48.0 * scale };
@@ -261,9 +251,9 @@ pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfi
         vennjs::solve(&areas, svg_width, height, 15.0, &mut random_fn)?
     };
     // `venn.layout(renderSets, {width, height, padding})` for the text
-    // nodes and the handDrawn circles (the full data, laid out again).
+    // nodes (the full data, laid out again).
     let all_areas: Vec<Area> = render_sets.iter().map(as_area).collect();
-    let layout = if db.texts.is_empty() && !hand_drawn {
+    let layout = if db.texts.is_empty() {
         None
     } else {
         let mut random_fn = &mut next_random;
@@ -296,22 +286,7 @@ pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfi
         render_text_nodes(&mut dom, group, &db, &render_sets, lc, lt, scale, &style_of, fonts.book()?, family)?;
     }
     // Restyle the circles and the intersections.
-    restyle(
-        &mut dom,
-        &data,
-        &groups,
-        tv,
-        &palette,
-        &style_of,
-        scale,
-        default_text.as_ref(),
-        match &layout {
-            // `seed: handDrawnSeed` (zonks draws an unseeded drawing
-            // with seed 1, see `drawing_seed`).
-            Some((circles, _)) if hand_drawn => Some((circles, crate::diagrams::graph::measure::drawing_seed(cfg)?)),
-            _ => None,
-        },
-    )?;
+    restyle(&mut dom, &data, &groups, tv, &palette, &style_of, scale, default_text.as_ref())?;
     crate::diagrams::document::configure_size(&mut dom, svg, use_max_width, svg_width, svg_height);
 
     dom.attr(svg, "role", "graphics-document document");

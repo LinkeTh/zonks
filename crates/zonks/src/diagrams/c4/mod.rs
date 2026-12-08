@@ -21,7 +21,7 @@ pub(crate) fn render(
 
 /// `source` preprocessed and parsed into a C4 database (`cfg`: the
 /// effective configuration).
-fn parse_db_with(code: &crate::config::Preprocessed, cfg: &serde_json::Value) -> Result<db::C4Db> {
+fn parse_db_with(code: &crate::config::Preprocessed, cfg: &std::sync::Arc<serde_json::Value>) -> Result<db::C4Db> {
     let mut db = db::C4Db::new(cfg.clone());
     crate::parse::langium_input_with(code, cfg, |input| parser::parse(input, &mut db))?;
     Ok(db)

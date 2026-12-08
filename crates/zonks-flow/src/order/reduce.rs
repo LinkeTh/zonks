@@ -2,16 +2,33 @@
 //! only, no code): barycenter sweeps from the model order and from
 //! seeded starts (`seeds`), each until a pair of sweeps improves nothing,
 //! the start of fewest crossings kept (the first on ties), then two-sided
-//! greedy switching of adjacent vertices. Declaration order only breaks
+//! greedy switching of adjacent vertices. As ELK varies its runs, the
+//! seeded starts weigh a link at its port's rank in its fixed end's slot
+//! (`Ranks`) and perturb the barycenters a little; the model start sweeps
+//! plain. Declaration order only breaks
 //! ties: the sorts are stable from the model order, and a switch of equal
 //! crossings is taken where it restores declaration order.
 use super::*;
 
-/// Seeded restarts after the model start in a layering of fewer than twice
-/// `SWEEP_VERTICES` vertices (in the large layout structure too: a settled
-/// start costs little beside routing, and its restarts find most of what
-/// its model start leaves).
+/// Seeded restarts after the model start in a layering of `SWEEP_VERTICES`
+/// to twice as many vertices (a settled start costs little beside routing,
+/// and its restarts find most of what its model start leaves).
 const RESTARTS: u64 = 4;
+/// Seeded restarts in a layering of fewer than `SWEEP_VERTICES` vertices:
+/// its starts cost little, and more of them still find fewer crossings
+/// (measured on the 392 captured flowcharts in the base layout: crossings
+/// 1,779 -> 1,762 in the graphs of 10-29 nodes, 10,997 -> 10,908 in those
+/// of 30-99, 1 % more layout time).
+const SMALL_RESTARTS: u64 = 12;
+/// The seeded restarts of a hierarchy sweep (ELK runs seven): its
+/// settled starts differ more than a flat layering's, and the model start
+/// rarely wins. Since its starts vary as a scope's own do
+/// (`hierarchy::starts`), six find what eight found before in the same
+/// time (measured on the 392 captured flowcharts in the base layout, from
+/// eight plain starts: crossings 1,748 -> 1,699 in the graphs of 10-29
+/// nodes, 10,823 -> 10,682 in those of 30-99, no time; eight varied starts
+/// reach 1,687 and 10,498 in 4 % more time).
+const HIERARCHY_RESTARTS: u64 = 6;
 /// The first restart's seed, apart from any other seeded order.
 const FIRST_SEED: u64 = 100;
 
@@ -36,12 +53,31 @@ pub(super) fn sweep_limit(budget: WorkBudget, vertices: usize) -> u32 {
 }
 
 /// The starts of a reduction over `vertices`: the model order (`None`),
-/// then the restarts' seeds, `RESTARTS` and one more for every doubling of
-/// the vertices from twice `SWEEP_VERTICES` on (`doublings`; a larger
+/// then the restarts' seeds, `SMALL_RESTARTS` below `SWEEP_VERTICES`
+/// vertices, else `RESTARTS` and one more for every doubling of the
+/// vertices from twice `SWEEP_VERTICES` on (`doublings`; a larger
 /// layering's settled starts differ more, and a start costs little beside
 /// its routing).
 pub(super) fn seeds(vertices: usize) -> Vec<Option<u64>> {
-    let restarts = RESTARTS + u64::from(doublings(vertices));
+    if vertices < SWEEP_VERTICES {
+        return starts(SMALL_RESTARTS);
+    }
+    starts(RESTARTS + u64::from(doublings(vertices)))
+}
+
+/// The starts of a hierarchy sweep (`hierarchy::hierarchy`): the model
+/// order and `HIERARCHY_RESTARTS` seeds at any size. A larger hierarchy's
+/// starts cost more, and no more of them win: the three of at least 1,024
+/// vertices among the captured flowcharts, which took one more start per
+/// doubling as `seeds` adds, kept a start among their first four, and
+/// without the extra ones render the same in less time (base layout:
+/// dev-performance-flowcharts-medium3 53.7 -> 50.4 ms, huge2 252.6 -> 230.7 ms).
+pub(super) fn hierarchy_seeds() -> Vec<Option<u64>> {
+    starts(HIERARCHY_RESTARTS)
+}
+
+/// The model order, then `restarts` seeds.
+fn starts(restarts: u64) -> Vec<Option<u64>> {
     std::iter::once(None).chain((1..=restarts).map(|k| Some(FIRST_SEED + k))).collect()
 }
 
@@ -54,13 +90,13 @@ pub(crate) fn reduce(g: &mut Layered, budget: WorkBudget) -> Result<(usize, usiz
     let scorer = Scorer::new(g)?;
     let original = g.layers.clone();
     let mut best: Option<(f64, IxVec<LayerIx, Vec<VertexIx>>)> = None;
-    for seed in seeds(g.nodes.len()) {
+    for (k, seed) in seeds(g.nodes.len()).into_iter().enumerate() {
         g.layers.clone_from(&original);
         if let Some(seed) = seed {
             seed_order(g, seed)?;
         }
         respect_precedence(g);
-        sweep(g, &scorer, budget)?;
+        sweep(g, &scorer, budget, start_ranks(k, seed), seed)?;
         let score = scored_total(&scorer, g);
         if best.as_ref().is_none_or(|b| score < b.0) {
             best = Some((score, g.layers.clone()));
@@ -117,13 +153,40 @@ pub(super) fn seed_order(g: &mut Layered, seed: u64) -> Result<(), LayoutError> 
     Ok(())
 }
 
+/// How a sweep weighs a vertex's links to the fixed layer (ELK's port
+/// distributors): at their other ends' coordinates (`Plain`), or at their
+/// ports' ranks, a fixed vertex's links ordered by their free ends' current
+/// places, each link a slot of its own (`LayerTotal`) or the vertex's slot
+/// shared among them (`NodeRelative`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Ranks {
+    Plain,
+    LayerTotal,
+    NodeRelative,
+}
+
+/// How start `k` (of `seeds`) weighs links: plain from the model order;
+/// settled plain starts mostly meet in one order, so the seeded ones
+/// alternate ELK's two port distributions (measured on the 392 captured
+/// graphs: 191 -> 184 graphs above ELK's crossings in the base layout, 171
+/// -> 155 by default, no time).
+pub(super) fn start_ranks(k: usize, seed: Option<u64>) -> Ranks {
+    match (seed, k % 2) {
+        (None, _) => Ranks::Plain,
+        (Some(_), 1) => Ranks::LayerTotal,
+        (Some(_), _) => Ranks::NodeRelative,
+    }
+}
+
 /// The barycenter sweeps of a reduction, alternating down and up, keeping
 /// the best-scored order: they stop once a pair of sweeps (down and up)
 /// improves on none before it, or the orders at a pair's start repeat (a
 /// pair is a function of those orders alone). The scorer depends on the
-/// layers' members, not on their order.
-pub(super) fn sweep(g: &mut Layered, scorer: &Scorer, budget: WorkBudget) -> Result<(), LayoutError> {
+/// layers' members, not on their order. With `noise`, the barycenters are
+/// perturbed from that seed as ELK's are (`sweep_layer`).
+pub(super) fn sweep(g: &mut Layered, scorer: &Scorer, budget: WorkBudget, ranks: Ranks, noise: Option<u64>) -> Result<(), LayoutError> {
     let mut st = SweepState::new(scorer, g);
+    st.vary(ranks, noise);
     let mut best = g.layers.clone();
     let mut best_score = st.cache.total(scorer, g, &st.pos);
     let mut pair_start = best_score;
@@ -183,8 +246,14 @@ pub(super) struct SweepState {
     pub(super) pos: IxVec<VertexIx, usize>,
     pub(super) cache: ScoreCache,
     barycenters: IxVec<VertexIx, f64>,
-    // Reused buffers: a layer's order before its sort.
+    // Reused buffers: a layer's order before its sort, a fixed vertex's
+    // links, each link's port rank (`port_ranks`).
     previous: Vec<VertexIx>,
+    links: Vec<usize>,
+    rank: Vec<f64>,
+    ranks: Ranks,
+    /// The perturbation's xorshift state, if any.
+    noise: Option<u64>,
 }
 impl SweepState {
     pub(super) fn new(scorer: &Scorer, g: &Layered) -> Self {
@@ -193,13 +262,25 @@ impl SweepState {
             cache: ScoreCache::new(scorer, g),
             barycenters: IxVec::filled(g.nodes.len(), 0.0),
             previous: Vec::new(),
+            links: Vec::new(),
+            rank: Vec::new(),
+            ranks: Ranks::Plain,
+            noise: None,
         }
+    }
+    /// A start's variation: links weighed by `ranks`, the barycenters
+    /// perturbed from seed `noise` (none without one).
+    pub(super) fn vary(&mut self, ranks: Ranks, noise: Option<u64>) {
+        self.ranks = ranks;
+        self.noise = noise.map(|seed| seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
     }
 }
 /// One layer of a sweep: sorted by the barycenters of its vertices'
-/// neighbours in the sweep's direction (with `ported`, a link at a closed
-/// child's port counts at the port's place, `Scorer::end_coordinate`; a
-/// vertex without neighbours keeps its own coordinate), equal barycenters
+/// neighbours in the sweep's direction (a link to the fixed layer at its
+/// port's rank where the start weighs ranks, `Ranks`; else with `ported`, a
+/// link at a closed child's port counts at the port's place,
+/// `Scorer::end_coordinate`; a vertex without neighbours keeps its own
+/// coordinate), equal barycenters
 /// by `ties` where given (ignored in a layering with open groups), then by
 /// their current order; the layer's hard precedence is restored after.
 pub(super) fn sweep_layer(
@@ -216,12 +297,26 @@ pub(super) fn sweep_layer(
         cache,
         barycenters,
         previous,
+        links: buffer,
+        rank,
+        ranks,
+        noise,
     } = st;
     let clustered = !g.clusters.is_empty();
     if g.layers[layer].len() < 2 {
         return Ok(());
     }
     previous.clone_from(&g.layers[layer]);
+    let fixed = if downward {
+        layer.index().checked_sub(1)
+    } else {
+        Some(layer.index() + 1).filter(|&f| f < g.layers.len())
+    };
+    // The width of one port rank, `None` where links count at coordinates.
+    let slot = match fixed {
+        Some(fixed) if *ranks != Ranks::Plain => Some(port_ranks(g, scorer, pos, LayerIx::new(fixed), layer, downward, *ranks, buffer, rank)),
+        _ => None,
+    };
     // Neighbors across a long link live in other layers: compare
     // normalized layer coordinates, as the crossing count does.
     for &v in &g.layers[layer] {
@@ -229,11 +324,23 @@ pub(super) fn sweep_layer(
         let (mut sum, mut n) = (0.0, 0usize);
         for &l in links {
             sum += match (ported, downward) {
+                // Only links to the fixed layer have port ranks.
+                _ if slot.is_some() && !rank[l].is_nan() => rank[l],
                 (true, _) => scorer.end_coordinate(g, pos, l, downward),
                 (false, true) => scorer.coordinate(pos, g.links[l].source),
                 (false, false) => scorer.coordinate(pos, g.links[l].target),
             };
             n += 1;
+        }
+        if n > 0
+            && let Some(state) = noise
+        {
+            // ELK's perturbation: up to 0.035 of a port rank on the summed weight.
+            *state ^= *state << 13;
+            *state ^= *state >> 7;
+            *state ^= *state << 17;
+            let r = (*state >> 11) as f64 / (1u64 << 53) as f64;
+            sum += (r - 0.5) * 0.07 * slot.unwrap_or(1.0 / g.layers[layer].len() as f64);
         }
         tally(|c| {
             c.sort_neighbors.0 += 1;
@@ -319,6 +426,59 @@ pub(super) fn sweep_layer(
         cache.invalidate(scorer, layer);
     }
     Ok(())
+}
+
+/// Each link between `fixed` and `free` gets its port's rank in `rank`
+/// (indexed by link, normalized to the fixed layer's extent; other links
+/// keep NaN or a rank of their own pair of layers, which only reads its
+/// own): a fixed vertex's links ordered by their ports' places at it (a
+/// closed child's border ports, whose order its own sweep sets; links
+/// without one first), then by their free ends' current places (ELK sorts
+/// its ports so), then by link. Returns the width of one rank.
+#[expect(clippy::too_many_arguments)]
+pub(super) fn port_ranks(
+    g: &Layered,
+    scorer: &Scorer,
+    pos: &IxVec<VertexIx, usize>,
+    fixed: LayerIx,
+    free: LayerIx,
+    downward: bool,
+    ranks: Ranks,
+    links: &mut Vec<usize>,
+    rank: &mut Vec<f64>,
+) -> f64 {
+    rank.resize(g.links.len(), f64::NAN);
+    let free_rank = g.nodes[g.layers[free][0]].rank;
+    let far = |l: usize| if downward { g.links[l].target } else { g.links[l].source };
+    let to_free = |u: VertexIx| {
+        let all = if downward { &scorer.outgoing[u] } else { &scorer.incoming[u] };
+        all.iter().copied().filter(move |&l| g.nodes[far(l)].rank == free_rank)
+    };
+    let extent = match ranks {
+        Ranks::NodeRelative => g.layers[fixed].len() as f64,
+        _ => (g.layers[fixed].iter().map(|&u| to_free(u).count()).sum::<usize>() + 1) as f64,
+    };
+    let mut slots = 0usize;
+    for (i, &u) in g.layers[fixed].iter().enumerate() {
+        links.clear();
+        links.extend(to_free(u));
+        let port = |l: usize| if downward { g.links[l].source_port } else { g.links[l].target_port };
+        // Links without a port first (as `Option`'s order), then by place.
+        let key = |l: usize| port(l).map_or((false, 0.0), |p| (true, p));
+        links.sort_by(|&a, &b| {
+            let (ka, kb) = (key(a), key(b));
+            (ka.0.cmp(&kb.0).then(ka.1.total_cmp(&kb.1))).then((pos[far(a)], a).cmp(&(pos[far(b)], b)))
+        });
+        let k = links.len();
+        for (j, &l) in links.iter().enumerate() {
+            rank[l] = match ranks {
+                Ranks::NodeRelative => i as f64 + (j + 1) as f64 / (k + 1) as f64,
+                _ => (slots + j + 1) as f64,
+            } / extent;
+        }
+        slots += k;
+    }
+    1.0 / extent
 }
 
 /// The end of a reduction: greedy switching (`greedy_switch`), kept only

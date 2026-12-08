@@ -53,8 +53,8 @@ pub(super) fn route(
         return Ok(path);
     }
     let corridor = cx.corridors.get(&(segment.scope, edge));
-    let normal = |p: &[Point]| {
-        let mut p = [&[a.point][..], p, &[b.point]].concat();
+    let normal = |start: &[Point], p: &[Point]| {
+        let mut p = [start, p, &[b.point]].concat();
         simplify(&mut p);
         (space.crossings(&p), p.len().saturating_sub(2))
     };
@@ -67,7 +67,7 @@ pub(super) fn route(
     // replaces the corridor's legs only when it saves crossings (its
     // searched pieces may bend more than the legs), so it is searched only
     // where the legs failed or cross something.
-    let crossed = legs.as_ref().map(|l| normal(l).0);
+    let crossed = legs.as_ref().map(|l| normal(&[a.point], l).0);
     let lane = lane
         .and_then(|l| Some((l.slots.as_ref()?, &l.trunks)))
         .filter(|_| crossed.is_none_or(|c| c > 0));
@@ -82,7 +82,7 @@ pub(super) fn route(
         router.probe.flag(edge, segment.scope, "lane_rejected");
     }
     let (legs, from_lane) = match (partial, legs) {
-        (Some(lane), Some(legs)) if crossed.is_some_and(|c| c <= normal(&lane).0) => (Some(legs), false),
+        (Some(lane), Some(legs)) if crossed.is_some_and(|c| c <= normal(&[a.point], &lane).0) => (Some(legs), false),
         (Some(lane), _) => (Some(lane), true),
         (None, legs) => (legs, false),
     };
@@ -91,25 +91,19 @@ pub(super) fn route(
         // dummies may sit far off the connector's way (a loop through
         // empty space); an unrestricted search replaces it when strictly
         // better in crossings, then bends.
-        let incumbent = normal(&result);
+        let incumbent = normal(&[a.point], &result);
         // A route without crossings at the fewest bends its docks allow
         // cannot be beaten: no probe.
         let unbeatable = incumbent.0 == 0 && incumbent.1 <= fewest_bends(a.point, a.stub, b.stub, b.point);
-        let searched = if unbeatable {
-            Err(LayoutError::SearchExhausted(Diagnostic::new(
-                "probe-skipped",
-                "The corridor route cannot be improved",
-            )))
-        } else {
-            router.capped(PROBE_EXPANSIONS, |r| r.path(space, id, a.stub, b.stub, entry, exit))
-        };
-        match searched {
-            Ok(p) if normal(&[vec![a.stub], p.clone()].concat()) < incumbent => {
-                methods.search += 1;
-                return Ok(p);
+        if !unbeatable {
+            match router.capped(PROBE_EXPANSIONS, |r| r.path(space, id, a.stub, b.stub, entry, exit)) {
+                Ok(p) if normal(&[a.point, a.stub], &p) < incumbent => {
+                    methods.search += 1;
+                    return Ok(p);
+                }
+                Err(error @ LayoutError::BudgetExhausted(_)) => return Err(error),
+                _ => {}
             }
-            Err(error @ LayoutError::BudgetExhausted(_)) => return Err(error),
-            _ => {}
         }
         if from_lane {
             methods.lane += 1;

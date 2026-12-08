@@ -2,7 +2,7 @@
 //! quadrants, and the points, quadrants, axis labels and borders.
 
 use super::{Db, Label, theme};
-use anyhow::{Context, Result, bail};
+use anyhow::Result;
 use serde_json::Value;
 
 /// `QuadrantBuilderConfig` from `quadrantChart`.
@@ -30,41 +30,30 @@ pub(super) struct Config {
 impl Config {
     /// Reads `quadrantChart`.
     pub(super) fn new(qc: &Value) -> Result<Self> {
-        let n = |key: &str, default: f64| -> Result<f64> {
-            match qc.get(key) {
-                None | Some(Value::Null) => Ok(default),
-                Some(Value::Number(v)) => v.as_f64().context("number"),
-                Some(other) => bail!("non-numeric quadrantChart.{key} {other} is not implemented"),
-            }
-        };
-        let s = |key: &str, default: &str| -> Result<String> {
-            match qc.get(key) {
-                None | Some(Value::Null) => Ok(default.to_owned()),
-                Some(Value::String(v)) => Ok(v.clone()),
-                Some(other) => bail!("unsupported quadrantChart.{key} {other}"),
-            }
-        };
-        let width = n("chartWidth", 500.0)?;
-        let height = n("chartHeight", 500.0)?;
+        // A value of the wrong type is the default.
+        let n = |key: &str, default: f64| crate::config::number_or(qc.get(key), default);
+        let s = |key: &str, default: &str| qc.get(key).and_then(Value::as_str).unwrap_or(default).to_owned();
+        let width = n("chartWidth", 500.0);
+        let height = n("chartHeight", 500.0);
         Ok(Config {
             chart_width: width,
             chart_height: height,
-            title_padding: n("titlePadding", 10.0)?,
-            title_font_size: n("titleFontSize", 20.0)?,
-            quadrant_padding: n("quadrantPadding", 5.0)?,
-            x_axis_label_padding: n("xAxisLabelPadding", 5.0)?,
-            y_axis_label_padding: n("yAxisLabelPadding", 5.0)?,
-            x_axis_label_font_size: n("xAxisLabelFontSize", 16.0)?,
-            y_axis_label_font_size: n("yAxisLabelFontSize", 16.0)?,
-            quadrant_label_font_size: n("quadrantLabelFontSize", 16.0)?,
-            quadrant_text_top_padding: n("quadrantTextTopPadding", 5.0)?,
-            point_text_padding: n("pointTextPadding", 5.0)?,
-            point_label_font_size: n("pointLabelFontSize", 12.0)?,
-            point_radius: n("pointRadius", 5.0)?,
-            x_axis_position: s("xAxisPosition", "top")?,
-            y_axis_position: s("yAxisPosition", "left")?,
-            internal_border: n("quadrantInternalBorderStrokeWidth", 1.0)?,
-            external_border: n("quadrantExternalBorderStrokeWidth", 2.0)?,
+            title_padding: n("titlePadding", 10.0),
+            title_font_size: n("titleFontSize", 20.0),
+            quadrant_padding: n("quadrantPadding", 5.0),
+            x_axis_label_padding: n("xAxisLabelPadding", 5.0),
+            y_axis_label_padding: n("yAxisLabelPadding", 5.0),
+            x_axis_label_font_size: n("xAxisLabelFontSize", 16.0),
+            y_axis_label_font_size: n("yAxisLabelFontSize", 16.0),
+            quadrant_label_font_size: n("quadrantLabelFontSize", 16.0),
+            quadrant_text_top_padding: n("quadrantTextTopPadding", 5.0),
+            point_text_padding: n("pointTextPadding", 5.0),
+            point_label_font_size: n("pointLabelFontSize", 12.0),
+            point_radius: n("pointRadius", 5.0),
+            x_axis_position: s("xAxisPosition", "top"),
+            y_axis_position: s("yAxisPosition", "left"),
+            internal_border: n("quadrantInternalBorderStrokeWidth", 1.0),
+            external_border: n("quadrantExternalBorderStrokeWidth", 2.0),
         })
     }
 }
@@ -140,7 +129,7 @@ pub(super) fn points(db: &Db, c: &Config, tv: &Value, l: &Layout) -> Result<Vec<
     let lerp = |a: f64, b: f64, t: f64| a * (1.0 - t) + b * t;
     let sx = |v: f64| lerp(l.q_left, l.q_width + l.q_left, v);
     let sy = |v: f64| lerp(l.q_height + l.q_top, l.q_top, v);
-    let point_fill = theme(tv, "quadrantPointFill")?;
+    let point_fill = theme(tv, "quadrantPointFill");
     let mut points = vec![];
     for p in &db.points {
         // `{...classStyles, ...point}`.
@@ -171,7 +160,7 @@ pub(super) fn points(db: &Db, c: &Config, tv: &Value, l: &Layout) -> Result<Vec<
             st.radius.unwrap_or(c.point_radius),
             Label {
                 text: p.text.clone(),
-                fill: theme(tv, "quadrantPointTextFill")?,
+                fill: theme(tv, "quadrantPointTextFill"),
                 x,
                 y: y + c.point_text_padding,
                 font_size: c.point_label_font_size,
@@ -206,10 +195,10 @@ pub(super) fn quadrants(db: &Db, c: &Config, tv: &Value, l: &Layout) -> Result<V
         quadrants.push((
             x,
             y,
-            theme(tv, &format!("quadrant{}Fill", i + 1))?,
+            theme(tv, &format!("quadrant{}Fill", i + 1)),
             Label {
                 text: db.quadrants[i].clone(),
-                fill: theme(tv, &format!("quadrant{}TextFill", i + 1))?,
+                fill: theme(tv, &format!("quadrant{}TextFill", i + 1)),
                 x: x + l.q_half_w / 2.0,
                 y: ty,
                 font_size: c.quadrant_label_font_size,
@@ -232,8 +221,8 @@ pub(super) fn axis_labels(db: &Db, c: &Config, tv: &Value, l: &Layout) -> Result
     } else {
         c.x_axis_label_padding + l.q_top + l.q_height + c.quadrant_padding
     };
-    let x_fill = theme(tv, "quadrantXAxisTextFill")?;
-    let y_fill = theme(tv, "quadrantYAxisTextFill")?;
+    let x_fill = theme(tv, "quadrantXAxisTextFill");
+    let y_fill = theme(tv, "quadrantYAxisTextFill");
     let quarter = |middle: bool, half: f64| if middle { half / 2.0 } else { 0.0 };
     if !db.x_left.is_empty() && l.show_x {
         axis.push(Label {

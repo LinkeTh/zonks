@@ -23,6 +23,23 @@ pub(crate) fn candidates(g: &Layered, gap: f64, only: Option<usize>) -> Option<V
 pub(crate) fn alignment(g: &Layered, gap: f64, k: usize) -> Option<(IxVec<VertexIx, f64>, Merges)> {
     passes(g, gap, Some(k)).map(|mut list| list.swap_remove(k))
 }
+/// The variant of the four (of `parity` only, where given) whose links run
+/// straight most often (each bent link costs its connector two bends), the
+/// first on ties, with its index and merge decisions: what routing a second
+/// alignment found before, chosen from coordinates alone.
+pub(crate) fn straightest(g: &Layered, gap: f64, parity: Option<usize>) -> Option<(usize, IxVec<VertexIx, f64>, Merges)> {
+    let bent = |x: &IxVec<VertexIx, f64>| {
+        (g.links.iter())
+            .filter(|e| (x[e.source] + e.source_offset - x[e.target] - e.target_offset).abs() > EPSILON)
+            .count()
+    };
+    let all = passes(g, gap, None)?;
+    let best = (0..all.len())
+        .filter(|k| parity.is_none_or(|p| k % 2 == p))
+        .min_by_key(|&k| bent(&all[k].0))?;
+    let (x, merges) = all.into_iter().nth(best)?;
+    Some((best, x, merges))
+}
 /// An alignment pass's merge decisions: the blocks and shifts it ended
 /// with, and whether it refused every merge it refused clearly (locally,
 /// by a constraint inside the merged block or a path longer than the
@@ -228,7 +245,7 @@ fn finish(
 ) -> IxVec<VertexIx, f64> {
     let sign = if right { -1.0 } else { 1.0 };
     let mut x: IxVec<VertexIx, f64> = g.nodes.indices().map(|v| sign * (x[root[v]] + shift[v])).collect();
-    tighten(g, &mut x, gap);
+    tighten(g, root, &mut x, gap);
     let min = x
         .iter_enumerated()
         // Space reserved before the first vertex (a marker or a loop
@@ -264,11 +281,12 @@ fn separations(g: &Layered, gap: f64, right: bool) -> Vec<(VertexIx, VertexIx, f
     }
     constraints
 }
-/// Pull unlinked vertices to their predecessors, then every cluster's border
-/// blocks onto its contents: compaction leaves a border block without
-/// outside neighbours at its extreme, which would stretch the box. Inner
-/// clusters first, so outer borders follow them.
-fn tighten(g: &Layered, x: &mut IxVec<VertexIx, f64>, gap: f64) {
+/// Pull unlinked vertices to their predecessors, border ports aligned with
+/// nothing toward their links (`slide_ports`), then every cluster's border blocks onto its contents:
+/// compaction leaves a border block without outside neighbours at its
+/// extreme, which would stretch the box. Inner clusters first, so outer
+/// borders follow them.
+fn tighten(g: &Layered, root: &IxVec<VertexIx, VertexIx>, x: &mut IxVec<VertexIx, f64>, gap: f64) {
     let distance = |a: VertexIx, b: VertexIx| {
         (g.nodes[a].size.width + g.nodes[b].size.width) / 2.0 + pair_gap(g, a, b, gap) + g.cross_clearance[a].1 + g.cross_clearance[b].0
     };
@@ -295,6 +313,7 @@ fn tighten(g: &Layered, x: &mut IxVec<VertexIx, f64>, gap: f64) {
             x[v] = x[v].min(least);
         }
     }
+    slide_ports(g, root, x, distance);
     // Each cluster's first start and end border in each layer (layer and
     // place, layers in order).
     let mut sides: IxVec<ClusterIx, [Vec<(LayerIx, usize)>; 2]> = IxVec::filled(g.clusters.len(), [Vec::new(), Vec::new()]);
@@ -350,6 +369,95 @@ fn tighten(g: &Layered, x: &mut IxVec<VertexIx, f64>, gap: f64) {
         }
     }
 }
+/// A border port's block (the port and the dummies of its connector, no
+/// node) that aligned with nothing else sits where compaction packed it, at
+/// its range's far end, and its connector overshoots on both sides of the
+/// border: slide the block toward its outside links' median within its
+/// neighbours' room (rightward moves from the right, so a run of ports can
+/// follow). Held ports (`Layered::held_ports`) stay.
+fn slide_ports(g: &Layered, root: &IxVec<VertexIx, VertexIx>, x: &mut IxVec<VertexIx, f64>, distance: impl Fn(VertexIx, VertexIx) -> f64) {
+    if !g.ports.iter().any(|&p| p) {
+        return;
+    }
+    let mut place = IxVec::filled(g.nodes.len(), (LayerIx::new(0), 0usize));
+    for (li, layer) in g.layers.iter_enumerated() {
+        for (i, &v) in layer.iter().enumerate() {
+            place[v] = (li, i);
+        }
+    }
+    let mut blocks: std::collections::BTreeMap<VertexIx, Vec<VertexIx>> = std::collections::BTreeMap::new();
+    for v in g.nodes.indices() {
+        blocks.entry(root[v]).or_default().push(v);
+    }
+    blocks.retain(|_, members| {
+        members.iter().any(|&v| g.ports.get(v).copied().unwrap_or(false))
+            && !members.iter().any(|&v| g.held_ports.get(v).copied().unwrap_or(false))
+            && members.iter().all(|&v| g.nodes[v].original.is_none() && g.border[v].is_none())
+    });
+    // Each such block's links to other blocks: (own end, other end, offset).
+    let mut ends: std::collections::BTreeMap<VertexIx, Vec<(VertexIx, VertexIx, f64)>> = std::collections::BTreeMap::new();
+    for e in &g.links {
+        if root[e.source] == root[e.target] {
+            continue;
+        }
+        if blocks.contains_key(&root[e.source]) {
+            ends.entry(root[e.source])
+                .or_default()
+                .push((e.source, e.target, e.target_offset - e.source_offset));
+        }
+        if blocks.contains_key(&root[e.target]) {
+            ends.entry(root[e.target])
+                .or_default()
+                .push((e.target, e.source, e.source_offset - e.target_offset));
+        }
+    }
+    let mut separated: IxVec<VertexIx, Vec<usize>> = IxVec::filled(g.nodes.len(), Vec::new());
+    for (k, sep) in g.separation.iter().enumerate() {
+        separated[sep.before].push(k);
+        separated[sep.after].push(k);
+    }
+    let mut order: Vec<VertexIx> = ends.keys().copied().collect();
+    for rightward in [false, true] {
+        order.sort_by(|&a, &b| if rightward { x[b].total_cmp(&x[a]) } else { x[a].total_cmp(&x[b]) });
+        for &r in &order {
+            let mut wanted: Vec<f64> = ends[&r].iter().map(|&(own, other, offset)| x[other] + offset - (x[own] - x[r])).collect();
+            wanted.sort_by(f64::total_cmp);
+            // Anywhere between the two medians is as short: stay there.
+            let (low, high) = (wanted[(wanted.len() - 1) / 2], wanted[wanted.len() / 2]);
+            let members = &blocks[&r];
+            let (mut least, mut most) = (f64::NEG_INFINITY, f64::INFINITY);
+            for &v in members {
+                let ((li, i), at) = (place[v], x[v] - x[r]);
+                let layer = &g.layers[li];
+                if let Some(&next) = layer.get(i + 1) {
+                    most = most.min(x[next] - distance(v, next) - at);
+                }
+                if let Some(&prev) = i.checked_sub(1).map(|k| &layer[k]) {
+                    least = least.max(x[prev] + distance(prev, v) - at);
+                }
+                for &k in &separated[v] {
+                    let Separation { before, after, distance: d } = g.separation[k];
+                    if before == v {
+                        most = most.min(x[after] - d - at);
+                    } else {
+                        least = least.max(x[before] + d - at);
+                    }
+                }
+            }
+            let to = if rightward && low > x[r] {
+                low.min(most).max(x[r])
+            } else if !rightward && high < x[r] {
+                high.max(least).min(x[r])
+            } else {
+                continue;
+            };
+            let delta = to - x[r];
+            for &v in members {
+                x[v] += delta;
+            }
+        }
+    }
+}
 /// The free gap between neighbours `a` then `b` of one layer: none between a
 /// cluster's border and its own contents (the border's size is the padding).
 fn pair_gap(g: &Layered, a: VertexIx, b: VertexIx, gap: f64) -> f64 {
@@ -372,15 +480,6 @@ fn layer_gap(g: &Layered, a: VertexIx, b: VertexIx, gap: f64) -> f64 {
         (Some(x), Some(y)) if g.lane(x).is_some() && g.lane(y).is_some());
     if opens || closes || lanes {
         return 0.0;
-    }
-    // Transits of the large layout structure need only line spacing.
-    if let Some((pair, mixed)) = g.transit_gaps {
-        let transit = |v: VertexIx| g.transits.get(v).copied().unwrap_or(false);
-        return match (transit(a), transit(b)) {
-            (true, true) => pair,
-            (true, false) | (false, true) => mixed,
-            _ => gap,
-        };
     }
     gap
 }

@@ -222,7 +222,6 @@ fn lane_edit_seed_472_lays_out() {
         node_spacing: 2.7937650000000005,
         rank_spacing: 1.305655,
         edge_clearance: 0.46780149000000004,
-        large_layout_connectors: 1,
         lanes: true,
         ..Default::default()
     };

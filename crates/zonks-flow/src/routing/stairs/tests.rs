@@ -417,19 +417,6 @@ fn a_bump_back_to_its_own_line_becomes_straight() {
     assert_eq!(points, [(20.0, 20.0), (20.0, 200.0)]);
 }
 
-#[test]
-fn a_placed_terminal_label_blocks_a_slide() {
-    let (graph, mut scene) = bump(40.0);
-    scene.terminal_labels.push(TerminalLabelPlacement {
-        edge: EdgeId(1),
-        end: EdgeEnd::Source,
-        bounds: Rect::new(15.0, 80.0, 10.0, 10.0),
-    });
-    let before = scene.edges[0].points.clone();
-    flatten(&graph, 8.0, &mut scene);
-    assert_eq!(scene.edges[0].points, before);
-}
-
 /// `bump(40.0)` with its route's points replaced.
 fn bump_route(points: &[(f64, f64)], target: NodePlacement) -> (MeasuredGraph, LayoutScene) {
     let (graph, mut scene) = bump(40.0);

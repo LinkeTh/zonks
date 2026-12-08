@@ -64,6 +64,7 @@ pub(crate) fn grown(graph: &MeasuredGraph, h: &Hierarchy, options: &LayoutOption
     let occupied = |id: NodeId, side: Side| demand.get(&(id, side)).is_some_and(|d| d.ends > 0);
     // The outline length each node needs along its two axes (width, height).
     let mut need = BTreeMap::<NodeId, (f64, f64)>::new();
+    let diagonals = crate::docks::Diagonals::default();
     for (&(id, side), d) in &demand {
         let node = graph.node(id);
         // A junction merges its ends by design, not for lack of room.
@@ -85,9 +86,9 @@ pub(crate) fn grown(graph: &MeasuredGraph, h: &Hierarchy, options: &LayoutOption
             };
             let cut = |other: Side| {
                 let (x, y) = if horizontal {
-                    crate::docks::diagonal(shape, unit, side, other)
+                    diagonals.get(shape, unit, side, other)
                 } else {
-                    crate::docks::diagonal(shape, unit, other, side)
+                    diagonals.get(shape, unit, other, side)
                 };
                 if horizontal { x } else { y }
             };

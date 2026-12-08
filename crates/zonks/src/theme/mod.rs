@@ -10,6 +10,11 @@ pub(crate) mod stylesheet;
 mod themes;
 pub(crate) mod vars;
 
+/// The built-in theme names, in registry order.
+pub(crate) fn names() -> impl Iterator<Item = &'static str> {
+    themes::names()
+}
+
 pub(crate) fn is_builtin(name: &str) -> bool {
     themes::index(name).is_some()
 }
@@ -27,7 +32,8 @@ pub(crate) fn has_overrides(overrides: Option<&Value>) -> bool {
 
 /// `theme[name].getThemeVariables(overrides)` as JSON; `None` for an unknown
 /// theme name. A built-in theme's variables without overrides are computed
-/// once per process (they derive only from the bundled themes).
+/// once per process (they derive only from the bundled themes), the default
+/// theme's not at all.
 pub(crate) fn variables(name: &str, overrides: Option<&Value>) -> Option<Result<Value, String>> {
     static BUILT_IN: [OnceLock<Result<Value, String>>; themes::COUNT] = [const { OnceLock::new() }; themes::COUNT];
     let compute = |overrides| themes::variables(name, overrides).map(|r| r.map(vars::ThemeVars::into_json));
@@ -35,5 +41,11 @@ pub(crate) fn variables(name: &str, overrides: Option<&Value>) -> Option<Result<
         return compute(overrides);
     }
     let slot = &BUILT_IN[themes::index(name)?];
-    Some(slot.get_or_init(|| compute(None).expect("a built-in theme")).clone())
+    let init = || match crate::config::default_value("themeVariables") {
+        // The bundled configuration already holds the default theme's
+        // variables (`the_bundled_configuration_holds_the_default_variables`).
+        Some(bundled) if name == "default" => Ok(bundled.clone()),
+        _ => compute(None).expect("a built-in theme"),
+    };
+    Some(slot.get_or_init(init).clone())
 }

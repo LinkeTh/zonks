@@ -189,7 +189,10 @@ pub(super) fn place(
         let mut found = None;
         if let Some(space) = &space
             && let Some(item) = grid.h.project(id, seg.source).filter(|&a| Some(a) == grid.h.project(id, seg.target))
-            && let Some(side) = space.loops.side(seg.edge)
+            && let Some(side) = space.loops.side(seg.edge).or_else(|| {
+                (grid.req.options.placement == Placement::Cells && !grid.req.graph.semantic_edge(seg.edge)?.visible)
+                    .then_some(Side::Right)
+            })
             && let Some(index) = children.iter().position(|&c| c == item)
             // Another end on the side would have to turn past the label.
             && grid.h[id].segments.iter().all(|s| {

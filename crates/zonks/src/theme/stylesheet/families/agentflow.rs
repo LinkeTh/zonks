@@ -2,7 +2,7 @@
 //! colour themes, a palette slot per node kind and per container
 //! (`colorSlots.ts`).
 use super::flowchart::fade;
-use super::palette::{color_slot_count, is_color_theme, palette, safe_look};
+use super::palette::{color_slot_count, is_color_theme, palette};
 use super::{ICON_STYLES, Options, Res, Sheet};
 use crate::theme::vars::key as K;
 use crate::theme::vars::{nullish, or, to_string};
@@ -22,9 +22,9 @@ pub(super) fn styles(s: &mut Sheet, o: &Options) -> Res<()> {
 .cluster-label span p{background-color:transparent;}
 .label text,span{fill:${text};color:${text};}
 .node rect,.node circle,.node ellipse,.node polygon,.node path{fill:${mainBkg};stroke:${nodeBorder};stroke-width:${nodeStroke}px;}
-.rough-node .label text,.node .label text,.image-shape .label,.icon-shape .label{text-anchor:middle;}
+.node .label text,.image-shape .label,.icon-shape .label{text-anchor:middle;}
 .node .katex path{fill:${text};stroke:${text};stroke-width:1px;}
-.rough-node .label,.node .label,.image-shape .label,.icon-shape .label{text-align:center;}
+.node .label,.image-shape .label,.icon-shape .label{text-align:center;}
 .node.clickable{cursor:pointer;}
 .root .anchor path{fill:${lineColor}!important;stroke-width:0;stroke:${lineColor};}
 .arrowheadPath{fill:${arrowheadColor};}
@@ -64,7 +64,6 @@ fn colors(s: &mut Sheet, o: &Options) -> Res<()> {
     if !is_color_theme(&o.get(K::THEME), &border) {
         return Ok(());
     }
-    let look = safe_look(&o.get(K::LOOK));
     let borders = palette(&border)?.unwrap_or_default();
     let fills = palette(&o.get(K::BKG_COLOR_ARRAY))?;
     let length = color_slot_count(&o.get(K::THEME_COLOR_LIMIT), &border);
@@ -73,7 +72,7 @@ fn colors(s: &mut Sheet, o: &Options) -> Res<()> {
         format!("stroke:{};{fill}", borders[slot % borders.len()])
     };
     for (slot, kind) in KINDS.iter().enumerate() {
-        let sel = format!(r#"[data-look="{look}"].node.af-kind-{kind}"#);
+        let sel = format!(r#"[data-look].node.af-kind-{kind}"#);
         s.rule(&format!("{sel} rect,{sel} path,{sel} polygon"), &paint(slot))?;
     }
     // `containerSlotCount` / `containerSlot`: the slots above the kinds'.
@@ -81,8 +80,8 @@ fn colors(s: &mut Sheet, o: &Options) -> Res<()> {
     for i in 0..containers {
         let slot = KINDS.len() + i % containers;
         let slot = if length > 0 { slot % length } else { slot };
-        let expanded = format!(r#"[data-look="{look}"][data-color-id="color-{slot}"].cluster"#);
-        let collapsed = format!(r#"[data-look="{look}"][data-color-id="color-{slot}"].node"#);
+        let expanded = format!(r#"[data-look][data-color-id="color-{slot}"].cluster"#);
+        let collapsed = format!(r#"[data-look][data-color-id="color-{slot}"].node"#);
         s.rule(
             &format!("{expanded} rect,{collapsed} rect,{expanded} path,{collapsed} path"),
             &paint(slot),

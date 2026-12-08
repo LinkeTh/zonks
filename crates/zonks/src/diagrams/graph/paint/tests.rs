@@ -52,7 +52,7 @@ fn coloured_marker_clones_paint_their_shapes() {
 fn only_the_layouts_growth_scales_a_shape() {
     use super::nodes::grown_factor;
     // A grown outline scales by its growth; none, a sub-pixel difference
-    // (a hand-drawn outline, a state end) or an empty outline does not.
+    // (a state end) or an empty outline does not.
     assert_eq!(grown_factor(40.0, 80.0), 1.5);
     assert_eq!(grown_factor(0.6, 60.0), 1.01);
     for (grown, outline) in [(0.0, 80.0), (0.5, 80.0), (0.3, 14.0), (-0.4, 14.0), (10.0, 0.0)] {

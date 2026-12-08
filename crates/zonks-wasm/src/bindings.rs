@@ -397,6 +397,20 @@ pub fn version() -> JsValue {
     to_js(&api::version())
 }
 
+/// The built-in theme names `config.theme` accepts (`zonks`, `zonks-dark`, …,
+/// then Mermaid's).
+#[wasm_bindgen(unchecked_return_type = "string[]")]
+pub fn themes() -> JsValue {
+    to_js(&api::themes())
+}
+
+/// The look names `config.look` accepts, `default` first; any other value
+/// draws `default`.
+#[wasm_bindgen(unchecked_return_type = "string[]")]
+pub fn looks() -> JsValue {
+    to_js(&api::looks())
+}
+
 /// An Iconify JSON icon set (text) as a resolved pack for `iconPacks` (or
 /// `Renderer.registerIconPack`, stringified).
 #[wasm_bindgen(js_name = iconPackFromIconify)]

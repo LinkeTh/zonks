@@ -48,10 +48,10 @@ flowchart TB
 
     subgraph selection["Candidate selection and recovery"]
         assess["Measure the routed candidate.<br/>Check constraints, clearances and<br/>legal boundary crossings before selection"]
-        replay["Place the saved order in another<br/>alignment. Try another order only if<br/>all alignments of the first fail"]
+        replay["Place the saved order in another<br/>alignment. A round whose alignments<br/>all fail goes to its repair"]
         winner{"Round outcome?"}
         repair["Widen gaps or revise attachments<br/>within the repair budget. If eligible,<br/>retry once with a relaxed budget"]
-        keep["Select by crossings, bends, length,<br/>area and declaration order. Try compaction<br/>and balance for layered layouts without lanes"]
+        keep["Select by crossings, bends, length,<br/>area and declaration order"]
         assess -->|More layered trials| replay
         assess -->|Round complete| winner
         winner -->|Valid candidate| keep

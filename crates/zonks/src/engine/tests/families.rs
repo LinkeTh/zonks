@@ -14,37 +14,6 @@ fn usecase_renders_well_formed_xml_and_rejects_unrepresentable_input() {
     }
 }
 
-/// The handDrawn look draws use-case bodies, actor glyphs, JSON cells and
-/// boundaries with rough.js; the icon frame's outline is mermaid-cli
-/// 12.2.0's (rough.js 4.6.6, seed 7), its numbers to two decimals.
-#[test]
-fn usecase_hand_drawn_follows_roughjs() {
-    let mut session = EngineSession::new(crate::fonts::default());
-    session.initialize(Some(&json!({"look": "handDrawn", "handDrawnSeed": 7})));
-    let source = "usecase-beta\nactor F(\"Missing icon\")@{ icon: \"not-registered:user\" }\n\
-                  actor H@{ type: hollow }\nsystemBoundary S\n  A(Alpha)\nend\n\
-                  json J@{ \"k\": \"v\" }\nF --> A\nA --> J";
-    let svg = session.render_svg(source, "uc").unwrap();
-    roxmltree::Document::parse(&svg).unwrap();
-    const FRAME: &str = "M-27.4 -28.88 C-14.37 -27.69, -5.14 -27.87, 24.91 -28.88 M-26.38 -28.1 C-8.47 -27.86, 10.77 -27.85, 25.96 -28.51 M25.13 -28.17 C26.06 -10.8, 26.65 5.9, 27.21 25.34 M26.06 -27.72 C25.86 -13.52, 26.68 1.13, 26.59 24.33 M25.56 22.95 C9.34 23.39, -6.06 23.53, -25.4 24.82 M25.58 24.7 C13.54 24.18, 1.64 24.25, -25.6 24.21 M-26.73 22.62 C-25.09 14.11, -25.18 3.28, -25.9 -28.31 M-26.33 24.69 C-25.71 5.58, -26.03 -12.23, -26.64 -27.36";
-    assert!(svg.contains(&format!("d=\"{FRAME}\"")), "{svg}");
-    for class in [
-        "<g class=\"usecase-actor-icon-frame\"",
-        "<g class=\"usecase-actor-hollow-body\"",
-        "<g class=\"usecase-actor-hollow-head\"",
-        "<g class=\"basic label-container\"",
-        "<g class=\"label-container usecase-json-border\"",
-        "<g class=\"boundary-body label-container\"",
-        "class=\"rough-node default usecase-actor",
-    ] {
-        assert!(svg.contains(class), "{class}: {svg}");
-    }
-    // The hollow body is unfilled; its head hatches with `fill: none`
-    // as rough.js does.
-    assert!(!svg.contains("<ellipse"), "{svg}");
-    assert!(!svg.contains("<rect class=\"usecase-json-cell"), "{svg}");
-}
-
 #[test]
 fn usecase_annotations_follow_mermaid_edge_cases() {
     let mut session = EngineSession::new(crate::fonts::default());
@@ -61,8 +30,8 @@ fn usecase_annotations_follow_mermaid_edge_cases() {
     // An empty icon is no icon (JavaScript truthiness).
     let svg = render(&mut session, "usecase-beta\nactor A @{ icon: \"\" }").unwrap();
     assert!(svg.contains("usecase-actor-normal"), "{svg}");
-    // Unmeasured label styles fail explicitly.
-    assert!(render(&mut session, "usecase-beta\nA(Hello world)\nstyle A font-style:italic").is_err());
+    // Unmeasured label styles are written but not measured.
+    render(&mut session, "usecase-beta\nA(Hello world)\nstyle A font-style:italic").unwrap();
 }
 
 /// Sequence inputs the port does not reproduce fail explicitly; the
@@ -83,12 +52,16 @@ fn sequence_renderer_rejects_divergent_inputs() {
     ] {
         assert!(s.render_svg(source, "a").is_err(), "{source}");
     }
+    // Settings of the wrong type fall back: `wrap` by its truthiness, a
+    // font size or weight and a number by their defaults.
     for config in [
-        json!({"fontFamily": "courier", "securityLevel": "sandbox"}),
         json!({"fontFamily": "courier", "sequence": {"wrap": "true"}}),
+        json!({"fontFamily": "courier", "sequence": {"actorFontSize": "big", "messageFontWeight": "heavy", "width": []}}),
+        json!({"fontFamily": "courier", "sequence": {"textPlacement": "fo"}}),
     ] {
         let mut s = session(config);
-        assert!(s.render_svg("sequenceDiagram\nA->>B: hi\n", "a").is_err());
+        s.render_svg("sequenceDiagram\nA->>B: hi\nlinks A: {\"x\": \"https://e.com\"}\n", "a")
+            .unwrap();
     }
     // Entity placeholders are decoded to their characters.
     let svg = s.render_svg("sequenceDiagram\nA->>B: #35; x\n", "a").unwrap();
@@ -181,6 +154,183 @@ fn c4_settings_follow_mermaid() {
     assert_eq!(a, b);
 }
 
+/// Settings of the wrong type or out of range render with their defaults.
+#[test]
+fn mistyped_settings_fall_back_to_their_defaults() {
+    let gantt = "gantt\n  dateFormat YYYY-MM-DD\n  tickInterval 1week\n  section S\n    T :2020-01-01, 20d\n";
+    let flow = "flowchart TD\n  A(round) --> B\n";
+    for (config, source) in [
+        (
+            json!({"c4": {"textPlacement": "fo", "messageFontWeight": [], "diagramMarginX": "x", "fontSize": "big"}}),
+            "C4Context\nSystem(a, \"A\")\nSystem(b, \"B\")\nRel(a, b, \"Uses\")\n",
+        ),
+        (
+            json!({"gantt": {"numberSectionStyles": 0, "weekday": "someday", "barHeight": "x", "axisFormat": 5}}),
+            gantt,
+        ),
+        (json!({"architecture": {"padding": "x"}}), "architecture-beta\n  service a(db)[A]\n"),
+        (json!({"kanban": {"sectionWidth": "wide"}}), "kanban\n  a[A]\n    b[B]\n"),
+        (
+            json!({"venn": {"width": "x", "useDebugLayout": true}}),
+            "venn-beta\n  set A\n  set B\n  union A,B\n",
+        ),
+        (json!({"treemap": {"valueFormat": 5}}), "treemap-beta\n\"A\"\n  \"B\": 1\n"),
+        (json!({"er": {"entityPadding": "x"}}), "erDiagram\nA {\n  int a\n}\n"),
+        (json!({"class": {"padding": "x"}}), "classDiagram\nclass A\n"),
+        (
+            json!({"themeVariables": {"nodeShadow": "yes", "radius": "x", "useGradient": true, "gradientStart": []}}),
+            flow,
+        ),
+        (json!({"fontSize": [], "fontWeight": "x"}), "classDiagram\nclass A {\n  +int a\n}\n"),
+        (json!({"flowchart": {"curve": "wiggly"}}), flow),
+        (json!({"timeline": {"leftMargin": "x", "padding": "x"}}), "timeline\n  2020 : a\n"),
+        (json!({"block": {"padding": "x"}}), "block-beta\na b\n"),
+        (json!({"pie": {"textPosition": "x", "donutHole": "x"}}), "pie\n  \"A\": 1\n"),
+        (
+            json!({"xyChart": {"width": "x", "xAxis": {"labelFontSize": []}}}),
+            "xychart\n  bar [1, 2]\n",
+        ),
+        (json!({"treemap": {"padding": "x", "diagramPadding": "x"}}), "treemap-beta\n\"A\": 1\n"),
+        (json!({"ishikawa": {"diagramPadding": "x"}}), "ishikawa-beta\n  Effect\n    Cause\n"),
+        (
+            json!({"usecase": {"diagramPadding": "x", "actorFontSize": "x"}, "flowchart": {"wrappingWidth": "x"}}),
+            "usecase-beta\nA(A)\n",
+        ),
+        (json!({"agentflow": {"diagramPadding": "x"}}), "agentflow LR\n  a --> b\n"),
+        (json!({"flowchart": {"titleTopMargin": "x"}}), "---\ntitle: T\n---\nflowchart TD\n  A\n"),
+    ] {
+        let mut s = EngineSession::new(crate::fonts::default());
+        s.initialize(Some(&config));
+        let svg = s.render_svg(source, "a").unwrap_or_else(|e| panic!("{config}: {e}"));
+        assert!(!svg.contains("NaN") && !svg.contains("Infinity"), "{config}: {svg}");
+    }
+}
+
+/// Unknown or invalid styles and markup are ignored: the input renders
+/// without them.
+#[test]
+fn unknown_styles_and_markup_are_ignored() {
+    for source in [
+        "flowchart TD\n  A[\"<p style='margin-top:-5px;margin-bottom:2vh;line-height:200' lang='en'>x</p>\"]\n",
+        "flowchart TD\n  A@{shape: bow-rect}\n  style A stroke-dasharray:0x5,stroke-width:2.50px\n",
+        "flowchart TD\n  A[Hello]\n  style A font-weight:900,font-style:oblique,text-align:right,letter-spacing:4px\n",
+        "flowchart TD\n  A -->|x| B\n  linkStyle 0 font-family:serif\n",
+        "sequenceDiagram\nbox canvas Group\nparticipant A\nend\nA->>A: x\n",
+        "sequenceDiagram\nbox rgb(1 2 3) Group\nparticipant A\nend\nA->>A: x\n",
+        "stateDiagram-v2\n  state \"T\" as A: d\n  style A letter-spacing:4px\n",
+    ] {
+        let mut s = EngineSession::new(crate::fonts::default());
+        s.initialize(Some(&json!({"fontFamily": "courier"})));
+        let svg = s.render_svg(source, "a").unwrap_or_else(|e| panic!("{source}: {e}"));
+        assert!(!svg.contains("NaN"), "{source}: {svg}");
+    }
+    let mut s = EngineSession::new(crate::fonts::default());
+    s.initialize(Some(&json!({"fontFamily": "courier"})));
+    // A word that only starts like a colour function is title text.
+    let svg = s
+        .render_svg("sequenceDiagram\nbox rgbfoo Group\nparticipant A\nend\nA->>A: x\n", "a")
+        .unwrap();
+    assert!(!svg.contains("fill=\"rgbfoo\"") && svg.contains("rgbfoo Group"), "{svg}");
+    // A paragraph's style applies wherever it stands among its attributes.
+    let mut p = |attrs: &str| s.render_svg(&format!("flowchart TD\n  A[\"<p {attrs}>x</p>\"]\n"), "a").unwrap();
+    assert_eq!(p("lang='en' style='margin-top:30px'"), p("style='margin-top:30px' lang='en'"));
+}
+
+/// Text with white space the browser collapses is measured collapsed: it
+/// lays out as the text with single spaces.
+#[test]
+fn collapsible_white_space_lays_out_collapsed() {
+    let render = |source: &str| {
+        let mut s = EngineSession::new(crate::fonts::default());
+        s.initialize(Some(&json!({"fontFamily": "courier"})));
+        let svg = s.render_svg(source, "a").unwrap_or_else(|e| panic!("{source}: {e}"));
+        svg.split("viewBox=\"").nth(1).and_then(|v| v.split('"').next()).map(str::to_owned)
+    };
+    for (spaced, single) in [
+        ("pie\n  \"A  B\": 1\n", "pie\n  \"A B\": 1\n"),
+        ("timeline\n  2020 : a  b\n", "timeline\n  2020 : a b\n"),
+        ("gitGraph\n  commit id: \"a  b\"\n", "gitGraph\n  commit id: \"a b\"\n"),
+    ] {
+        assert_eq!(render(spaced), render(single), "{spaced}");
+    }
+    render("treeView-beta\n a\tb\n");
+}
+
+/// KaTeX in sequence labels draws as its raw text, delimiters included.
+#[test]
+fn sequence_katex_draws_as_raw_text() {
+    let mut s = EngineSession::new(crate::fonts::default());
+    s.initialize(Some(&json!({"fontFamily": "courier"})));
+    let svg = s
+        .render_svg(
+            "sequenceDiagram\nparticipant A as $$a$$\nA->>B: $$x^2$$\nNote over A: $$y$$\nloop $$z$$\nA->>A: w\nend\n",
+            "a",
+        )
+        .unwrap();
+    for raw in ["$$a$$", "$$x^2$$", "$$y$$", "$$z$$"] {
+        assert!(svg.contains(raw), "{raw}: {svg}");
+    }
+}
+
+/// A front matter title of a family that draws none is ignored.
+#[test]
+fn front_matter_titles_are_ignored_where_not_drawn() {
+    for body in [
+        "block-beta\na b\n",
+        "kanban\n  Todo\n    a[A]\n",
+        "ishikawa-beta\n  Effect\n    Cause\n",
+        "mindmap\n  root\n    a\n",
+        "treeView-beta\n file\n",
+        "treemap-beta\n\"A\": 1\n",
+    ] {
+        let mut s = EngineSession::new(crate::fonts::default());
+        s.initialize(Some(&json!({"fontFamily": "courier"})));
+        let titled = s
+            .render_svg(&format!("---\ntitle: T\n---\n{body}"), "a")
+            .unwrap_or_else(|e| panic!("{body}: {e}"));
+        assert_eq!(titled, s.render_svg(body, "a").unwrap(), "{body}");
+    }
+}
+
+/// A numeric string is its number wherever a setting is numeric, and an
+/// invalid theme font size is written as the size it is measured with.
+#[test]
+fn numeric_strings_and_invalid_sizes_are_read_alike() {
+    let render = |config: Value, source: &str| {
+        let mut s = EngineSession::new(crate::fonts::default());
+        s.initialize(Some(&config));
+        s.render_svg(source, "a").unwrap_or_else(|e| panic!("{config}: {e}"))
+    };
+    let radar = "radar-beta\naxis A, B, C\ncurve one{1, 2, 3}";
+    assert_eq!(
+        render(json!({"radar": {"width": "500"}}), radar),
+        render(json!({"radar": {"width": 500}}), radar)
+    );
+    let pie = "pie\n  \"A\": 1\n";
+    let svg = render(json!({"themeVariables": {"pieLegendTextSize": "big", "pieTitleTextSize": "20"}}), pie);
+    assert!(
+        svg.contains("font-size:17px") && svg.contains("font-size:20px") && !svg.contains("big"),
+        "{svg}"
+    );
+    let git = "gitGraph\n  commit\n  branch b\n  commit tag: \"t\"\n";
+    let svg = render(
+        json!({"themeVariables": {"fontSize": "big", "commitLabelFontSize": "x", "tagLabelFontSize": "x"}}),
+        git,
+    );
+    assert!(svg.contains("font-size:16px;") && svg.contains(".tag-label{font-size:10px;"), "{svg}");
+    let svg = render(
+        json!({"themeVariables": {"treeView": {"labelFontSize": "0px"}}}),
+        "treeView-beta\n file\n",
+    );
+    assert!(svg.contains("treeView-node-label{font-size:16px;"), "{svg}");
+    // A unitless numeric actor font size is pixels.
+    let seq = "sequenceDiagram\nA->>B: hi\nlinks A: {\"x\": \"https://e.com\"}\n";
+    assert_eq!(
+        render(json!({"sequence": {"actorFontSize": "16"}}), seq),
+        render(json!({"sequence": {"actorFontSize": 16}}), seq)
+    );
+}
+
 #[test]
 fn xychart_edge_cases_follow_mermaid() {
     let render = |config: Value, source: &str| {
@@ -203,11 +353,6 @@ fn xychart_edge_cases_follow_mermaid() {
         ),
         (courier.clone(), "xychart\n  x-axis [\"a &amp; b\"]\n  bar [1]\n", "entities"),
         (
-            json!({"fontFamily": "courier", "xyChart": {"legendFontSize": "14"}}),
-            "xychart\n  line \"A\" [1, 2]\n",
-            "numeric xyChart.legendFontSize",
-        ),
-        (
             courier.clone(),
             &format!("xychart\n  y-axis 0.{0}1 --> 0.{0}2\n  line [1, 2]\n", "0".repeat(307)),
             "Invalid array length",
@@ -216,6 +361,12 @@ fn xychart_edge_cases_follow_mermaid() {
         let e = render(config, source).unwrap_err();
         assert!(e.contains(reason), "{source}: {e}");
     }
+    // A numeric string is its number.
+    render(
+        json!({"fontFamily": "courier", "xyChart": {"legendFontSize": "14"}}),
+        "xychart\n  line \"A\" [1, 2]\n",
+    )
+    .unwrap();
     // Any positive width renders (nothing scales the measurements).
     let wide = render(json!({"fontFamily": "courier", "xyChart": {"width": 3000}}), "xychart\n  bar [1, 2]\n").unwrap();
     assert!(wide.contains("max-width: 3000px"), "{}", &wide[..300]);
@@ -241,18 +392,11 @@ fn ishikawa_edge_cases_fail_explicitly() {
         s.initialize(Some(&config));
         s.render_svg(source, "a").map_err(|e| format!("{e:?}"))
     };
-    // The handDrawn look draws rough.js shapes and arrow heads, the spine
-    // last, without the marker.
-    let svg = render(
-        json!({"fontFamily": "courier", "look": "handDrawn", "handDrawnSeed": 1}),
-        "ishikawa-beta\n  Effect\n    Cause\n",
-    )
-    .unwrap();
-    assert!(!svg.contains("<marker"), "{svg}");
-    assert!(svg.contains("<g class=\"ishikawa-spine\"><path"), "{svg}");
-    assert!(svg.contains("<g class=\"ishikawa-head\"><path"), "{svg}");
-    let e = render(json!({"fontFamily": "courier"}), "ishikawa-beta\n  Effect\n    A  B\n").unwrap_err();
-    assert!(e.contains("collapsible white space"), "{e}");
+    // White space collapses as SVG text collapses it.
+    let viewbox = |svg: String| svg.split("viewBox=\"").nth(1).and_then(|v| v.split('"').next()).map(str::to_owned);
+    let spaced = render(json!({"fontFamily": "courier"}), "ishikawa-beta\n  Effect\n    A \t B\n").unwrap();
+    let single = render(json!({"fontFamily": "courier"}), "ishikawa-beta\n  Effect\n    A B\n").unwrap();
+    assert_eq!(viewbox(spaced), viewbox(single));
     // `ishikawa` without `-beta` renders too.
     assert!(render(json!({"fontFamily": "courier"}), "ishikawa\n  Effect\n").is_ok());
     // `wrapText` splits white-space runs: no line starts with a space.
@@ -282,9 +426,18 @@ fn pie_settings_follow_mermaid() {
     )
     .unwrap();
     assert!(svg.contains("r=\"186\""), "{svg}");
-    // Palette entries that are not strings fail.
-    let e = render(json!({"fontFamily": "courier", "themeVariables": {"pie1": 123}}), "pie\n  \"A\": 1\n").unwrap_err();
-    assert!(e.contains("themeVariables.pie1"), "{e}");
+    // Palette entries that are not strings and invalid colours leave the
+    // slice and its swatch unfilled.
+    for pie1 in [json!(123), json!("nocolour")] {
+        let svg = render(json!({"fontFamily": "courier", "themeVariables": {"pie1": pie1}}), "pie\n  \"A\": 1\n").unwrap();
+        assert!(!svg.contains("fill:123") && !svg.contains("fill:nocolour"), "{svg}");
+    }
+    // An unreadable legend size is the default 17px.
+    render(
+        json!({"fontFamily": "courier", "themeVariables": {"pieLegendTextSize": "big"}}),
+        "pie\n  \"A\": 1\n",
+    )
+    .unwrap();
     // A no-break space has width: the legend is not empty.
     let nbsp = render(json!({"fontFamily": "courier"}), "pie\n  \"\u{a0}\": 1\n").unwrap();
     let plain = render(json!({"fontFamily": "courier"}), "pie\n  \"\": 1\n").unwrap();
@@ -303,23 +456,30 @@ fn timeline_edge_cases_follow_mermaid() {
     // TypeError): a parse error.
     let e = render(courier.clone(), "timeline\n  : orphan\n").unwrap_err();
     assert!(e.contains("needs a time period"), "{e}");
-    // A vertical title that ends the drawing (its `4ex` size is unverified).
-    let e = render(
-        courier.clone(),
-        "timeline TD\n  title A very very very long title for a tiny timeline\n  2020 : a\n",
-    )
-    .unwrap_err();
-    assert!(e.contains("end beyond the drawing"), "{e}");
+    // A title wider than the drawing widens the viewBox to hold it.
+    for dir in ["", " TD"] {
+        let long = "A very very very long title for a tiny timeline";
+        let wide = render(courier.clone(), &format!("timeline{dir}\n  title {long}\n  2020 : a\n")).unwrap();
+        let short = render(courier.clone(), &format!("timeline{dir}\n  title T\n  2020 : a\n")).unwrap();
+        let width = |svg: &str| -> f64 {
+            let v = svg.split("viewBox=\"").nth(1).unwrap().split('"').next().unwrap();
+            v.split(' ').nth(2).unwrap().parse().unwrap()
+        };
+        assert!(width(&wide) > width(&short) + 300.0, "{dir}: {wide}");
+    }
     // No accessibility markup: the timeline db does not expose it.
     let svg = render(courier.clone(), "timeline\n  accTitle: T\n  2020 : a\n").unwrap();
     assert!(!svg.contains("aria-labelledby"), "{svg}");
-    // `% 0` would yield `section-NaN`.
-    let e = render(
-        json!({"fontFamily": "courier", "themeVariables": {"THEME_COLOR_LIMIT": 0}}),
-        "timeline\n  2020 : a\n",
-    )
-    .unwrap_err();
-    assert!(e.contains("THEME_COLOR_LIMIT 0"), "{e}");
+    // `% 0` would yield `section-NaN`: 0 and unreadable limits are 12, an
+    // unreadable font size the default.
+    for config in [
+        json!({"themeVariables": {"THEME_COLOR_LIMIT": 0}}),
+        json!({"themeVariables": {"THEME_COLOR_LIMIT": "x"}}),
+        json!({"fontSize": "big"}),
+    ] {
+        let svg = render(config, "timeline\n  2020 : a\n").unwrap();
+        assert!(!svg.contains("NaN"), "{svg}");
+    }
     // A numeric string coerces under `%`.
     render(
         json!({"fontFamily": "courier", "themeVariables": {"THEME_COLOR_LIMIT": "3"}}),
@@ -332,15 +492,15 @@ fn timeline_edge_cases_follow_mermaid() {
     let mono = render(json!({"fontFamily": "courier", "timeline": {"disableMulticolor": "yes"}}), two).unwrap();
     assert!(plain.contains("timeline-node section-0"), "{plain}");
     assert!(!mono.contains("timeline-node section-0"), "{mono}");
-    // The vertical renderer has no neo gradient.
-    let neo = json!({"fontFamily": "courier", "look": "neo",
+    // The vertical renderer has no gradient.
+    let gradient = json!({"fontFamily": "courier", "look": "default",
         "themeVariables": {"useGradient": true}});
-    let td = render(neo.clone(), "timeline TD\n  2020 : a\n").unwrap();
+    let td = render(gradient.clone(), "timeline TD\n  2020 : a\n").unwrap();
     assert!(!td.contains("linearGradient"), "{td}");
-    let lr = render(neo, "timeline\n  2020 : a\n").unwrap();
+    let lr = render(gradient, "timeline\n  2020 : a\n").unwrap();
     assert!(lr.contains("linearGradient"), "{lr}");
     // `useGradient` is a truthiness check.
-    let truthy = json!({"fontFamily": "courier", "look": "neo",
+    let truthy = json!({"fontFamily": "courier", "look": "default",
         "themeVariables": {"useGradient": 1}});
     let lr = render(truthy, "timeline\n  2020 : a\n").unwrap();
     assert!(lr.contains("linearGradient"), "{lr}");
@@ -352,16 +512,7 @@ fn venn_edge_cases_follow_mermaid() {
     s.initialize(Some(&json!({"fontFamily": "courier"})));
     let e = s.render_svg("venn-beta\n  set A\n  union A,B\n", "a").unwrap_err();
     assert!(format!("{e:?}").contains("unknown set identifier: B"), "{e:?}");
-    s.initialize(Some(&json!({"fontFamily": "courier", "look": "handDrawn"})));
-    // The handDrawn look replaces the paths with rough.js drawings: a
-    // hachured circle, a cross-hatched intersection with a custom fill.
-    let svg = s
-        .render_svg("venn-beta\n  set A\n  set B\n  union A,B\n  style A,B fill:red\n", "b")
-        .unwrap();
-    assert!(!svg.contains("fill-opacity: 0.1"), "{svg}");
-    assert!(svg.contains("stroke=\"rgba(255, 0, 0, 0.7)\""), "{svg}");
     // An indented `text` attaches to the current set.
-    s.initialize(Some(&json!({"fontFamily": "courier"})));
     let svg = s.render_svg("venn-beta\n  set A\n    text note\n", "c").unwrap();
     assert!(svg.contains(">note</tspan>"), "{svg}");
     // Text nodes without sets: venn.js normalizes no circles and throws.
@@ -416,15 +567,12 @@ fn wardley_edge_cases_follow_mermaid() {
             "wardley-beta\n  pipeline P {\n    component C [0.5]\n  }\n",
             "must reference an existing component",
         ),
-        (
-            json!({"wardley-beta": {"padding": "48"}}),
-            "wardley-beta\n  component A [0.5, 0.5]\n",
-            "non-numeric wardley-beta.padding",
-        ),
     ] {
         let e = render(config, source).unwrap_err();
         assert!(e.contains(reason), "{source}: {e}");
     }
+    // A setting of the wrong type is the default.
+    render(json!({"wardley-beta": {"padding": "48"}}), "wardley-beta\n  component A [0.5, 0.5]\n").unwrap();
     // The renderer removes the stylesheet.
     let svg = render(plain, "wardley-beta\n  component A [0.5, 0.5]\n").unwrap();
     assert!(!svg.contains("<style"), "{svg}");
@@ -433,9 +581,13 @@ fn wardley_edge_cases_follow_mermaid() {
 #[test]
 fn cynefin_edge_cases_follow_mermaid() {
     let mut s = EngineSession::new(crate::fonts::default());
-    s.initialize(Some(&json!({"cynefin": {"width": "800"}})));
-    let e = s.render_svg("cynefin-beta\n  complex\n", "a").unwrap_err();
-    assert!(format!("{e:?}").contains("non-numeric cynefin.width"), "{e:?}");
+    // A numeric string is its number; other values of the wrong type are
+    // the defaults.
+    s.initialize(Some(
+        &json!({"cynefin": {"width": "600", "height": []}, "themeVariables": {"cynefin": {"itemFontSize": "x"}}}),
+    ));
+    let svg = s.render_svg("cynefin-beta\n  complex\n", "a").unwrap();
+    assert!(svg.contains("viewBox=\"0 0 680 680\""), "{svg}");
     // Self-loops are dropped, so no marker is drawn.
     s.initialize(Some(&json!({"fontFamily": "courier"})));
     let svg = s.render_svg("cynefin-beta\n  complex\n  \"A\"\n  clear --> clear\n", "b").unwrap();
@@ -461,15 +613,12 @@ fn quadrant_edge_cases_follow_mermaid() {
             "quadrantChart\n  A: [0.5, 0.5] shape: x\n",
             "style named shape is not supported",
         ),
-        (
-            json!({"quadrantChart": {"chartWidth": "500"}}),
-            "quadrantChart\n  A: [0.5, 0.5]\n",
-            "non-numeric quadrantChart.chartWidth",
-        ),
     ] {
         let e = render(config, source).unwrap_err();
         assert!(e.contains(reason), "{source}: {e}");
     }
+    // A setting of the wrong type is the default.
+    render(json!({"quadrantChart": {"chartWidth": "500"}}), "quadrantChart\n  A: [0.5, 0.5]\n").unwrap();
     // Named references decode from the WHATWG table; `&#0;` (no XML
     // character) is written as U+FFFD, as HTML decodes it.
     for (title, want) in [("#copy;", ">\u{a9}</text>"), ("#0;", ">\u{fffd}</text>")] {
@@ -494,9 +643,12 @@ fn sankey_edge_cases_follow_mermaid() {
     assert!(second.contains("id=\"b-node-1\""), "{second}");
     let e = s.render_svg("sankey-beta\nA,B,x\n", "c").unwrap_err();
     assert!(format!("{e:?}").contains("non-numeric Sankey value"), "{e:?}");
-    s.initialize(Some(&json!({"fontFamily": "courier", "sankey": {"nodeAlignment": "middle"}})));
-    let e = s.render_svg(base, "d").unwrap_err();
-    assert!(format!("{e:?}").contains("nodeAlignment"), "{e:?}");
+    // Unknown or mistyped settings are the defaults.
+    s.initialize(Some(
+        &json!({"fontFamily": "courier", "sankey": {"nodeAlignment": "middle", "width": "x", "nodeColors": {"A": 1}}}),
+    ));
+    let svg = s.render_svg(base, "d").unwrap();
+    assert!(svg.contains("viewBox=\"0 0 600 ") && !svg.contains("NaN"), "{svg}");
     s.initialize(Some(&json!({"fontFamily": "courier", "sankey": {"nodeWidth": -10}})));
     let e = s.render_svg(base, "e").unwrap_err();
     assert!(format!("{e:?}").contains("negative width"), "{e:?}");
@@ -510,21 +662,14 @@ fn eventmodeling_edge_cases_fail_explicitly() {
         s.render_svg(source, "a").map_err(|e| format!("{e:?}"))
     };
     let courier = json!({"fontFamily": "courier"});
-    for (config, source, reason) in [
-        (
-            courier.clone(),
-            "eventmodeling\ntf 01 ui A\ntf 01 evt B\n",
-            "Duplicate event modeling frame ID",
-        ),
-        (
-            json!({"fontFamily": "courier", "eventmodeling": {"padding": "8"}}),
-            "eventmodeling\ntf 01 ui A\n",
-            "non-numeric eventmodeling.padding",
-        ),
-    ] {
-        let e = render(config, source).unwrap_err();
-        assert!(e.contains(reason), "{source}: {e}");
-    }
+    let e = render(courier.clone(), "eventmodeling\ntf 01 ui A\ntf 01 evt B\n").unwrap_err();
+    assert!(e.contains("Duplicate event modeling frame ID"), "{e}");
+    // A setting of the wrong type is the default.
+    render(
+        json!({"fontFamily": "courier", "eventmodeling": {"padding": "8"}}),
+        "eventmodeling\ntf 01 ui A\n",
+    )
+    .unwrap();
     // Long white space runs are checked once (linear).
     let long = format!(
         "eventmodeling\ntf 01 ui A\ntf 02 evt B [[D]]\ndata D\n{{\n  a{}b\n}}\n",
@@ -546,23 +691,12 @@ fn journey_edge_cases_fail_explicitly() {
     };
     let courier = json!({"fontFamily": "courier"});
     let task = "journey\n  section S\n    T: 3: Me\n";
-    for (config, source, reason) in [
-        (
-            json!({"fontFamily": "courier", "journey": {"textPlacement": "old"}}),
-            task,
-            "textPlacement old",
-        ),
-        (
-            json!({"fontFamily": "courier", "securityLevel": "sandbox"}),
-            task,
-            "securityLevel sandbox",
-        ),
-        (courier.clone(), "journey\n  section S\n    T: 3: 12\n", "array indices"),
-    ] {
-        let e = render(config, source).unwrap_err();
-        assert!(e.contains(reason), "{source}: {e}");
-    }
+    let e = render(courier.clone(), "journey\n  section S\n    T: 3: 12\n").unwrap_err();
+    assert!(e.contains("array indices"), "{e}");
     render(courier, task).unwrap();
+    // Any other text placement draws tspans; mistyped settings are the defaults.
+    let fallback = json!({"fontFamily": "courier", "journey": {"textPlacement": "old", "boxTextMargin": [], "titleFontSize": []}});
+    render(fallback, "journey\n  title T\n  section S\n    T: 3: Me\n").unwrap();
 }
 
 #[test]
@@ -580,7 +714,6 @@ fn treemap_edge_cases_fail_explicitly() {
             "treemap-beta\n\"A\": 1:::big\nclassDef big font-size:30px\n",
             "label styles other than color",
         ),
-        ("treemap-beta\n\"A  B\": 1\n", "collapsible white space"),
         (&format!("treemap-beta\n\"A\": 1{}\n", "0".repeat(307)), "finite range"),
         (
             "treemap-beta\n\"A\": 1\nclassDef treemapLeafGroup font-size:1000px\n",
@@ -591,6 +724,10 @@ fn treemap_edge_cases_fail_explicitly() {
         let e = render(courier.clone(), source).unwrap_err();
         assert!(e.contains(reason), "{source}: {e}");
     }
+    // White space collapses as SVG text collapses it.
+    let spaced = render(courier.clone(), "treemap-beta\n\"A  B\": 1\n").unwrap();
+    let single = render(courier.clone(), "treemap-beta\n\"A B\": 1\n").unwrap();
+    assert_eq!(spaced.replace("A  B", "A B"), single);
     // An invalid specifier falls back to `,`.
     let svg = render(
         json!({"fontFamily": "courier", "treemap": {"valueFormat": "%%"}}),
@@ -605,13 +742,12 @@ fn treemap_edge_cases_fail_explicitly() {
     )
     .unwrap_err();
     assert!(e.contains("invalid format"), "{e}");
-    // Space-padded values would be measured collapsed.
-    let e = render(
+    // Space-padded values are measured collapsed.
+    render(
         json!({"fontFamily": "courier", "treemap": {"valueFormat": "100d"}}),
         "treemap-beta\n\"A\": 1\n",
     )
-    .unwrap_err();
-    assert!(e.contains("collapsible white space"), "{e}");
+    .unwrap();
     let e = render(
         json!({"fontFamily": "courier", "treemap": {"diagramPadding": 1e300}}),
         "treemap-beta\n\"A\": 1\n",
@@ -712,17 +848,19 @@ fn block_edge_cases_fail_explicitly() {
     for (source, reason) in [
         ("block-beta\na:9223372036854775807 b\n", "block number"),
         ("block-beta\na[\"Hello\"]\nclassDef default font-size:40px\n", "default block class"),
-        (
-            "block-beta\na<[\"Hello\"]>(right)\nstyle a font-size:40px\n",
-            "font styles on block_arrow",
-        ),
-        ("block-beta\na[\"Hello\"]\nstyle a color:red\n", "label styles on block"),
         ("block-beta\na<[\"Hello\"]>(right ) b\na --> b\n", "without a known direction"),
     ] {
         let e = render(source).unwrap_err();
         assert!(e.contains(reason), "{source}: {e}");
     }
     assert!(render("block-beta\na<[\"Hello\"]>(right) b\na --> b\n").is_ok());
+    // Label styles on blocks are not measured.
+    for source in [
+        "block-beta\na<[\"Hello\"]>(right)\nstyle a font-size:40px\n",
+        "block-beta\na[\"Hello\"]\nstyle a color:red\n",
+    ] {
+        render(source).unwrap();
+    }
 }
 
 #[test]
@@ -737,16 +875,20 @@ fn git_graph_edge_cases_follow_mermaid() {
     // securityLevel): markup and `=` are escaped.
     let svg = render(courier.clone(), "gitGraph\n  commit id: \"<b>x=1</b>\"\n").unwrap();
     assert!(svg.contains("&amp;lt;b&amp;gt;x&amp;equals;1"), "{svg}");
-    // Colour limits that `calcColorIndex` would divide by zero with.
+    // Colour limits that `calcColorIndex` would divide by zero with are
+    // 12; mistyped settings are the defaults.
     for (theme, limit) in [("redux", 0), ("redux-color", 1)] {
         let config = json!({"fontFamily": "courier", "theme": theme,
-            "themeVariables": {"THEME_COLOR_LIMIT": limit}});
-        let e = render(config, "gitGraph\n  commit\n  branch b\n  commit\n").unwrap_err();
-        assert!(e.contains("THEME_COLOR_LIMIT"), "{e}");
+            "themeVariables": {"THEME_COLOR_LIMIT": limit, "noteFontWeight": "heavy", "fontSize": "big"},
+            "gitGraph": {"showBranches": "yes", "mainBranchName": 5}});
+        let svg = render(config, "gitGraph\n  commit\n  branch b\n  commit\n").unwrap();
+        assert!(!svg.contains("NaN") && svg.contains(">main<"), "{svg}");
     }
-    // Unmeasurable titles fail instead of leaving the viewBox.
-    let e = render(courier.clone(), "---\ntitle: A  B\n---\ngitGraph\n  commit\n").unwrap_err();
-    assert!(e.contains("white space"), "{e}");
+    // Titles are measured with their white space collapsed.
+    let spaced = render(courier.clone(), "---\ntitle: A  B\n---\ngitGraph\n  commit\n").unwrap();
+    let single = render(courier.clone(), "---\ntitle: A B\n---\ngitGraph\n  commit\n").unwrap();
+    let viewbox = |svg: &str| svg.split("viewBox=\"").nth(1).and_then(|v| v.split('"').next()).map(str::to_owned);
+    assert_eq!(viewbox(&spaced), viewbox(&single));
     // An infinite branch order (`INT` beyond f64) sorts last, as in Mermaid.
     let order = "9".repeat(309);
     let svg = render(courier.clone(), &format!("gitGraph\n  commit\n  branch b order: {order}\n  commit\n")).unwrap();
@@ -768,17 +910,16 @@ fn er_and_requirement_edge_cases_follow_mermaid() {
         s.initialize(Some(&config));
         s.render_svg(source, "a").map_err(|e| format!("{e:?}"))
     };
-    let hand = json!({"fontFamily": "courier", "look": "handDrawn", "handDrawnSeed": 1});
     let err = |r: std::result::Result<String, String>| r.unwrap_err();
-    // Icon labels in handDrawn entities fail only for the missing pack.
-    assert!(err(render(hand.clone(), "erDiagram\nA[\"fa:fa-user X\"]\nB\n")).contains("needs a registered icon pack"));
+    // Icon labels in entities fail for the missing pack.
+    assert!(err(render(json!({"fontFamily": "courier"}), "erDiagram\nA[\"fa:fa-user X\"]\nB\n")).contains("needs a registered icon pack"));
     render(json!({"fontFamily": "courier"}), "erDiagram\nA-background\nA\n").unwrap();
     // `addText`'s undo leaves the div's text content (markup dropped).
     let angled = "erDiagram\nA {\n  type~T~ name \"**&lt;T&gt;** &amp; x\"\n}\n";
     let svg = render(json!({"fontFamily": "courier", "handDrawnSeed": 1}), angled).unwrap();
     assert!(svg.contains(">&lt;T&gt; &amp; x</tspan>"), "{svg}");
     let svg = render(
-        json!({"fontFamily": "courier", "theme": "redux-color", "look": "classic", "handDrawnSeed": 1}),
+        json!({"fontFamily": "courier", "theme": "redux-color", "handDrawnSeed": 1}),
         "requirementDiagram\nrequirement a {\nid: 1\n}\nstyle a stroke:none\n",
     )
     .unwrap();
@@ -792,7 +933,7 @@ fn er_and_requirement_edge_cases_follow_mermaid() {
 
 /// Mindmaps lay out on the tidy tree, never on zonks-flow (`layout:
 /// cose-bilkent` on another family is an alias of zonks-flow);
-/// non-numeric mindmap sizes fail.
+/// non-numeric mindmap sizes are the defaults.
 #[test]
 fn mindmap_layouts_follow_mermaid() {
     let mut s = EngineSession::new(crate::fonts::default());
@@ -810,7 +951,7 @@ fn mindmap_layouts_follow_mermaid() {
     ] {
         let mut s = EngineSession::new(crate::fonts::default());
         s.initialize(Some(&config));
-        assert!(s.render_svg("mindmap\n  root\n", "a").is_err());
+        s.render_svg("mindmap\n  root\n", "a").unwrap();
     }
 }
 
@@ -1047,10 +1188,6 @@ fn treeview_follows_mermaid_and_fails_explicitly() {
             "icon.includes is not a function",
         ),
         (
-            json!({"fontFamily": "courier", "themeVariables": {"treeView": {"labelFontSize": "0px"}}}),
-            "not a positive px size",
-        ),
-        (
             json!({"fontFamily": "courier", "treeView": {"showIcons": true}, "dompurifyConfig": {"FORBID_TAGS": ["path"]}}),
             "custom dompurifyConfig",
         ),
@@ -1059,9 +1196,11 @@ fn treeview_follows_mermaid_and_fails_explicitly() {
         let e = s.outcome("treeView-beta\n file", "probe").error.unwrap();
         assert!(e.message.contains(reason), "{config}: {e:?}");
     }
-    s.initialize(Some(&json!({"fontFamily": "courier", "treeView": {"paddingX": "5"}})));
-    let e = s.outcome("treeView-beta\n file", "probe").error.unwrap();
-    assert!(e.message.contains("non-numeric treeView.paddingX"), "{e:?}");
+    // Mistyped or out-of-range settings are the defaults.
+    s.initialize(Some(
+        &json!({"fontFamily": "courier", "treeView": {"paddingX": "5"}, "themeVariables": {"treeView": {"labelFontSize": "0px"}}}),
+    ));
+    assert!(s.outcome("treeView-beta\n file", "probe").error.is_none());
 }
 #[test]
 fn radar_checks_grammar_configuration_and_session_isolation() {
@@ -1093,10 +1232,9 @@ fn radar_checks_grammar_configuration_and_session_isolation() {
     session.initialize(Some(&json!({"securityLevel": "loose"})));
     let svg = session.outcome(&named, "probe").svg.unwrap();
     assert!(svg.contains("\u{a9} x"), "{svg}");
-    // Strings would concatenate in upstream's arithmetic.
+    // Strings would concatenate in upstream's arithmetic: the default.
     session.initialize(Some(&json!({"radar": {"width": "600"}})));
-    let e = session.outcome(base, "probe").error.unwrap();
-    assert!(e.message.contains("non-numeric radar.width"), "{e:?}");
+    assert!(session.outcome(base, "probe").error.is_none());
     // Any theme, and repeated axes, render as upstream does.
     session.initialize(Some(&json!({"theme": "dark"})));
     let svg = session.outcome(&format!("{base}\naxis A\nticks 40"), "probe").svg.unwrap();
@@ -1378,21 +1516,6 @@ fn doubled_beta_suffixes_detect_but_do_not_render() {
         let error = session.render_svg(head, "d").unwrap_err();
         assert_eq!(error.category, ErrorCategory::UnknownDiagram, "{head}: {error:?}");
     }
-}
-
-#[test]
-fn hand_drawn_architecture_is_the_classic_drawing() {
-    // Mermaid's architecture renderer does not read `look`.
-    let render = |config: Value| {
-        let mut s = EngineSession::new(crate::fonts::default());
-        s.initialize(Some(&config));
-        s.render_svg(
-            "architecture-beta\n  group g(cloud)[G]\n  service a(server)[A] in g\n  service b(disk)[B] in g\n  a:R -- L:b\n",
-            "a",
-        )
-        .unwrap()
-    };
-    assert_eq!(render(json!({"look": "handDrawn"})), render(json!({})));
 }
 
 #[test]

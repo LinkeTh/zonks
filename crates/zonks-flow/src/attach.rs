@@ -14,6 +14,10 @@ use crate::{
 };
 use std::collections::BTreeMap;
 
+/// Where the alignment keeps a closed group side's docks, as fractions of
+/// the side (`alignment::ports`).
+const ALIGNED: (f64, f64) = (0.15, 0.85);
+
 /// What attaching connector ends reads besides the placement: the request,
 /// the hierarchy, the edges' routing facts and the round's repairs.
 #[derive(Clone, Copy)]
@@ -31,8 +35,8 @@ pub(crate) struct Attach<'a> {
 /// the scene so far, each scope's region, the label reservations, the long
 /// connectors' corridors, where edges to open groups dock and each item
 /// side's port order (`docks::PortOrders`).
-pub(crate) struct Placement {
-    pub(crate) geometries: BTreeMap<ScopeId, crate::scope::ScopeGeometry>,
+pub(crate) struct Placement<'a> {
+    pub(crate) geometries: &'a BTreeMap<ScopeId, crate::scope::ScopeGeometry>,
     pub(crate) scene: LayoutScene,
     pub(crate) regions: BTreeMap<ScopeId, Rect>,
     pub(crate) reservations: BTreeMap<EdgeId, LabelReservation>,
@@ -53,7 +57,9 @@ fn item_rect(scene: &LayoutScene, item: Endpoint) -> Rect {
         Endpoint::Group(id) => scene.groups.iter().find(|n| n.id == id).unwrap().bounds,
     }
 }
-pub(crate) fn assign_portals(attach: &Attach<'_>, placement: &mut Placement, align: bool) {
+/// Returns the interior scene index and docks when no portal was placed:
+/// the scene is then the one they were built from, and routing reuses them.
+pub(crate) fn assign_portals(attach: &Attach<'_>, placement: &mut Placement, align: bool) -> Option<(SceneIndex, Docks)> {
     let Attach {
         request,
         h,
@@ -302,14 +308,18 @@ pub(crate) fn assign_portals(attach: &Attach<'_>, placement: &mut Placement, ali
             // where those fit, else as placed) where those fit the side as
             // they are (on it, beside a top title, their lines apart); the
             // peers without a place (an edge to the group itself has no
-            // inner end) take free slots between or beside them.
+            // inner end) take free slots between or beside them. Where they
+            // do not fit, every peer moves the least to fit (an even spread
+            // would take each inner corridor off its portal).
             let kept = peers
                 .iter()
                 .any(|p| border_port(p).is_some())
                 .then(|| {
                     let scale = if horizontal { usable.width } else { usable.height } / virtual_length;
                     let keep = |places: &[(Option<f64>, f64)]| keep_border_places(places, separation, spacing, scale, to_real);
-                    keep(&docked).or_else(|| keep(&places))
+                    keep(&docked)
+                        .or_else(|| keep(&places))
+                        .or_else(|| nearest_border_places(&docked, spacing))
                 })
                 .flatten();
             if kept.is_some() {
@@ -321,7 +331,7 @@ pub(crate) fn assign_portals(attach: &Attach<'_>, placement: &mut Placement, ali
                     .collect();
                 spreads.push((id, side, marker_width, even));
             }
-            kept.or_else(|| crate::alignment::ports(&wanted, 0.15, 0.85, spacing))
+            kept.or_else(|| crate::alignment::ports(&wanted, ALIGNED.0, ALIGNED.1, spacing))
         } else {
             None
         };
@@ -332,8 +342,10 @@ pub(crate) fn assign_portals(attach: &Attach<'_>, placement: &mut Placement, ali
     }
     // The parent sized the gap beyond a side for the places its ordering
     // predicted (`ordering::port_offsets`), an even spread where it predicts
-    // no border-port place: where the kept places need more tracks than
-    // that gap holds, and the even spread needs fewer, take the spread.
+    // no border-port place (the ports' places as the child left them,
+    // `position::track_demand`, which a kept place can leave onto a dock's
+    // line): where the kept places need more tracks than that gap
+    // holds, and the even spread needs fewer, take the spread.
     // Only connectors to the next layer's items cross that one gap.
     let slot_of: BTreeMap<PortalId, usize> = (assignments.iter().enumerate()).map(|(j, (p, _))| (p.id, j)).collect();
     for (id, side, marker, even) in spreads {
@@ -400,6 +412,7 @@ pub(crate) fn assign_portals(attach: &Attach<'_>, placement: &mut Placement, ali
             position,
         });
     }
+    index.zip(interior).filter(|_| scene.portals.is_empty())
 }
 
 /// The places of a closed group side's peers (virtual fractions, in their
@@ -456,6 +469,38 @@ pub(crate) fn keep_border_places(
         run_start = i + 1;
     }
     Some(out)
+}
+
+/// The places of a closed group side's peers where `keep_border_places`
+/// finds no room for them as they are: the peers without a place share
+/// their free runs evenly, then every peer moves the least
+/// (`alignment::ports`) to lie `spacing` apart on the axis. A crowded run
+/// shifts its neighbours a little; the other border ports stay on their
+/// inner corridors instead of the whole side spreading anew. The docks keep
+/// within the alignment's [0.15, 0.85] (`ALIGNED`), widened only to the
+/// border places themselves: a peer without a place does not move into a
+/// corner.
+pub(crate) fn nearest_border_places(places: &[(Option<f64>, f64)], spacing: f64) -> Option<Vec<f64>> {
+    let fixed = places.iter().filter(|p| p.0.is_some()).map(|&(_, wanted)| wanted);
+    let lowest = fixed.clone().fold(ALIGNED.0, f64::min);
+    let highest = fixed.fold(ALIGNED.1, f64::max);
+    let mut preferred: Vec<f64> = places.iter().map(|&(_, wanted)| wanted).collect();
+    let mut run_start = 0;
+    let mut low = lowest;
+    for i in 0..=places.len() {
+        let high = match places.get(i) {
+            Some(&(None, _)) => continue,
+            Some(&(Some(_), wanted)) => wanted,
+            None => highest,
+        };
+        let step = (high - low) / (i - run_start + 1) as f64;
+        for (k, slot) in preferred[run_start..i].iter_mut().enumerate() {
+            *slot = low + step * (k + 1) as f64;
+        }
+        low = high;
+        run_start = i + 1;
+    }
+    crate::alignment::ports(&preferred, lowest, highest, spacing)
 }
 
 /// Moves each edge to an open group itself along the group's border to
@@ -722,6 +767,9 @@ pub(crate) fn align_labels(attach: &Attach<'_>, placement: &mut Placement, docks
         // The crossings where the label stands are counted once a move
         // is weighed against them.
         let mut score = (None, blocked(&label), crate::alignment::label_cost(&label, a, b, c));
+        let d = h[label.scope].direction;
+        let conflicts = |own: Option<&[Point]>| own.map_or(0, |own| sketches.bend_conflicts(own, edge, d, c));
+        let conflicting = conflicts(sketch(docks, segment, corridor, Some(&label)).as_deref());
         // The label stays in its owner's box and out of other boxes.
         let owner = h.edge_plan(edge).unwrap().owner;
         let hosts = crate::border::LabelHosts::new(h, owner);
@@ -753,6 +801,14 @@ pub(crate) fn align_labels(attach: &Attach<'_>, placement: &mut Placement, docks
                     .values()
                     .any(|other| other.edge != edge && other.envelope.inflate(c).overlaps(rect))
                 || markers.iter().any(|(_, r)| r.overlaps(rect))
+                // Labels share their item rank with the dummies passing
+                // them: nor onto another connector's dummy, which its lane
+                // would have to leave.
+                || corridors.iter().any(|(&(s, e), points)| {
+                    s == label.scope
+                        && e != edge
+                        && points.iter().any(|&p| rect.contains(p))
+                })
             {
                 continue;
             }
@@ -795,6 +851,11 @@ pub(crate) fn align_labels(attach: &Attach<'_>, placement: &mut Placement, docks
             let standing = *score
                 .0
                 .get_or_insert_with(|| sketch(docks, segment, corridor, Some(&label)).map_or(0, |own| crossings(&own)));
+            // A bend moved into a gap where other connectors bend across the
+            // same span needs a track the gap's size did not count.
+            if conflicts(own.as_deref()) > conflicting {
+                continue;
+            }
             if cost.0 > standing || cost.0 == standing && (cost.1 > score.1 || cost.1 == score.1 && cost.2 + EPSILON >= score.2) {
                 continue;
             }
@@ -887,6 +948,30 @@ impl Sketches {
                 if piece.edge != edge && b[2] >= a[0] && a[1] <= b[3] && b[1] <= a[3] {
                     count += usize::from(crate::geometry::segments_cross(w[0], w[1], piece.from, piece.to));
                 }
+            }
+        }
+        count
+    }
+    /// The other connectors' pieces that bend in the same rank gap as a
+    /// bending piece of `own` and overlap it across the flow: each pair
+    /// needs a track of its own there, which the gap was sized without
+    /// when a moved label shifts the bend into it.
+    fn bend_conflicts(&self, own: &[Point], edge: EdgeId, d: Direction, c: f64) -> usize {
+        let span = |p: Point, q: Point| {
+            let (a, b) = (crate::channel::to_frame(d, p), crate::channel::to_frame(d, q));
+            ((a.0.min(b.0), a.0.max(b.0)), (a.1.min(b.1), a.1.max(b.1)))
+        };
+        let bending = |p: Point, q: Point| {
+            let (x, along) = span(p, q);
+            (x.1 - x.0 > c).then_some((x, along))
+        };
+        let mut count = 0;
+        for w in own.windows(2) {
+            let Some((x, along)) = bending(w[0], w[1]) else { continue };
+            for piece in self.0.iter().filter(|piece| piece.edge != edge) {
+                let Some((y, other)) = bending(piece.from, piece.to) else { continue };
+                let overlap = |a: (f64, f64), b: (f64, f64)| a.0.max(b.0) < a.1.min(b.1);
+                count += usize::from(overlap(x, y) && overlap(along, other));
             }
         }
         count

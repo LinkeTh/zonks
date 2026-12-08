@@ -176,11 +176,13 @@ pub(crate) fn sided(graph: &MeasuredGraph, options: &LayoutOptions, h: &Hierarch
         .filter(|(e, _)| matches!(e, Endpoint::Node(_)))
         .map(|(_, &r)| r)
         .collect();
-    let mut sided = graph.clone();
-    let mut changed = false;
-    for e in &mut sided.semantic.edges {
+    let mut sided = None;
+    for (i, e) in graph.semantic.edges.iter().enumerate() {
+        if e.source == e.target || (e.source_side.is_some() && e.target_side.is_some()) {
+            continue;
+        }
         let (a, b) = (placed.items[&e.source], placed.items[&e.target]);
-        if e.source == e.target || a.contains_rect(b) || b.contains_rect(a) {
+        if a.contains_rect(b) || b.contains_rect(a) {
             continue;
         }
         let toward = |low: f64, high: f64, before: Side, after: Side| if high <= low { before } else { after };
@@ -198,14 +200,11 @@ pub(crate) fn sided(graph: &MeasuredGraph, options: &LayoutOptions, h: &Hierarch
         } else {
             (horizontal, vertical.opposite())
         };
-        for (side, wanted) in [(&mut e.source_side, source), (&mut e.target_side, target)] {
-            if side.is_none() {
-                *side = Some(wanted);
-                changed = true;
-            }
-        }
+        let edge = &mut sided.get_or_insert_with(|| graph.clone()).semantic.edges[i];
+        edge.source_side.get_or_insert(source);
+        edge.target_side.get_or_insert(target);
     }
-    Ok(changed.then_some(sided))
+    Ok(sided)
 }
 
 /// What [`boxes`] placed: every item's box and every scope's frame
@@ -228,13 +227,15 @@ fn boxes(
 ) -> Result<Placed, LayoutError> {
     let spacing = options.cells;
     let clear = options.edge_clearance;
-    let source: BTreeMap<Endpoint, &CellPlacement> = graph.semantic.cells.iter().map(|c| (c.item, c)).collect();
-    let order: BTreeMap<Endpoint, usize> = graph.semantic.cells.iter().enumerate().map(|(i, c)| (c.item, i)).collect();
     let mut scope_of = BTreeMap::new();
     for s in &h.scopes {
         for &child in &s.children {
             scope_of.insert(child, s.id);
         }
+    }
+    let mut scope_cells = vec![vec![]; h.scopes.len()];
+    for &cell in &graph.semantic.cells {
+        scope_cells[scope_of[&cell.item].0 as usize].push(cell);
     }
     // Edges between two children of one scope (self-loops aside): their
     // ends, measured label and the room a straight connector between them
@@ -293,7 +294,7 @@ fn boxes(
         });
         let specs = |at: Side| ends.get(&(item, at)).map_or(&[][..], Vec::as_slice);
         let side = crate::spacing::grid_loop_side(&|at| specs(at).len() - loops_on.get(&(item, at)).copied().unwrap_or(0), &|at| {
-            crate::spacing::side_load(&node.shape, node.size, at, specs(at), &pair, clear, false)
+            crate::spacing::side_load(&node.shape, node.size, at, specs(at), &pair, clear, false, &repairs.diagonals)
         });
         ends.entry((item, side)).or_default().extend(pair);
         *loops_on.entry((item, side)).or_default() += 1;
@@ -315,6 +316,13 @@ fn boxes(
         let arrowhead = ends[&(item, side)].iter().map(|p| p.marker.length).fold(0.0, f64::max);
         crate::spacing::set_max(room.entry(item).or_default(), side, arrowhead + 5.0 * clear + extent);
     }
+    // A hidden loop has no dock. Keep a margin beside its cell so its label
+    // can clear the bottom portal corridor even when the scope has one column.
+    for edge in graph.semantic.edges.iter().filter(|e| !e.visible && e.source == e.target) {
+        if let Some(size) = graph.edge(edge.id).label {
+            spacing::set_max(room.entry(edge.source).or_default(), Side::Right, size.width + 6.0 * clear);
+        }
+    }
     // Each item's box in its parent's frame, and each scope's size.
     let mut local = BTreeMap::<Endpoint, Rect>::new();
     let mut frames = BTreeMap::<ScopeId, Size>::new();
@@ -322,9 +330,7 @@ fn boxes(
     for id in h.postorder() {
         let s = &h[id];
         let group = s.group.map(|g| graph.group(g));
-        let mut items: Vec<CellPlacement> = s.children.iter().map(|e| *source[e]).collect();
-        items.sort_by_key(|c| order[&c.item]);
-        let cells = resolve(&items, spacing.columns)?;
+        let cells = resolve(&scope_cells[id.0 as usize], spacing.columns)?;
         let size = |e: Endpoint| match e {
             Endpoint::Node(n) => {
                 let m = graph.node(n);
@@ -336,17 +342,22 @@ fn boxes(
             Endpoint::Group(g) => frames[&h.scope(Some(g))],
         };
         let links = links.get(&id).map_or(&[][..], Vec::as_slice);
-        // The room a connector between `a` and `b` needs along it, its
-        // label's along `height` (not Mermaid's).
-        let need = |a: Endpoint, b: Endpoint, height: bool| {
-            (links.iter())
-                .filter(|l| (l.0, l.1) == (a, b) || (l.0, l.1) == (b, a))
-                .map(|&(_, _, label, straight)| {
-                    let along = label.map_or(0.0, |s| if height { s.height } else { s.width });
-                    straight + if label.is_some() { along + 2.0 * clear } else { 0.0 }
-                })
-                .fold(0.0, f64::max)
+        let cell_of: BTreeMap<Endpoint, (i64, i64)> = cells
+            .iter()
+            .flat_map(|(&cell, stack)| stack.items.iter().map(move |&(e, _)| (e, cell)))
+            .collect();
+        // A straight connector needs both stubs and, for a labelled one, its carrier.
+        let need = |straight: f64, label: Option<Size>, vertical: bool| {
+            straight + label.map_or(0.0, |s| (if vertical { s.height } else { s.width }) + 2.0 * clear)
         };
+        let pair = |a: Endpoint, b: Endpoint| (a.min(b), a.max(b));
+        let mut stacked = BTreeMap::<_, f64>::new();
+        for &(a, b, label, straight) in links {
+            if cell_of[&a] == cell_of[&b] {
+                let gap = stacked.entry(pair(a, b)).or_default();
+                *gap = gap.max(need(straight, label, true));
+            }
+        }
         let mut widths = BTreeMap::<i64, f64>::new();
         let mut heights = BTreeMap::<i64, f64>::new();
         let mut stacks = BTreeMap::new();
@@ -355,7 +366,7 @@ fn boxes(
             let sizes: Vec<_> = stack.items.iter().map(|&(e, _)| size(e)).collect();
             let width = sizes.iter().map(|s| s.width).fold(0.0, f64::max);
             let between: Vec<f64> = (stack.items.windows(2))
-                .map(|w| spacing.cell_gap.max(need(w[0].0, w[1].0, true)))
+                .map(|w| spacing.cell_gap.max(stacked.get(&pair(w[0].0, w[1].0)).copied().unwrap_or_default()))
                 .collect();
             let height = sizes.iter().map(|s| s.height).sum::<f64>() + between.iter().sum::<f64>();
             stack_gaps.insert((row, column), between);
@@ -369,25 +380,21 @@ fn boxes(
         // tracks widens the gap between them to its span. zonks-flow
         // widens it to the room its connector needs where that is more:
         // the docking stubs and markers, and a label's carrier.
-        let cell_of: BTreeMap<Endpoint, (i64, i64)> = cells
-            .iter()
-            .flat_map(|(&cell, stack)| stack.items.iter().map(move |&(e, _)| (e, cell)))
-            .collect();
         let mut row_gaps = BTreeMap::<i64, f64>::new();
         let mut column_gaps = BTreeMap::<i64, f64>::new();
         let widen = |gaps: &mut BTreeMap<i64, f64>, track: i64, gap: f64| {
             let g = gaps.entry(track).or_default();
             *g = g.max(gap);
         };
-        for &(a, b, label, _) in links {
+        for &(a, b, label, straight) in links {
             let ((ra, ca), (rb, cb)) = (cell_of[&a], cell_of[&b]);
             if ra == rb && consecutive(ca, cb, &widths) {
-                widen(&mut column_gaps, ca.min(cb), need(a, b, false));
+                widen(&mut column_gaps, ca.min(cb), need(straight, label, false));
                 if let Some(label) = label.filter(|l| cross_fits(ra, l.height, &heights, spacing.row_gap)) {
                     widen(&mut column_gaps, ca.min(cb), label.width + LABEL_SPAN);
                 }
             } else if ca == cb && consecutive(ra, rb, &heights) {
-                widen(&mut row_gaps, ra.min(rb), need(a, b, true));
+                widen(&mut row_gaps, ra.min(rb), need(straight, label, true));
                 if let Some(label) = label.filter(|l| cross_fits(ca, l.width, &widths, spacing.column_gap)) {
                     widen(&mut row_gaps, ra.min(rb), label.height + LABEL_SPAN);
                 }
@@ -529,7 +536,7 @@ fn boxes(
 fn labelled_heights(graph: &MeasuredGraph, h: &Hierarchy, id: ScopeId, clear: f64) -> Option<(f64, f64)> {
     let mut found = None::<(f64, f64)>;
     for (p, e) in h.edges.iter().zip(&graph.semantic.edges) {
-        if !e.visible || h.layout_owner(p) != id {
+        if h.layout_owner(p) != id {
             continue;
         }
         if let Some(size) = graph.edge(e.id).label {

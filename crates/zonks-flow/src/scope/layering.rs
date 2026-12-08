@@ -59,21 +59,39 @@ pub(super) fn layer(cx: &Scope<'_>, ranked: Ranked) -> Result<Layering, LayoutEr
         border: IxVec::filled(terms.len(), None),
         separation: vec![],
         transits: IxVec::new(),
-        // Transits need room for two lines' clearance, and at least a part
-        // of the node gap so that long-edge bundles stay readable.
-        transit_gaps: cx.large.then(|| {
-            let lines = 2.0 * cx.clearance;
-            ((0.4 * cx.gap).max(lines), (0.6 * cx.gap).max(lines))
-        }),
         line_room: IxVec::new(),
         ports: IxVec::new(),
-        large: cx.large,
+        held_ports: IxVec::new(),
         lanes: IxVec::from_raw(clusters.lanes.clone()),
     };
     ranks.truncate(n);
     let anchors = anchor_open_ends(cx, &clusters, &segment_arc, &mut arcs, &mut layered, &mut ranks);
     let ports = border_ports(cx, &mut segment_arc, &mut arcs, &mut layered, &mut ranks);
     let label_vertex = label_vertices(cx, &clusters, &arcs, &ranks, &mut layered);
+    // A hidden loop or boundary link may have no rank arc. Its text still
+    // needs a vertex inside its owner, including a shared layer or lane.
+    let mut hidden_labels = BTreeMap::new();
+    for (segment, arc) in scope.segments.iter().zip(&segment_arc) {
+        if arc.is_some() {
+            continue;
+        }
+        let edge = graph.semantic_edge(segment.edge).expect("validated edge");
+        if edge.visible || !owns_label(cx, edge) {
+            continue;
+        }
+        let plan = h.edge_plan(edge.id).expect("validated edge");
+        let owner = clusters.of_scope(plan.owner);
+        let anchor = [segment.source, segment.target]
+            .into_iter()
+            .filter_map(|end| h.project(id, end))
+            .find_map(|item| terms.iter().position(|&t| t == Terminal::Item(item)));
+        let rank = anchor
+            .map(|i| ranks[i])
+            .or_else(|| owner.map(|c| clusters.spans[c.index()].0))
+            .unwrap_or(0);
+        let size = graph.edge(edge.id).label.expect("owned label");
+        hidden_labels.insert(edge.id, push_label(&mut layered, size, direction, rank, owner));
+    }
     let mut occupied: Vec<i64> = layered.nodes.iter().map(|n| n.rank).collect();
     occupied.sort_unstable();
     occupied.dedup();
@@ -112,6 +130,7 @@ pub(super) fn layer(cx: &Scope<'_>, ranked: Ranked) -> Result<Layering, LayoutEr
         layered,
         anchors,
         label_vertex,
+        hidden_labels,
         occupied,
         reservations,
         arc_links,
@@ -154,8 +173,23 @@ fn border_ports(
         ..
     } = *cx;
     let mut ports = vec![];
-    if !cx.o.nested() || scope.group.is_none() {
+    let Some(group) = scope.group.filter(|_| cx.o.nested()) else {
         return ports;
+    };
+    // Whether the outgoing and the incoming side take a visible edge to the
+    // group itself (`Layered::held_ports`).
+    let mut held = [false; 2];
+    for portal in h.portals.iter().filter(|p| p.group == group && p.kind == PortalKind::GroupEndpoint) {
+        if !graph.semantic_edge(portal.edge).is_some_and(|e| e.visible) {
+            continue;
+        }
+        if let spacing::PortalFace::Side(side) = spacing::portal_face(h, repairs, cx.faces, portal) {
+            if side == direction.incoming() {
+                held[1] = true;
+            } else if side == direction.outgoing() {
+                held[0] = true;
+            }
+        }
     }
     let n = layered.semantic_count;
     let (Some(&first), Some(&last)) = (ranks[..n].iter().min(), ranks[..n].iter().max()) else {
@@ -206,6 +240,15 @@ fn border_ports(
             layered.border.push(None);
             layered.ports.resize(vertex.index(), false);
             layered.ports.push(true);
+            layered.held_ports.resize(vertex.index(), false);
+            // An edge to a group itself docks in a free slot, and a link at
+            // a closed child at an even slot of its side
+            // (`ordering::port_offsets`), not at the offset placement sees:
+            // their ports are held too.
+            let to_group = matches!(edge.source, Endpoint::Group(_))
+                || matches!(edge.target, Endpoint::Group(_))
+                || matches!(scope.items[inner], Endpoint::Group(_));
+            layered.held_ports.push(held[usize::from(start)] || to_group);
             // Neighbouring ports keep their markers and a clearance each
             // apart, as portal assignment spaces them.
             let measured = graph.edge(segment.edge);
@@ -377,9 +420,11 @@ fn label_vertices(
         let (low, high) = (ranks[a.source], ranks[a.target]);
         // Arcs end on vertices (their items' or anchors').
         let (source, target) = (VertexIx::new(a.source), VertexIx::new(a.target));
-        let rank = clusters.label_rank(layered.cluster[source], layered.cluster[target], low, high);
+        // The label-ranked layering puts the label on an item rank (as ELK's
+        // label dummies share layers with nodes): no layer of its own for
+        // every connector to cross.
+        let rank = clusters.label_rank(layered.cluster[source], layered.cluster[target], low, high, cx.variant.label_ranks);
         debug_assert!(low < rank && rank < high);
-        label_vertex[k] = Some(layered.nodes.next_index());
         // The label belongs to its edge's owner: inside an open owner's box.
         // In lane mode an edge between lanes is owned by the layout itself,
         // whose every vertex lies in a lane: its label stays in the lane its
@@ -391,19 +436,25 @@ fn label_vertices(
                 .copied(),
             owner => owner,
         };
-        layered.cluster.push(owner);
-        layered.border.push(None);
-        layered.nodes.push(WorkNode {
-            size: if direction.horizontal() {
-                Size::new(size.height, size.width)
-            } else {
-                size
-            },
-            rank,
-            original: None,
-        });
+        label_vertex[k] = Some(push_label(layered, size, direction, rank, owner));
     }
     label_vertex
+}
+
+fn push_label(layered: &mut Layered, size: Size, direction: Direction, rank: i64, owner: Option<ClusterIx>) -> VertexIx {
+    let v = layered.nodes.next_index();
+    layered.cluster.push(owner);
+    layered.border.push(None);
+    layered.nodes.push(WorkNode {
+        size: if direction.horizontal() {
+            Size::new(size.height, size.width)
+        } else {
+            size
+        },
+        rank,
+        original: None,
+    });
+    v
 }
 
 /// Links for each arc, sparse across empty rank intervals: numeric minimum

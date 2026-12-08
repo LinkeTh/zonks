@@ -5,7 +5,7 @@ mod builder;
 mod parser;
 
 use crate::output::dom::{Dom, NodeId, num};
-use anyhow::{Context, Result, bail};
+use anyhow::Result;
 use builder::{Config, Layout, axis_labels, borders, points, quadrants};
 use serde_json::Value;
 
@@ -171,11 +171,11 @@ struct Label {
     rotation: f64,
 }
 
-fn theme(tv: &Value, key: &str) -> Result<String> {
+/// `themeVariables[key]` as `String(value)` writes it (absent is empty).
+fn theme(tv: &Value, key: &str) -> String {
     match tv.get(key) {
-        Some(Value::String(s)) => Ok(s.clone()),
-        Some(Value::Number(n)) => Ok(num(n.as_f64().context("number")?)),
-        other => bail!("unsupported themeVariables.{key} {other:?}"),
+        Some(Value::Number(n)) => n.as_f64().map(num).unwrap_or_default(),
+        other => other.map(crate::config::js::string).unwrap_or_default(),
     }
 }
 
@@ -241,8 +241,8 @@ pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfi
     let points = points(&db, &c, tv, &l)?;
     let quadrants = quadrants(&db, &c, tv, &l)?;
     let axis = axis_labels(&db, &c, tv, &l)?;
-    let ext = theme(tv, "quadrantExternalBorderStrokeFill")?;
-    let int = theme(tv, "quadrantInternalBorderStrokeFill")?;
+    let ext = theme(tv, "quadrantExternalBorderStrokeFill");
+    let int = theme(tv, "quadrantInternalBorderStrokeFill");
     let borders = borders(&c, &l, &ext, &int);
 
     // The DOM.
@@ -270,7 +270,7 @@ pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfi
     if l.show_title {
         let l = Label {
             text: db.title.clone(),
-            fill: theme(tv, "quadrantTitleFill")?,
+            fill: theme(tv, "quadrantTitleFill"),
             x: c.chart_width / 2.0,
             y: c.title_padding,
             font_size: c.title_font_size,

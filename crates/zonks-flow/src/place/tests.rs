@@ -103,10 +103,9 @@ fn local_merge_decisions_match_full_compaction() {
             border: IxVec::new(),
             separation: vec![],
             transits: IxVec::new(),
-            transit_gaps: None,
             line_room: IxVec::new(),
             ports: IxVec::new(),
-            large: false,
+            held_ports: IxVec::new(),
             lanes: IxVec::new(),
         };
         for (li, layer) in g.layers.as_raw_mut().iter_mut().enumerate() {
@@ -186,10 +185,9 @@ fn singletons(n: usize, separation: Vec<(usize, usize, f64)>) -> Layered {
         border: IxVec::filled(n, None),
         separation: separation.into_iter().map(|(a, b, d)| self::separation(v(a), v(b), d)).collect(),
         transits: IxVec::new(),
-        transit_gaps: None,
         line_room: IxVec::new(),
         ports: IxVec::new(),
-        large: false,
+        held_ports: IxVec::new(),
         lanes: IxVec::new(),
     }
 }
@@ -259,42 +257,6 @@ fn merges_around_tolerated_cycles_match_full_compaction() {
     let g = singletons(n, (0..n - 1).map(|i| (i, i + 1, 0.75 * EPSILON)).collect());
     check_merge(&g, n - 1, 0, 0.0);
 }
-#[test]
-fn transits_of_the_large_structure_use_their_own_gaps() {
-    // Vertices 0 and 1 are transits, 2 a node; anchors and other
-    // zero-size vertices are no transits.
-    let mut g = Layered {
-        nodes: vec![
-            WorkNode {
-                size: Size::default(),
-                rank: 0,
-                original: None,
-            };
-            4
-        ]
-        .into(),
-        links: vec![],
-        layers: vec![vec![v(0), v(1), v(2), v(3)]].into(),
-        precedence: vec![],
-        semantic_count: 0,
-        cross_clearance: IxVec::filled(4, (0.0, 0.0)),
-        clusters: IxVec::new(),
-        cluster: IxVec::filled(4, None),
-        border: IxVec::filled(4, None),
-        separation: vec![],
-        transits: vec![true, true].into(),
-        transit_gaps: None,
-        line_room: IxVec::new(),
-        ports: IxVec::new(),
-        large: false,
-        lanes: IxVec::new(),
-    };
-    assert_eq!(pair_gap(&g, v(0), v(1), 50.0), 50.0);
-    g.transit_gaps = Some((20.0, 30.0));
-    assert_eq!(pair_gap(&g, v(0), v(1), 50.0), 20.0);
-    assert_eq!(pair_gap(&g, v(1), v(2), 50.0), 30.0);
-    assert_eq!(pair_gap(&g, v(2), v(3), 50.0), 50.0);
-}
 use super::*;
 
 /// Vertex `i` of a test graph.
@@ -310,7 +272,36 @@ fn separation(before: VertexIx, after: VertexIx, distance: f64) -> Separation {
 }
 #[test]
 fn all_candidates_respect_width_and_port_constraints() {
-    let g = Layered {
+    let g = two_layers();
+    for x in candidates(&g, 20.0, None).unwrap() {
+        assert!(x[v(1)] - x[v(0)] >= 75.0 - EPSILON);
+        assert!(x[v(3)] - x[v(2)] >= 117.5 - EPSILON);
+        assert!((x[v(0)] + 12.0 - x[v(2)] + 10.0).abs() < EPSILON);
+    }
+}
+
+/// `straightest` takes, of its parity, the variant with the fewest bent
+/// links, with that variant's own coordinates.
+#[test]
+fn the_straightest_variant_bends_fewest_links_of_its_parity() {
+    let g = two_layers();
+    let all = candidates(&g, 20.0, None).unwrap();
+    let bent = |x: &IxVec<VertexIx, f64>| {
+        (g.links.iter())
+            .filter(|e| (x[e.source] + e.source_offset - x[e.target] - e.target_offset).abs() > EPSILON)
+            .count()
+    };
+    for parity in [None, Some(0), Some(1)] {
+        let (k, x, _) = straightest(&g, 20.0, parity).unwrap();
+        assert!(parity.is_none_or(|p| k % 2 == p), "{parity:?}: {k}");
+        assert!(x.iter().zip(all[k].iter()).all(|(a, b)| (a - b).abs() < EPSILON));
+        let eligible = (0..4).filter(|j| parity.is_none_or(|p| j % 2 == p));
+        assert!(eligible.into_iter().all(|j| bent(&x) <= bent(&all[j])), "{parity:?}: {k}");
+    }
+}
+
+fn two_layers() -> Layered {
+    Layered {
         nodes: vec![
             WorkNode {
                 size: Size::new(90.0, 30.0),
@@ -361,10 +352,5 @@ fn all_candidates_respect_width_and_port_constraints() {
         cluster: IxVec::filled(4, None),
         border: IxVec::filled(4, None),
         ..Default::default()
-    };
-    for x in candidates(&g, 20.0, None).unwrap() {
-        assert!(x[v(1)] - x[v(0)] >= 75.0 - EPSILON);
-        assert!(x[v(3)] - x[v(2)] >= 117.5 - EPSILON);
-        assert!((x[v(0)] + 12.0 - x[v(2)] + 10.0).abs() < EPSILON);
     }
 }

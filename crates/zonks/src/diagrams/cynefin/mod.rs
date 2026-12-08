@@ -2,7 +2,7 @@
 //! (`parser.rs`), drawn as `cynefinRenderer.ts` does with the
 //! boundaries of `cynefinBoundaries.ts`.
 use crate::output::dom::{Dom, num};
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 
 mod parser;
@@ -123,12 +123,10 @@ fn confusion(cx: f64, cy: f64, rx: f64, ry: f64) -> String {
     .join(" ")
 }
 
-fn theme_string(t: &Value, key: &str) -> Result<String> {
-    match t.get(key) {
-        Some(Value::String(s)) => Ok(s.clone()),
-        Some(Value::Number(n)) => Ok(num(n.as_f64().context("number")?)),
-        other => bail!("unsupported themeVariables.cynefin.{key} {other:?}"),
-    }
+/// `themeVariables.cynefin.<key>` as `String(value)` writes it (absent is
+/// empty).
+fn theme_string(t: &Value, key: &str) -> String {
+    t.get(key).map(crate::config::js::string).unwrap_or_default()
 }
 
 pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfig, fonts: &crate::fonts::RenderFonts) -> Result<String> {
@@ -143,21 +141,12 @@ pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfi
     let transitions: Vec<(String, String, Option<String>)> = db.transitions.into_iter().map(|t| (t.from, t.to, t.label)).collect();
 
     let cc = &cfg["cynefin"];
-    let n = |key: &str, default: f64| -> Result<f64> {
-        match cc.get(key) {
-            None | Some(Value::Null) => Ok(default),
-            Some(Value::Number(v)) => v.as_f64().context("number"),
-            Some(other) => bail!("non-numeric cynefin.{key} {other} is not implemented"),
-        }
-    };
-    let width = n("width", 800.0)?;
-    let height = n("height", 600.0)?;
-    let padding = n("padding", 40.0)?;
-    let amplitude = match cc.get("boundaryAmplitude") {
-        None | Some(Value::Null) => None,
-        Some(Value::Number(v)) => Some(v.as_f64().context("number")?),
-        Some(other) => bail!("non-numeric cynefin.boundaryAmplitude {other} is not implemented"),
-    };
+    // A value that is not a number is the default.
+    let n = |key: &str, default: f64| crate::config::number_or(cc.get(key), default);
+    let width = n("width", 800.0);
+    let height = n("height", 600.0);
+    let padding = n("padding", 40.0);
+    let amplitude = cc.get("boundaryAmplitude").and_then(Value::as_f64);
     let descriptions = cc.get("showDomainDescriptions").is_none_or(crate::config::js::truthy);
     let use_max_width = match cc.get("useMaxWidth") {
         None | Some(Value::Null) => true,
@@ -172,10 +161,7 @@ pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfi
     let theme = &tv["cynefin"];
     ensure!(theme.is_object(), "themeVariables.cynefin is required");
     let bg = |domain: &str| theme_string(theme, &format!("{domain}Bg"));
-    let item_size = match theme.get("itemFontSize") {
-        Some(Value::Number(v)) => v.as_f64().context("number")?,
-        other => bail!("unsupported themeVariables.cynefin.itemFontSize {other:?}"),
-    };
+    let item_size = crate::config::number_or(theme.get("itemFontSize"), 12.0);
     let family = tv["fontFamily"].as_str().context("themeVariables.fontFamily")?;
     let book = fonts.book()?;
     let item_font = book.font_or_standard(family, 400, false, item_size)?;
@@ -217,7 +203,7 @@ pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfi
             ("y", num(y)),
             ("width", num(w)),
             ("height", num(h)),
-            ("fill", bg(d)?),
+            ("fill", bg(d)),
             ("fill-opacity", "0.4".into()),
             ("stroke", "none".into()),
         ] {
@@ -241,7 +227,7 @@ pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfi
     let p = dom.append(g, "path");
     dom.attr(p, "class", "cynefinConfusion");
     dom.attr(p, "d", confusion(width / 2.0, height / 2.0, width * 0.15, height * 0.15));
-    dom.attr(p, "fill", bg("confusion")?);
+    dom.attr(p, "fill", bg("confusion"));
     dom.attr(p, "fill-opacity", "0.5");
     // 5. Labels.
     let labels = dom.append(g, "g");
@@ -329,7 +315,7 @@ pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfi
         } else {
             cy + if descriptions { 25.0 } else { 15.0 }
         };
-        let fill = bg(d)?;
+        let fill = bg(d);
         for (i, label) in shown.iter().enumerate() {
             let y = start + i as f64 * (ITEM_HEIGHT + 4.0);
             badge(&mut dom, label, cx, y, "cynefinItem", &fill, "0.95")?;

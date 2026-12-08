@@ -8,7 +8,8 @@ use std::path::PathBuf;
     version,
     about = "Render Mermaid diagrams to SVG or PNG, natively (no browser, no JavaScript)",
     long_about = "Render Mermaid diagrams to SVG or PNG, natively (no browser, no JavaScript).\n\n\
-        Inputs follow Mermaid's syntax; what the engine does not implement fails explicitly.\n\
+        Inputs follow Mermaid's syntax; what the engine does not implement falls back\n\
+        where it can and fails explicitly otherwise.\n\
         Set SOURCE_DATE_EPOCH (seconds; empty: unset) to pin the clock that date-relative output reads\n\
         (gantt's today marker)."
 )]

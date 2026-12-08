@@ -2,8 +2,8 @@
 use super::{Activation, Font, L, LINE_TYPES, LoopWidth, Msg, MsgModel, NoteModel, Renderer, get_max, get_min, js_key_order};
 use crate::diagrams::sequence::conf::FontConf;
 use crate::diagrams::sequence::db::Placement;
-use crate::diagrams::sequence::svg_draw::{RActor, actor_stack_height, has_katex};
-use anyhow::{Context, Result, ensure};
+use crate::diagrams::sequence::svg_draw::{RActor, actor_stack_height};
+use anyhow::{Context, Result};
 use std::borrow::Cow;
 use std::collections::HashMap;
 
@@ -56,7 +56,6 @@ impl Renderer<'_> {
             } else {
                 Cow::Borrowed(msg.message.as_str())
             };
-            ensure!(!has_katex(&wrapped), "KaTeX in sequence messages is not implemented");
             let width = self.font_dims(&wrapped, font)?.0 + 2.0 * c.wrap_padding;
             let from = msg.from.clone().unwrap_or_default();
             let undefined = || "undefined".to_owned();
@@ -105,19 +104,14 @@ impl Renderer<'_> {
             if a.wrap {
                 a.description = self.wrap(&a.description, c.width - 2.0 * c.wrap_padding, Font::Actor)?;
             }
-            ensure!(!has_katex(&a.description), "KaTeX in sequence actors is not implemented");
             let (w, h, _) = self.font_dims(&a.description, Font::Actor)?;
             a.width = if a.wrap {
                 c.width
             } else {
                 get_max(&[c.width, w + 2.0 * c.wrap_padding])
             };
-            if c.look == "neo" {
-                a.actor_text_height = Some(h);
-                a.height = get_max(&[actor_stack_height(h), self.actor_height]);
-            } else {
-                a.height = if a.wrap { get_max(&[h, self.actor_height]) } else { self.actor_height };
-            }
+            a.actor_text_height = Some(h);
+            a.height = get_max(&[actor_stack_height(h), self.actor_height]);
             max_height = get_max(&[max_height, a.height]);
             self.actors[i].1 = a;
         }
@@ -230,7 +224,6 @@ impl Renderer<'_> {
         let to = self.actor_req(msg.to.as_deref())?;
         let (startx, stopx) = (from.x, to.x);
         let wrap = msg.wrap && !msg.message.is_empty();
-        ensure!(!has_katex(&msg.message), "KaTeX in sequence notes is not implemented");
         let measured = if wrap {
             Cow::Owned(self.wrap(&msg.message, c.width, Font::Note)?)
         } else {
@@ -305,14 +298,12 @@ impl Renderer<'_> {
         let mut startx = if right { from_right } else { from_left };
         let mut stopx = if right { to_left } else { to_right };
         let bidirectional = msg.kind.is_bidirectional();
-        if c.look == "neo" {
-            let offset = 3.0;
-            if msg.kind != L::SolidOpen {
-                stopx += if right { -offset } else { offset };
-            }
-            if bidirectional {
-                startx += if right { offset } else { -offset };
-            }
+        let offset = 3.0;
+        if msg.kind != L::SolidOpen {
+            stopx += if right { -offset } else { offset };
+        }
+        if bidirectional {
+            startx += if right { offset } else { -offset };
         }
         // `calculateCentralConnectionOffset`.
         let mut offset = 0.0;

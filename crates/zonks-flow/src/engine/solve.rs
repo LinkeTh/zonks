@@ -24,7 +24,6 @@ pub(super) fn solve(
 const SCOPE_WEIGHT: u64 = 32;
 
 /// Every layout scope of one spec placed, nothing routed yet (`place`).
-#[derive(Clone)]
 pub(super) struct Placed {
     pub spec: CandidateSpec,
     /// The sides the closed children's portals face by their layout
@@ -40,8 +39,6 @@ pub(super) struct Placed {
     /// The crossings of the layer orders, summed over the layout scopes
     /// (`ScopeGeometry::order_crossings`).
     pub order_crossings: usize,
-    /// The root scope's placed area, before routing.
-    pub area: f64,
     /// The candidate's record so far (feature `attribution`).
     record: Recorded<crate::attribution::CandidateRecord>,
 }
@@ -72,7 +69,6 @@ pub(super) fn place(
             crate::attribution::add_time(&mut r.timings, "scopes", start);
             add_scope_records(r, &geometries, &geometries.keys().copied().collect());
         });
-        let root = geometries[&ScopeId(0)].size;
         return Ok(Placed {
             spec,
             faces,
@@ -82,7 +78,6 @@ pub(super) fn place(
             metrics: QualityMetrics::default(),
             diagnostics: vec![],
             order_crossings: 0,
-            area: root.width * root.height,
         });
     }
     let mut metrics = QualityMetrics::default();
@@ -91,24 +86,14 @@ pub(super) fn place(
     let mut geometries: BTreeMap<ScopeId, ScopeGeometry> = BTreeMap::new();
     let mut fresh = Recorded::<std::collections::BTreeSet<ScopeId>>::default();
     let start = Stamp::now();
-
-    // The sides of the closed children's portals, from each layout scope's
-    // ranks before its children are placed (`scope::portal_faces`), parents
-    // first: a transit's inner part faces as its outer portal does. One
-    // meter for all of them, charged nothing: every unit is charged again by
-    // the placements below (`ranking::ranks_ahead`).
-    let mut faces = BTreeMap::new();
-    crate::meter::uncharged(|| {
-        for id in h.postorder().into_iter().rev().filter(|&id| !h[id].open) {
-            crate::scope::portal_faces(request, cx.orders, h, id, repairs, &spec, cx.structure, &mut faces);
-        }
-    });
+    let faces = portal_faces(cx, repairs, &spec);
+    let postorder = h.postorder();
     // With a cache (a repair round), a scope no repair touched is reused,
     // unless it was swept in a hierarchy one of whose members is dirty: a
     // changed member changes its parent's ports, and so every member's
     // order. A replay places every scope (reused geometry would skip its
     // order).
-    let reused: BTreeMap<ScopeId, ScopeGeometry> = match cache.as_deref() {
+    let mut reused: BTreeMap<ScopeId, ScopeGeometry> = match cache.as_deref() {
         Some(cache) if replay.is_none() => {
             let dirty_roots: std::collections::BTreeSet<ScopeId> = (cache.iter())
                 .filter(|(id, _)| repairs.dirty.contains(id))
@@ -126,17 +111,14 @@ pub(super) fn place(
     // placements replay those orders.
     let hierarchical = crate::scope::hierarchy_sweep(request.options);
     let swept = match replay {
-        None if hierarchical => crate::scope::hierarchy_traces(request, cx.orders, h, repairs, &faces, &spec, cx.structure, &reused)?,
+        None if hierarchical => crate::scope::hierarchy_traces(request, cx.orders, h, repairs, &faces, &spec, &reused)?,
         _ => None,
     };
-    // Each placed scope's own metrics and diagnostics, summed in postorder
-    // at the end.
-    let mut placements = BTreeMap::<ScopeId, (QualityMetrics, Vec<Diagnostic>)>::new();
     // Open groups have no layout of their own: their layout scope places them.
-    for id in h.postorder().into_iter().filter(|&id| !h[id].open) {
-        if let Some(geometry) = reused.get(&id) {
+    for id in postorder.into_iter().filter(|&id| !h[id].open) {
+        if let Some(geometry) = reused.remove(&id) {
             metrics.reused_repair_scopes += 1;
-            geometries.insert(id, geometry.clone());
+            geometries.insert(id, geometry);
             continue;
         }
         // A scope's placement visits its items and segments many times
@@ -146,8 +128,7 @@ pub(super) fn place(
         crate::meter::charge(SCOPE_WEIGHT.saturating_mul(size), crate::meter::Stage::Placement)?;
         let ordered = replay.or(swept.as_ref()).and_then(|r| r.get(&id));
         let mut trace = None;
-        let placement = placements.entry(id).or_default();
-        let geom = crate::scope::place(
+        let mut geom = crate::scope::place(
             request,
             cx.orders,
             h,
@@ -156,16 +137,14 @@ pub(super) fn place(
             repairs,
             &faces,
             &spec,
-            cx.structure,
             ordered,
             &mut trace,
-            &mut placement.0,
-            &mut placement.1,
+            &mut metrics,
+            &mut diagnostics,
         )?;
         // The hierarchy that ordered the scope, kept through replays.
         let swept_root = ordered.and_then(|t| t.swept_root);
         traces.extend(trace.map(|t| (id, OrderTrace { swept_root, ..t })));
-        let mut geom = geom;
         geom.swept_root = swept_root;
         fresh.with(|p| {
             p.insert(id);
@@ -175,15 +154,6 @@ pub(super) fn place(
         }
         geometries.insert(id, geom);
     }
-    for id in h.postorder() {
-        if let Some((m, d)) = placements.remove(&id) {
-            metrics.feedback_arcs += m.feedback_arcs;
-            metrics.rank_pivots += m.rank_pivots;
-            metrics.working_nodes += m.working_nodes;
-            metrics.declaration_displacement += m.declaration_displacement;
-            diagnostics.extend(d);
-        }
-    }
     let mut record = Recorded::new(|| crate::attribution::CandidateRecord {
         replayed: replay.is_some(),
         ..crate::select::record_of(&spec)
@@ -192,7 +162,6 @@ pub(super) fn place(
         crate::attribution::add_time(&mut r.timings, "scopes", start);
         fresh.read(|fresh| add_scope_records(r, &geometries, fresh));
     });
-    let root = geometries[&ScopeId(0)].size;
     Ok(Placed {
         spec,
         faces,
@@ -200,10 +169,25 @@ pub(super) fn place(
         metrics,
         diagnostics,
         order_crossings: geometries.values().map(|g| g.order_crossings).sum(),
-        area: root.width * root.height,
         geometries,
         record,
     })
+}
+
+/// The sides of the closed children's portals, from each layout scope's
+/// ranks before its children are placed (`scope::portal_faces`), parents
+/// first: a transit's inner part faces as its outer portal does. One meter
+/// for all of them, charged nothing: every unit is charged again by the
+/// placements that follow (`ranking::ranks_ahead`).
+fn portal_faces(cx: &Component<'_>, repairs: &Repairs, spec: &CandidateSpec) -> BTreeMap<PortalId, Side> {
+    let h = cx.h;
+    let mut faces = BTreeMap::new();
+    crate::meter::uncharged(|| {
+        for id in h.postorder().into_iter().rev().filter(|&id| !h[id].open) {
+            crate::scope::portal_faces(cx.request, cx.orders, h, id, repairs, spec, &mut faces);
+        }
+    });
+    faces
 }
 
 /// [`solve`] with the validation left to the selection (`Unchecked`):
@@ -226,42 +210,38 @@ pub(super) fn solve_unchecked(
             "The layer orders cross more often than the incumbent's: not routed",
         )));
     }
-    route(cx, repairs, placed, router)
+    route(cx, repairs, &placed, router)
 }
 
 /// `placed` routed with its own spec, measured and, in a build that records
-/// attribution, validated (so its record keeps a failure); otherwise the
+/// attribution, validated (so its record keeps a failure); with deferred
+/// validation (`components::Validation`) taken as valid; otherwise the
 /// selection validates it only when it would choose it (`Unchecked`).
-pub(super) fn route(cx: &Component<'_>, repairs: &Repairs, placed: Placed, router: &mut Router) -> Result<Unchecked, LayoutError> {
+pub(super) fn route(cx: &Component<'_>, repairs: &Repairs, placed: &Placed, router: &mut Router) -> Result<Unchecked, LayoutError> {
     let (request, h) = (cx.request, cx.h);
-    let Placed {
-        spec,
-        faces,
-        mut metrics,
-        diagnostics,
-        geometries,
-        order_crossings,
-        mut record,
-        ..
-    } = placed;
+    let geometries = &placed.geometries;
+    let mut record = placed.record.clone();
     use crate::attribution::add_time;
     let start = Stamp::now();
     let border_ports: std::collections::BTreeSet<PortalId> = (geometries.values()).flat_map(|g| g.border_ports.keys().copied()).collect();
     let mut placement = assemble(request, h, geometries);
     // Keep the conservative candidate available. Quality candidates may
     // align carriers and portals before reserving routes.
-    let align = spec.align_attachments;
+    let align = placed.spec.align_attachments;
     let facts = EdgeFacts::new(request.graph);
     let attach = crate::attach::Attach {
         request,
         h,
         facts: &facts,
         repairs,
-        faces: &faces,
+        faces: &placed.faces,
     };
-    crate::attach::assign_portals(&attach, &mut placement, align);
-    let index = SceneIndex::new(&placement.scene);
-    let docks = Docks::build(&attach, &index, &placement.corridors, &placement.orders);
+    // Without portals the interior docks are the scene's: built once.
+    let (index, docks) = crate::attach::assign_portals(&attach, &mut placement, align).unwrap_or_else(|| {
+        let index = SceneIndex::new(&placement.scene);
+        let docks = Docks::build(&attach, &index, &placement.corridors, &placement.orders);
+        (index, docks)
+    });
     // Grid geometry reserves its carrier at the measured port or on a free shelf.
     if align && request.options.placement == crate::model::Placement::Layered {
         crate::attach::align_labels(&attach, &mut placement, &docks, &index);
@@ -293,14 +273,17 @@ pub(super) fn route(cx: &Component<'_>, repairs: &Repairs, placed: Placed, route
         record.with(|r| {
             routes.read(|routes| {
                 router.probe.read(|probe| {
-                    attribute(&attach, &placement, false, &index, routes, probe, r);
+                    attribute(&attach, &placement, false, (&docks, &index), routes, probe, r);
                 });
             });
         });
         keep_partial(router, &record);
     }
+    let mut metrics = placed.metrics.clone();
     metrics.routing = routing?;
-    crate::routing::stairs::flatten(request.graph, request.options.edge_clearance, &mut placement.scene);
+    if request.options.refinement {
+        crate::routing::stairs::flatten(request.graph, request.options.edge_clearance, &mut placement.scene);
+    }
     record.with(|r| add_time(&mut r.timings, "route", start));
     // Public output follows declaration order, never traversal order or ID ordering.
     sort_declared(request.graph, &mut placement.scene);
@@ -309,7 +292,7 @@ pub(super) fn route(cx: &Component<'_>, repairs: &Repairs, placed: Placed, route
     record.with(|r| {
         routes.read(|routes| {
             router.probe.read(|probe| {
-                attribute(&attach, &placement, true, &index, routes, probe, r);
+                attribute(&attach, &placement, true, (&docks, &index), routes, probe, r);
             });
         });
         r.crossings = r.stages["routed"].len();
@@ -334,11 +317,13 @@ pub(super) fn route(cx: &Component<'_>, repairs: &Repairs, placed: Placed, route
     let candidate = Candidate {
         scene,
         metrics,
-        diagnostics,
-        order_crossings,
+        diagnostics: placed.diagnostics.clone(),
         record: record.map(Box::new),
     };
-    Ok(Unchecked::new(candidate, RECORDING))
+    Ok(Unchecked::new(
+        candidate,
+        RECORDING || cx.validation == crate::components::Validation::Deferred,
+    ))
 }
 
 /// The candidate's record as far as it got, kept by the router in case the
@@ -351,7 +336,7 @@ fn keep_partial(router: &mut Router, record: &Recorded<crate::attribution::Candi
 /// The placed scopes joined into one scene at their origins, with each
 /// scope's region, the labels, corridors and open-group endpoints they
 /// reserved (in scene coordinates) and their port orders.
-fn assemble(request: &LayoutRequest<'_>, h: &Hierarchy, geometries: BTreeMap<ScopeId, ScopeGeometry>) -> Placement {
+fn assemble<'a>(request: &LayoutRequest<'_>, h: &Hierarchy, geometries: &'a BTreeMap<ScopeId, ScopeGeometry>) -> Placement<'a> {
     let mut scene = LayoutScene::default();
     let root = &geometries[&ScopeId(0)];
     scene.bounds = Rect::new(0.0, 0.0, root.size.width, root.size.height);

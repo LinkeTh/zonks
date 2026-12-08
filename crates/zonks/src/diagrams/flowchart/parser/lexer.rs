@@ -122,7 +122,7 @@ pub(crate) enum S {
 }
 
 /// The lexer rules, named after `flow.jison`'s; `Af…` are agentflow's own.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum R {
     AccTitle,
     AccTitleValue,
@@ -262,13 +262,35 @@ enum R {
 /// The tokens of `text` (`Err(offset)`: no rule matches there; the tokens
 /// before it are returned with it).
 pub(crate) fn tokens(text: &str, dialect: Dialect) -> (Vec<Token<'_, K>>, Option<usize>) {
+    lex(text, dialect, true)
+}
+
+/// [`tokens`] as jison-lex finds them: every rule of the start condition
+/// tried at every position (no [`DirectionAhead`], no [`candidates`]).
+#[cfg(test)]
+pub(crate) fn tokens_trying_directions(text: &str, dialect: Dialect) -> (Vec<Token<'_, K>>, Option<usize>) {
+    lex(text, dialect, false)
+}
+
+/// [`tokens`]; `look_ahead`: the `Direction*` rules are tried only where
+/// [`DirectionAhead`] finds that they may match, and only the rules that
+/// may begin with the next byte ([`candidates`]).
+fn lex(text: &str, dialect: Dialect, look_ahead: bool) -> (Vec<Token<'_, K>>, Option<usize>) {
     let mut lexer = Lexer::new(text);
     let mut first_graph = true;
     let mut out = vec![];
+    let mut ahead = DirectionAhead::new(text);
     loop {
         let next = lexer.next(|lx, rest| {
-            let rules = state_rules(dialect, lx.state());
-            rules.iter().find_map(|&r| apply(r, lx, rest, &mut first_graph))
+            let rules = if look_ahead {
+                candidates(dialect, lx.state(), rest)
+            } else {
+                state_rules(dialect, lx.state())
+            };
+            let directions = !look_ahead || ahead.possible(text, lx.pos);
+            (rules.iter())
+                .filter(|r| directions || !matches!(r, R::DirectionTb | R::DirectionBt | R::DirectionRl | R::DirectionLr | R::DirectionTd))
+                .find_map(|&r| apply(r, lx, rest, &mut first_graph))
         });
         match next {
             Ok(Some(t)) => out.push(t),
@@ -277,6 +299,181 @@ pub(crate) fn tokens(text: &str, dialect: Dialect) -> (Vec<Token<'_, K>>, Option
         }
     }
 }
+
+/// The next `direction` and the next line end (`.*`'s) at or after the
+/// lexer's position, as offsets into the text: [`direction`] matches only
+/// where a whole `direction` lies before the line end. The lexer only moves
+/// forward, so each is searched again only once the position passes it.
+struct DirectionAhead {
+    keyword: usize,
+    line_end: usize,
+}
+
+impl DirectionAhead {
+    fn new(text: &str) -> Self {
+        Self {
+            keyword: Self::keyword(text, 0),
+            line_end: dot_len(text),
+        }
+    }
+
+    fn keyword(text: &str, at: usize) -> usize {
+        text[at..].find("direction").map_or(usize::MAX, |p| at + p)
+    }
+
+    /// Whether the `Direction*` rules may match at `at`.
+    fn possible(&mut self, text: &str, at: usize) -> bool {
+        if self.keyword < at {
+            self.keyword = Self::keyword(text, at);
+        }
+        if self.line_end < at {
+            self.line_end = at + dot_len(&text[at..]);
+        }
+        self.keyword.saturating_add("direction".len()) <= self.line_end
+    }
+}
+
+/// The rules of `state` that may match at `rest`, in their order: those
+/// whose match can begin with `rest`'s first byte ([`First`]), every rule
+/// at the end of the input. A rule left out cannot match there, so the
+/// first matching rule is the same as among all of them.
+fn candidates(dialect: Dialect, state: Option<S>, rest: &str) -> &'static [R] {
+    let Some(&b) = rest.as_bytes().first() else {
+        return state_rules(dialect, state);
+    };
+    let dialect = match dialect {
+        Dialect::Flowchart => 0,
+        Dialect::Agentflow => 1,
+    };
+    &CANDIDATES[dialect][state_index(state)][usize::from(b.min(0x80))]
+}
+
+/// What a rule's match can begin with.
+enum First {
+    /// Any character (a run of a class, or a pattern that may match empty).
+    Any,
+    /// One of these ASCII characters, or (`spaced`: its pattern begins with
+    /// `\s*`) white space, ASCII or not.
+    Of { chars: &'static str, spaced: bool },
+}
+
+/// What rule `r`'s match can begin with (see [`apply`]).
+fn first(r: R) -> First {
+    let of = |chars| First::Of { chars, spaced: false };
+    let spaced = |chars| First::Of { chars, spaced: true };
+    match r {
+        R::AccTitle | R::AccDescr | R::AccDescrMultiline | R::AgentflowBeta | R::Agentflow => of("a"),
+        R::AccDescrMultilineEnd | R::ShapeDataEnd | R::DiamondStop => of("}"),
+        R::ShapeDataStart => of("@"),
+        R::ShapeDataStrStart | R::ShapeDataStrEnd | R::MdStrStart | R::StrEnd | R::StrStart | R::Quote => of("\""),
+        R::Call | R::ClassDef | R::Class | R::Click | R::Connector => of("c"),
+        R::CallNoArgs | R::CallArgsStart | R::EllipseStart | R::StadiumStart | R::DoubleCircleStart | R::Ps => of("("),
+        R::CallArgsEnd | R::CylinderEnd | R::DoubleCircleEnd | R::Pe => of(")"),
+        R::MdStrEnd => of("`"),
+        R::Style | R::SwimlaneBeta | R::Subgraph => of("s"),
+        R::Default => of("d"),
+        R::LinkStyle => of("l"),
+        R::Interpolate => of("i"),
+        R::Href => of("h"),
+        R::FlowchartElk | R::FlowchartKw | R::Flow => of("f"),
+        R::GraphKw | R::Global => of("g"),
+        R::End | R::EndLine => of("e"),
+        R::TargetSelf | R::TargetBlank | R::TargetParent | R::TargetTop => of("_"),
+        R::NoDir => spaced(""),
+        R::DirLr => spaced("L"),
+        R::DirRl => spaced("R"),
+        R::DirTb | R::DirTd => spaced("T"),
+        R::DirBt | R::DirBr => spaced("B"),
+        R::DirLt | R::TagStart => spaced("<"),
+        R::DirGt => spaced(">"),
+        R::DirCaret => spaced("^"),
+        R::DirV => spaced("v"),
+        R::Num => of("0123456789"),
+        R::Brkt => of("#"),
+        R::StyleSeparator | R::Colon => of(":"),
+        R::Amp => of("&"),
+        R::Semi => of(";"),
+        R::Comma => of(","),
+        R::Mult => of("*"),
+        R::LinkEnd | R::LinkStart | R::DottedLinkStart => spaced("xo<-"),
+        R::ThickLinkEnd | R::ThickLinkStart => spaced("xo<="),
+        R::DottedLinkEnd => spaced("xo<-."),
+        R::InvisibleLink => spaced("~"),
+        R::AfLinkEnd | R::AfLinkStart | R::AfDottedLink => spaced("-"),
+        R::InlineComment => of("%"),
+        R::Comment => of(" \t%"),
+        R::EllipseEnd => of("-/)"),
+        R::StadiumEnd | R::SubroutineEnd | R::Sqe => of("]"),
+        R::SubroutineStart | R::PropsStart | R::CylinderStart | R::TrapStart | R::InvTrapStart | R::Sqs => of("["),
+        R::TagEnd | R::TagEndPlain => of(">"),
+        R::TrapEnd => of("\\(?=]"),
+        R::InvTrapEnd => of("/"),
+        R::Up => of("^"),
+        R::Sep => of("\\"),
+        R::Down => of("v"),
+        R::NodeString => of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!\"#$%&'*+.`?\\_/-"),
+        R::Minus => of("-"),
+        R::PipeEnd | R::PipeStart => of("|"),
+        R::DiamondStart => of("{"),
+        R::Newline => of("\n\r"),
+        R::Space | R::AfSpace => spaced(""),
+        R::Eof => of(""),
+        R::AccTitleValue
+        | R::AccDescrValue
+        | R::AccDescrMultilineValue
+        | R::ShapeDataStrText
+        | R::ShapeDataText
+        | R::CallbackName
+        | R::CallbackArgs
+        | R::MdStrText
+        | R::StrText
+        | R::ClickEnd
+        | R::ClickId
+        | R::DirectionTb
+        | R::DirectionBt
+        | R::DirectionRl
+        | R::DirectionLr
+        | R::DirectionTd
+        | R::LinkId
+        | R::EdgeTextChar
+        | R::ThickEdgeTextChar
+        | R::DottedEdgeTextChar
+        | R::EllipseChar
+        | R::TrapText
+        | R::AfTrapText
+        | R::Unicode
+        | R::TextRun
+        | R::AfTextRun => First::Any,
+    }
+}
+
+/// Whether rule `r` may match where the input's first byte is `b` (a byte
+/// of 0x80 or more: a character beyond ASCII).
+fn may_begin(r: R, b: u8) -> bool {
+    match first(r) {
+        First::Any => true,
+        First::Of { chars, spaced } => {
+            if b >= 0x80 {
+                spaced
+            } else {
+                chars.as_bytes().contains(&b) || spaced && js_space(char::from(b))
+            }
+        }
+    }
+}
+
+/// [`candidates`] of each dialect, start condition ([`STATES`]) and first
+/// byte (0x80 for any beyond ASCII).
+static CANDIDATES: LazyLock<[[Vec<Vec<R>>; STATES.len()]; 2]> = LazyLock::new(|| {
+    [Dialect::Flowchart, Dialect::Agentflow].map(|dialect| {
+        STATES.map(|state| {
+            let rules = state_rules(dialect, state);
+            (0..=0x80u8)
+                .map(|b| rules.iter().copied().filter(|&r| may_begin(r, b)).collect())
+                .collect()
+        })
+    })
+});
 
 fn state_rules(dialect: Dialect, state: Option<S>) -> &'static [R] {
     match (dialect, state) {
@@ -1207,3 +1404,181 @@ const FLOW_TRAPTEXT: &[R] = &[
     R::Sqs,
     R::DiamondStart,
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every rule of either dialect.
+    fn all_rules() -> Vec<R> {
+        let mut rules: Vec<R> = vec![];
+        for dialect in [Dialect::Flowchart, Dialect::Agentflow] {
+            for state in STATES {
+                for &r in state_rules(dialect, state) {
+                    if !rules.contains(&r) {
+                        rules.push(r);
+                    }
+                }
+            }
+        }
+        rules
+    }
+
+    /// A rule does not match where `first` says it cannot begin: at each
+    /// ASCII byte and some characters beyond it it leaves out, before
+    /// texts that would complete any of the rules.
+    #[test]
+    fn rules_begin_only_as_first_says() {
+        let tails = [
+            "",
+            "a",
+            "-->b",
+            "--",
+            "->",
+            "==>",
+            ".->",
+            "~~~",
+            "]",
+            ")",
+            "}",
+            "|",
+            "\"",
+            "`\"",
+            "%% c",
+            "x",
+            " LR",
+            "direction TB",
+            "@{",
+            "ccTitle: t",
+            "lass a",
+            "nd",
+            "raph TD",
+            "/]",
+            "\n",
+        ];
+        let beyond = ['é', '\u{a0}', '\u{3000}', '中', '\u{2028}'];
+        let mut checked = 0;
+        for r in all_rules() {
+            let lead = (0..0x80u8).filter(|&b| !may_begin(r, b)).map(char::from);
+            let lead = lead.chain(beyond.into_iter().filter(|_| !may_begin(r, 0x80)));
+            for c in lead {
+                for tail in tails {
+                    let text = format!("{c}{tail}");
+                    let mut lx = Lx::new(&text);
+                    let matched = apply(r, &mut lx, &text, &mut true);
+                    assert!(matched.is_none(), "{r:?} matched {text:?} ({matched:?})");
+                    checked += 1;
+                }
+            }
+        }
+        assert!(checked > 100_000, "{checked}");
+    }
+
+    /// The candidates lex as every rule does: random texts of the
+    /// grammars' characters and words, in both dialects.
+    #[test]
+    fn candidates_keep_the_tokens() {
+        let pieces = [
+            "flowchart LR\n",
+            "graph TD\n",
+            "agentflow\n",
+            "A",
+            "b1",
+            " ",
+            "\t",
+            "\n",
+            "\r\n",
+            "-->",
+            "---",
+            "-.->",
+            "==>",
+            "--x",
+            "o--o",
+            "<-->",
+            "~~~",
+            "--",
+            "==",
+            "-.",
+            "|",
+            "[",
+            "]",
+            "(",
+            ")",
+            "{",
+            "}",
+            "((",
+            "))",
+            "[[",
+            "]]",
+            "[(",
+            ")]",
+            "([",
+            "])",
+            "[/",
+            "/]",
+            "[\\",
+            "\\]",
+            ">",
+            "<",
+            "^",
+            "v",
+            "\"",
+            "`",
+            "\"`",
+            "`\"",
+            ":::",
+            ":",
+            ";",
+            ",",
+            "&",
+            "*",
+            "#",
+            "%%",
+            "%% c\n",
+            "@{",
+            "@",
+            "e1@",
+            "subgraph ",
+            "end",
+            "style ",
+            "classDef ",
+            "class ",
+            "click ",
+            "call ",
+            "href ",
+            "linkStyle ",
+            "default",
+            "interpolate",
+            "direction TB\n",
+            "accTitle: t\n",
+            "accDescr { d }",
+            "_blank",
+            "1",
+            "é",
+            "中",
+            "\u{a0}",
+            "\u{3000}",
+            "flow ",
+            "connector ",
+            "global ",
+        ];
+        let mut state = 0x2545_f491_4f6c_dd1du64;
+        let mut next = |n: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state % n as u64) as usize
+        };
+        type Key<'a> = (Vec<(K, &'a str, usize)>, Option<usize>);
+        fn key<'a>((tokens, error): (Vec<Token<'a, K>>, Option<usize>)) -> Key<'a> {
+            (tokens.into_iter().map(|t| (t.kind, t.text, t.at)).collect(), error)
+        }
+        for _ in 0..4000 {
+            let len = 1 + next(24);
+            let text: String = (0..len).map(|_| pieces[next(pieces.len())]).collect();
+            for dialect in [Dialect::Flowchart, Dialect::Agentflow] {
+                assert_eq!(key(tokens(&text, dialect)), key(tokens_trying_directions(&text, dialect)), "{text:?}");
+            }
+        }
+    }
+}

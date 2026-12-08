@@ -1,4 +1,5 @@
-//! Prepare the WebAssembly package and desktop font assets.
+//! Prepare the WebAssembly package and desktop font assets, and generate the look tables.
+mod looks;
 mod wasm;
 
 use anyhow::Result;
@@ -21,11 +22,14 @@ enum Command {
     /// The WebAssembly package.
     #[command(subcommand)]
     Wasm(wasm::Action),
+    /// Generate the engine's look tables from `crates/zonks/assets/looks`.
+    Looks(looks::Action),
 }
 
 fn execute() -> Result<i32> {
     match Cli::parse().command {
         Command::Wasm(action) => wasm::execute(&action),
+        Command::Looks(action) => looks::execute(&action),
     }
 }
 

@@ -356,7 +356,7 @@ fn a_left_text_align_style_starts_every_line_at_the_label_start() {
 }
 
 #[test]
-fn text_align_styles_take_the_last_value_and_refuse_unsupported_ones() {
+fn text_align_styles_take_the_last_value_and_ignore_unsupported_ones() {
     let flow = |style: &str| {
         render(
             &format!("flowchart TB\n B[\"short<br>and a much longer second line\"]\n style B {style}"),
@@ -368,9 +368,9 @@ fn text_align_styles_take_the_last_value_and_refuse_unsupported_ones() {
     let centred = flow("text-align:left,text-align:center").unwrap();
     assert!(!centred.contains(r#"<tspan x="0""#), "{centred}");
     assert!(flow("text-align:LEFT !important").unwrap().contains(r#"<tspan x="0""#));
+    // Other values are ignored: the lines stay centred.
     for value in ["right", "justify"] {
-        let e = flow(&format!("text-align:{value}")).unwrap_err();
-        assert!(e.contains(&format!("text-align {value}")), "{e}");
+        assert!(!flow(&format!("text-align:{value}")).unwrap().contains(r#"<tspan x="0""#));
     }
     // A math label ignores it (its marks stay centred).
     assert!(render("flowchart TB\n B[\"$$x^2$$\"]\n style B text-align:right", "align").is_ok());
@@ -387,6 +387,22 @@ fn kanban_item_lines_start_at_the_label_start() {
     let title = svg.split("<text").find(|t| t.contains(">short</tspan>")).expect("the title");
     let xs: Vec<&str> = title.split("<tspan x=\"").skip(1).map(|t| &t[..t.find('"').unwrap()]).collect();
     assert!(xs.len() > 2 && xs.iter().all(|&x| x == "0"), "{xs:?}");
+}
+
+#[test]
+fn kanban_items_start_below_the_section_title_and_its_margin() {
+    // `flowchart.subGraphTitleMargin.top` moves the title down; the items follow.
+    let svg = render("kanban\n  todo[Todo]\n    a[Write]\n", "kanban").unwrap();
+    let number = |s: &str, from: &str| -> f64 {
+        let s = &s[s.find(from).unwrap() + from.len()..];
+        s[..s.find([',', ')', '"']).unwrap()].trim().parse().unwrap()
+    };
+    let label = &svg[svg.find("class=\"cluster-label\"").unwrap()..];
+    let title_y = number(&label[label.find("translate(").unwrap()..], ", ");
+    let item = &svg[svg.find("id=\"kanban-a\"").unwrap()..];
+    let item_top = number(&item[item.find("translate(").unwrap()..], ", ") + number(item, " y=\"");
+    // The title's line (24 px with these fonts) ends above the item.
+    assert!(title_y + 24.0 <= item_top, "title at {title_y}, item at {item_top}");
 }
 
 #[test]

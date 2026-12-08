@@ -4,6 +4,62 @@ fn space(obstacles: Vec<Rect>) -> RoutingSpace {
     RoutingSpace::new(Rect::new(0.0, 0.0, 400.0, 400.0), obstacles.into_iter().map(|r| (r, None)).collect())
 }
 #[test]
+fn a_direct_route_checks_both_ends_before_collapsing_them() {
+    let space = space(vec![]);
+    let mut router = Router::new(WorkBudget::default(), 8.0);
+    let inside = Point::new(-0.75 * EPSILON, 50.0);
+    let outside = Point::new(-1.25 * EPSILON, 50.0);
+    let mut direct = |a, b| router.direct(&space, None, a, b, None, None);
+    assert_eq!(direct(inside, inside), Some(vec![inside]));
+    assert_eq!(direct(outside, outside), None);
+    assert_eq!(direct(inside, outside), None);
+    assert_eq!(direct(outside, inside), None);
+}
+#[test]
+fn a_direct_route_keeps_off_another_ends_stub() {
+    // Another end docks at (100, 50) with its stub at (100, 66): an L
+    // along y = 66 runs through that stub, the other L stays clear of it.
+    let mut space = space(vec![]);
+    space.set_stubs(vec![
+        (Point::new(100.0, 50.0), Point::new(100.0, 66.0)),
+        (Point::new(60.0, 50.0), Point::new(60.0, 66.0)),
+    ]);
+    let mut router = Router::new(WorkBudget::default(), 8.0);
+    let (start, end) = (Point::new(60.0, 66.0), Point::new(140.0, 120.0));
+    let path = router.direct(&space, None, start, end, None, None);
+    assert_eq!(path, Some(vec![start, Point::new(60.0, 120.0), end]));
+}
+#[test]
+fn a_direct_route_keeps_off_another_connectors_pending_run() {
+    // Connector 5's planned carrier runs down x = 100 across the straight
+    // route along y = 50: the direct route refuses it, except for 5 itself
+    // and once 5 has taken its turn.
+    let mut space = space(vec![]);
+    space.set_pending(vec![(EdgeId(5), Point::new(100.0, 20.0), Point::new(100.0, 80.0))]);
+    let mut router = Router::new(WorkBudget::default(), 8.0);
+    let (start, end) = (Point::new(40.0, 50.0), Point::new(160.0, 50.0));
+    assert_eq!(router.direct(&space, Some(EdgeId(1)), start, end, None, None), None);
+    assert_eq!(router.direct(&space, Some(EdgeId(5)), start, end, None, None), Some(vec![start, end]));
+    space.retire(EdgeId(5));
+    assert_eq!(router.direct(&space, Some(EdgeId(1)), start, end, None, None), Some(vec![start, end]));
+}
+#[test]
+fn a_search_keeps_off_another_ends_stub() {
+    // Another end docks at (200, 100) with its stub at (200, 120): the
+    // search's shortest route turns down x = 200 at y = 110, along that run;
+    // a wall left of x = 150 keeps it from turning down sooner for free.
+    let mut space = space(vec![Rect::new(90.0, 130.0, 60.0, 200.0)]);
+    space.set_stubs(vec![(Point::new(200.0, 100.0), Point::new(200.0, 120.0))]);
+    let mut router = Router::new(WorkBudget::default(), 8.0);
+    let (start, end) = (Point::new(100.0, 110.0), Point::new(200.0, 300.0));
+    let path = router.search(&space, None, space.region, start, end, None, None).unwrap();
+    let along: f64 = path
+        .windows(2)
+        .map(|w| shared_length(w[0], w[1], space.stubs[0].0, space.stubs[0].1))
+        .sum();
+    assert!(along <= EPSILON, "{path:?}");
+}
+#[test]
 fn probes_share_a_tenth_of_the_budget() {
     let space = space(vec![Rect::new(150.0, -10.0, 20.0, 390.0)]);
     let mut router = Router::new(
@@ -442,8 +498,8 @@ fn the_target_probe_ends_a_sealed_search_before_its_limits() {
     // Without the probe: search-state-cap after 9,735.
     assert_eq!(run(capped, None, &[&closed]), [probed(9_995_905)]);
     // Without the probe: work-limit after 4,096 (the meter is charged per
-    // 256 expansions, 3,840 by the probe).
-    assert_eq!(run(wide, Some(4000), &[&closed]), [probed(9_995_905)]);
+    // 256 expansions at routing's weight of 3, 3,840 by the probe).
+    assert_eq!(run(wide, Some(12_000), &[&closed]), [probed(9_995_905)]);
     // An open search after it needs 1,336 expansions, which a 66,000
     // budget still has (without the probe, the sealed search would have
     // left it too few and it failed).

@@ -33,8 +33,10 @@ fn edges_enter_groups_on_the_flow_side_without_detours() {
 
 #[test]
 fn group_boundaries_do_not_reserve_an_empty_rank() {
-    let options = LayoutOptions::default();
-    let r = solve_shared(&group_entry(None), Direction::Down);
+    // At a rank spacing above the docking lane (at the default, the lane
+    // alone needs more than a rank gap).
+    let options = spaced();
+    let r = solve_from(&group_entry(None), Direction::Down, false, &options);
     let group = &r.scene.groups[0];
     let first = r.scene.nodes.iter().find(|n| n.id == NodeId(1)).unwrap();
     let padding = GroupMeasurement::new(0).padding.top;
@@ -230,12 +232,13 @@ fn isolated_members_wrap_into_rows_under_a_declared_direction() {
         g.add_edge(Edge::new(0, Endpoint::Node(NodeId(0)), Endpoint::Group(GroupId(0))), m);
         g
     };
-    // Distinct member columns and rows as drawn.
+    // Distinct member columns and rows as drawn, at the spacing ELK's rows
+    // were compared at (the row width follows the spacing).
     let grid = |g: &MeasuredGraph, direction: Direction, wrap_isolated: bool| {
         let options = LayoutOptions {
             direction,
             wrap_isolated,
-            ..Default::default()
+            ..spaced()
         };
         let r = layout(LayoutRequest::new(g, &options)).unwrap();
         validate::scene(g, &options, &r.scene).unwrap();
@@ -445,7 +448,6 @@ fn routes_inside_a_closed_group_never_meet_its_border() {
     let g: MeasuredGraph = serde_json::from_str(SEED_167).unwrap();
     let options = LayoutOptions {
         direction: Direction::Up,
-        large_layout_connectors: 2,
         ..Default::default()
     };
     let result = layout(LayoutRequest::new(&g, &options)).unwrap();
@@ -540,8 +542,8 @@ fn a_box_widens_beside_its_entry_for_a_floated_title() {
 }
 
 /// Both layerings predict two crossings at the settled group ports. The
-/// sweeps predict one with a label rank and two without. Choosing the
-/// label rank leaves both labeled links free of crossings in the drawing.
+/// sweeps predict one with a label rank and two without. The label-ranked
+/// layering leaves both labeled links free of crossings in the drawing.
 #[test]
 fn the_sweep_breaks_a_tie_at_settled_group_ports() {
     let mut g = graph(&[(80.0, 40.0); 10], &[]);

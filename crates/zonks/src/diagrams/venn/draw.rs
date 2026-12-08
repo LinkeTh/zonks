@@ -157,7 +157,6 @@ pub(super) fn restyle(
     style_of: &dyn Fn(&str, &str) -> Option<String>,
     scale: f64,
     default_text: Option<&String>,
-    rough: Option<(&vennjs::Circles, u32)>,
 ) -> Result<()> {
     let background = theme(tv, "background").unwrap_or_else(|| "#f4f4f4".into());
     let dark = crate::theme::khroma::is_dark(&background).map_err(anyhow::Error::msg)?;
@@ -175,9 +174,7 @@ pub(super) fn restyle(
                 .or_else(|| primary.clone())
                 .context("venn circle colour")?;
             dom.attr(g, "class", format!("venn-area venn-circle venn-set-{}", i % 8));
-            // The handDrawn look does not read it.
             let fill_opacity = match style_of(&key, "fill-opacity") {
-                _ if rough.is_some() => String::new(),
                 Some(v) => numeric_style("fill-opacity", &v)?,
                 None => "0.1".into(),
             };
@@ -186,37 +183,11 @@ pub(super) fn restyle(
                 Some(v) => numeric_style("stroke-width", &v)?,
                 None => num(5.0 * scale),
             };
-            if let Some((layout, seed)) = rough {
-                // `roughSvg.circle(c.x, c.y, c.radius * 2, {roughness: 0.7,
-                // seed, fill: transparentize(baseColor, 0.7), fillStyle:
-                // "hachure", fillWeight: 2, hachureGap: 8, hachureAngle: -41
-                // + i * 60, stroke, strokeWidth: parseFloat(width)})` in
-                // place of the path, for the set's circle of
-                // `venn.layout`; an area without one keeps its path
-                // unstyled.
-                if let Some(c) = layout.get(&d.sets[0]) {
-                    let paint = crate::svg::sketch::Paint {
-                        seed,
-                        roughness: 0.7,
-                        fill: crate::theme::khroma::transparentize(&base, 0.7).map_err(anyhow::Error::msg)?,
-                        fill_style: crate::svg::sketch::FillStyle::Hachure,
-                        stroke: stroke.clone(),
-                        width: width.parse().context("venn stroke width")?,
-                        stroke_line_dash: None,
-                        fill_line_dash: None,
-                        hachure_angle: -41.0 + i as f64 * 60.0,
-                        hachure_gap: 8.0,
-                    };
-                    let shape = crate::svg::sketch::Shape::Circle([c.x, c.y, c.radius * 2.0]);
-                    replace_with_sketch(dom, g, p, shape, &paint)?;
-                }
-            } else {
-                dom.style(p, "fill", Some(&base))?;
-                dom.style(p, "fill-opacity", Some(&fill_opacity))?;
-                dom.style(p, "stroke", Some(&stroke))?;
-                dom.style(p, "stroke-width", Some(&width))?;
-                dom.style(p, "stroke-opacity", Some("0.95"))?;
-            }
+            dom.style(p, "fill", Some(&base))?;
+            dom.style(p, "fill-opacity", Some(&fill_opacity))?;
+            dom.style(p, "stroke", Some(&stroke))?;
+            dom.style(p, "stroke-width", Some(&width))?;
+            dom.style(p, "stroke-opacity", Some("0.95"))?;
             let text_colour = match style_of(&key, "color").filter(|s| !s.is_empty()) {
                 Some(c) => c,
                 None if dark => crate::theme::khroma::lighten(&base, 30.0).map_err(anyhow::Error::msg)?,
@@ -225,48 +196,6 @@ pub(super) fn restyle(
             dom.style(t, "font-size", Some(&format!("{}px", num(48.0 * scale))))?;
             dom.style(t, "fill", Some(&text_colour))?;
         }
-    }
-    if let Some((_, seed)) = rough {
-        // Each intersection with a custom fill: `roughSvg.path(d,
-        // {roughness: 0.7, seed, fill: transparentize(fill, 0.3), fillStyle:
-        // "cross-hatch", fillWeight: 2, hachureGap: 6, hachureAngle: 60,
-        // stroke: "none"})` in place of its path; the others' paths get
-        // `fill-opacity: 0`. Then the text styles, intersection by
-        // intersection.
-        for (d, &(g, p, t)) in data.iter().zip(groups) {
-            if d.sets.len() == 1 {
-                continue;
-            }
-            let key = d.sets.join("|");
-            match style_of(&key, "fill").filter(|s| !s.is_empty()) {
-                Some(fill) => {
-                    let path = dom.get_attr(p, "d").unwrap_or_default().to_owned();
-                    if !path.is_empty() {
-                        let paint = crate::svg::sketch::Paint {
-                            seed,
-                            roughness: 0.7,
-                            fill: crate::theme::khroma::transparentize(&fill, 0.3).map_err(anyhow::Error::msg)?,
-                            fill_style: crate::svg::sketch::FillStyle::CrossHatch,
-                            stroke: "none".into(),
-                            width: 1.0,
-                            stroke_line_dash: None,
-                            fill_line_dash: None,
-                            hachure_angle: 60.0,
-                            hachure_gap: 6.0,
-                        };
-                        let shape = crate::svg::sketch::Shape::Path(&path);
-                        replace_with_sketch(dom, g, p, shape, &paint)?;
-                    }
-                }
-                None => dom.style(p, "fill-opacity", Some("0"))?,
-            }
-            dom.style(t, "font-size", Some(&format!("{}px", num(48.0 * scale))))?;
-            let fill = style_of(&key, "color")
-                .or_else(|| theme(tv, "vennSetTextColor"))
-                .or_else(|| default_text.cloned());
-            dom.style(t, "fill", fill.as_deref())?;
-        }
-        return Ok(());
     }
     for (d, &(_, _, t)) in data.iter().zip(groups) {
         if d.sets.len() == 1 {
@@ -289,18 +218,6 @@ pub(super) fn restyle(
         let fill = style_of(&key, "fill").unwrap_or_else(|| "transparent".into());
         dom.style(p, "fill", Some(&fill))?;
     }
-    Ok(())
-}
-
-/// The area group `g`'s path `p` (its first child) replaced by a rough.js
-/// drawing of `shape` (fill weight 2) in its own group.
-fn replace_with_sketch(dom: &mut Dom, g: NodeId, p: NodeId, shape: crate::svg::sketch::Shape<'_>, paint: &crate::svg::sketch::Paint) -> Result<()> {
-    ensure!(dom.children(g).first() == Some(&p), "venn area path");
-    // Not boxed: a disjoint intersection's `M 0 0` draws an empty hachure.
-    let paths = crate::svg::sketch::svg_paths(&crate::svg::sketch::draw_weighted(shape, paint, 2.0)?);
-    dom.remove(p);
-    let sketch = dom.insert_first(g, "g");
-    crate::diagrams::graph::measure::append_paths(dom, sketch, &paths, None);
     Ok(())
 }
 

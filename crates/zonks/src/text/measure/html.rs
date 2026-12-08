@@ -314,6 +314,9 @@ pub(super) fn painted(line: &HtmlLine) -> Result<Vec<PaintedRun>> {
     Ok(line.runs.iter().zip(&line.paints).map(|((t, s), p)| (t.clone(), *s, p.clone())).collect())
 }
 
+/// Each block's lines, each line's runs.
+pub(super) type BlockLines = Vec<Vec<Vec<PaintedRun>>>;
+
 /// The laid-out lines of each block: at their natural width, or wrapped
 /// into `width`.
 pub(super) fn block_lines(
@@ -321,7 +324,7 @@ pub(super) fn block_lines(
     fonts: &dyn Fn(TextStyle) -> Result<Font>,
     blocks: &[HtmlBlock],
     width: Option<f64>,
-) -> Result<Vec<Vec<Vec<PaintedRun>>>> {
+) -> Result<BlockLines> {
     let mut out = vec![];
     for block in blocks {
         let mut lines = vec![];
@@ -348,13 +351,16 @@ pub(super) fn block_lines(
 /// The blocks stack: each contributes its line boxes, and adjoining
 /// vertical margins collapse to their maximum (an empty block's own margins
 /// adjoin); the first and last margins count.
-pub(crate) fn html_blocks_box(
+///
+/// Also each block's lines as laid out in the box, for drawing them
+/// (`lines::html_blocks_text`).
+pub(super) fn html_blocks_box(
     book: &FontBook,
     fonts: &dyn Fn(TextStyle) -> Result<Font>,
     blocks: &[HtmlBlock],
     max_width: f64,
     min_width: f64,
-) -> Result<(f64, f64, HtmlLayout)> {
+) -> Result<((f64, f64, HtmlLayout), BlockLines)> {
     let mut width: f64 = 0.0;
     for line in blocks.iter().flat_map(|b| &b.lines) {
         width = width.max(runs_width(book, fonts, &line.runs)?);
@@ -370,9 +376,9 @@ pub(crate) fn html_blocks_box(
     };
     if lines.iter().all(Vec::is_empty) && !blocks.iter().any(|b| b.margin_top != 0.0 || b.margin_bottom != 0.0) {
         // No text at all: an empty box.
-        return Ok((if min_width > 0.0 { min_width } else { 0.0 }, 0.0, layout));
+        return Ok(((if min_width > 0.0 { min_width } else { 0.0 }, 0.0, layout), lines));
     }
-    Ok((width, stack(book, fonts, blocks, &lines)?, layout))
+    Ok(((width, stack(book, fonts, blocks, &lines)?, layout), lines))
 }
 
 /// The width of the wrapped box: `max_width`, or the widest unbreakable
@@ -389,7 +395,7 @@ pub(super) fn wrapped_width(book: &FontBook, fonts: &dyn Fn(TextStyle) -> Result
 }
 
 /// The stacked height of `blocks` with their laid-out `lines`.
-fn stack(book: &FontBook, fonts: &dyn Fn(TextStyle) -> Result<Font>, blocks: &[HtmlBlock], lines: &[Vec<Vec<PaintedRun>>]) -> Result<f64> {
+fn stack(book: &FontBook, fonts: &dyn Fn(TextStyle) -> Result<Font>, blocks: &[HtmlBlock], lines: &BlockLines) -> Result<f64> {
     let (mut height, mut group) = (0.0, 0.0f64);
     for (block, lines) in blocks.iter().zip(lines) {
         group = group.max(block.margin_top);

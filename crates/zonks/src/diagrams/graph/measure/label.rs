@@ -1,6 +1,6 @@
 //! Label measurement: `labelHelper`, `createText`, cluster titles, edge
 //! labels and C4 labels.
-use super::style::{check_label_styles, label_align, label_bold, label_font_size, label_italic, label_nowrap, styles_to_strings};
+use super::style::{label_align, label_bold, label_font_size, label_italic, label_nowrap, styles_to_strings};
 use super::{C4Sections, LabelBox, Measure, Rect};
 use crate::diagrams::graph::data::{LayoutEdge, LayoutNode};
 use crate::output::dom::Fragment;
@@ -72,10 +72,11 @@ impl Measure<'_> {
         ensure!(node.icon.is_none() && node.img.is_none(), "icon and image labels are not implemented");
         // `createText` without its configuration argument: markdown keeps
         // its default `markdownAutoWrap`.
-        let mut config = self.config.clone();
-        if let Some(object) = config.as_object_mut() {
-            object.remove("markdownAutoWrap");
-        }
+        let config = self.derived_config("no markdownAutoWrap".to_owned(), |config| {
+            if let Some(object) = config.as_object_mut() {
+                object.remove("markdownAutoWrap");
+            }
+        });
         let measure = Measure { config: &config, ..*self };
         Ok(Some(measure.create_text(
             &super::markdown::decode_entities(&node.label),
@@ -92,13 +93,8 @@ impl Measure<'_> {
     /// `size` is the title class's font size (`None`: inherited from the
     /// diagram root, `themeVariables.fontSize`).
     pub(crate) fn title_box(&self, title: &str, baseline: f64, size: Option<f64>) -> Result<Rect> {
-        ensure!(!title.contains(['<', '>', '&', '\n']), "flowchart titles with markup are not implemented");
-        // SVG text collapses and trims white space; measured verbatim, the
-        // title must not contain any to collapse.
-        ensure!(
-            !title.contains(['\t', '\r']) && !title.contains("  ") && !title.starts_with(' ') && !title.ends_with(' '),
-            "flowchart titles with collapsible white space are not implemented"
-        );
+        ensure!(!title.contains(['<', '>', '&']), "flowchart titles with markup are not implemented");
+        // SVG text collapses and trims white space: measured collapsed.
         let family = self.config["themeVariables"]["fontFamily"]
             .as_str()
             .context("themeVariables.fontFamily")?;
@@ -163,9 +159,9 @@ impl Measure<'_> {
             None => wrapping,
         };
         let base = TextStyle {
-            bold: label_bold(node)?,
+            bold: label_bold(node),
             heavy: false,
-            italic: label_italic(node)?,
+            italic: label_italic(node),
             ..TextStyle::default()
         };
         let size = label_font_size(node)?;
@@ -200,7 +196,7 @@ impl Measure<'_> {
         // start (Mermaid 12.2.0, probed: plain and markdown labels alike).
         // A math label ignores it (no lines, its marks centred).
         if label.html.as_ref().is_some_and(|h| !h.text.lines.is_empty())
-            && let Some(align) = label_align(node)?
+            && let Some(align) = label_align(node)
             && let Some(markup) = &mut label.html
         {
             // The icon's paragraph padding moves only centred lines.
@@ -257,7 +253,6 @@ impl Measure<'_> {
         if edge.label.is_empty() {
             return Ok(None);
         }
-        check_label_styles(edge.style.iter().chain(&edge.css_compiled_styles))?;
         let mut b = self.create_styled_text(
             &super::markdown::decode_entities(&edge.label),
             edge.label_type == "markdown",
@@ -332,8 +327,9 @@ impl Measure<'_> {
             sections.push((line.as_str(), "c4-descr", c4.font_size * 0.82, c4.font_weight));
         }
         sections.retain(|(text, ..)| !text.is_empty());
-        let mut config = self.config.clone();
-        config["themeVariables"]["fontFamily"] = Value::from(c4.font_family.as_str());
+        let config = self.derived_config(format!("family {}", c4.font_family), |config| {
+            config["themeVariables"]["fontFamily"] = Value::from(c4.font_family.as_str());
+        });
         let measure = Measure { config: &config, ..*self };
         let (label_styles, _) = styles_to_strings(node);
         let text_style = crate::diagrams::graph::paint::node_label_text_style(&label_styles);

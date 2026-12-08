@@ -21,7 +21,15 @@
 //!   (`corpus/upstream/flowchart/e2e-flowchart-visual-check-53-handle-nested-subgraphs-with-edges-in-and-out.mmd`);
 //! - `fuzz-elk-984`: two opposite edges between the same two nodes, one
 //!   labelled, whose lanes pass the label against the order both ends keep
-//!   (`regressions/flowchart/fuzz-elk-random-984.mmd`).
+//!   (`regressions/flowchart/fuzz-elk-random-984.mmd`);
+//! - `fuzz-elk-221`: `regressions/flowchart/fuzz-elk-random-221.mmd` shrunk
+//!   against a base build: a labelled edge between two closed groups and
+//!   an unlabelled one whose transit at the label's rank lies beyond the
+//!   label;
+//! - `derived-runs`: a public flowchart shrunk against a base build and
+//!   anonymised: a fan of edges into one node passes a label rank, where a
+//!   transit beyond the label makes the next transit beyond it keep its side
+//!   too.
 use zonks_flow::*;
 
 fn fixture(name: &str) -> (MeasuredGraph, LayoutOptions) {
@@ -329,4 +337,31 @@ fn a_pair_crossing_twice_detours_around_the_label() {
     let result = layout(LayoutRequest::new(&graph, &options)).unwrap();
     let route = |id| &result.scene.edges.iter().find(|e| e.id == EdgeId(id)).unwrap().points;
     assert_eq!(geometry::route_crossings(route(17), route(20)), 0);
+}
+
+/// An unlabelled edge whose transit at a label rank lies beyond the label
+/// (ordering and placement keep it on the far side) takes that transit
+/// rather than cross the labelled edge twice.
+#[test]
+fn a_transit_beyond_a_label_keeps_its_side() {
+    no_pair_crosses_twice("fuzz-elk-221");
+}
+
+/// A transit that keeps its side beyond a label is a fixed run for the
+/// transits beyond it: they keep their side as well.
+#[test]
+fn a_transit_beyond_a_kept_transit_keeps_its_side() {
+    no_pair_crosses_twice("derived-runs");
+}
+
+fn no_pair_crosses_twice(name: &str) {
+    let (graph, options) = fixture(name);
+    let result = layout(LayoutRequest::new(&graph, &options)).unwrap();
+    let edges = &result.scene.edges;
+    for (i, a) in edges.iter().enumerate() {
+        for b in &edges[i + 1..] {
+            let crossings = geometry::route_crossings(&a.points, &b.points);
+            assert!(crossings < 2, "{name}: edges {:?} and {:?} cross {crossings} times", a.id, b.id);
+        }
+    }
 }

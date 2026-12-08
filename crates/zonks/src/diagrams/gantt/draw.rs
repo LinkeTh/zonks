@@ -5,7 +5,7 @@ use super::dateformat;
 use super::db::{Db, Task};
 use super::ticks::{TickArg, TimeScale};
 use crate::output::dom::{Dom, NodeId, num};
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use serde_json::Value;
 
 /// The `gantt` configuration values the renderer reads.
@@ -30,41 +30,29 @@ pub(super) struct Conf {
 }
 
 pub(super) fn conf(gc: &Value) -> Result<Conf> {
-    let n = |k: &str| -> Result<f64> {
-        gc.get(k)
-            .and_then(Value::as_f64)
-            .with_context(|| format!("non-numeric gantt.{k} is not implemented"))
-    };
-    let s = |k: &str| -> Result<Option<String>> {
-        match gc.get(k) {
-            None | Some(Value::Null) => Ok(None),
-            Some(Value::String(v)) => Ok(Some(v.clone())),
-            Some(other) => bail!("the gantt.{k} value {other} is not implemented"),
-        }
-    };
+    // A value of the wrong type falls back to its default.
+    let n = |k: &str| crate::config::number_or_default(gc.get(k), &format!("gantt.{k}"));
+    let s = |k: &str| gc.get(k).and_then(Value::as_str).map(str::to_owned);
     let truthy = |k: &str| gc.get(k).is_some_and(crate::config::js::truthy);
     Ok(Conf {
-        title_top_margin: n("titleTopMargin")?,
-        bar_height: n("barHeight")?,
-        bar_gap: n("barGap")?,
-        top_padding: n("topPadding")?,
-        right_padding: n("rightPadding")?,
-        left_padding: n("leftPadding")?,
-        grid_line_start_padding: n("gridLineStartPadding")?,
-        font_size: n("fontSize")?,
-        section_font_size: n("sectionFontSize")?,
-        number_section_styles: n("numberSectionStyles")?,
-        axis_format: s("axisFormat")?,
-        tick_interval: s("tickInterval")?,
+        title_top_margin: n("titleTopMargin"),
+        bar_height: n("barHeight"),
+        bar_gap: n("barGap"),
+        top_padding: n("topPadding"),
+        right_padding: n("rightPadding"),
+        left_padding: n("leftPadding"),
+        grid_line_start_padding: n("gridLineStartPadding"),
+        font_size: n("fontSize"),
+        section_font_size: n("sectionFontSize"),
+        // Mermaid's section classes read NaN for 0; zonks takes it as 1.
+        number_section_styles: Some(n("numberSectionStyles")).filter(|n| *n != 0.0).unwrap_or(1.0),
+        axis_format: s("axisFormat"),
+        tick_interval: s("tickInterval"),
         top_axis: truthy("topAxis"),
         compact: gc.get("displayMode").and_then(Value::as_str) == Some("compact"),
-        weekday: s("weekday")?.unwrap_or_else(|| "sunday".into()),
+        weekday: s("weekday").unwrap_or_else(|| "sunday".into()),
         use_max_width: gc.get("useMaxWidth").is_none_or(crate::config::js::truthy),
-        use_width: match gc.get("useWidth") {
-            None | Some(Value::Null) => None,
-            Some(Value::Number(v)) => v.as_f64(),
-            Some(other) => bail!("the gantt.useWidth value {other} is not implemented"),
-        },
+        use_width: gc.get("useWidth").and_then(Value::as_f64),
     })
 }
 

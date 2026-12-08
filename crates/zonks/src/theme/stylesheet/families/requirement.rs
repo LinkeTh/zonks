@@ -1,13 +1,12 @@
 //! `diagrams/requirement/styles.js`.
-use super::palette::{is_color_theme, palette, safe_look};
+use super::palette::{is_color_theme, palette};
 use super::{Options, Res, Sheet};
 use crate::theme::vars::key as K;
 use crate::theme::vars::{nullish, or, to_string};
 
 pub(super) fn styles(s: &mut Sheet, o: &Options) -> Res<()> {
     colors(s, o)?;
-    let neo = o.config.get("look").and_then(|l| l.as_str()) == Some("neo");
-    let line = if neo { o.text(K::STROKE_WIDTH) } else { "1px".into() };
+    let line = o.text(K::STROKE_WIDTH);
     let text = to_string(&or(o.get(K::NODE_TEXT_COLOR), o.get(K::TEXT_COLOR)));
     let label_bkg = label_bkg(o);
     s.template(
@@ -50,11 +49,10 @@ fn colors(s: &mut Sheet, o: &Options) -> Res<()> {
     if !is_color_theme(&theme, &border) {
         return Ok(());
     }
-    let look = safe_look(&o.config.get("look").cloned());
     let fills = palette(&variables.and_then(|v| v.get("bkgColorArray")).cloned())?;
     for (i, color) in palette(&border)?.unwrap_or_default().iter().enumerate() {
         let fill = fills.as_ref().map_or(String::new(), |f| format!("fill:{};", f[i % f.len()]));
-        let slot = format!(r#"[data-look="{look}"][data-color-id="color-{i}"].node"#);
+        let slot = format!(r#"[data-look][data-color-id="color-{i}"].node"#);
         s.rule(&format!("{slot} path"), &format!("stroke:{color};{fill}"))?;
         s.rule(&format!("{slot}  rect"), &format!("stroke:{color};{fill}"))?;
     }

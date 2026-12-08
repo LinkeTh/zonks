@@ -59,17 +59,20 @@ pub(super) fn corridors(
         return;
     }
     let docks = cx.docks;
-    // Every planned piece's segments, by plan: a replacement that saves
-    // crossings is judged against the pieces not committed yet too (those
-    // of later corridors, and labeled ones chosen only at their turn), not
-    // only against the tracks committed so far (`replacement`).
+    // Every planned piece's segments, by plan, with the runs between two
+    // planned pieces: a replacement that saves crossings is judged against
+    // the pieces not committed yet too (those of later corridors, and
+    // labeled ones chosen only at their turn), not only against the tracks
+    // committed so far (`replacement`).
     let segments: Vec<(usize, Point, Point)> = plans
         .iter()
         .enumerate()
         .flat_map(|(j, plan)| {
+            let piece = move |k: usize| pieces.get(&(plan.edge, Piece::Gap(k)));
             (0..plan.pieces.len())
-                .filter_map(move |k| pieces.get(&(plan.edge, Piece::Gap(k))))
+                .filter_map(piece)
                 .flat_map(move |p| p.windows(2).map(move |w| (j, w[0], w[1])))
+                .chain((1..plan.pieces.len()).filter_map(move |k| Some((j, *piece(k - 1)?.last()?, *piece(k)?.first()?))))
         })
         .collect();
     let index = crate::spatial::Index::new(segments.iter().map(|s| crate::spatial::segment_bounds(s.1, s.2)).collect());
@@ -226,6 +229,20 @@ pub(super) struct Slots {
     carrier: Option<(usize, Point, Point)>,
 }
 impl Slots {
+    /// The planned pieces, consecutive ones joined by their run.
+    pub fn planned(&self) -> Vec<Vec<Point>> {
+        let mut runs: Vec<Vec<Point>> = vec![];
+        let mut joined = false;
+        for (_, _, path) in &self.pieces {
+            match (path, runs.last_mut()) {
+                (Some(path), Some(last)) if joined => last.extend(path),
+                (Some(path), _) => runs.push(path.clone()),
+                (None, _) => {}
+            }
+            joined = path.is_some();
+        }
+        runs
+    }
     /// The lane's route stub to stub (unlabeled) or its parts before and
     /// after the carrier, in the connector's direction: each missing piece
     /// searched between its ends against the tracks committed so far,
@@ -325,7 +342,7 @@ pub(super) fn routes(
     cx: &Inputs<'_>,
     scene: &mut LayoutScene,
     spaces: &mut BTreeMap<ScopeId, RoutingSpace>,
-    planned: &PlannedRoutes,
+    mut planned: PlannedRoutes,
     label_lanes: &BTreeMap<(EdgeId, ScopeId), LabelParts>,
     router: &mut Router,
     methods: &mut RoutingMethods,
@@ -341,9 +358,10 @@ pub(super) fn routes(
         let mut parts = vec![];
         for segment in &edge.segments {
             let before = Recorded::new(|| *methods);
-            if let Some((path, how)) = planned.get(&(edge.edge, segment.scope)) {
+            spaces.get_mut(&segment.scope).unwrap().retire(edge.edge);
+            if let Some((path, how)) = planned.remove(&(edge.edge, segment.scope)) {
                 let ends = [docks.dock(segment, true), docks.dock(segment, false)];
-                parts.push((segment.scope, ends, path.clone()));
+                parts.push((segment.scope, ends, path));
                 how.count(methods);
                 router.probe.method(edge.edge, segment.scope, &before, methods);
                 continue;
@@ -402,6 +420,7 @@ pub(super) fn routes(
         }
         routed.push((edge.edge, parts));
     }
+    // Part of the base: routes crossing twice are searched again.
     reroute_crossed_twice(cx.reservations, spaces, router, &mut routed, methods);
     for (edge, parts) in routed {
         let mut points: Vec<Point> = parts.into_iter().flat_map(|p| p.2).collect();

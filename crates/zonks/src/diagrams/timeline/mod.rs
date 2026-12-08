@@ -11,7 +11,7 @@ use crate::output::dom::bbox::Boxes;
 use crate::output::dom::{Dom, NodeId, num};
 use crate::svg::Bounds as Rect;
 use crate::text::fonts::{Font, FontBook};
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result};
 use db::Db;
 use horizontal::horizontal;
 use serde_json::Value;
@@ -30,13 +30,10 @@ struct Draw<'a> {
     font_size: f64,
     font_size_raw: Value,
     theme: String,
-    look: String,
     max_sections: i64,
     node_count: usize,
     /// The marker and path id prefix: the render id.
     id: String,
-    /// The title `<text>`, once drawn.
-    title: Option<NodeId>,
     /// The first `<defs>` and whether the drop shadow exists.
     defs: NodeId,
     drop_shadow: bool,
@@ -64,11 +61,10 @@ pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfi
     let cfg = &config.resolved.config;
     let db = parse_db_with(&*config.code_for(source)?, cfg)?;
     let theme = cfg.get("theme").and_then(Value::as_str).unwrap_or("").to_owned();
-    let look = cfg.get("look").and_then(Value::as_str).unwrap_or("classic").to_owned();
     let tv = &cfg["themeVariables"];
     // Redux themes give the section texts their `fontWeight`.
-    let weight = section_weight(&theme, tv)?;
-    let font_size = conf_font_size(cfg)?;
+    let weight = section_weight(&theme, tv);
+    let font_size = conf_font_size(cfg);
     let css_size: f64 = tv["fontSize"]
         .as_str()
         .and_then(|s| s.strip_suffix("px"))
@@ -77,7 +73,7 @@ pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfi
     let family = tv["fontFamily"].as_str().context("themeVariables.fontFamily")?.to_owned();
     let book = fonts.book()?;
     let font = book.font_or_standard(&family, weight, false, css_size)?;
-    let max_sections = theme_color_limit(tv)?;
+    let max_sections = theme_color_limit(tv);
     let vertical = db.direction == "TD";
     let mut d = Draw {
         dom: crate::diagrams::document::svg_root(id, &config.stylesheet(id)?)?,
@@ -89,14 +85,12 @@ pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfi
         font_size,
         font_size_raw: cfg.get("fontSize").cloned().unwrap_or(Value::Null),
         theme: theme.clone(),
-        look: look.clone(),
         max_sections,
         node_count: 0,
         // Mermaid's vertical renderer passes no id (`undefined-node-0`,
         // `undefined-arrowhead`, colliding between diagrams); the intent is
         // the render id, as the horizontal renderer uses.
         id: id.to_owned(),
-        title: None,
         defs: 0,
         drop_shadow: false,
     };
@@ -104,10 +98,7 @@ pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfi
     d.dom.append(root, "g");
     // `initGraphics(svg, id)`.
     let defs = init_graphics(&mut d);
-    let left_margin = match cfg.pointer("/timeline/leftMargin") {
-        None | Some(Value::Null) => 50.0,
-        Some(v) => v.as_f64().context("numeric timeline.leftMargin")?,
-    };
+    let left_margin = crate::config::number_or(cfg.pointer("/timeline/leftMargin"), 50.0);
     let multicolor = !cfg.pointer("/timeline/disableMulticolor").is_some_and(crate::config::js::truthy);
     let tasks = db.tasks.clone();
     let sections = db.sections.clone();
@@ -117,7 +108,7 @@ pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfi
         horizontal(&mut d, &tasks, &sections, left_margin, multicolor, &db.title, id)?;
     }
     // Only the horizontal renderer adds the gradient.
-    if !vertical && look == "neo" && tv.get("useGradient").is_some_and(crate::config::js::truthy) && theme != "neutral" {
+    if !vertical && tv.get("useGradient").is_some_and(crate::config::js::truthy) && theme != "neutral" {
         draw_gradient(&mut d, defs, id, tv)?;
     }
     // `setupGraphViewbox(undefined, svg, padding, useMaxWidth)`.
@@ -129,41 +120,42 @@ pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfi
     Ok(crate::diagrams::document::finish(&d.dom, root))
 }
 
-/// The section texts' weight: the redux themes' `fontWeight`.
-fn section_weight(theme: &str, tv: &Value) -> Result<u16> {
-    Ok(if theme.contains("redux") {
-        match &tv["fontWeight"] {
-            Value::Number(n) => n.as_u64().and_then(|w| u16::try_from(w).ok()),
-            Value::String(s) if s == "bold" => Some(700),
-            Value::String(s) if s == "normal" => Some(400),
-            Value::String(s) => s.parse().ok(),
-            _ => None,
-        }
-        .context("unsupported themeVariables.fontWeight")?
-    } else {
-        400
-    })
+/// The section texts' weight: the redux themes' `fontWeight` (an
+/// unreadable one is 400).
+fn section_weight(theme: &str, tv: &Value) -> u16 {
+    if !theme.contains("redux") {
+        return 400;
+    }
+    match &tv["fontWeight"] {
+        Value::Number(n) => n.as_u64().and_then(|w| u16::try_from(w).ok()),
+        Value::String(s) if s == "bold" => Some(700),
+        Value::String(s) => s.parse().ok(),
+        _ => None,
+    }
+    .unwrap_or(400)
 }
 
-/// `conf.fontSize?.replace('px', '')` used as a number.
-fn conf_font_size(cfg: &Value) -> Result<f64> {
-    Ok(match cfg.get("fontSize") {
-        Some(Value::Number(n)) => n.as_f64().context("fontSize")?,
-        Some(Value::String(s)) => s.replacen("px", "", 1).parse().with_context(|| format!("unsupported fontSize {s:?}"))?,
-        _ => bail!("timelines without a fontSize are not implemented"),
-    })
+/// `conf.fontSize?.replace('px', '')` used as a number; an unreadable or
+/// negative size is the default.
+fn conf_font_size(cfg: &Value) -> f64 {
+    match cfg.get("fontSize") {
+        Some(Value::String(s)) => s.replacen("px", "", 1).parse().ok(),
+        other => other.and_then(Value::as_f64),
+    }
+    .filter(|n: &f64| n.is_finite() && *n >= 0.0)
+    .unwrap_or_else(|| crate::config::number_or_default(None, "fontSize"))
 }
 
-/// `THEME_COLOR_LIMIT ?? 12`, used with `%` (strings coerce).
-fn theme_color_limit(tv: &Value) -> Result<i64> {
-    let max_sections = match tv.get("THEME_COLOR_LIMIT") {
-        None | Some(Value::Null) => 12,
-        Some(Value::Number(n)) => n.as_i64().context("integer THEME_COLOR_LIMIT")?,
-        Some(Value::String(s)) => s.trim().parse::<i64>().with_context(|| format!("unsupported THEME_COLOR_LIMIT {s:?}"))?,
-        Some(other) => bail!("unsupported THEME_COLOR_LIMIT {other}"),
-    };
-    ensure!(max_sections != 0, "THEME_COLOR_LIMIT 0 (section-NaN classes) is not implemented");
-    Ok(max_sections)
+/// `THEME_COLOR_LIMIT ?? 12`, used with `%` (strings coerce); 0 or an
+/// unreadable limit is 12.
+fn theme_color_limit(tv: &Value) -> i64 {
+    match tv.get("THEME_COLOR_LIMIT") {
+        Some(Value::Number(n)) => n.as_i64(),
+        Some(Value::String(s)) => s.trim().parse::<i64>().ok(),
+        _ => None,
+    }
+    .filter(|n| *n != 0)
+    .unwrap_or(12)
 }
 
 /// `initGraphics(svg, id)`: the arrowhead marker in the `<defs>`.
@@ -187,7 +179,7 @@ fn init_graphics(d: &mut Draw) -> NodeId {
     defs
 }
 
-/// The neo look's gradient.
+/// The gradient.
 fn draw_gradient(d: &mut Draw, defs: NodeId, id: &str, tv: &Value) -> Result<()> {
     let g = d.dom.append(defs, "linearGradient");
     for (k, v) in [
@@ -213,22 +205,11 @@ fn draw_gradient(d: &mut Draw, defs: NodeId, id: &str, tv: &Value) -> Result<()>
 /// `setupGraphViewbox(undefined, svg, padding, useMaxWidth)`.
 fn setup_viewbox(d: &mut Draw, cfg: &Value) -> Result<()> {
     let root = Dom::ROOT;
-    let padding = match cfg.pointer("/timeline/padding") {
-        None | Some(Value::Null) => 50.0,
-        Some(v) => v.as_f64().context("numeric timeline.padding")?,
-    };
+    let padding = crate::config::number_or(cfg.pointer("/timeline/padding"), 50.0);
     let use_max_width = cfg.pointer("/timeline/useMaxWidth").is_some_and(crate::config::js::truthy);
+    // A wide title widens the drawing by its own measured advance (four
+    // x-heights, bold); Chromium's `4ex` advance differs slightly.
     let b = d.boxes.of(&d.dom, root).context("empty timeline")?;
-    // The title's advance in `4ex` disagrees with the vertical goldens
-    // (Chromium's size is slightly smaller than four x-heights); its left
-    // edge agrees. A title that ends the drawing on the right fails.
-    if let Some(t) = d.title {
-        let without = d.boxes.without(&d.dom, root, t);
-        ensure!(
-            without.is_some_and(|w| w.x + w.w == b.x + b.w),
-            "timeline titles that end beyond the drawing are not implemented"
-        );
-    }
     let (w, h) = (b.w + padding * 2.0, b.h + padding * 2.0);
     if use_max_width {
         d.dom.attr(root, "style", format!("max-width: {}px;", num(w)));

@@ -75,17 +75,7 @@ impl<'c> MindmapDb<'c> {
         }
         let level = level as usize;
         let mindmap = self.config.get("mindmap");
-        // Mermaid uses these values through arithmetic and CSS coercion;
-        // other than numbers they are not implemented.
-        for key in ["padding", "maxNodeWidth"] {
-            match mindmap.and_then(|m| m.get(key)) {
-                None | Some(Value::Null) | Some(Value::Number(_)) => {}
-                Some(other) => {
-                    return Err(format!("mindmap.{key} = {other} is not implemented"));
-                }
-            }
-        }
-        let mut padding = mindmap.and_then(|m| m.get("padding")).and_then(Value::as_f64).unwrap_or(10.0);
+        let mut padding = crate::config::number_or(mindmap.and_then(|m| m.get("padding")), 10.0);
         if matches!(kind, ROUNDED_RECT | RECT | HEXAGON) {
             padding *= 2.0;
         }
@@ -96,7 +86,12 @@ impl<'c> MindmapDb<'c> {
             descr: sanitize_text(descr, self.config)?,
             kind,
             children: vec![],
-            width: mindmap.and_then(|m| m.get("maxNodeWidth")).cloned().unwrap_or(Value::from(200)),
+            // A value that is not a number is the default.
+            width: mindmap
+                .and_then(|m| m.get("maxNodeWidth"))
+                .filter(|v| v.is_number())
+                .cloned()
+                .unwrap_or(Value::from(200)),
             padding,
             is_root,
             icon: None,

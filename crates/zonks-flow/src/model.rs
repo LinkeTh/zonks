@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 mod shape;
 
+pub(crate) use shape::Outline;
 pub use shape::Shape;
 
 macro_rules! id {
@@ -455,14 +456,6 @@ pub struct LayoutOptions {
     /// along the flow they are `component_spacing + rank_spacing` apart, so
     /// a following component does not read as the next rank.
     pub component_spacing: f64,
-    /// Components with this many visible connectors use the large layout
-    /// structure. At the default threshold, a layout scope reaching the
-    /// same count in visible segments plus measured centre labels also
-    /// selects it. Long connectors then get a transit
-    /// vertex at every layer they cross (routed through the gaps instead of
-    /// searched), and the transits need only line spacing. `usize::MAX` disables it.
-    #[serde(default = "default_large_layout_connectors")]
-    pub large_layout_connectors: usize,
     /// Lane mode (swimlanes): every top-level group is a lane, a band
     /// across the flow that spans the whole layout along it. Lanes stand
     /// side by side in declaration order and share their borders; their
@@ -499,6 +492,23 @@ pub struct LayoutOptions {
     /// The spacing of [`Placement::Cells`].
     #[serde(default, skip_serializing_if = "CellSpacing::is_default")]
     pub cells: CellSpacing,
+    /// The quality passes on top of the layered base layout (the default).
+    /// Off, a component is ordered in one layering, placed in its first
+    /// Brandes–Köpf alignment and routed once: no dense layering where the
+    /// label-ranked one cannot be placed, no choice
+    /// among the alignments, no stair slides or swaps, no split of a turn
+    /// at a shared node and no shortened detour; another alignment is routed
+    /// only where the first gives no valid solve. Routes that cross twice
+    /// are searched again, and crossing routes at a shared node exchange
+    /// their approaches, in both.
+    #[serde(default = "default_refinement", skip_serializing_if = "is_true")]
+    pub refinement: bool,
+}
+fn default_refinement() -> bool {
+    true
+}
+fn is_true(value: &bool) -> bool {
+    *value
 }
 impl CellSpacing {
     fn is_default(&self) -> bool {
@@ -530,9 +540,6 @@ impl Placement {
         self != Self::Layered
     }
 }
-pub(crate) fn default_large_layout_connectors() -> usize {
-    100
-}
 fn default_nested_groups() -> bool {
     true
 }
@@ -547,16 +554,16 @@ impl Default for LayoutOptions {
     fn default() -> Self {
         Self {
             direction: Direction::Down,
-            node_spacing: 32.0,
-            rank_spacing: 48.0,
+            node_spacing: 10.0,
+            rank_spacing: 10.0,
             edge_clearance: 8.0,
-            component_spacing: 48.0,
-            large_layout_connectors: default_large_layout_connectors(),
+            component_spacing: 15.0,
             lanes: false,
             wrap_isolated: false,
             nested_groups: default_nested_groups(),
             placement: Placement::Layered,
             cells: CellSpacing::default(),
+            refinement: true,
         }
     }
 }
@@ -658,7 +665,8 @@ pub struct LayoutRequest<'a> {
     pub options: &'a LayoutOptions,
     pub budget: WorkBudget,
     /// The work meter the layout charges ([`crate::meter`]); `None`
-    /// counts nothing. It never changes a layout, only stops one.
+    /// counts nothing. It changes a layout only by skipping an optional pass
+    /// or stopping it (see [`crate::meter`] for the one exception).
     pub meter: Option<std::sync::Arc<crate::meter::Meter>>,
 }
 impl<'a> LayoutRequest<'a> {

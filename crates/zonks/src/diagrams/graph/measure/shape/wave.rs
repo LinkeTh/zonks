@@ -1,8 +1,7 @@
 //! Extended shapes with curly braces, window panes, wavy edges and
 //! stacked rectangles.
 use super::super::geometry::{circle_points_n, label_origin, sine_wave};
-use super::super::rough::sketched;
-use super::super::rough::{RoughDrawing, RoughKind, RoughPath, outer, outer_group, outer_group_at, sketch};
+use super::super::rough::{RoughDrawing, RoughKind, RoughPath, outer, outer_group, outer_group_at};
 use super::super::style::css_then_node_style;
 use super::super::{Measure, Outline, Painted, Rect};
 use super::{ShapeInput, ShapeState, TAG_RATIO};
@@ -19,7 +18,6 @@ impl Measure<'_> {
             bw,
             bh,
             padding,
-            neo,
             ..
         } = *input;
         let ShapeState {
@@ -29,8 +27,8 @@ impl Measure<'_> {
             rough_size,
             ..
         } = state;
-        let (px, py) = if neo { (18.0, 12.0) } else { (padding, padding) };
-        let doubled = if neo && handler != "curlyBraceLeft" { 2.0 } else { 1.0 };
+        let (px, py) = (18.0, 12.0);
+        let doubled = if handler != "curlyBraceLeft" { 2.0 } else { 1.0 };
         let (w, h) = (bw + px * doubled, bh + py * doubled);
         let r = f64::max(5.0, h * 0.1);
         let arc = |cx, cy, count, start, end| circle_points_n(cx, cy, r, count, start, end);
@@ -123,7 +121,6 @@ impl Measure<'_> {
                 paths,
                 group: vec![("class", "text".into()), ("transform", format!("translate({}, 0)", n(shift)))],
                 kind: RoughKind::Path,
-                solid: None,
                 offset: (shift, 0.0),
             },
             bounds,
@@ -134,16 +131,7 @@ impl Measure<'_> {
 
     /// `windowPane`.
     pub(super) fn window_pane(&self, input: &ShapeInput<'_>, state: &mut ShapeState) -> Result<(Outline, Painted)> {
-        let ShapeInput {
-            node,
-            label,
-            bw,
-            bh,
-            padding,
-            neo,
-            hand_drawn,
-            ..
-        } = *input;
+        let ShapeInput { node, label, bw, bh, .. } = *input;
         let ShapeState {
             bounds,
             label_translate,
@@ -151,7 +139,7 @@ impl Measure<'_> {
             ..
         } = state;
         const OFFSET: f64 = 10.0;
-        let (px, py) = if neo { (16.0, 12.0) } else { (padding, padding) };
+        let (px, py) = (16.0, 12.0);
         let w = bw + px * 2.0 + OFFSET - OFFSET;
         let h = bh + py * 2.0 + OFFSET - OFFSET;
         // `pointsOnPath` simplifies the frame with a 0.5 px
@@ -164,37 +152,7 @@ impl Measure<'_> {
         let (lx, ly) = label_origin(label);
         let t = (-(bw / 2.0) + OFFSET / 2.0 - lx, -(bh / 2.0) + OFFSET / 2.0 - ly);
         let outline = Outline::Polygon(vec![(x - OFFSET, y - OFFSET), (x - OFFSET, y + h), (x + w, y + h), (x + w, y - OFFSET)]);
-        if hand_drawn {
-            // `rc.path(path)`, its line breaks and indentation included;
-            // no styles on its paths.
-            let d = format!(
-                "M{x0},{y0} L{x1},{y0} L{x1},{y1} L{x0},{y1} L{x0},{y0}\n                M{x0},{y} L{x1},{y}\n                M{x},{y0} L{x},{y1}",
-                x0 = n(x - OFFSET),
-                y0 = n(y - OFFSET),
-                x1 = n(x + w),
-                y1 = n(y + h),
-                x = n(x),
-                y = n(y),
-            );
-            let (svg, own) = sketch(crate::svg::sketch::Shape::Path(&d), &self.rough_paint(node)?)?;
-            bounds.add(own.translated(OFFSET / 2.0, OFFSET / 2.0));
-            *rough_size = Some((own.w, own.h));
-            let o = n(OFFSET / 2.0);
-            let painted = Painted::Sketch {
-                svg: sketched(
-                    &svg,
-                    &[
-                        ("transform", Some(&format!("translate({o}, {o})"))),
-                        ("class", Some("basic label-container outer-path")),
-                    ],
-                ),
-            };
-            bounds.label_at(label, t.0, t.1);
-            *label_translate = Some(t);
-            return Ok((outline, painted));
-        }
-        let mut paint = self.rough_paint(node)?;
-        paint.roughness = 0.0;
+        let paint = self.rough_paint(node)?;
         ensure!(
             !["none", "transparent", ""].contains(&paint.fill.as_str()) && paint.stroke != "none",
             "window panes without fill or stroke are not implemented"
@@ -259,16 +217,7 @@ impl Measure<'_> {
 
     /// `linedWaveEdgedRect`.
     pub(super) fn lined_wave_edged_rect(&self, input: &ShapeInput<'_>, state: &mut ShapeState) -> Result<(Outline, Painted)> {
-        let ShapeInput {
-            node,
-            label,
-            bw,
-            bh,
-            padding,
-            neo,
-            hand_drawn,
-            ..
-        } = *input;
+        let ShapeInput { label, bw, bh, padding, .. } = *input;
         let ShapeState {
             bounds,
             label_translate,
@@ -276,10 +225,9 @@ impl Measure<'_> {
             rough_size,
             ..
         } = state;
-        let painted;
-        let (px, py) = if neo { (16.0, 12.0) } else { (padding, padding) };
+        let (px, py) = (16.0, 12.0);
         let (w, h) = (bw + px * 2.0, bh + py * 2.0);
-        let amplitude = if neo { h / 4.0 } else { h / 8.0 };
+        let amplitude = h / 4.0;
         let final_h = h + amplitude;
         let left = -w / 2.0 - w / 2.0 * 0.1;
         let right = w / 2.0 + w / 2.0 * 0.1;
@@ -297,43 +245,25 @@ impl Measure<'_> {
         *label_tight = true;
         bounds.label_at(label, t.0, t.1);
         *label_translate = Some(t);
-        if hand_drawn {
-            // `rc.polygon(points, userNodeOverrides(node, {}))`.
-            let corners: Vec<[f64; 2]> = points.iter().map(|&(x, y)| [x, y]).collect();
-            let (svg, own) = sketch(crate::svg::sketch::Shape::Polygon(&corners), &self.rough_paint(node)?)?;
-            bounds.add(own.translated(0.0, -amplitude / 2.0));
-            *rough_size = Some((own.w, own.h));
-            painted = Painted::Sketch {
-                svg: sketched(
-                    &svg,
-                    &[
-                        ("class", Some("basic label-container outer-path")),
-                        ("transform", Some(&format!("translate(0,{})", n(-amplitude / 2.0)))),
-                    ],
-                ),
-            };
-        } else {
-            painted = self.rough_look(
-                input,
-                RoughDrawing {
-                    paths: outer(vec![points.clone()]),
-                    group: outer_group_at(format!("translate(0,{})", n(-amplitude / 2.0))),
-                    kind: RoughKind::Polygon,
-                    solid: None,
-                    offset: (0.0, -amplitude / 2.0),
-                },
-                bounds,
-                rough_size,
-            )?;
-        }
+        let painted = self.rough_look(
+            input,
+            RoughDrawing {
+                paths: outer(vec![points.clone()]),
+                group: outer_group_at(format!("translate(0,{})", n(-amplitude / 2.0))),
+                kind: RoughKind::Polygon,
+                offset: (0.0, -amplitude / 2.0),
+            },
+            bounds,
+            rough_size,
+        )?;
         Ok((Outline::Polygon(points), painted))
     }
 
     /// `taggedRect`.
     pub(super) fn tagged_rect(&self, input: &ShapeInput<'_>, state: &mut ShapeState) -> Result<(Outline, Painted)> {
-        let ShapeInput { bw, bh, padding, neo, .. } = *input;
+        let ShapeInput { bw, bh, .. } = *input;
         let ShapeState { bounds, rough_size, .. } = state;
-        let (px, py) = if neo { (16.0, 12.0) } else { (padding, padding) };
+        let (px, py) = (16.0, 12.0);
         let h = bh + py * 2.0;
         let tag = TAG_RATIO * h;
         let w = bw + px * 2.0 + tag - tag;
@@ -364,7 +294,6 @@ impl Measure<'_> {
                 ],
                 group: outer_group(),
                 kind: RoughKind::Path,
-                solid: Some(1),
                 offset: (0.0, 0.0),
             },
             bounds,
@@ -421,7 +350,6 @@ impl Measure<'_> {
                 ],
                 group: outer_group_at(format!("translate(0,{})", n(-amplitude / 2.0))),
                 kind: RoughKind::Path,
-                solid: Some(1),
                 offset: (0.0, -amplitude / 2.0),
             },
             bounds,
@@ -438,7 +366,6 @@ impl Measure<'_> {
             bw,
             bh,
             padding,
-            neo,
             ..
         } = *input;
         let ShapeState {
@@ -448,11 +375,11 @@ impl Measure<'_> {
             rough_size,
             ..
         } = state;
-        let (px, py) = if neo { (16.0, 12.0) } else { (padding, padding) };
+        let (px, py) = (16.0, 12.0);
         let multi = handler == "multiWaveEdgedRectangle";
         let w = bw + px * 2.0;
         let h = bh + py * if multi { 3.0 } else { 2.0 };
-        let amplitude = if neo { h / 4.0 } else { h / 8.0 };
+        let amplitude = h / 4.0;
         let (lx, ly) = label_origin(label);
         let (paths, t, outline) = if multi {
             const OFFSET: f64 = 10.0;
@@ -515,7 +442,6 @@ impl Measure<'_> {
                 paths,
                 group: outer_group_at(format!("translate(0,{})", n(-amplitude / 2.0))),
                 kind: RoughKind::Path,
-                solid: None,
                 offset: (0.0, -amplitude / 2.0),
             },
             bounds,
@@ -526,9 +452,9 @@ impl Measure<'_> {
 
     /// `waveRectangle`.
     pub(super) fn wave_rectangle(&self, input: &ShapeInput<'_>, state: &mut ShapeState) -> Result<(Outline, Painted)> {
-        let ShapeInput { bw, bh, padding, neo, .. } = *input;
+        let ShapeInput { bw, bh, .. } = *input;
         let ShapeState { bounds, rough_size, .. } = state;
-        let (px, py) = if neo { (16.0, 20.0) } else { (padding, padding) };
+        let (px, py) = (16.0, 20.0);
         let w = bw + px * 2.0;
         let h = bh + py;
         let amplitude = h / 8.0;
@@ -543,7 +469,6 @@ impl Measure<'_> {
                 paths: outer(vec![points.clone()]),
                 group: vec![("class", "basic label-container".into())],
                 kind: RoughKind::Path,
-                solid: None,
                 offset: (0.0, 0.0),
             },
             bounds,
@@ -554,17 +479,15 @@ impl Measure<'_> {
 
     /// `multiRect`.
     pub(super) fn multi_rect(&self, input: &ShapeInput<'_>, state: &mut ShapeState) -> Result<(Outline, Painted)> {
-        let ShapeInput {
-            label, bw, bh, padding, neo, ..
-        } = *input;
+        let ShapeInput { label, bw, bh, .. } = *input;
         let ShapeState {
             bounds,
             label_translate,
             rough_size,
             ..
         } = state;
-        let (px, py) = if neo { (16.0, 12.0) } else { (padding, padding) };
-        let offset = if neo { 10.0 } else { 5.0 };
+        let (px, py) = (16.0, 12.0);
+        let offset = 10.0;
         let w = (bw + px * 2.0 + 2.0 * offset) - 2.0 * offset;
         let h = (bh + py * 2.0 + 2.0 * offset) - 2.0 * offset;
         let (x, y) = (-w / 2.0, -h / 2.0);
@@ -600,7 +523,6 @@ impl Measure<'_> {
                 paths: outer(vec![outer_points.clone(), inner_points]),
                 group: outer_group(),
                 kind: RoughKind::Merged,
-                solid: None,
                 offset: (0.0, 0.0),
             },
             bounds,

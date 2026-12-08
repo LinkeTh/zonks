@@ -6,7 +6,7 @@ use crate::output::dom::{Dom, NodeId, num};
 use crate::svg::Bounds as Rect;
 use crate::svg::path::union;
 use crate::text::fonts::FontBook;
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 #[cfg(test)]
 use serde::Serialize;
 use serde_json::Value;
@@ -124,10 +124,6 @@ impl Texts<'_> {
         let shift = crate::text::measure::dominant_baseline_shift(self.book, font, style.baseline)?;
         let mut out: Option<Rect> = None;
         for (i, line) in lines.iter().enumerate() {
-            ensure!(
-                !line.contains(['\t', '\r']) && !line.contains("  "),
-                "Ishikawa labels with collapsible white space are not implemented"
-            );
             let Some(e) = crate::text::measure::svg_line_edges(self.book, font, line, shift)? else {
                 continue;
             };
@@ -200,35 +196,6 @@ struct Drawer<'a> {
     labels: Vec<Rect>,
     cos_a: f64,
     sin_a: f64,
-    /// The handDrawn look's `roughContext`.
-    rough: Option<Rough>,
-}
-
-/// `roughContext`: the drawing seed, `lineColor` and `mainBkg`.
-struct Rough {
-    seed: u32,
-    line: String,
-    fill: String,
-}
-
-impl Rough {
-    /// rough.js's options with this context's seed and `options` applied
-    /// (`roughness`, `stroke`, `strokeWidth`; a fill in `fill`).
-    fn paint(&self, roughness: f64, width: f64, fill: Option<(&str, crate::svg::sketch::FillStyle, f64)>) -> crate::svg::sketch::Paint {
-        let (fill, fill_style, hachure_gap) = fill.unwrap_or(("", crate::svg::sketch::FillStyle::Hachure, -1.0));
-        crate::svg::sketch::Paint {
-            seed: self.seed,
-            roughness,
-            fill: fill.to_owned(),
-            fill_style,
-            stroke: self.line.clone(),
-            width,
-            stroke_line_dash: None,
-            fill_line_dash: None,
-            hachure_angle: -41.0,
-            hachure_gap,
-        }
-    }
 }
 
 /// A drawn text: its node and box.
@@ -246,66 +213,6 @@ impl Drawer<'_> {
         self.dom.attr(l, "x2", num(x2));
         self.dom.attr(l, "y2", num(y2));
         l
-    }
-
-    /// A rough.js drawing in a new group appended to `g` (or inserted
-    /// first), with `class`; returns the drawing's box.
-    fn sketch(
-        &mut self,
-        g: NodeId,
-        first: bool,
-        class: Option<&str>,
-        shape: crate::svg::sketch::Shape<'_>,
-        (paint, fill_weight): (&crate::svg::sketch::Paint, f64),
-    ) -> Result<Rect> {
-        let (paths, b) = crate::diagrams::graph::measure::sketch_paths_weighted(shape, paint, fill_weight)?;
-        let group = if first { self.dom.insert_first(g, "g") } else { self.dom.append(g, "g") };
-        crate::diagrams::graph::measure::append_paths(&mut self.dom, group, &paths, None);
-        if let Some(class) = class {
-            self.dom.attr(group, "class", class);
-        }
-        Ok(b)
-    }
-
-    /// `drawLine(g, x1, y1, x2, y2, cls, roughContext)`: `rc.line` with
-    /// roughness 1.5 and a 2 px stroke in the line colour.
-    fn rough_line(&mut self, g: NodeId, (x1, y1, x2, y2): (f64, f64, f64, f64), class: &str) -> Result<Rect> {
-        let paint = self.rough.as_ref().context("handDrawn")?.paint(1.5, 2.0, None);
-        self.sketch(g, false, Some(class), crate::svg::sketch::Shape::Line([x1, y1, x2, y2]), (&paint, -1.0))
-    }
-
-    /// `drawArrowMarker(g, x, y, dx, dy, roughContext)`: a solid triangle
-    /// (`rc.path`, roughness 1, the line colour, 1 px) pointing at `(x, y)`
-    /// along `(dx, dy)`; nothing for a zero direction.
-    fn arrow(&mut self, g: NodeId, x: f64, y: f64, dx: f64, dy: f64) -> Result<Option<Rect>> {
-        let len = (dx * dx + dy * dy).sqrt();
-        if len == 0.0 {
-            return Ok(None);
-        }
-        let (ux, uy) = (dx / len, dy / len);
-        let s = 6.0;
-        let (px, py) = (-uy * s, ux * s);
-        let d = format!(
-            "M {} {} L {} {} L {} {} Z",
-            num(x),
-            num(y),
-            num(x - ux * s * 2.0 + px),
-            num(y - uy * s * 2.0 + py),
-            num(x - ux * s * 2.0 - px),
-            num(y - uy * s * 2.0 - py)
-        );
-        let rough = self.rough.as_ref().context("handDrawn")?;
-        let line = rough.line.clone();
-        let paint = rough.paint(1.0, 1.0, Some((&line, crate::svg::sketch::FillStyle::Solid, -1.0)));
-        self.sketch(g, false, None, crate::svg::sketch::Shape::Path(&d), (&paint, -1.0)).map(Some)
-    }
-
-    /// The handDrawn label box and head: a hachure in `mainBkg` (fill
-    /// weight 2.5, gap 5), roughness 1.5, a 2 px stroke.
-    fn rough_box(&self) -> Result<crate::svg::sketch::Paint> {
-        let rough = self.rough.as_ref().context("handDrawn")?;
-        let fill = rough.fill.clone();
-        Ok(rough.paint(1.5, 2.0, Some((&fill, crate::svg::sketch::FillStyle::Hachure, 5.0))))
     }
 
     /// `drawMultilineText(g, text, x, y, cls, anchor, fontSize)`.
@@ -406,17 +313,9 @@ impl Drawer<'_> {
         let dy = self.sin_a * line_len * direction;
         let (end_x, end_y) = (start_x + dx, start_y + dy);
         // `getBBox()` unions each group's children, then the groups.
-        if self.rough.is_some() {
-            let b = self.rough_line(g, (start_x, start_y, end_x, end_y), "ishikawa-branch")?;
-            self.boxes.push(b);
-            if let Some(b) = self.arrow(g, start_x, start_y, start_x - end_x, start_y - end_y)? {
-                self.boxes.push(b);
-            }
-        } else {
-            let l = self.line(g, start_x, start_y, end_x, end_y, "ishikawa-branch");
-            self.branch_lines.push(l);
-            self.boxes.push(line_box(start_x, start_y, end_x, end_y));
-        }
+        let l = self.line(g, start_x, start_y, end_x, end_y, "ishikawa-branch");
+        self.branch_lines.push(l);
+        self.boxes.push(line_box(start_x, start_y, end_x, end_y));
         // `drawCauseLabel`.
         let lg = self.dom.append(g, "g");
         self.dom.attr(lg, "class", "ishikawa-label-group");
@@ -432,17 +331,7 @@ impl Drawer<'_> {
         let lt = self.text(lg, &node.text, (end_x, end_y + 11.0 * direction), &style)?;
         let tb = lt.bbox;
         let (bx, by, bw, bh) = (tb.x, tb.y, tb.w, tb.h);
-        let r = if self.rough.is_some() {
-            // `rc.rectangle(...)` inserted first, with the class.
-            let paint = self.rough_box()?;
-            self.sketch(
-                lg,
-                true,
-                Some("ishikawa-label-box"),
-                crate::svg::sketch::Shape::Rectangle([bx - 20.0, by - 2.0, bw + 40.0, bh + 4.0]),
-                (&paint, 2.5),
-            )?
-        } else {
+        let r = {
             let rect = self.dom.insert_first(lg, "rect");
             self.dom.attr(rect, "class", "ishikawa-label-box");
             self.dom.attr(rect, "x", num(bx - 20.0));
@@ -498,13 +387,7 @@ impl Drawer<'_> {
                     } else {
                         BONE_STUB
                     };
-                sub_line = if self.rough.is_some() {
-                    let b = self.rough_line(grp, (bx0, y, bx1, y), "ishikawa-sub-branch")?;
-                    match self.arrow(grp, bx0, y, 1.0, 0.0)? {
-                        Some(a) => union(b, a),
-                        None => b,
-                    }
-                } else {
+                sub_line = {
                     let l = self.line(grp, bx0, y, bx1, y, "ishikawa-sub-branch");
                     self.branch_lines.push(l);
                     line_box(bx0, y, bx1, y)
@@ -525,13 +408,7 @@ impl Drawer<'_> {
                 bx0 = lerp(par.0, par.2, (par.4 - k) as f64 / (par.4 as f64 + 1.0));
                 by0 = par.1;
                 bx1 = bx0 + diagonal_x * ((y - by0) / diagonal_y);
-                sub_line = if self.rough.is_some() {
-                    let b = self.rough_line(grp, (bx0, by0, bx1, y), "ishikawa-sub-branch")?;
-                    match self.arrow(grp, bx0, by0, bx0 - bx1, by0 - y)? {
-                        Some(a) => union(b, a),
-                        None => b,
-                    }
-                } else {
+                sub_line = {
                     let l = self.line(grp, bx0, by0, bx1, y, "ishikawa-sub-branch");
                     self.branch_lines.push(l);
                     line_box(bx0, by0, bx1, y)
@@ -561,7 +438,6 @@ impl Drawer<'_> {
 
 /// The database of an Ishikawa source.
 pub(crate) fn parse_db_with(code: &crate::config::Preprocessed, cfg: &Value) -> Result<Db> {
-    ensure!(code.title.is_none(), "Ishikawa frontmatter titles are not implemented");
     let mut db = Db::new(cfg.clone());
     crate::parse::langium_input_with(code, cfg, |input| parser::parse(input, &mut db))?;
     Ok(db)
@@ -586,30 +462,9 @@ fn draw(source: &str, id: &str, config: &crate::config::RenderConfig, fonts: &cr
         .and_then(|s| s.strip_suffix("px"))
         .and_then(|s| s.parse().ok())
         .context("themeVariables.fontSize in px")?;
-    let padding = match cfg.pointer("/ishikawa/diagramPadding") {
-        None | Some(Value::Null) => 20.0,
-        Some(v) => v.as_f64().context("numeric ishikawa.diagramPadding")?,
-    };
+    let padding = crate::config::number_or(cfg.pointer("/ishikawa/diagramPadding"), 20.0);
     let use_max_width = cfg.pointer("/ishikawa/useMaxWidth").is_some_and(crate::config::js::truthy);
     let angle = (82.0 * std::f64::consts::PI) / 180.0;
-    // `roughContext`: `handDrawnSeed ?? 0` (zonks draws an unseeded
-    // drawing with seed 1, see `drawing_seed`), `lineColor ?? "#333"`,
-    // `mainBkg ?? "#fff"`.
-    let rough = if cfg.get("look").and_then(Value::as_str) == Some("handDrawn") {
-        let color = |key: &str, default: &str| -> Result<String> {
-            match &theme[key] {
-                Value::Null => Ok(default.to_owned()),
-                v => Ok(v.as_str().with_context(|| format!("themeVariables.{key}"))?.to_owned()),
-            }
-        };
-        Some(Rough {
-            seed: crate::diagrams::graph::measure::drawing_seed(cfg)?,
-            line: color("lineColor", "#333")?,
-            fill: color("mainBkg", "#fff")?,
-        })
-    } else {
-        None
-    };
     let mut d = Drawer {
         dom: crate::diagrams::document::svg_root(id, &config.stylesheet(id)?)?,
         texts: Texts {
@@ -623,21 +478,15 @@ fn draw(source: &str, id: &str, config: &crate::config::RenderConfig, fonts: &cr
         labels: vec![],
         cos_a: jsmath::cos(angle),
         sin_a: jsmath::sin(angle),
-        rough,
     };
-    let hand_drawn = d.rough.is_some();
     let svg = Dom::ROOT;
     let g = d.dom.append(svg, "g");
     d.dom.attr(g, "class", "ishikawa");
     let marker_id = format!("ishikawa-arrow-{id}");
-    // The handDrawn look draws arrow heads instead of the marker, and the
-    // spine last.
-    if !hand_drawn {
-        draw_marker(&mut d, g, &marker_id);
-    }
+    draw_marker(&mut d, g, &marker_id);
     let mut spine_x = 0.0;
     let mut spine_y = SPINE_BASE_LENGTH;
-    let spine = (!hand_drawn).then(|| d.line(g, spine_x, spine_y, spine_x, spine_y, "ishikawa-spine"));
+    let spine = d.line(g, spine_x, spine_y, spine_x, spine_y, "ishikawa-spine");
     let (head, head_local) = draw_head(&mut d, g, &root.text, font_size)?;
     let causes = &root.children;
     let mut pair_boxes: Vec<Rect> = vec![];
@@ -646,11 +495,7 @@ fn draw(source: &str, id: &str, config: &crate::config::RenderConfig, fonts: &cr
     }
     d.dom.attr(head, "transform", format!("translate(0,{})", num(spine_y)));
     let head_group = head_local.translated(0.0, spine_y);
-    let spine_box = if hand_drawn {
-        d.rough_line(g, (spine_x, spine_y, 0.0, spine_y), "ishikawa-spine")?
-    } else {
-        line_box(spine_x, spine_y, 0.0, spine_y)
-    };
+    let spine_box = line_box(spine_x, spine_y, 0.0, spine_y);
     let mut bounds = union(spine_box, head_group);
     for b in &pair_boxes {
         bounds = union(bounds, *b);
@@ -715,17 +560,7 @@ fn draw_head(d: &mut Drawer, g: NodeId, text: &str, font_size: f64) -> Result<(N
     let head_path = format!("M 0 {} L 0 {} Q {} 0 0 {} Z", num(-h / 2.0), num(h / 2.0), num(w * 2.4), num(-h / 2.0));
     let (htx, hty) = ((w - tw) / 2.0 - tx + 3.0, -ty - th / 2.0);
     // The head's boxes, in the head's coordinates.
-    let head_box = if d.rough.is_some() {
-        // `rc.path(headPath)` inserted first, with the class.
-        let paint = d.rough_box()?;
-        d.sketch(
-            head,
-            true,
-            Some("ishikawa-head"),
-            crate::svg::sketch::Shape::Path(&head_path),
-            (&paint, 2.5),
-        )?
-    } else {
+    let head_box = {
         let hp = d.dom.insert_first(head, "path");
         d.dom.attr(hp, "class", "ishikawa-head");
         d.dom.attr(hp, "d", head_path.clone());
@@ -763,7 +598,7 @@ fn clearance(old: &[Rect], new: &[Rect]) -> f64 {
 fn draw_causes(
     d: &mut Drawer,
     g: NodeId,
-    spine: Option<NodeId>,
+    spine: NodeId,
     causes: &[Node],
     font_size: f64,
     marker_id: &str,
@@ -787,10 +622,8 @@ fn draw_causes(
     upper_len = upper_len.max(um * min_spacing);
     lower_len = lower_len.max(lm * min_spacing);
     let spine_y = upper_len.max(SPINE_BASE_LENGTH);
-    if let Some(spine) = spine {
-        d.dom.attr(spine, "y1", num(spine_y));
-        d.dom.attr(spine, "y2", num(spine_y));
-    }
+    d.dom.attr(spine, "y1", num(spine_y));
+    d.dom.attr(spine, "y2", num(spine_y));
     let pairs = causes.len().div_ceil(2);
     pair_boxes.reserve(pairs);
     for p in 0..pairs {
@@ -822,13 +655,10 @@ fn draw_causes(
         // The leftmost text `getBBox().x` (empty texts count as 0).
         spine_x = texts.iter().map(|b| b.x).fold(f64::INFINITY, f64::min);
     }
-    // The handDrawn look draws its spine later, and arrow heads.
-    if let Some(spine) = spine {
-        d.dom.attr(spine, "x1", num(spine_x));
-        let url = format!("url(#{marker_id})");
-        for l in d.branch_lines.clone() {
-            d.dom.attr(l, "marker-start", url.clone());
-        }
+    d.dom.attr(spine, "x1", num(spine_x));
+    let url = format!("url(#{marker_id})");
+    for l in d.branch_lines.clone() {
+        d.dom.attr(l, "marker-start", url.clone());
     }
     Ok((spine_x, spine_y, pair_boxes))
 }

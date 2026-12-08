@@ -87,14 +87,10 @@ impl<'a> Boxes<'a> {
             // The terminal segment leaves the outline along its outward
             // normal at the dock (within the corner's normal cone): on a
             // slanted edge, the center's direction would misjudge it.
-            if let Endpoint::Node(id) = endpoint {
-                let outline = self.nodes[&id].outline;
-                if !self.measured_nodes[&id]
-                    .shape
-                    .faces_outward(outline, point, crate::route::delta(point, next))
-                {
-                    issue("docking-direction", format!("Route {:?} enters its endpoint interior", edge.id));
-                }
+            if let Endpoint::Node(id) = endpoint
+                && !self.outlines[&id].faces_outward(point, crate::route::delta(point, next))
+            {
+                issue("docking-direction", format!("Route {:?} enters its endpoint interior", edge.id));
             }
         }
         true

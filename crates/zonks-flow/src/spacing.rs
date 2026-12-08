@@ -1,5 +1,11 @@
 //! Endpoint and channel-local reservations, all in physical axes.
-use crate::{docks::PortSpec, geometry::*, hierarchy::*, model::*, repair::Repairs};
+use crate::{
+    docks::{Diagonals, PortSpec},
+    geometry::*,
+    hierarchy::*,
+    model::*,
+    repair::Repairs,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Mermaid's `orderedSelfLoopSides` for a node's next loop under authored
@@ -19,14 +25,24 @@ pub(crate) fn grid_loop_side(count: &dyn Fn(Side) -> usize, load: &dyn Fn(Side) 
 /// With `alone_fits`, a loop alone on a side always fits (a route never
 /// clears its own arrowheads); without it, its two ports still need room
 /// (Mermaid's grid order tries an empty short side first).
-pub(crate) fn side_load(shape: &Shape, size: Size, at: Side, specs: &[PortSpec], pair: &[PortSpec; 2], clearance: f64, alone_fits: bool) -> f64 {
+#[expect(clippy::too_many_arguments)]
+pub(crate) fn side_load(
+    shape: &Shape,
+    size: Size,
+    at: Side,
+    specs: &[PortSpec],
+    pair: &[PortSpec; 2],
+    clearance: f64,
+    alone_fits: bool,
+    diagonals: &Diagonals,
+) -> f64 {
     if specs.is_empty() && alone_fits {
         return 0.0;
     }
     let outline = Rect::new(0.0, 0.0, size.width, size.height);
     let widest = crate::docks::pitch(specs.iter().chain(pair).map(|p| &p.marker), clearance);
     let need = (specs.len().max(1) + 1) as f64 * widest;
-    need / (0.9 * own_part(shape, outline, at)).max(EPSILON)
+    need / (0.9 * own_part(shape, outline, at, diagonals)).max(EPSILON)
 }
 
 pub(crate) fn set_max(insets: &mut Insets, side: Side, value: f64) {
@@ -413,7 +429,7 @@ pub(crate) fn end_sides(
         }
     }
     let documented_loops: std::collections::BTreeSet<_> = loops.iter().map(|&(edge, item, end)| (item, rotate(edge, end, documented))).collect();
-    let (spilled, spilled_reach) = spill(graph, clearance, &mut members, &mut ends, &blocked, &documented_loops);
+    let (spilled, spilled_reach) = spill(graph, clearance, &mut members, &mut ends, &blocked, &documented_loops, &repairs.diagonals);
     for (key, value) in spilled_reach {
         let at: &mut f64 = reach.entry(key).or_insert(0.0);
         *at = at.max(value);
@@ -450,7 +466,16 @@ pub(crate) fn end_sides(
                 // What the side's ends with this loop need of its room.
                 let load = |at: Side, alone_fits: bool| {
                     let specs = ends.get(&(item, rotated(at))).map_or(&[][..], Vec::as_slice);
-                    side_load(&node.shape, node.size, rotated(at), specs, &pair, clearance, alone_fits)
+                    side_load(
+                        &node.shape,
+                        node.size,
+                        rotated(at),
+                        specs,
+                        &pair,
+                        clearance,
+                        alone_fits,
+                        &repairs.diagonals,
+                    )
                 };
                 if repairs.placement() == Placement::Cells && m.label.is_some() {
                     // Authored grid cells dock a loop as Mermaid's grid
@@ -572,6 +597,7 @@ fn spill(
     ends: &mut BTreeMap<(Endpoint, Side), Vec<PortSpec>>,
     blocked: &std::collections::BTreeSet<(Endpoint, Side)>,
     loops: &std::collections::BTreeSet<(Endpoint, Side)>,
+    diagonals: &Diagonals,
 ) -> (Spilled, Reach) {
     let (mut spilled, mut reach) = (BTreeMap::new(), BTreeMap::new());
     let keys: Vec<_> = members.keys().copied().collect();
@@ -581,7 +607,7 @@ fn spill(
         };
         let node = graph.node(id);
         let outline = Rect::new(0.0, 0.0, node.size.width, node.size.height);
-        let room = |side: Side| 0.9 * own_part(&node.shape, outline, side);
+        let room = |side: Side| 0.9 * own_part(&node.shape, outline, side, diagonals);
         // What surely fits needs no outline search (`own_part_floor`).
         let floor = |side: Side| 0.9 * own_part_floor(&node.shape, outline, side);
         let specs = |members: &Members, ends: &BTreeMap<_, Vec<PortSpec>>, side: Side| {
@@ -669,8 +695,8 @@ fn own_part_floor(shape: &Shape, outline: Rect, side: Side) -> f64 {
 /// The length of a side's own part of an outline at the origin: between
 /// the diagonals from its center toward the bounding box's corners at the
 /// side's ends (all of a rectangle's side).
-fn own_part(shape: &Shape, outline: Rect, at: Side) -> f64 {
-    let diagonal = |vertical, horizontal| crate::docks::diagonal(shape, outline, vertical, horizontal);
+fn own_part(shape: &Shape, outline: Rect, at: Side, diagonals: &Diagonals) -> f64 {
+    let diagonal = |vertical, horizontal| diagonals.get(shape, outline, vertical, horizontal);
     match at {
         Side::Top | Side::Bottom => (diagonal(at, Side::Right).0 - diagonal(at, Side::Left).0) * outline.width,
         Side::Left | Side::Right => (diagonal(Side::Bottom, at).1 - diagonal(Side::Top, at).1) * outline.height,
@@ -683,6 +709,10 @@ pub(crate) struct Reservations {
     /// and loops'): a label beside a dock there, a loop's too, clears every
     /// stub of the side.
     pub arrowheads: Vec<Insets>,
+    /// Every visible end docking on a terminal item: its index, edge,
+    /// source flag, side and marker width (an arrowhead wider than a short
+    /// side reaches past the corner, beside the side across).
+    pub ends: Vec<(usize, EdgeId, bool, Side, f64)>,
     pub perimeter: Insets,
     /// The side of every loop here and the spilled connector ends
     /// (`end_sides`).
@@ -734,6 +764,7 @@ pub(crate) fn plan(
     let mut result = Reservations {
         terminals: vec![Insets::default(); terms.len()],
         arrowheads: vec![Insets::default(); terms.len()],
+        ends: Vec::new(),
         perimeter: Insets::uniform(clearance * 3.0),
         loops: end_sides(graph, h, scope, clearance, repairs, faces, &|a, b| a != b && rank(a) > rank(b)),
     };
@@ -786,6 +817,9 @@ pub(crate) fn plan(
             set_max(&mut result.terminals[index], port_side, length);
             set_max(&mut result.arrowheads[index], port_side, length);
             set_max(&mut result.perimeter, port_side, clearance * 3.0 + length);
+            if matches!(terminal, Terminal::Item(_)) {
+                result.ends.push((index, segment.edge, source, port_side, marker.width));
+            }
             // A terminal label sits beside its dock's stub, just past the
             // node: the gap there keeps its extent along the side's normal.
             let end = if source { EdgeEnd::Source } else { EdgeEnd::Target };

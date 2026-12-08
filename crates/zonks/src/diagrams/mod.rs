@@ -34,15 +34,22 @@ pub(crate) mod venn;
 pub(crate) mod wardley;
 pub(crate) mod xychart;
 
-/// The pixel size of a theme font size (`17px`, or a bare `17`).
-pub(crate) fn theme_px(vars: &serde_json::Value, key: &str) -> anyhow::Result<f64> {
-    use anyhow::Context;
-    let s = vars[key].as_str().with_context(|| format!("themeVariables.{key}"))?;
-    s.strip_suffix("px")
-        .unwrap_or(s)
-        .trim()
-        .parse()
-        .ok()
+/// The pixel size of a theme font size (`17px`, or a bare `17`); `default`
+/// for anything else. The stylesheet writes the same size
+/// ([`px_size_css`]), so measuring and drawing agree.
+pub(crate) fn theme_px(vars: &serde_json::Value, key: &str, default: f64) -> f64 {
+    px_size(vars.get(key)).unwrap_or(default)
+}
+
+/// A theme font size in pixels (`17px` or a bare `17`), if it is one.
+pub(crate) fn px_size(value: Option<&serde_json::Value>) -> Option<f64> {
+    value
+        .and_then(serde_json::Value::as_str)
+        .and_then(|s| s.strip_suffix("px").unwrap_or(s).trim().parse().ok())
         .filter(|n: &f64| n.is_finite() && *n > 0.0)
-        .with_context(|| format!("themeVariables.{key} {s:?} is not implemented"))
+}
+
+/// [`theme_px`] as the stylesheet writes it.
+pub(crate) fn px_size_css(value: Option<&serde_json::Value>, default: f64) -> String {
+    format!("{}px", crate::svg::common::number(px_size(value).unwrap_or(default)))
 }

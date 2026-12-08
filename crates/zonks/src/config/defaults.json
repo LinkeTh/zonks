@@ -2,16 +2,16 @@
   "flowchart": {
     "useMaxWidth": true,
     "theme": "redux-color",
-    "look": "neo",
+    "look": "default",
     "titleTopMargin": 25,
     "subGraphTitleMargin": {
-      "top": 0,
+      "top": 10,
       "bottom": 0
     },
     "diagramPadding": 8,
     "htmlLabels": null,
-    "nodeSpacing": 50,
-    "rankSpacing": 50,
+    "nodeSpacing": 10,
+    "rankSpacing": 10,
     "curve": "basis",
     "padding": 15,
     "wrappingWidth": 120,
@@ -21,7 +21,7 @@
   "swimlane": {
     "useMaxWidth": true,
     "theme": "redux-color",
-    "look": "neo",
+    "look": "default",
     "layout": "swimlane",
     "lineHops": "arc",
     "ignoreCrossLaneEdges": true,
@@ -31,7 +31,7 @@
   "agentflow": {
     "useMaxWidth": true,
     "theme": "redux-color",
-    "look": "neo",
+    "look": "default",
     "titleTopMargin": 25,
     "diagramPadding": 8,
     "nodeSpacing": 50,
@@ -42,7 +42,7 @@
   "sequence": {
     "useMaxWidth": true,
     "theme": "redux-color",
-    "look": "neo",
+    "look": "default",
     "hideUnusedParticipants": false,
     "activationWidth": 10,
     "diagramMarginX": 50,
@@ -138,14 +138,14 @@
   },
   "class": {
     "theme": "redux-color",
-    "look": "neo",
+    "look": "default",
     "hideEmptyMembersBox": false,
     "hierarchicalNamespaces": true
   },
   "state": {
     "useMaxWidth": true,
     "theme": "redux-color",
-    "look": "neo",
+    "look": "default",
     "layout": "elk",
     "wrappingWidth": 120,
     "minNodeWidth": 120,
@@ -169,7 +169,7 @@
   "er": {
     "useMaxWidth": true,
     "theme": "redux-color",
-    "look": "neo",
+    "look": "default",
     "titleTopMargin": 25,
     "diagramPadding": 20,
     "layoutDirection": "TB",
@@ -259,7 +259,7 @@
   "requirement": {
     "useMaxWidth": true,
     "theme": "redux-color",
-    "look": "neo",
+    "look": "default",
     "rect_fill": "#f9f9f9",
     "text_color": "#333",
     "rect_border_size": "0.5px",
@@ -469,7 +469,7 @@
     "flowchart": {
       "useMaxWidth": true,
       "theme": "redux-color",
-      "look": "neo",
+      "look": "default",
       "titleTopMargin": 25,
       "subGraphTitleMargin": {
         "top": 0,
@@ -556,7 +556,7 @@
   "usecase": {
     "useMaxWidth": true,
     "theme": "redux-color",
-    "look": "neo",
+    "look": "default",
     "wrappingWidth": 120,
     "minNodeWidth": 120,
     "actorFontSize": 14,
@@ -573,7 +573,7 @@
   "venn": {
     "useMaxWidth": true,
     "theme": "redux-color",
-    "look": "neo",
+    "look": "default",
     "width": 800,
     "height": 450,
     "padding": 8,
@@ -589,7 +589,7 @@
     "seed": 0
   },
   "theme": "default",
-  "look": "classic",
+  "look": "default",
   "handDrawnSeed": 0,
   "layout": "elk",
   "maxTextSize": 50000,

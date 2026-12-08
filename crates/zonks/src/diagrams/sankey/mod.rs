@@ -8,7 +8,7 @@ pub(crate) mod parser;
 use crate::output::dom::bbox::Boxes;
 use crate::output::dom::{Dom, num};
 use crate::svg::Bounds as Rect;
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use draw::{Colors, Draw, draw_labels, draw_links, draw_nodes};
 use layout::Sankey;
 use serde_json::Value;
@@ -49,20 +49,14 @@ fn sum(values: impl IntoIterator<Item = f64>) -> f64 {
     values.into_iter().filter(|v| *v != 0.0 && !v.is_nan()).sum()
 }
 
-fn number(conf: &Value, key: &str, default: f64) -> Result<f64> {
-    match conf.get(key) {
-        None | Some(Value::Null) => Ok(default),
-        Some(Value::Number(n)) => n.as_f64().context("number"),
-        Some(other) => bail!("non-numeric sankey.{key} {other} is not implemented"),
-    }
+/// `sankey.<key>` as a number; another type is the default.
+fn number(conf: &Value, key: &str, default: f64) -> f64 {
+    crate::config::number_or(conf.get(key), default)
 }
 
-fn string(conf: &Value, key: &str, default: &str) -> Result<String> {
-    match conf.get(key) {
-        None | Some(Value::Null) => Ok(default.to_owned()),
-        Some(Value::String(s)) => Ok(s.clone()),
-        Some(other) => bail!("non-string sankey.{key} {other} is not implemented"),
-    }
+/// `sankey.<key>` as text; another type is the default.
+fn string(conf: &Value, key: &str, default: &str) -> String {
+    conf.get(key).and_then(Value::as_str).unwrap_or(default).to_owned()
 }
 
 /// The layout graph of the parsed database.
@@ -124,33 +118,24 @@ struct Conf {
 
 impl Conf {
     fn new(sc: &Value) -> Result<Self> {
-        let width = number(sc, "width", 600.0)?;
+        let width = number(sc, "width", 600.0);
         // `conf?.height ?? defaultSankeyConfig.width`.
-        let height = number(sc, "height", 600.0)?;
+        let height = number(sc, "height", 600.0);
         let use_max_width = sc.get("useMaxWidth").is_some_and(crate::config::js::truthy);
-        let align = match string(sc, "nodeAlignment", "justify")?.as_str() {
+        let align = match string(sc, "nodeAlignment", "justify").as_str() {
             "left" => Align::Left,
             "right" => Align::Right,
             "center" => Align::Center,
-            "justify" => Align::Justify,
-            other => bail!("unsupported sankey.nodeAlignment {other:?}"),
+            _ => Align::Justify,
         };
-        let prefix = string(sc, "prefix", "")?;
-        let suffix = string(sc, "suffix", "")?;
+        let prefix = string(sc, "prefix", "");
+        let suffix = string(sc, "suffix", "");
         let show_values = sc.get("showValues").is_none_or(crate::config::js::truthy);
-        let node_width = number(sc, "nodeWidth", 10.0)?;
-        let node_padding = number(sc, "nodePadding", 12.0)?;
-        let outlined = match sc.get("labelStyle") {
-            None | Some(Value::Null) => false,
-            Some(Value::String(s)) => s == "outlined",
-            Some(other) => bail!("unsupported sankey.labelStyle {other}"),
-        };
-        let node_colors = match sc.get("nodeColors") {
-            None | Some(Value::Null) => serde_json::Map::new(),
-            Some(Value::Object(o)) => o.clone(),
-            Some(other) => bail!("unsupported sankey.nodeColors {other}"),
-        };
-        let link_color = string(sc, "linkColor", "gradient")?;
+        let node_width = number(sc, "nodeWidth", 10.0);
+        let node_padding = number(sc, "nodePadding", 12.0);
+        let outlined = sc.get("labelStyle").and_then(Value::as_str) == Some("outlined");
+        let node_colors = sc.get("nodeColors").and_then(Value::as_object).cloned().unwrap_or_default();
+        let link_color = string(sc, "linkColor", "gradient");
         Ok(Self {
             width,
             height,

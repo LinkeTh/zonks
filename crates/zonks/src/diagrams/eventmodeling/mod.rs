@@ -9,7 +9,7 @@ use crate::output::dom::{Dom, num};
 use crate::parse::substring;
 use crate::svg::Bounds as Rect;
 use crate::text::fonts::FontBook;
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use draw::{draw_boxes, draw_marker, draw_relations, draw_swimlanes, draw_title};
 use parser::{DataEntity, Frame};
 use serde_json::Value;
@@ -91,14 +91,14 @@ fn index_of(s: &str, needle: &str, last: bool) -> i64 {
     found.map_or(-1, |i| s[..i].encode_utf16().count() as i64)
 }
 
-/// A theme variable `themeVariables[key] ?? fallback`, as an attribute.
-fn theme_attr(tv: &Value, key: &str, fallback: &str) -> Result<String> {
-    Ok(match tv.get(key) {
-        None | Some(Value::Null) => fallback.to_owned(),
+/// A theme variable `themeVariables[key] ?? fallback`, as an attribute (a
+/// value that is neither text nor a number is the fallback).
+fn theme_attr(tv: &Value, key: &str, fallback: &str) -> String {
+    match tv.get(key) {
         Some(Value::String(s)) => s.clone(),
-        Some(Value::Number(n)) => num(n.as_f64().context("number")?),
-        Some(other) => bail!("unsupported themeVariables.{key} {other}"),
-    })
+        Some(Value::Number(n)) => n.as_f64().map_or_else(|| fallback.to_owned(), num),
+        _ => fallback.to_owned(),
+    }
 }
 
 /// `calculateSwimlaneProps`: `findSwimlaneByNamespace` never matches (the
@@ -127,7 +127,7 @@ fn swimlane_props(frame: &Frame, state: &State) -> Result<(i64, String)> {
 
 /// `calculateEntityVisualProps`: `(fill, stroke)`.
 fn visual(frame: &Frame, tv: &Value) -> Result<(String, String)> {
-    let pair = |f: &str, fd: &str, s: &str, sd: &str| -> Result<(String, String)> { Ok((theme_attr(tv, f, fd)?, theme_attr(tv, s, sd)?)) };
+    let pair = |f: &str, fd: &str, s: &str, sd: &str| -> Result<(String, String)> { Ok((theme_attr(tv, f, fd), theme_attr(tv, s, sd))) };
     match frame.model_entity_type.as_str() {
         "ui" => pair("emUiFill", "white", "emUiStroke", "#dbdada"),
         "pcr" | "processor" => pair("emProcessorFill", "#edb3f6", "emProcessorStroke", "#b88cbf"),
@@ -328,11 +328,7 @@ pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfi
 
     // `setupGraphViewbox(undefined, svg, padding ?? 30, useMaxWidth)`.
     let em = &cfg["eventmodeling"];
-    let padding = match em.get("padding") {
-        None | Some(Value::Null) => 30.0,
-        Some(Value::Number(n)) => n.as_f64().context("number")?,
-        Some(other) => bail!("non-numeric eventmodeling.padding {other} is not implemented"),
-    };
+    let padding = crate::config::number_or(em.get("padding"), 30.0);
     let use_max_width = em.get("useMaxWidth").is_some_and(crate::config::js::truthy);
     // Nothing drawn: Chromium's `getBBox()` is the zero rectangle.
     let b = boxes.of(&dom, root).unwrap_or(Rect {

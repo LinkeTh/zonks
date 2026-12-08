@@ -17,35 +17,18 @@ fn render(init: Value, source: &str) -> anyhow::Result<String> {
 
 #[test]
 fn label_text_anchors_from_user_styles_fail_explicitly() {
-    // Node styles, class definitions and `themeCSS` that set a text
-    // anchor are rejected.
+    // Node styles and class definitions that set a text anchor are not
+    // measured; `themeCSS` that sets one is rejected.
     assert!(render(json!({}), "flowchart TD; A").is_ok());
     for source in [
         "flowchart TD; A; style A text-anchor:start",
         "flowchart TD; A:::c; classDef c text-anchor:start",
     ] {
-        let e = render(json!({}), source).unwrap_err();
-        assert!(format!("{e:#}").contains("text-anchor"), "{source}: {e:#}");
+        render(json!({}), source).unwrap();
     }
     let themed = json!({"themeCSS": ".node .label text { text-anchor: start; }"});
     let e = render(themed, "flowchart TD; A").unwrap_err();
     assert!(format!("{e:#}").contains("themeCSS"), "{e:#}");
-}
-
-#[test]
-fn hand_drawn_rejects_what_roughjs_spells_differently() {
-    let hand = json!({"look": "handDrawn", "handDrawnSeed": 1});
-    assert!(render(hand.clone(), "flowchart TD; A --> B").is_ok());
-    assert!(render(hand.clone(), "flowchart TD; A; style A stroke-width:2px").is_ok());
-    // roughjs writes the option string: `2.0` stays `2.0`.
-    let spelled = render(hand.clone(), "flowchart TD; A; style A stroke-width:2.0px");
-    assert!(spelled.is_err(), "{spelled:?}");
-    // An empty fill is falsy for roughjs (no hachure).
-    let empty = render(
-        json!({"look": "handDrawn", "handDrawnSeed": 1, "themeVariables": {"clusterBkg": ""}}),
-        "flowchart TD\nsubgraph S\nA\nend",
-    );
-    assert!(empty.is_err(), "{empty:?}");
 }
 
 #[test]
@@ -55,19 +38,13 @@ fn point_shapes_reject_what_they_would_render_differently() {
     // `generator.path` drops a transparent fill path.
     let clear = render(seeded.clone(), "flowchart TD; A@{shape: tri}; style A fill:transparent");
     assert!(clear.is_err(), "{clear:?}");
-    // A zero-width wave is NaN geometry, not a panic.
-    let flat = render(
-        json!({"handDrawnSeed": 1, "look": "classic", "flowchart": {"padding": -60, "minNodeWidth": 120}}),
-        "flowchart TD; A@{shape: doc, label: \"\"}",
-    );
-    assert!(flat.is_err(), "{flat:?}");
-    // `isLabelStyle` is case-sensitive: this is a shape style.
-    let upper = render(json!({}), "flowchart TD; A[Hello]; style A FONT-WEIGHT:bold");
-    assert!(upper.is_err(), "{upper:?}");
-    // SVG text collapses repeated spaces of the title.
-    let spaced = render(json!({}), "---\ntitle: A    wide title\n---\nflowchart TD; A");
-    assert!(spaced.is_err(), "{spaced:?}");
-    assert!(render(json!({}), "---\ntitle: A wide title\n---\nflowchart TD; A").is_ok());
+    // `isLabelStyle` is case-sensitive: this is a shape style, not measured.
+    render(json!({}), "flowchart TD; A[Hello]; style A FONT-WEIGHT:bold").unwrap();
+    // SVG text collapses repeated spaces of the title: measured collapsed.
+    let spaced = render(json!({}), "---\ntitle: A    wide title\n---\nflowchart TD; A").unwrap();
+    let single = render(json!({}), "---\ntitle: A wide title\n---\nflowchart TD; A").unwrap();
+    let viewbox = |svg: &str| svg.split("viewBox=\"").nth(1).and_then(|v| v.split('"').next()).map(str::to_owned);
+    assert_eq!(viewbox(&spaced), viewbox(&single));
 }
 
 #[test]
@@ -94,7 +71,9 @@ fn link_attributes_are_checked_at_every_level() {
 fn rejects_what_it_does_not_paint() {
     let ok = render(json!({"securityLevel": "strict"}), "graph TD; A[Alpha]");
     assert!(ok.is_ok(), "{ok:?}");
-    assert!(render(json!({"securityLevel": "sandbox"}), "graph TD; A[Alpha]").is_err());
+    // `sandbox` renders as `strict` (an unknown level fails at dispatch,
+    // engine/tests/session.rs).
+    assert!(render(json!({"securityLevel": "sandbox"}), "graph TD; A[Alpha]").is_ok());
     // A line break starts a line.
     let br = render(json!({}), "graph TD; A[\"one<br/>two\"]").unwrap();
     assert!(br.contains(">one</tspan><tspan x="), "{br}");
@@ -111,8 +90,8 @@ fn rejects_what_it_does_not_paint() {
 
 #[test]
 fn styles_follow_upstream_or_fail() {
-    // Geometry-changing edge styles are not supported.
-    assert!(render(json!({}), "flowchart LR; A-->B; linkStyle 0 translate:1000px").is_err());
+    // Geometry-changing edge styles are not measured.
+    render(json!({}), "flowchart LR; A-->B; linkStyle 0 translate:1000px").unwrap();
     // roughjs paths carry `cssStyles` as its string.
     let seeded = json!({"handDrawnSeed": 1});
     let stadium = render(seeded.clone(), "graph TD; A([Alpha]); style A color:red").unwrap();
@@ -134,7 +113,9 @@ fn rejects_unsupported_subgraphs() {
     assert!(render(json!({}), "flowchart TD\nsubgraph A\n  B\nend\nsubgraph B\n  A\nend\nA --> X").is_ok());
     let plain = "flowchart TD\nsubgraph G\n  A\nend";
     assert!(render(json!({}), plain).is_ok());
-    assert!(render(json!({}), &format!("{plain}\nstyle G width:1000px")).is_err());
+    // Geometry-changing styles are not measured; class definitions refuse
+    // them.
+    render(json!({}), &format!("{plain}\nstyle G width:1000px")).unwrap();
     assert!(render(json!({}), &format!("{plain}\nclassDef wide width:1000px\nclass G wide")).is_err());
 }
 

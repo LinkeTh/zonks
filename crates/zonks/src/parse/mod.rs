@@ -334,7 +334,7 @@ pub(crate) fn yaml_value(text: &str) -> Result<serde_json::Value, serde_saphyr::
     let options = serde_saphyr::options! {
         strict_booleans: true,
         leading_zero_numbers_as_strings: true,
-        underscored_numbers_as_strings: true,
+        allow_numeric_underscores: false,
         null_as_string: true,
         ignore_binary_tag_for_string: true,
         non_finite_float_policy: serde_saphyr::NonFiniteFloatPolicy::PassThrough,

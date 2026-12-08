@@ -5,22 +5,31 @@
 //! A layout charges the meter of its request ([`crate::LayoutRequest::meter`]),
 //! which [`crate::layout`] installs for its thread with [`scope`]; [`charge`]
 //! without one counts nothing, and a caller's own code can charge the same
-//! meter around the layout. Units count work that is the same on every run,
-//! weighted to track its time within about an order of magnitude: route
-//! search expansions, ordering sweeps and moves, ranking pivots, placement
-//! merges and conflict checks, placed scopes, pairwise crossing counts;
-//! never time. Charges are monotone, so once the limit is crossed every later charge fails as well:
-//! retries and fallbacks stop at their first charge.
+//! meter around the layout. Units count work that is the same on every run:
+//! route search expansions, ordering sweeps and moves, ranking pivots,
+//! placement merges and conflict checks, placed scopes, pairwise crossing
+//! counts; never time. Each stage's units are weighted by the time they
+//! stand for (`Stage::weight`), and a result taken from the layout's cache
+//! (a reduction, a hierarchy sweep) charges nothing, so a layout's units
+//! track its time: on 392 captured flowcharts one unit stood for about
+//! 40 ns, within 16 % for half of them and 37 % for nine in ten (before the
+//! weights and with cached results charged again: 23 % and 62 %). A cached
+//! ranking is the exception: it charges at every use. Charges are monotone,
+//! so once the limit is crossed every later charge fails as well: retries
+//! and fallbacks stop at their first charge.
 //!
 //! A meter changes a layout only by skipping an optional pass ([`optional`]:
-//! the compaction) that runs out of the budget left for it; otherwise
+//! the shared-node exchanges) that runs out of the budget left for it; otherwise
 //! [`crate::layout`] either completes as without it or fails with
 //! [`LayoutError::WorkLimit`], also where a failing charge was caught inside
-//! as an ordinary failure.
+//! as an ordinary failure. One exception: a layout first runs with deferred
+//! validation and reruns validating each solve when that attempt fails
+//! (`tentative`); where a skipped pass would have repaired an invalid
+//! winner, the limit can turn the deferred layout into the rerun's.
 use crate::{Diagnostic, LayoutError};
 use std::cell::RefCell;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 /// What a charge pays for (named in a crossed limit's message).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -43,6 +52,19 @@ pub enum Stage {
 }
 
 impl Stage {
+    /// What one counted unit of the stage weighs against one of ordering,
+    /// by the time it stands for: fitted on 392 captured flowcharts
+    /// (2026-12-06), a placement unit took about 275 ns, a routing unit
+    /// 125 ns, an ordering or improvement unit 30 to 40 ns.
+    const fn weight(self) -> u64 {
+        match self {
+            Stage::Placement => 7,
+            Stage::Routing => 3,
+            _ => 1,
+        }
+    }
+
+    #[cfg(test)]
     const ALL: [Stage; 10] = [
         Stage::Layout,
         Stage::Ranking,
@@ -77,8 +99,8 @@ impl Stage {
 pub struct Meter {
     limit: u64,
     spent: AtomicU64,
-    /// The stage of the one charge that crossed the limit (0: none yet).
-    stage: AtomicU8,
+    /// Held while a crossing charge publishes both its units and its stage.
+    stage: Mutex<Option<Stage>>,
     /// The meter a child's units are charged to afterwards ([`child`]).
     parent: Option<Arc<Meter>>,
     /// Units set aside for optional passes that ran out ([`optional`]):
@@ -92,7 +114,7 @@ impl Meter {
         Self {
             limit: limit.unwrap_or(u64::MAX),
             spent: AtomicU64::new(0),
-            stage: AtomicU8::new(0),
+            stage: Mutex::new(None),
             parent: None,
             aside: AtomicU64::new(0),
         }
@@ -113,8 +135,14 @@ impl Meter {
     /// crosses it), the same on every run, as are the units a failed layout
     /// spent before stopping.
     pub fn stage(&self) -> Option<Stage> {
-        let code = self.stage.load(Ordering::Relaxed);
-        Stage::ALL.into_iter().find(|s| *s as u8 == code)
+        self.stage_at(self.spent())
+    }
+
+    fn stage_at(&self, spent: u64) -> Option<Stage> {
+        if spent <= self.limit {
+            return None;
+        }
+        *self.stage.lock().expect("meter stage lock")
     }
     /// The nearest meter above this one ([`child`]) that has crossed its
     /// limit.
@@ -139,22 +167,28 @@ impl Meter {
                 stage: spent.stage().unwrap_or(stage),
             });
         }
-        let before = self
-            .spent
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |s| Some(s.saturating_add(units)))
-            .expect("the update always succeeds");
-        if before.saturating_add(units) > self.limit {
-            if before <= self.limit {
-                // The crossing charge: the only one that records its stage.
-                self.stage.store(stage as u8, Ordering::Relaxed);
-            }
-            return Err(WorkLimit {
-                limit: self.limit,
-                stage: self.stage().unwrap_or(stage),
-            });
-        }
-        Ok(())
+        self.charge_here(units, stage)
     }
+
+    /// Records work on this meter, including work a tentative copy already spent.
+    fn charge_here(&self, units: u64, stage: Stage) -> Result<(), WorkLimit> {
+        let within_limit = self.spent.try_update(Ordering::Relaxed, Ordering::Relaxed, |spent| {
+            let total = spent.saturating_add(units);
+            (total <= self.limit).then_some(total)
+        });
+        if within_limit.is_ok() {
+            return Ok(());
+        }
+        // Only charges that cross (or already crossed) the limit need the stage lock.
+        let mut crossing = self.stage.lock().expect("meter stage lock");
+        let stage = *crossing.get_or_insert(stage);
+        saturating_add(&self.spent, units);
+        Err(WorkLimit { limit: self.limit, stage })
+    }
+}
+
+fn saturating_add(counter: &AtomicU64, units: u64) {
+    counter.update(Ordering::Relaxed, Ordering::Relaxed, |n| n.saturating_add(units));
 }
 
 /// A crossed work limit: the limit and the stage that crossed it.
@@ -252,15 +286,14 @@ pub fn child() -> Option<Arc<Meter>> {
 
 /// Runs an optional computation `f` (one the layout may do without) on a
 /// meter limited to what remains of the current thread's budget, less what
-/// earlier optional computations that ran out set aside and `reserve` for
-/// later required work; `None` when it
+/// earlier optional computations that ran out set aside; `None` when it
 /// runs out, or is not run at all because nothing remains. A computation
 /// that completes charges `stage` what it spent. One that runs out stops
 /// there, is charged nothing (the caller goes on with the rest of its
 /// budget) and sets its allowance aside, so all the uncharged work stays
 /// within the limit. Fails only when the caller's meter was crossed by
 /// other work. Without a current meter `f` runs unmetered.
-pub(crate) fn optional<R>(stage: Stage, reserve: u64, f: impl FnOnce() -> R) -> Result<Option<R>, WorkLimit> {
+pub(crate) fn optional<R>(stage: Stage, f: impl FnOnce() -> R) -> Result<Option<R>, WorkLimit> {
     let Some(caller) = current() else {
         return Ok(Some(f()));
     };
@@ -268,8 +301,7 @@ pub(crate) fn optional<R>(stage: Stage, reserve: u64, f: impl FnOnce() -> R) -> 
     let allowance = caller
         .limit()
         .saturating_sub(caller.spent())
-        .saturating_sub(caller.aside.load(Ordering::Relaxed))
-        .saturating_sub(reserve);
+        .saturating_sub(caller.aside.load(Ordering::Relaxed));
     if allowance == 0 {
         return Ok(None);
     }
@@ -279,7 +311,7 @@ pub(crate) fn optional<R>(stage: Stage, reserve: u64, f: impl FnOnce() -> R) -> 
     });
     let result = scope(Some(meter.clone()), f);
     if meter.exceeded() {
-        caller.aside.fetch_add(allowance, Ordering::Relaxed);
+        saturating_add(&caller.aside, allowance);
         return Ok(None);
     }
     caller.charge(meter.spent(), stage)?;
@@ -304,10 +336,46 @@ pub(crate) fn uncharged<R>(f: impl FnOnce() -> R) -> R {
     scope(Some(meter), f)
 }
 
-/// Charges `units` for `stage` to the current thread's meter, if any.
+/// Runs `f`, a computation the caller may discard and run again, on a copy
+/// of the current thread's meter (its limit, spent and set-aside units and
+/// crossing, below it): every charge passes or fails as on the meter itself.
+/// Its result is kept when it succeeds, or when it crossed the limit (a
+/// crossed limit fails the caller; running again would double the work):
+/// the meter is then charged what the copy spent, sets aside what it set
+/// aside and takes its crossing. Otherwise `None`, the meter untouched, so
+/// the caller's rerun starts with the same budget. Only the current
+/// thread's meter may be charged in `f`, never the meter itself. Without a
+/// current meter `f` runs unmetered.
+pub(crate) fn tentative<R, E>(f: impl FnOnce() -> Result<R, E>) -> Option<Result<R, E>> {
+    let Some(caller) = current() else {
+        return Some(f()).filter(Result::is_ok);
+    };
+    let (spent, aside) = (caller.spent(), caller.aside.load(Ordering::Relaxed));
+    let copy = Arc::new(Meter {
+        limit: caller.limit,
+        spent: AtomicU64::new(spent),
+        stage: Mutex::new(caller.stage_at(spent)),
+        parent: Some(caller.clone()),
+        aside: AtomicU64::new(aside),
+    });
+    let result = scope(Some(copy.clone()), f);
+    if result.is_err() && !copy.exceeded() {
+        return None;
+    }
+    // When other charges make the combined work cross, the layout's commit is the crossing.
+    let _ = caller.charge_here(copy.spent() - spent, copy.stage().unwrap_or(Stage::Layout));
+    saturating_add(&caller.aside, copy.aside.load(Ordering::Relaxed) - aside);
+    Some(result)
+}
+
+/// Charges `units` of work counted for `stage` to the current thread's
+/// meter, if any, at the stage's weight (`Stage::weight`). A cached
+/// ranking's units, which a child meter counted through this function, are
+/// charged for a stage without a weight, so nothing is weighted twice;
+/// [`Meter::charge`] takes units as they are.
 pub fn charge(units: u64, stage: Stage) -> Result<(), WorkLimit> {
     CURRENT.with(|c| match &*c.borrow() {
-        Some(meter) => meter.charge(units, stage),
+        Some(meter) => meter.charge(units.saturating_mul(stage.weight()), stage),
         None => Ok(()),
     })
 }
@@ -324,12 +392,25 @@ mod tests {
         scope(Some(meter.clone()), || {
             assert!(charge(6, Ranking).is_ok());
             assert!(charge(4, Ordering).is_ok());
-            assert_eq!(charge(1, Routing), Err(WorkLimit { limit: 10, stage: Routing }));
+            assert_eq!(
+                charge(1, Improvement),
+                Err(WorkLimit {
+                    limit: 10,
+                    stage: Improvement
+                })
+            );
             // Later charges fail with the crossing charge's stage.
-            assert_eq!(charge(0, Placement).unwrap_err().stage, Routing);
+            assert_eq!(charge(0, Measurement).unwrap_err().stage, Improvement);
         });
         assert!(meter.exceeded());
-        assert_eq!(meter.stage(), Some(Routing));
+        assert_eq!(meter.stage(), Some(Improvement));
+        // A placement or routing unit weighs more than one of ordering.
+        let weighted = Arc::new(Meter::new(None));
+        scope(Some(weighted.clone()), || {
+            charge(1, Placement).and(charge(1, Routing)).and(charge(1, Ordering))
+        })
+        .unwrap();
+        assert_eq!(weighted.spent(), 7 + 3 + 1);
         // Outside the scope nothing is charged.
         assert!(charge(100, Output).is_ok());
         assert_eq!(meter.spent(), 11);
@@ -372,20 +453,128 @@ mod tests {
         scope(Some(meter.clone()), || {
             charge(6, Ranking).unwrap();
             // Within the remaining 4 units: charged.
-            let r = optional(Improvement, 0, || charge(3, Improvement)).unwrap();
+            let r = optional(Improvement, || charge(3, Improvement)).unwrap();
             assert_eq!(r, Some(Ok(())));
             assert_eq!(meter.spent(), 9);
             // Beyond them: stopped, charged nothing, its allowance set
             // aside: a later optional computation gets nothing.
-            let r = optional(Improvement, 0, || charge(2, Improvement)).unwrap();
+            let r = optional(Improvement, || charge(2, Improvement)).unwrap();
             assert_eq!(r, None);
             assert_eq!(meter.spent(), 9);
-            let r = optional::<()>(Improvement, 0, || unreachable!("nothing remains")).unwrap();
+            let r = optional::<()>(Improvement, || unreachable!("nothing remains")).unwrap();
             assert_eq!(r, None);
             // Ordinary charges still get the rest.
             assert!(charge(1, Output).is_ok());
         });
         assert!(!meter.exceeded());
+    }
+
+    #[test]
+    fn a_tentative_computation_is_charged_only_when_kept() {
+        use Stage::*;
+        let meter = Arc::new(Meter::new(Some(10)));
+        scope(Some(meter.clone()), || {
+            charge(2, Ranking).unwrap();
+            // A failure within the limit: discarded, nothing charged.
+            assert_eq!(
+                tentative(|| charge(3, Ordering).and(Err::<(), _>(WorkLimit { limit: 0, stage: Output }))),
+                None
+            );
+            assert_eq!(meter.spent(), 2);
+            // Kept: its units and what an optional pass that ran out set
+            // aside (the 5 units left) reach the meter.
+            let kept = tentative(|| {
+                charge(3, Ordering)?;
+                assert_eq!(optional(Improvement, || charge(6, Improvement)).unwrap(), None);
+                Ok::<_, WorkLimit>(())
+            });
+            assert_eq!(kept, Some(Ok(())));
+            assert_eq!(meter.spent(), 5);
+            assert_eq!(meter.aside.load(std::sync::atomic::Ordering::Relaxed), 5);
+            // A child meter below the copy has the meter's limit, and its
+            // units charged to the copy reach the meter.
+            let kept = tentative(|| {
+                let below = child().expect("the copy");
+                assert_eq!(below.limit(), 10);
+                scope(Some(below.clone()), || charge(4, Ordering))?;
+                charge(below.spent(), Ordering)
+            });
+            assert_eq!(kept, Some(Ok(())));
+            assert_eq!(meter.spent(), 9);
+            // Crossing the limit is kept: the meter takes the units and
+            // the crossing.
+            let crossed = tentative(|| charge(3, Improvement));
+            assert_eq!(
+                crossed,
+                Some(Err(WorkLimit {
+                    limit: 10,
+                    stage: Improvement
+                }))
+            );
+            assert_eq!((meter.spent(), meter.stage()), (12, Some(Improvement)));
+            // Below a crossed meter every charge fails with its crossing.
+            let failed = tentative(|| charge(1, Output));
+            assert_eq!(
+                failed,
+                Some(Err(WorkLimit {
+                    limit: 10,
+                    stage: Improvement
+                }))
+            );
+            assert_eq!((meter.spent(), meter.stage()), (12, Some(Improvement)));
+        });
+        // Without a meter: kept on success only.
+        assert_eq!(tentative(|| Ok::<_, ()>(1)), Some(Ok(1)));
+        assert_eq!(tentative(|| Err::<(), _>(())), None);
+    }
+
+    #[test]
+    fn concurrent_charges_observe_the_same_crossing_stage() {
+        let meters: Vec<_> = (0..4096).map(|_| Meter::new(Some(0))).collect();
+        let stages = [Stage::Ranking, Stage::Ordering, Stage::Placement, Stage::Routing];
+        let barrier = std::sync::Barrier::new(stages.len());
+        std::thread::scope(|threads| {
+            let (meters, barrier) = (&meters, &barrier);
+            for stage in stages {
+                threads.spawn(move || {
+                    let mut consistent = true;
+                    for meter in meters {
+                        barrier.wait();
+                        let failure = meter.charge(1, stage).unwrap_err();
+                        consistent &= meter.stage() == Some(failure.stage);
+                    }
+                    assert!(consistent);
+                });
+            }
+        });
+    }
+
+    #[test]
+    fn concurrent_charges_saturate_when_a_tentative_computation_commits() {
+        use Stage::*;
+        let meter = Arc::new(Meter::new(Some(u64::MAX - 1)));
+        let exhaust_optional = || {
+            assert_eq!(optional(Improvement, || charge(u64::MAX, Improvement)).unwrap(), None);
+        };
+        let kept = scope(Some(meter.clone()), || {
+            tentative(|| {
+                exhaust_optional();
+                charge(2, Routing)?;
+                std::thread::scope(|threads| {
+                    threads.spawn(|| {
+                        scope(Some(meter.clone()), || {
+                            exhaust_optional();
+                            charge(u64::MAX - 1, Output).unwrap();
+                        });
+                    });
+                });
+                Ok::<_, WorkLimit>(())
+            })
+        });
+        assert_eq!(kept, Some(Ok(())));
+        assert_eq!(meter.spent(), u64::MAX);
+        assert_eq!(meter.stage(), Some(Layout));
+        assert_eq!(meter.aside.load(std::sync::atomic::Ordering::Relaxed), u64::MAX);
     }
 
     #[test]
@@ -486,7 +675,7 @@ mod isolation_tests {
     }
 
     /// A layered graph large enough for several crossing reductions and
-    /// ordering options: `n` nodes in rows of six, each linked to two nodes
+    /// layerings: `n` nodes in rows of six, each linked to two nodes
     /// of the next row.
     fn grid(n: u32) -> MeasuredGraph {
         let mut g = MeasuredGraph::default();

@@ -215,20 +215,31 @@ test('zoom buttons and fit', async ({ page }) => {
   await expect(zoom).toHaveText(fitted!);
 });
 
-test('settings: theme, look and configuration', async ({ page }) => {
+test('settings: theme and configuration', async ({ page }) => {
   await start(page);
   await openSettings(page);
   const before = await previewSvg(page);
   await page.getByLabel('Theme').selectOption('forest');
   await expect.poll(() => previewSvg(page)).not.toBe(before);
   await expect(page.getByLabel('Mermaid configuration (JSON)')).toHaveValue(/"theme": "forest"/);
-  const dark = await previewSvg(page);
-  await page.getByLabel('Look').selectOption('handDrawn');
-  await expect.poll(() => previewSvg(page)).not.toBe(dark);
   await page.getByLabel('Mermaid configuration (JSON)').fill('{');
   await expect(page.locator('#error-message')).toContainText('Configuration');
   await page.getByLabel('Mermaid configuration (JSON)').fill('{}');
   await expect(page.locator('#error')).toBeHidden();
+});
+
+test('settings: the look redraws the shapes and Default clears it', async ({ page }) => {
+  await start(page);
+  await openSettings(page);
+  // Both lists are the engine's: Default and its nine other looks; every built-in theme.
+  await expect(page.getByLabel('Look').locator('option')).toHaveCount(10);
+  await expect(page.getByLabel('Theme').locator('option[value="neo-dark"]')).toHaveCount(1);
+  await page.getByLabel('Look').selectOption('cutwork');
+  await expect.poll(() => previewSvg(page)).toContain('data-look="cutwork"');
+  await expect(page.getByLabel('Mermaid configuration (JSON)')).toHaveValue(/"look": "cutwork"/);
+  await page.getByLabel('Look').selectOption('');
+  await expect.poll(() => previewSvg(page)).toContain('data-look="default"');
+  await expect(page.getByLabel('Mermaid configuration (JSON)')).not.toHaveValue(/"look"/);
 });
 
 test('an uploaded Iconify pack draws Font Awesome labels', async ({ page }) => {

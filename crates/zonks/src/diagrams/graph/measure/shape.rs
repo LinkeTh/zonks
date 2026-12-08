@@ -1,14 +1,12 @@
 //! `insertNode` per shape handler: [`Measure::shape`] measures the label,
 //! dispatches to the handler (the submodules group them by family) and
 //! assembles the [`MeasuredNode`].
-use super::geometry::{Bounds, path_from_points};
-use super::rough::sketch;
-use super::style::{check_label_styles, css_then_node_style, styles_to_strings};
+use super::geometry::Bounds;
+use super::style::styles_to_strings;
 use super::{LabelBox, Measure, MeasuredNode, Outline, Painted};
 use crate::config::js::number_truthy;
 use crate::diagrams::graph::data::{LayoutNode, Preset};
 use crate::output::svg_text::Background;
-use crate::svg::common::number as n;
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::Value;
 
@@ -20,6 +18,7 @@ pub(crate) use icon::append_icon_svg;
 mod mindmap;
 mod polygon;
 mod state;
+mod symbols;
 mod wave;
 
 /// What every shape handler reads: the node, its handler and measured label,
@@ -37,8 +36,6 @@ struct ShapeInput<'s> {
     pw: f64,
     ph: f64,
     padding: f64,
-    neo: bool,
-    hand_drawn: bool,
     dir: Option<&'s str>,
 }
 
@@ -72,9 +69,10 @@ impl Measure<'_> {
             let theme = &self.config["themeVariables"];
             let size = format!("{}px", crate::svg::common::number(*size));
             if theme["fontFamily"].as_str() != Some(family) || theme["fontSize"].as_str() != Some(&size) {
-                let mut config = self.config.clone();
-                config["themeVariables"]["fontFamily"] = Value::from(family.as_str());
-                config["themeVariables"]["fontSize"] = Value::from(size);
+                let config = self.derived_config(format!("font {size} {family}"), |config| {
+                    config["themeVariables"]["fontFamily"] = Value::from(family.as_str());
+                    config["themeVariables"]["fontSize"] = Value::from(size.as_str());
+                });
                 let measure = Measure { config: &config, ..*self };
                 return measure.shape(node, dir);
             }
@@ -97,17 +95,21 @@ impl Measure<'_> {
         if node.shape == "erBox" {
             return self.er_box(node);
         }
-        let look = node.look.as_ref().and_then(Value::as_str).unwrap_or("");
-        let hand_drawn = look == "handDrawn";
-        self.check_shape_label_styles(node)?;
-        let neo = look == "neo";
         let padding = node.padding.as_f64().unwrap_or(0.0);
-        let handler = resolve_handler(node, hand_drawn)?;
+        let handler = resolve_handler(node)?;
         // Block nodes (`getNodeFromBlock`) carry the sizes of the layout.
         let preset = node.preset.as_deref();
         let (pw, ph) = (preset.and_then(|p| p.width).unwrap_or(0.0), preset.and_then(|p| p.height).unwrap_or(0.0));
-        check_preset(node, handler, preset, (pw, ph))?;
-        let adjusted = preset_label_node(node, handler, neo, padding, (pw, ph))?;
+        check_preset(handler, preset, (pw, ph))?;
+        // The look's symbol replaces the handler's geometry; it fits the label
+        // into its clear window and applies `minNodeWidth` and a set size to
+        // the body itself (no handler's preset arithmetic).
+        let look = crate::looks::of(self.config);
+        let symbol = look.symbol(handler);
+        let adjusted = match symbol {
+            Some(_) => None,
+            None => preset_label_node(node, handler, (pw, ph))?,
+        };
         let node = adjusted.as_ref().unwrap_or(node);
         let (pw, ph) = (
             node.preset.as_ref().and_then(|p| p.width).unwrap_or(0.0),
@@ -119,7 +121,7 @@ impl Measure<'_> {
             handler,
             "lightningBolt" | "stateStart" | "stateEnd" | "filledCircle" | "crossedCircle" | "choice" | "forkJoin" | "anchor"
         );
-        let label = self.shape_label(node, handler, circular)?;
+        let label = self.shape_label(node, handler, circular || symbol.is_some())?;
         let (bw, bh) = (label.width, label.height);
         let mut bounds = Bounds::label(&label, node.center_label);
         // `c4LabelHelper` translates its label group itself.
@@ -144,11 +146,12 @@ impl Measure<'_> {
             pw,
             ph,
             padding,
-            neo,
-            hand_drawn,
             dir,
         };
-        let (outline, painted) = self.draw_shape(handler, &input, &mut state)?;
+        let (outline, painted) = match symbol {
+            Some(symbol) => self.symbol_shape(&input, &mut state, symbol)?,
+            None => self.draw_shape(handler, &input, &mut state)?,
+        };
         let ShapeState {
             bounds,
             mut label_translate,
@@ -183,13 +186,34 @@ impl Measure<'_> {
             ("block_arrow", Some(p)) => (p.label_style.clone(), String::new()),
             _ => styles_to_strings(node),
         };
-        // C4 elements take `updateNodeBounds(node, shape)`: the shape's box
-        // (under handDrawn the measured roughjs group's, without the
-        // drawings beside it).
-        let (width, height) = match (&node.c4, bounds.shape, rough_size) {
-            (Some(_), Some(_), Some(size)) if hand_drawn => size,
+        // C4 elements take `updateNodeBounds(node, shape)`: the shape's box.
+        let (mut width, mut height) = match (&node.c4, bounds.shape, rough_size) {
             (Some(_), Some(shape), _) => (shape.w, shape.h),
             _ => rough_size.unwrap_or((bbox.w, bbox.h)),
+        };
+        // A slanted look docks on the slanted outline and makes room for it
+        // (the painted shape is slanted the same way, the label stays upright).
+        let (outline, bbox) = match look.skew() {
+            Some((x, rotate)) if node.c4.is_none() => {
+                let points: Vec<(f64, f64)> = centred_polygon(&outline, width, height)
+                    .into_iter()
+                    .map(|p| crate::looks::geometry::slant(p, x, rotate))
+                    .collect();
+                let (mut x0, mut y0, mut x1, mut y1) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+                for &(px, py) in &points {
+                    (x0, y0, x1, y1) = (x0.min(px), y0.min(py), x1.max(px), y1.max(py));
+                }
+                let (w, h) = (2.0 * x0.abs().max(x1.abs()), 2.0 * y0.abs().max(y1.abs()));
+                (width, height) = (width.max(w), height.max(h));
+                let slanted = crate::svg::Bounds {
+                    x: x0,
+                    y: y0,
+                    w: x1 - x0,
+                    h: y1 - y0,
+                };
+                (Outline::BodyPolygon { w, h, points }, crate::svg::path::union(bbox, slanted))
+            }
+            _ => (outline, bbox),
         };
         // `addBackground`: icon shapes draw Mermaid's HTML boxes, the
         // padded `<p>` over the `div.labelBkg`.
@@ -217,34 +241,12 @@ impl Measure<'_> {
             labelled,
             label_styles,
             node_styles,
-            insertion: Default::default(),
         })
-    }
-
-    /// The node's label styles this port measures (or rejects).
-    fn check_shape_label_styles(&self, node: &LayoutNode) -> Result<()> {
-        // `font-weight` is measured with the label.
-        // `border` (a CSS box property, not a label style) changes no size:
-        // labels are SVG text, which CSS borders do not apply to.
-        let key = |s: &String| s.split(':').next().unwrap_or("").trim().to_owned();
-        // `text-align` and `white-space: nowrap` change no size: `label`
-        // aligns the lines and measures them unwrapped.
-        let span_only =
-            |s: &String| key(s) == "text-align" || (key(s) == "white-space" && s.split_once(':').is_some_and(|(_, v)| v.trim() == "nowrap"));
-        check_label_styles(
-            node.css_styles
-                .iter()
-                .flatten()
-                .filter(|s| !span_only(s))
-                .chain(&node.css_compiled_styles)
-                .filter(|s| key(s) != "border")
-                .filter(|s| !matches!(key(s).as_str(), "font-weight" | "font-style" | "font-size")),
-        )
     }
 
     /// `labelHelper` for a shape handler: handlers that clear the label (or
     /// never call it) measure an empty one.
-    fn shape_label(&self, node: &LayoutNode, handler: &str, circular: bool) -> Result<LabelBox> {
+    fn shape_label(&self, node: &LayoutNode, handler: &str, ignore_min_width: bool) -> Result<LabelBox> {
         if matches!(
             handler,
             "hourglass" | "anchor" | "choice" | "forkJoin" | "lightningBolt" | "stateStart" | "stateEnd" | "filledCircle" | "crossedCircle"
@@ -252,14 +254,14 @@ impl Measure<'_> {
             // `node.label = ""` before `labelHelper`.
             let mut empty = node.clone();
             empty.label.clear();
-            self.label(&empty, circular)
+            self.label(&empty, ignore_min_width)
         } else if handler == "bpmnAnnotation" {
             // `node.wrappingWidth = 160` before `labelHelper`.
             let mut wrapped = node.clone();
             wrapped.wrapping_width = Some(Value::from(160));
-            self.label(&wrapped, circular)
+            self.label(&wrapped, ignore_min_width)
         } else {
-            self.label(node, circular)
+            self.label(node, ignore_min_width)
         }
     }
 
@@ -290,7 +292,6 @@ impl Measure<'_> {
             "windowPane" => self.window_pane(input, state)?,
             "crossedCircle" => self.crossed_circle(input, state)?,
             "stateEnd" => self.state_end(input, state)?,
-            "stateStart" if input.hand_drawn => self.state_start_sketch(input, state)?,
             "stateStart" => self.state_start(input, state)?,
             "lightningBolt" => self.lightning_bolt(input, state)?,
             "curvedTrapezoid" => self.curved_trapezoid(input, state)?,
@@ -327,7 +328,7 @@ impl Measure<'_> {
 }
 
 /// The `shapes` handler `insertNode` calls for the node's shape.
-fn resolve_handler(node: &LayoutNode, hand_drawn: bool) -> Result<&'static str> {
+fn resolve_handler(node: &LayoutNode) -> Result<&'static str> {
     // `insertNode` turns `rect` into `roundedRect` with truthy `rx` and
     // `ry` (state diagram states), else `squareRect` (flowchart
     // vertices never set them).
@@ -337,90 +338,11 @@ fn resolve_handler(node: &LayoutNode, hand_drawn: bool) -> Result<&'static str> 
         "rect" => "squareRect",
         name => shape_handler(name).with_context(|| format!("No such shape: {name}. Please check your syntax."))?,
     };
-    ensure!(
-        !hand_drawn
-            || matches!(
-                handler,
-                "squareRect"
-                    | "roundedRect"
-                    | "question"
-                    | "hexagon"
-                    | "lean_right"
-                    | "lean_left"
-                    | "trapezoid"
-                    | "inv_trapezoid"
-                    | "stadium"
-                    | "circle"
-                    | "doublecircle"
-                    | "subroutine"
-                    | "cylinder"
-                    | "rect_left_inv_arrow"
-                    | "collapsedGroup"
-                    | "stateStart"
-                    | "stateEnd"
-                    | "note"
-                    | "linedWaveEdgedRect"
-                    | "anchor"
-                    | "filledCircle"
-                    | "shadedProcess"
-                    | "triangle"
-                    | "flippedTriangle"
-                    | "slopedRect"
-                    | "trapezoidalPentagon"
-                    | "card"
-                    | "tiltedCylinder"
-                    | "linedCylinder"
-                    | "lightningBolt"
-                    | "curvedTrapezoid"
-                    | "halfRoundedRectangle"
-                    | "dividedRectangle"
-                    | "hourglass"
-                    | "bowTieRect"
-                    | "datastore"
-                    | "text"
-                    | "folder"
-                    | "curlyBraceLeft"
-                    | "curlyBraceRight"
-                    | "curlyBraces"
-                    | "windowPane"
-                    | "taggedRect"
-                    | "taggedWaveEdgedRectangle"
-                    | "waveEdgedRectangle"
-                    | "multiWaveEdgedRectangle"
-                    | "waveRectangle"
-                    | "multiRect"
-                    | "crossedCircle"
-                    | "choice"
-                    | "forkJoin"
-                    | "mindmapCircle"
-                    | "cloud"
-                    | "bang"
-                    | "defaultMindmapNode"
-                    | "person"
-                    | "composite"
-                    | "block_arrow"
-                    | "icon"
-                    | "iconSquare"
-                    | "iconRounded"
-                    | "iconCircle"
-                    // The BPMN shapes draw the same in every look.
-                    | "bpmnStart"
-                    | "bpmnIntermediate"
-                    | "bpmnBoundary"
-                    | "bpmnEnd"
-                    | "bpmnGateway"
-                    | "bpmnActivity"
-                    | "bpmnDataObject"
-                    | "bpmnDataStore"
-                    | "bpmnAnnotation"
-            ),
-        "the handDrawn look is not implemented for {handler}"
-    );
     Ok(handler)
 }
 
-/// Block nodes (`getNodeFromBlock`) with a set size or label styles.
-fn check_preset(node: &LayoutNode, handler: &str, preset: Option<&Preset>, (pw, ph): (f64, f64)) -> Result<()> {
+/// Block nodes (`getNodeFromBlock`) with a set size.
+fn check_preset(handler: &str, preset: Option<&Preset>, (pw, ph): (f64, f64)) -> Result<()> {
     if preset.is_some() {
         ensure!(
             matches!(
@@ -446,32 +368,36 @@ fn check_preset(node: &LayoutNode, handler: &str, preset: Option<&Preset>, (pw, 
             "the {handler} shape with a set size is not implemented"
         );
     }
-    if let Some(p) = preset {
-        let key = |s: &String| s.split(':').next().unwrap_or("").trim().to_ascii_lowercase();
-        if matches!(handler, "composite" | "block_arrow") {
-            // These handlers measure the label with `node.labelStyle`
-            // only; font styles reach their shape, not the label.
-            ensure!(
-                !node
-                    .css_styles
-                    .iter()
-                    .flatten()
-                    .chain(&node.css_compiled_styles)
-                    .any(|s| key(s).starts_with("font")),
-                "font styles on {handler} blocks are not implemented"
-            );
-        } else {
-            // `compileStyles` appends the initial `labelStyle`.
-            ensure!(p.label_style.is_empty(), "label styles on block nodes are not implemented");
+    Ok(())
+}
+
+/// The outline as a polygon about the node's centre (curved outlines
+/// sampled), for a `w` × `h` node.
+fn centred_polygon(outline: &Outline, w: f64, h: f64) -> Vec<(f64, f64)> {
+    let rect = |w: f64, h: f64| vec![(-w / 2.0, -h / 2.0), (w / 2.0, -h / 2.0), (w / 2.0, h / 2.0), (-w / 2.0, h / 2.0)];
+    let diamond = |w: f64, h: f64| vec![(0.0, -h / 2.0), (w / 2.0, 0.0), (0.0, h / 2.0), (-w / 2.0, 0.0)];
+    let oval = |rx: f64, ry: f64| crate::looks::geometry::ellipse(0.0, 0.0, rx, ry).points;
+    match outline {
+        Outline::Rect | Outline::Cylinder { .. } | Outline::TiltedCylinder { .. } => rect(w, h),
+        Outline::Question => diamond(w, h),
+        Outline::Body { w, h, diamond: true } => diamond(*w, *h),
+        Outline::Body { w, h, diamond: false } => rect(*w, *h),
+        Outline::Circle(r) => oval(*r, *r),
+        Outline::Ellipse { rx, ry } => oval(*rx, *ry),
+        Outline::BodyPolygon { points, .. } => points.clone(),
+        Outline::Polygon(points) => {
+            // `intersect_polygon` puts the points' minimum at the box's corner.
+            let x0 = points.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
+            let y0 = points.iter().map(|p| p.1).fold(f64::INFINITY, f64::min);
+            points.iter().map(|&(x, y)| (x - x0 - w / 2.0, y - y0 - h / 2.0)).collect()
         }
     }
-    Ok(())
 }
 
 /// The node `labelHelper` measures: `cylinder`, `tiltedCylinder` and
 /// `hexagon` turn a set size into the label's first (`None`: the node
 /// itself).
-fn preset_label_node(node: &LayoutNode, handler: &str, neo: bool, padding: f64, (pw, ph): (f64, f64)) -> Result<Option<LayoutNode>> {
+fn preset_label_node(node: &LayoutNode, handler: &str, (pw, ph): (f64, f64)) -> Result<Option<LayoutNode>> {
     // `hexagon` turns the set size into the label's before
     // `labelHelper`.
     let cylinder_preset = |copy: &mut LayoutNode| -> Result<()> {
@@ -479,7 +405,7 @@ fn preset_label_node(node: &LayoutNode, handler: &str, neo: bool, padding: f64, 
         if handler == "cylinder" {
             // `cylinder`: the width less the padding, the height less
             // the padding and three caps.
-            let pad = if neo { 24.0 } else { padding };
+            let pad = 24.0;
             if number_truthy(pw) {
                 p.width = Some((pw - pad).max(8.0));
             }
@@ -490,7 +416,7 @@ fn preset_label_node(node: &LayoutNode, handler: &str, neo: bool, padding: f64, 
             }
         } else {
             // `tiltedCylinder`.
-            let pad = if neo { 12.0 } else { padding / 2.0 };
+            let pad = 12.0;
             if number_truthy(ph) {
                 p.height = Some((ph - pad).max(5.0));
             }
@@ -508,8 +434,8 @@ fn preset_label_node(node: &LayoutNode, handler: &str, neo: bool, padding: f64, 
             cylinder_preset(&mut copy)?;
             Some(copy)
         } else if handler == "hexagon" && (number_truthy(pw) || number_truthy(ph)) {
-            let f = if neo { 3.5 } else { 4.0 };
-            let (lpx, lpy) = if neo { (70.0, 32.0) } else { (padding, padding) };
+            let f = 3.5;
+            let (lpx, lpy) = (70.0, 32.0);
             let m = ph / f;
             let mut copy = node.clone();
             let p = copy.preset.as_mut().context("preset")?;
@@ -528,8 +454,7 @@ fn preset_label_node(node: &LayoutNode, handler: &str, neo: bool, padding: f64, 
 
 impl Measure<'_> {
     /// A roughjs shape drawn with `userNodeOverrides(node, {})`: roughness
-    /// 0 and a solid fill outside the handDrawn look ([`rough`]), else its
-    /// sketch ([`super::rough::sketch_rough`]).
+    /// 0 and a solid fill ([`super::rough::rough`]).
     fn rough_look(
         &self,
         input: &ShapeInput<'_>,
@@ -537,39 +462,10 @@ impl Measure<'_> {
         bounds: &mut Bounds,
         rough_size: &mut Option<(f64, f64)>,
     ) -> Result<Painted> {
-        let paint = self.rough_paint(input.node)?;
-        if input.hand_drawn {
-            super::rough::sketch_rough(&drawing, &paint, bounds, rough_size)
-        } else {
-            let super::rough::RoughDrawing {
-                paths, group, kind, offset, ..
-            } = drawing;
-            Ok(super::rough::rough(paths, group, kind, offset, bounds, rough_size))
-        }
-    }
-
-    /// A handDrawn polygon shape: `rc.path(points)` in a group translated
-    /// by `(tx, ty)`, sized by its untransformed `getBBox()`.
-    pub(super) fn rough_polygon(
-        &self,
-        node: &LayoutNode,
-        points: &[(f64, f64)],
-        (tx, ty): (f64, f64),
-        bounds: &mut Bounds,
-        rough_size: &mut Option<(f64, f64)>,
-    ) -> Result<Painted> {
-        let (svg, b) = sketch(crate::svg::sketch::Shape::Path(&path_from_points(points)), &self.rough_paint(node)?)?;
-        *rough_size = Some((b.w, b.h));
-        bounds.add(b.translated(tx, ty));
-        Ok(Painted::Sketch {
-            svg: super::rough::sketched(
-                &svg,
-                &[
-                    ("transform", Some(&format!("translate({}, {})", n(tx), n(ty)))),
-                    ("style", css_then_node_style(node).as_deref()),
-                ],
-            ),
-        })
+        // Unsupported node styles fail here, at measurement.
+        self.rough_paint(input.node)?;
+        let super::rough::RoughDrawing { paths, group, kind, offset } = drawing;
+        Ok(super::rough::rough(paths, group, kind, offset, bounds, rough_size))
     }
 
     /// `labelRect` with an empty label (`createText` with width 10) and a
@@ -603,7 +499,6 @@ impl Measure<'_> {
             labelled: true,
             label_styles: String::new(),
             node_styles: String::new(),
-            insertion: Default::default(),
         })
     }
 
@@ -644,7 +539,6 @@ impl Measure<'_> {
             labelled: true,
             label_styles: String::new(),
             node_styles: String::new(),
-            insertion: Default::default(),
         })
     }
 }

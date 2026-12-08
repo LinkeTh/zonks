@@ -6,7 +6,7 @@ mod parser;
 
 use crate::diagrams::graph::data::LayoutNode;
 use crate::diagrams::graph::measure::{LabelBox, Measure};
-use crate::diagrams::graph::paint::{append_html_label, append_sketch, document, style_sketch_paths};
+use crate::diagrams::graph::paint::{append_html_label, document};
 use crate::output::dom::bbox::{grow, rect};
 use crate::output::dom::{Dom, NodeId};
 use crate::svg::Bounds as Rect;
@@ -228,21 +228,18 @@ pub(crate) fn render(
         icons,
         merged_svg: false,
         stylesheet: None,
+        derived: None,
     };
     // `conf?.kanban?.sectionWidth || 200`.
     let section_width = match cfg.pointer("/kanban/sectionWidth") {
-        Some(v) if crate::config::js::truthy(v) => v.as_f64().context("numeric kanban.sectionWidth")?,
+        Some(v) if crate::config::js::truthy(v) => crate::config::number_or(Some(v), 200.0),
         _ => 200.0,
     };
     ensure!(
         section_width.is_finite() && section_width > 0.0 && section_width <= 1e5,
         "kanban.sectionWidth outside the supported range"
     );
-    let look = cfg.get("look").and_then(Value::as_str).unwrap_or("classic");
-    let subgraph_top = match cfg.pointer("/flowchart/subGraphTitleMargin/top") {
-        None | Some(Value::Null) => 0.0,
-        Some(v) => v.as_f64().context("numeric subGraphTitleMargin.top")?,
-    };
+    let subgraph_top = crate::config::number_or(cfg.pointer("/flowchart/subGraphTitleMargin/top"), 0.0);
     // `createText` without its configuration argument keeps the default
     // `markdownAutoWrap`.
     let mut title_config = Value::clone(cfg);
@@ -277,10 +274,10 @@ pub(crate) fn render(
         id,
         cfg,
         section_width,
-        look,
         subgraph_top,
         max_label_height,
-        top: -section_width * 3.0 / 2.0 + max_label_height,
+        // The items start below the titles, which the title margin moves down.
+        top: -section_width * 3.0 / 2.0 + subgraph_top + max_label_height,
         dom,
         sections: sections_group,
         items: items_group,
@@ -304,7 +301,6 @@ pub(crate) fn render(
 
 /// The database of a kanban source.
 pub(crate) fn parse_db_with(code: &crate::config::Preprocessed, cfg: &Value) -> Result<KanbanDb> {
-    ensure!(code.title.is_none(), "kanban diagram titles are not implemented");
     let mut db = KanbanDb::new(cfg.clone());
     crate::parse::langium_input_with(code, cfg, |input| parser::parse(input, &mut db))?;
     Ok(db)
@@ -327,7 +323,6 @@ struct Board<'a> {
     id: &'a str,
     cfg: &'a Value,
     section_width: f64,
-    look: &'a str,
     subgraph_top: f64,
     max_label_height: f64,
     /// The first item's top.
@@ -394,15 +389,10 @@ impl Board<'_> {
         let section_width = self.section_width;
         // The section frame: `node.width` (its padding is undefined), its
         // height set after the items.
-        let frame_height = (y - self.top + 3.0 * PADDING).max(50.0) + (self.max_label_height - 25.0);
+        let frame_height = (y - self.top + 3.0 * PADDING).max(50.0) + (self.max_label_height - 25.0) + self.subgraph_top;
         let (rx, ry) = (sx - section_width / 2.0, -section_width * 3.0 / 2.0);
         let mut section_box: Option<Rect> = None;
-        let frame = if self.look == "handDrawn" {
-            Frame::Sketch(hand_drawn_frame(self.cfg, rx, ry, section_width, section_width * 3.0, &mut section_box)?)
-        } else {
-            grow(&mut section_box, rect(rx, ry, section_width, frame_height));
-            Frame::Rect([n(rx), n(ry), n(section_width), n(frame_height)])
-        };
+        grow(&mut section_box, rect(rx, ry, section_width, frame_height));
         let (lx, ly) = (sx - label.width / 2.0, ry + self.subgraph_top);
         let dom_id = self.dom_id(&section.id);
         let dom = &mut self.dom;
@@ -412,35 +402,22 @@ impl Board<'_> {
             &[
                 ("class", &format!("cluster undefined section-{}", k + 1)),
                 ("id", &dom_id),
-                ("data-look", self.look),
+                ("data-look", "default"),
             ],
         );
-        match frame {
-            Frame::Sketch(paths) => {
-                // `rect.select('path:nth-child(2)')` gets the (empty) border
-                // styles, `rect.select('path')` the (empty) background styles:
-                // the first two paths, as many as there are (an unfilled
-                // frame has only its stroke).
-                let (_, paths) = append_sketch(dom, g, &paths);
-                let styled = paths.len().min(2);
-                style_sketch_paths(dom, &paths[..styled], &["", ""][..styled], "section")?;
-            }
-            Frame::Rect([x, y, w, h]) => {
-                dom.append_with(
-                    g,
-                    "rect",
-                    &[
-                        ("style", ""),
-                        ("rx", "5"),
-                        ("ry", "5"),
-                        ("x", &x),
-                        ("y", &y),
-                        ("width", &w),
-                        ("height", &h),
-                    ],
-                );
-            }
-        }
+        dom.append_with(
+            g,
+            "rect",
+            &[
+                ("style", ""),
+                ("rx", "5"),
+                ("ry", "5"),
+                ("x", &n(rx)),
+                ("y", &n(ry)),
+                ("width", &n(section_width)),
+                ("height", &n(frame_height)),
+            ],
+        );
         let title = dom.append_with(
             g,
             "g",
@@ -500,38 +477,8 @@ impl Board<'_> {
         dom.append(root, "g");
         dom.adopt(root, self.sections);
         dom.adopt(root, self.items);
+        // The sections' `[data-look].cluster rect` shadow.
+        crate::diagrams::graph::paint::theme_shadow(&mut dom, root, id, &config.resolved.config);
         Ok(document(dom))
     }
-}
-
-/// The handDrawn `kanbanSection` frame: `userNodeOverrides(node,
-/// {roughness: 0.7, fill: clusterBkg, stroke: clusterBorder, fillWeight: 4,
-/// seed})` on a rounded path. Its height stays `WIDTH * 3`: the renderer
-/// selects a `rect` that is not there.
-fn hand_drawn_frame(cfg: &Value, x: f64, y: f64, width: f64, height: f64, bounds: &mut Option<Rect>) -> Result<Vec<crate::svg::sketch::SketchPath>> {
-    use crate::diagrams::graph::measure as m;
-    let node = LayoutNode::default();
-    let theme = &cfg["themeVariables"];
-    let mut paint = m::rough_paint(cfg, &node)?;
-    paint.roughness = 0.7;
-    paint.fill = theme["clusterBkg"].as_str().context("themeVariables.clusterBkg")?.to_owned();
-    paint.stroke = theme["clusterBorder"].as_str().context("themeVariables.clusterBorder")?.to_owned();
-    // `generator.path` fills a truthy fill other than `transparent` and
-    // `none` and strokes any stroke but `none` (an empty one is written as
-    // it is); with neither it draws nothing, an empty group without a box.
-    let fills = !matches!(paint.fill.as_str(), "" | "transparent" | "none");
-    if !fills && paint.stroke == "none" {
-        return Ok(Vec::new());
-    }
-    let d = m::rounded_rect_path(x, y, width, height, 5.0);
-    let (paths, b) = m::sketch_paths_weighted(crate::svg::sketch::Shape::Path(&d), &paint, 4.0)?;
-    grow(bounds, b);
-    Ok(paths)
-}
-
-/// A section's frame, computed before its group is written: the handDrawn
-/// roughjs paths, or the rect's `x`, `y`, `width` and `height`.
-enum Frame {
-    Sketch(Vec<crate::svg::sketch::SketchPath>),
-    Rect([String; 4]),
 }

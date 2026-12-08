@@ -4,12 +4,91 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## 0.2.0 (alpha) - 07-12-2026
+
+### Added
+
+- `zonks_flow::LayoutOptions::refinement` and `zonks::engine::EngineSession::set_layout_refinement`: the layered layout's
+  quality passes can be turned off to measure its base layout (on by default; output unchanged).
+- `zonks_svg::path::PathBounds` (the bounds of a path from its coordinates) and `zonks_html::label::plain_paragraph`
+  are public.
+- Looks: `look: cutwork` draws the shared node shapes (flowchart, swimlane, agentflow, state, block, mindmap, C4) from
+  the Cutwork symbol set: cut corners and planar edges, BPMN elements at their specified sizes with a caption below,
+  icon shapes in a frame. Class, ER and requirement boxes and the architecture and kanban drawings keep their shapes.
+- Look `softform` draws the shared node shapes from the Softform symbol set (sculpted curves, a corner curl on the
+  process, decision and terminal shapes), as `cutwork` does.
+- `zonks::themes()` and `zonks::looks()`, and the WebAssembly `themes()` and `looks()`: the built-in theme and look
+  names the configuration accepts. The playground's settings list them (a Look choice next to the theme).
+- Looks `relief`, `fillet`, `pixel`, `inline`, `comic`, `weighted` and `askew` draw the default shapes with a rule or
+  their own stroke and shadow: an offset shadow (`relief`), every corner rounded (`fillet`), outlines stepped on a 5 px
+  grid (`pixel`), bodies as a double rule (`inline`), heavy ink with a hard shadow (`comic`), a hairline heavy below
+  and to the right (`weighted`), shapes slanted over a soft shadow with the label upright (`askew`, which docks on and
+  makes room for the slanted outline). A redrawn shape is a `<path data-shape="rect">` (its former tag) that keeps its
+  tag's stylesheet rules. A look
+  is data (`crates/zonks/assets/looks/*.json`) compiled into the engine by `cargo xtask looks`; `default` stays the
+  default, and an unknown `look` still draws it. Image nodes (`img`) remain unsupported in every look.
+
+### Fixed
+
+- Node shadows show in the desktop app on Linux: WebKitGTK dropped CSS `drop-shadow()` on SVG shapes in the zoomed
+  preview. The looks' shadows and a theme's `drop-shadow()` (graph families and kanban) are SVG filters
+  (`{id}-look-shadow`, `{id}-theme-shadow`) now.
+- Kanban section titles no longer overlap the first item: the items start below the title margin
+  (`flowchart.subGraphTitleMargin.top`, 10 by default) as the title does.
+- Edge labels sit on their routes again: they were moved down by half the subgraph title margins (Mermaid's
+  `positionRenderedEdgeLabel`), 5 px with the default `flowchart.subGraphTitleMargin.top` of 10, though the
+  layout already places them.
+- The label of an invisible link (`~~~`) or of an invisible self-loop takes room in the layout instead of being
+  painted over its neighbours.
+- With `flowchart.inheritDir`, a nested subgraph without a direction of its own takes the nearest direction a
+  subgraph around it states, not the diagram's (flowchart and agentflow).
 
 ### Changed
 
+- The layered layout no longer compacts or balances the finished drawing (and drops the `compaction-skipped` and
+  `balance-skipped` diagnostics) and orders one layering instead of choosing between two (the dense one only where
+  the label-ranked one cannot be placed; `QualityMetrics::exploration_expansions` is gone): drawings may be wider or
+  taller and take more bends (still fewer than the base layout), route pairs crossing twice fall and crossings rise
+  slightly on average; layouts take about 40 % less time.
+- A node that is shorter than its rank and has exactly one visible link to a neighbouring rank moves toward that link inside the
+  rank, so the link is drawn straight (nested layouts without lanes).
+- Among the layouts it tries, the engine now picks by route pairs crossing more than once, then crossings, bends
+  and area, in that order, and a labelled link gets ranks of its own for its label; some diagrams are drawn
+  differently.
+- `zonks_flow::validate::scene` requires every measured connector label exactly once, also on an invisible
+  connector, and `validate::input` names the connector (`edge`, `provenance`) whose minimum span takes a
+  layout over its extent.
+- The layered layout places each graph once in the Brandes–Köpf alignment whose links run straight most often and
+  routes another alignment only where that one fails (about 10 % faster; some diagrams take fewer bends, some a
+  crossing more).
+- A release build of `zonks-flow` no longer validates the scene it returns (about 5 % of a layout); a debug build
+  still does, and a caller that needs the guarantee calls `zonks_flow::validate::scene` itself.
+- Work units changed (`--work-budget`, `workBudget`, `last_render_work()`): placement and routing work weigh more and
+  cached layout results are charged once, so a layout spends about 1.4 times the units it did and they follow its
+  time more closely. A budget sized from the old units may need raising; the default budget is unchanged.
+  `zonks_flow::meter::charge` applies the stage weights, `Meter::charge` does not.
 - The pinned Mermaid syntax version is now 12.4.1 (`MERMAID_SYNTAX_VERSION`, the WebAssembly `version().mermaidSyntax`
   and the playground's status line).
+- Every diagram renders with zonks' `default` look (Mermaid's `neo` look), including the families that defaulted to
+  `classic`. Any `look` value (`neo`, `classic`, `handDrawn` or another) is accepted and draws `default`;
+  `handDrawnSeed` is accepted and ignored. Drawn elements carry `data-look="default"`, the stylesheet selects
+  `[data-look]`, and the class diagram's divider class `neo-line` is now `solid-line`.
+- `securityLevel: sandbox` renders as `strict` instead of failing; an unknown level fails in every diagram family (before, only the graph families checked it).
+- Settings of the wrong type (a numeric string reads as its number) and some out-of-range settings fall back to their defaults, and
+  unknown or invalid styles, label markup and collapsible white space are ignored or collapsed, instead of failing
+  the render.
+- KaTeX (`$$…$$`) in sequence diagrams draws as its raw text.
+- A front-matter title on a family that draws none (block, kanban, Ishikawa, mindmap, tree view, treemap, railroad)
+  is ignored instead of failing.
+
+### Removed
+
+- `zonks_flow::LayoutOptions::large_layout_connectors` and the layout structure it switched to from 100 connectors
+  on (line spacing between the vertices of long links): every diagram is laid out by the same rules. Diagrams
+  with 100 or more links are drawn slightly differently and 3 to 22 % faster.
+- The `handDrawn` look, and with it the `zonks-svg` `sketch` module and the vendored rough-rs generator.
+- `zonks_flow::attribution::CandidateRecord::phase` (feature `attribution`): with one layering ordered there is no
+  exploration phase left to name.
 
 ## 0.1.2 (pre-alpha) - 03-12-2026
 

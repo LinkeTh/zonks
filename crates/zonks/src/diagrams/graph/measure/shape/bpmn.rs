@@ -219,8 +219,7 @@ impl Measure<'_> {
 
 /// `getNodeClasses(node, extra)`, trimmed by DOMPurify.
 fn node_classes(input: &ShapeInput<'_>, extra: &str) -> String {
-    let look = if input.hand_drawn { "rough-node" } else { "node" };
-    format!("{look} {} {extra}", input.node.css_classes)
+    format!("node {} {extra}", input.node.css_classes)
         .trim_matches(crate::parse::js_space)
         .to_owned()
 }

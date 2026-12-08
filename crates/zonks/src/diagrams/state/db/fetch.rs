@@ -371,14 +371,13 @@ impl StateDb<'_> {
 
     /// A transition's edge, after both its states were visited.
     fn transition(&mut self, state1: &StateStmt, state2: &StateStmt, description: Option<&str>, look: &Option<Value>) -> Res<()> {
-        let neo = look.as_ref().and_then(Value::as_str) == Some("neo");
         let label = self.sanitize(description.unwrap_or(""))?;
         self.edges.push(LayoutEdge {
             id: format!("edge{}", self.graph_item_count),
             start: state1.id.clone(),
             end: state2.id.clone(),
             arrowhead: Some("normal".into()),
-            arrow_type_end: if neo { "arrow_barb_neo" } else { "arrow_barb" }.into(),
+            arrow_type_end: "arrow_barb_neo".into(),
             style: vec!["fill:none".into()],
             label_style: Some(vec![String::new()]),
             label,

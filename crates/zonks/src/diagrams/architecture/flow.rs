@@ -151,7 +151,7 @@ pub(super) fn layout(db: &Db, conf: &Conf, painter: &Painter<'_>, services: &[Se
     let result = flow::layout(request).context("architecture layout (zonks-flow)")?;
     #[cfg(feature = "trace")]
     crate::inspect::record_candidates(&result);
-    // zonks-flow validates every scene it returns (`validate::scene`).
+    // zonks-flow validates every scene it returns in a debug build (`validate::scene`); a release build trusts it.
     let scene = &result.scene;
     // Paint and inspection both read the measured service or junction box.
     let node = indexed(&scene.nodes, db.nodes.len(), |n| n.id.0 as usize);

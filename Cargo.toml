@@ -4,7 +4,7 @@ resolver = "3"
 
 # Shared by every published crate (`version.workspace = true`, …).
 [workspace.package]
-version = "0.1.2"
+version = "0.2.0"
 edition = "2024"
 license = "MIT"
 authors = ["Thomas Linke <derzonk@outlook.com>"]
@@ -20,21 +20,21 @@ allow_attributes = "warn"
 # Shortest float digits for `zonks_num::number`.
 zmij = "=1.0.23"
 serde = { version = "=1.0.229", features = ["derive"] }
-serde_json = { version = "=1.0.154" }
-rustc-hash = "=2.1.3"
+serde_json = { version = "=1.0.157" }
+rustc-hash = "=2.1.4"
 roxmltree = "=0.21.2"
-anyhow = "=1.0.104"
+anyhow = "=1.0.105"
 libm = "=0.2.16"
 svgtypes = { version = "=0.16.2", default-features = false, features = ["libm"] }
-clap = { version = "=4.6.8", default-features = false, features = ["std", "derive", "help", "usage", "error-context", "suggestions"] }
-zonks = { version = "0.1.2", path = "crates/zonks" }
-zonks-flow = { version = "0.1.2", path = "crates/zonks-flow" }
+clap = { version = "=4.6.10", default-features = false, features = ["std", "derive", "help", "usage", "error-context", "suggestions"] }
+zonks = { version = "0.2.0", path = "crates/zonks" }
+zonks-flow = { version = "0.2.0", path = "crates/zonks-flow" }
 zonks-wasm = { path = "crates/zonks-wasm" }
-zonks-num = { version = "0.1.2", path = "crates/zonks-num" }
-zonks-css = { version = "0.1.2", path = "crates/zonks-css" }
-zonks-html = { version = "0.1.2", path = "crates/zonks-html" }
-zonks-svg = { version = "0.1.2", path = "crates/zonks-svg" }
-katex = { package = "zonks-katex", version = "0.1.2", path = "crates/zonks-katex" }
+zonks-num = { version = "0.2.0", path = "crates/zonks-num" }
+zonks-css = { version = "0.2.0", path = "crates/zonks-css" }
+zonks-html = { version = "0.2.0", path = "crates/zonks-html" }
+zonks-svg = { version = "0.2.0", path = "crates/zonks-svg" }
+katex = { package = "zonks-katex", version = "0.2.0", path = "crates/zonks-katex" }
 
 # Regex-heavy tests (sanitizers) stay fast in debug runs.
 [profile.dev.package.regex-automata]

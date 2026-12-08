@@ -34,16 +34,6 @@ pub(super) fn is_color_theme(theme: &V, palette_value: &V) -> bool {
     matches!(theme, Some(Value::String(t)) if t == "redux-color" || t == "redux-dark-color") && entries(palette_value).is_some()
 }
 
-/// `safeLook(look)`: a bare word, else `classic`.
-pub(super) fn safe_look(look: &V) -> String {
-    let text = match look {
-        Some(Value::String(_) | Value::Number(_)) => to_string(look),
-        _ => String::new(),
-    };
-    let word = !text.is_empty() && text.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
-    if word { text } else { "classic".into() }
-}
-
 /// `colorSlotCount(themeColorLimit, palette)`.
 pub(super) fn color_slot_count(limit: &V, palette_value: &V) -> usize {
     if let Some(colors) = entries(palette_value) {

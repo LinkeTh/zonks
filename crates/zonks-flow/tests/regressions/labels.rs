@@ -177,16 +177,13 @@ fn a_loop_label_clears_both_of_its_stubs() {
     // (`blocked-terminal`).
     for seed in [346, 433, 491, 542, 553, 654, 779, 911, 928, 952, 967, 980] {
         let g = random_multigraph(seed, 20, true);
-        for large in [usize::MAX, 1] {
-            for direction in DIRECTIONS {
-                let options = LayoutOptions {
-                    direction,
-                    large_layout_connectors: large,
-                    ..Default::default()
-                };
-                let r = layout(LayoutRequest::new(&g, &options)).unwrap_or_else(|e| panic!("seed {seed} {direction:?}: {e}"));
-                validate::scene(&g, &options, &r.scene).unwrap();
-            }
+        for direction in DIRECTIONS {
+            let options = LayoutOptions {
+                direction,
+                ..Default::default()
+            };
+            let r = layout(LayoutRequest::new(&g, &options)).unwrap_or_else(|e| panic!("seed {seed} {direction:?}: {e}"));
+            validate::scene(&g, &options, &r.scene).unwrap();
         }
     }
 }
@@ -489,4 +486,26 @@ fn a_label_does_not_move_across_its_neighbours_lines() {
     let r = layout(LayoutRequest::new(&g, &options)).unwrap_or_else(|e| panic!("{e}"));
     validate::scene(&g, &options, &r.scene).unwrap();
     assert_eq!(r.metrics.crossings, 0, "{:?}", r.metrics);
+}
+
+#[test]
+fn a_loop_label_on_the_shelf_stays_below_the_labels_on_label_vertices() {
+    // `FUZZ_BASE` seed 526, shrunk: a loop's label with no room beside its
+    // node goes to the shelf below the scope, which started below the items
+    // only; a label vertex's label in the last layer reached past them, and
+    // the two labels overlapped (a release build returns that scene; a
+    // debug build's own validation takes another alignment).
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/labels");
+    let read = |ext: &str| std::fs::read_to_string(format!("{dir}/fuzz-526-base.{ext}.json")).unwrap();
+    let g: MeasuredGraph = serde_json::from_str(&read("graph")).unwrap();
+    let options: LayoutOptions = serde_json::from_str(&read("options")).unwrap();
+    let request = LayoutRequest {
+        budget: WorkBudget {
+            retry_relaxed: false,
+            ..Default::default()
+        },
+        ..LayoutRequest::new(&g, &options)
+    };
+    let r = layout(request).unwrap_or_else(|e| panic!("{e}"));
+    validate::scene(&g, &options, &r.scene).unwrap();
 }

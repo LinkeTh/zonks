@@ -28,7 +28,6 @@ use super::markdown::{
     SvgWord, decode_html_entities, dedent, markdown_to_html, non_markdown_lines, replace_br_tags, replace_icons, split_line_to_fit_width,
     svg_markdown_lines,
 };
-use super::style::check_label_styles;
 use super::*;
 use crate::diagrams::flowchart::db::FlowDb;
 use crate::text::measure::{HtmlBlock, HtmlLine, LineHeight, TextStyle};
@@ -39,6 +38,39 @@ fn words(lines: &[Vec<SvgWord>]) -> Vec<Vec<(String, bool, bool)>> {
         .iter()
         .map(|l| l.iter().map(|w| (w.content.clone(), w.style.bold, w.style.italic)).collect())
         .collect()
+}
+
+#[test]
+fn plain_paragraph_preserves_the_measured_dom_run() {
+    let config = serde_json::json!({"securityLevel": "strict"});
+    for text in ["", "  ", "leading  space", "\ttwo\n words ", "Unicode – naïve", "left\u{2003}right"] {
+        for style in [
+            TextStyle::default(),
+            TextStyle {
+                bold: true,
+                mono: true,
+                italic: true,
+                ..TextStyle::default()
+            },
+        ] {
+            let measure = |html: &str| html_lines(html, &config, &crate::engine::NO_ICON_PACKS, style, None, 18.0).unwrap();
+            let markup = format!("<p>{text}</p>");
+            let (inner, blocks) = measure(&markup);
+            // The inert attribute takes the ordinary fragment parser and
+            // leaves both the paragraph and its text styling identical.
+            let (_, parsed) = measure(&format!("<p data-check=\"reference\">{text}</p>"));
+            assert_eq!(inner, markup);
+            assert_eq!(blocks.as_slice(), &parsed[1..2]);
+            // The blocks the parsed paragraph lies between hold nothing: one
+            // empty line, no margin, no paint.
+            assert_eq!(parsed.len(), 3);
+            assert_eq!(parsed[0], parsed[2]);
+            assert!(parsed[0].lines.len() == 1 && parsed[0].lines[0].runs.is_empty());
+            assert_eq!((parsed[0].margin_top, parsed[0].margin_bottom), (0.0, 0.0));
+            assert_eq!(parsed[0].paint, crate::output::svg_text::Paint::default());
+            assert_eq!(line_boxes(&blocks), line_boxes(&parsed));
+        }
+    }
 }
 
 #[test]
@@ -133,6 +165,32 @@ fn node_dirs_fall_back_to_the_diagram_direction() {
 }
 
 #[test]
+fn nested_subgraphs_with_inherit_dir_preserve_the_nearest_authored_frame() {
+    use crate::diagrams::flowchart::parser::Dialect;
+    // `Top` has no parent and takes the root's direction; `Mid` and `Inner`
+    // stay open (the layout and `resolve_node_dir` walk up to `Outer`); the
+    // later declaration of `Outer` without a direction keeps the authored one.
+    let body =
+        " subgraph Outer\n direction RL\n subgraph Mid\n subgraph Inner\n x --> y\n end\n end\n end\n subgraph Top\n z\n end\n subgraph Outer\n end";
+    let config = |inherit: bool| std::borrow::Cow::Owned(serde_json::json!({"flowchart": {"inheritDir": inherit}}));
+    let dirs = |data: &crate::diagrams::graph::data::LayoutData, root: Option<&str>| {
+        let dir = |id: &str| data.nodes.iter().find(|n| n.id == id).unwrap().dir.clone();
+        let x = data.nodes.iter().find(|n| n.id == "x").unwrap();
+        (
+            [dir("Outer"), dir("Mid"), dir("Inner"), dir("Top")],
+            resolve_node_dir(data, x, root).map(str::to_owned),
+        )
+    };
+    let some = |d: &str| Some(d.to_owned());
+    for inherit in [true, false] {
+        let flow = FlowDb::from_input(&Dialect::Flowchart.parser_input(&format!("flowchart BT\n{body}")), None, config(inherit)).unwrap();
+        let top = inherit.then(|| some("BT")).flatten();
+        let want = ([some("RL"), None, None, top], some("RL"));
+        assert_eq!(dirs(&flow.data().unwrap(), flow.direction()), want, "inheritDir {inherit}");
+    }
+}
+
+#[test]
 fn svg_lines_split_like_split_line_to_fit_width() {
     let word = |c: &str| SvgWord {
         content: c.into(),
@@ -160,13 +218,6 @@ fn replaces_icons_like_replace_icon_substring() {
 
 #[test]
 fn rejects_inputs_outside_the_measured_subset() {
-    let styles = |s: &[&str]| {
-        let v: Vec<String> = s.iter().map(|s| (*s).to_owned()).collect();
-        check_label_styles(v.iter())
-    };
-    assert!(styles(&["fill:#f9f", "stroke-width:4px", "color:red"]).is_ok());
-    assert!(styles(&["width:300px"]).is_err());
-    assert!(styles(&["font-weight:bold"]).is_err());
     let config = serde_json::json!({"securityLevel": "strict"});
     assert!(test_lines("<p>A<br />B</p>", &config).is_ok());
     // A final `<br>` leaves an empty last line (`html_label_box` gives it
@@ -271,4 +322,24 @@ fn rejects_inputs_outside_the_measured_subset() {
         "<p>One&nbsp;two&nbsp;<strong>three</strong>&nbsp;four&nbsp;<em>five</em>&nbsp;six</p>"
     );
     assert_eq!(markdown_to_html("plain text", &config).unwrap(), "<p>plain text</p>");
+}
+
+#[test]
+fn a_derived_configuration_is_built_once_per_base_and_key() {
+    use std::rc::Rc;
+    let base = serde_json::json!({"a": 1});
+    let cache = DerivedConfigs::default();
+    let set = |v: i64| move |c: &mut Value| c["a"] = Value::from(v);
+    let first = derived_config(&base, Some(&cache), "two".to_owned(), set(2));
+    // Found again: the change does not run a second time.
+    let again = derived_config(&base, Some(&cache), "two".to_owned(), |_| panic!("built twice"));
+    assert!(Rc::ptr_eq(&first, &again) && first["a"] == 2);
+    // Another key, and the same key over another base (a derived one), build their own.
+    assert_eq!(derived_config(&base, Some(&cache), "three".to_owned(), set(3))["a"], 3);
+    let nested = derived_config(&first, Some(&cache), "two".to_owned(), set(4));
+    assert!(!Rc::ptr_eq(&first, &nested) && nested["a"] == 4);
+    assert_eq!(cache.borrow().len(), 3);
+    // Without a cache every use builds.
+    let fresh = derived_config(&base, None, "two".to_owned(), set(2));
+    assert!(!Rc::ptr_eq(&first, &fresh) && fresh == first);
 }

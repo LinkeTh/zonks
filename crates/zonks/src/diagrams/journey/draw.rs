@@ -4,7 +4,7 @@
 use super::{Draw, Task};
 use crate::output::dom::{Dom, NodeId, num};
 use crate::text::measure::split_line_breaks;
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use std::f64::consts::PI;
 
 impl Draw<'_> {
@@ -77,7 +77,6 @@ impl Draw<'_> {
                     },
                 )?;
             }
-            "old" => bail!("journey textPlacement old is not implemented"),
             _ => self.tspans(g, content, x, y, w, h, class, Some(colour))?,
         }
         Ok(())

@@ -102,16 +102,33 @@ fn per_render_configuration_does_not_leak() {
     assert!(!b.contains("font-family:courier"));
 }
 
-/// Families without a configuration gate still reject the iframe
-/// wrapper of `securityLevel: sandbox`.
+/// `securityLevel: sandbox` (Mermaid's iframe wrapper) renders as
+/// `strict`; an unknown level fails in every family.
 #[test]
-fn sandbox_fails_explicitly_in_ungated_families() {
-    for source in ["info\n", "packet-beta\n0-15: \"Source\"\n", "zenuml\n  A.method()\n"] {
+fn sandbox_renders_as_strict() {
+    let render = |level: &str, source: &str| {
         let mut session = EngineSession::new(crate::fonts::default());
-        session.initialize(Some(&json!({"securityLevel": "sandbox"})));
-        let e = session.render_svg(source, "x").unwrap_err();
-        assert!(e.message.contains("sandbox"), "{source}: {e}");
+        session.initialize(Some(&json!({"securityLevel": level})));
+        session.render_svg(source, "x")
+    };
+    for source in [
+        "info\n",
+        "packet-beta\n0-15: \"Source\"\n",
+        "zenuml\n  A.method()\n",
+        "graph TD\n  A[\"<b>x</b>\"] --> B\n  click A \"https://example.com\"\n",
+        "sequenceDiagram\nA->>B: hi\n",
+        "journey\n  section S\n    T: 3: Me\n",
+    ] {
+        assert_eq!(render("sandbox", source).unwrap(), render("strict", source).unwrap(), "{source}");
     }
+    // An unknown level fails in every family, not only the graph ones.
+    for source in ["graph TD\n  A --> B\n", "sequenceDiagram\nA->>B: hi\n", "pie\n  \"a\" : 1\n"] {
+        assert!(render("bogus", source).is_err(), "{source}");
+    }
+    // A level that is not a string is unknown too.
+    let mut session = EngineSession::new(crate::fonts::default());
+    session.initialize(Some(&json!({"securityLevel": 5})));
+    assert!(session.render_svg("pie\n  \"a\" : 1\n", "x").is_err());
 }
 
 /// A render depends on its input and options alone: the families that keep
@@ -166,6 +183,8 @@ fn cached_renders_equal_fresh_ones() {
         json!({}),
         json!({"theme": "dark", "themeVariables": {"primaryColor": "#00ff00"}}),
         json!({"fontFamily": "courier"}),
+        json!({"theme": "forest"}),
+        json!({"theme": "default", "fontFamily": "courier"}),
     ];
     let fresh = |site: &serde_json::Value, source: &str, id: &str| {
         let mut session = EngineSession::new(session_fonts());
@@ -196,6 +215,89 @@ fn cached_renders_equal_fresh_ones() {
         }
         shared.clear_caches();
         assert_eq!(shared.cache_bytes(), 0);
+    }
+}
+
+#[test]
+fn edited_plain_labels_match_fresh_sessions_and_their_work_limits() {
+    use crate::engine::WorkBudget;
+    let original = "flowchart LR\nA[Read the original label] -->|publish| B[Completed]\n";
+    let edited = "flowchart LR\nA[Read the much longer revised label] -->|publish| B[Completed]\n";
+    let mut shared = EngineSession::new(session_fonts());
+    for site in [json!({"theme":"dark"}), json!({"theme":"forest","fontFamily":"courier"})] {
+        shared.initialize(Some(&site));
+        for source in [original, edited, original] {
+            let mut fresh = EngineSession::new(session_fonts());
+            fresh.initialize(Some(&site));
+            let expected = fresh.render_svg(source, "labels").unwrap();
+            let units = fresh.last_render_work();
+            shared.set_work_budget(WorkBudget::Unlimited);
+            assert_eq!(shared.render_svg(source, "labels").unwrap(), expected);
+            assert_eq!(shared.last_render_work(), units);
+            shared.set_work_budget(WorkBudget::Units(units - 1));
+            fresh.set_work_budget(WorkBudget::Units(units - 1));
+            let warm_err = shared.render_svg(source, "labels").unwrap_err();
+            let cold_err = fresh.render_svg(source, "labels").unwrap_err();
+            assert_eq!(warm_err.message, cold_err.message);
+            assert_eq!(warm_err.sites.stage, cold_err.sites.stage);
+            shared.set_work_budget(WorkBudget::Units(units));
+            assert_eq!(shared.render_svg(source, "labels").unwrap(), expected);
+        }
+    }
+}
+
+/// A session keeps a few resolved configurations by the render's
+/// configuration and diagram type: renders that cycle through more of them
+/// than it keeps, share one directive across diagram types or are refused
+/// for a setting render as in a fresh session, and spend the same units.
+#[test]
+fn kept_configurations_render_like_fresh_ones() {
+    let directives = [
+        "",
+        "%%{init: {\"theme\": \"dark\"}}%%\n",
+        "%%{init: {\"layout\": null}}%%\n",
+        "%%{init: {\"flowchart\": {\"layout\": \"dagre\"}, \"layout\": \"elk\"}}%%\n",
+        "%%{init: {\"look\": \"handDrawn\", \"handDrawnSeed\": 1}}%%\n",
+        "%%{init: {\"themeVariables\": {\"fontSize\": 1e10}}}%%\n",
+        "%%{init: {\"theme\": \"forest\", \"themeVariables\": {\"primaryColor\": \"#ff0000\"}}}%%\n",
+        "%%{init: {\"flowchart\": {\"diagramPadding\": -0.0}}}%%\n",
+        "%%{init: {\"flowchart\": {\"diagramPadding\": 0}}}%%\n",
+    ];
+    let bodies = [
+        "flowchart LR\nA --> B\n",
+        "graph TD\nA --> B\n",
+        "classDiagram\nclass Animal\n",
+        "mindmap\n  root\n    child\n",
+    ];
+    let render = |session: &mut EngineSession, source: &str| {
+        let svg = session.render_svg(source, "a").map_err(|e| e.message);
+        (svg, session.last_render_work())
+    };
+    let site = json!({"theme": "neutral"});
+    let sources: Vec<String> = (directives.iter()).flat_map(|d| bodies.iter().map(move |b| format!("{d}{b}"))).collect();
+    let expected: Vec<_> = (sources.iter())
+        .map(|source| {
+            let mut fresh = EngineSession::new(session_fonts());
+            fresh.initialize(Some(&site));
+            render(&mut fresh, source)
+        })
+        .collect();
+    for budget in [crate::engine::DEFAULT_CACHE_BUDGET, 0] {
+        let mut shared = EngineSession::new(session_fonts());
+        shared.set_cache_budget(budget);
+        shared.initialize(Some(&site));
+        // Repeats at distances 0 to 5 hit, move and evict kept entries.
+        for k in 0..sources.len() {
+            for i in [k, k.saturating_sub(1), k.saturating_sub(3), k, k.saturating_sub(5), k] {
+                assert_eq!(render(&mut shared, &sources[i]), expected[i], "{budget} {}", sources[i]);
+            }
+        }
+        // A new site resolves anew.
+        shared.initialize(Some(&json!({"theme": "dark"})));
+        let mut fresh = EngineSession::new(session_fonts());
+        fresh.initialize(Some(&json!({"theme": "dark"})));
+        let source = format!("{}{}", directives[0], bodies[0]);
+        assert_eq!(render(&mut shared, &source), render(&mut fresh, &source));
     }
 }
 
@@ -465,4 +567,16 @@ fn zonks_stylesheets_match_a_root_named_id() {
     session.initialize(None);
     let legacy = session.render_svg("graph LR\nA-->B", "id").unwrap();
     assert_eq!(roxmltree::Document::parse(&legacy).unwrap().root_element().attribute("id"), None);
+}
+#[test]
+fn layout_refinement_off_changes_one_render_only() {
+    let source = "flowchart TD\nA -->|yes| B\nA -->|no| C\nB --> D\nC --> D\nA --> D\nB -->|loop| A\nC --> E\nE -->|done| D\nA --> E\n";
+    let mut s = EngineSession::new(crate::fonts::default());
+    let refined = s.render_svg(source, "r").unwrap();
+    s.set_layout_refinement(false);
+    let base = s.render_svg(source, "r").unwrap();
+    assert!(layout_refinement(), "the thread's flag holds only during the render");
+    s.set_layout_refinement(true);
+    assert_ne!(base, refined);
+    assert_eq!(s.render_svg(source, "r").unwrap(), refined);
 }

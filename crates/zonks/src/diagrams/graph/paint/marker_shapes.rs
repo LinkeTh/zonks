@@ -8,7 +8,7 @@
 //! state stylesheet colours the barb through `defs [id$="-barbEnd"]`.
 
 /// The point markers of family `$t`: a swept arrowhead (its back notched
-/// toward the tip), and the neo look's larger `-margin` variants.
+/// toward the tip), and the larger `-margin` variants.
 macro_rules! point_markers {
     ($t:literal) => {
         concat!(
@@ -197,7 +197,7 @@ pub(crate) static CLASS: &str = concat!(
 
 /// ER cardinalities: bars for "one", a ring for "zero" and a three-toed
 /// crow's foot for "many", its toes spread across the entity's border.
-/// `$units` adds the neo look's `markerUnits`, `$stroke` its stroke width
+/// `$units` adds the `markerUnits`, `$stroke` its stroke width
 /// on every shape, `$bkg` fills the ring.
 macro_rules! er_markers {
     ($units:literal, $stroke:literal, $bkg:literal) => {
@@ -264,27 +264,16 @@ macro_rules! er_markers {
     };
 }
 
-/// ER diagrams, classic look.
-pub(crate) static ER: &str = er_markers!("", "", "white");
-
-/// ER diagrams, neo look (markers in user units, themed stroke and ring).
-pub(crate) static ER_NEO: &str = er_markers!(
+/// ER diagrams (markers in user units, themed stroke and ring).
+pub(crate) static ER: &str = er_markers!(
     r#" markerUnits="userSpaceOnUse""#,
     r#" stroke-width="MERMAID_THEME_strokeWidth""#,
     "MERMAID_THEME_mainBkg"
 );
 
-/// State diagrams, classic look: a swept barb with its tip on the end.
+/// State diagrams: a narrow barb, and its `-margin` variant filled with
+/// the transition colour.
 pub(crate) static STATE: &str = concat!(
-    "<defs>",
-    r#"<marker id="MERMAID_NATIVE_ID_stateDiagram-barbEnd" refX="19" refY="7" markerWidth="20" markerHeight="14" markerUnits="userSpaceOnUse" orient="auto">"#,
-    r#"<path d="M 19,7 L 8,12.5 L 12.5,7 L 8,1.5 Z"></path></marker>"#,
-    "</defs>",
-);
-
-/// State diagrams, neo look: a narrower barb, and its `-margin` variant
-/// filled with the transition colour.
-pub(crate) static STATE_NEO: &str = concat!(
     "<defs>",
     r#"<marker id="MERMAID_NATIVE_ID_stateDiagram-barbEnd" refX="19" refY="7" markerWidth="20" markerHeight="14" markerUnits="strokeWidth" orient="auto">"#,
     r#"<path d="M 19,7 L 10.5,13 L 13.5,7 L 10.5,1 Z"></path></marker>"#,
@@ -295,8 +284,8 @@ pub(crate) static STATE_NEO: &str = concat!(
 
 /// Requirement diagrams: contains as a ring crossed by a plus, the
 /// relation arrow as an open chevron (two strokes, nothing to fill).
-/// `$units` adds the neo look's `markerUnits`, `$stroke` its stroke width,
-/// `$arrow` the neo arrow's extra attributes, `$join` its tip's join.
+/// `$units` adds the `markerUnits`, `$stroke` its stroke width,
+/// `$arrow` the arrow's extra attributes, `$join` its tip's join.
 macro_rules! requirement_markers {
     ($units:literal, $stroke:literal, $arrow:literal, $join:literal) => {
         concat!(
@@ -321,11 +310,8 @@ macro_rules! requirement_markers {
     };
 }
 
-/// Requirement diagrams, classic look.
-pub(crate) static REQUIREMENT: &str = requirement_markers!("", "", "", "");
-
-/// Requirement diagrams, neo look (user units, themed stroke width).
-pub(crate) static REQUIREMENT_NEO: &str = requirement_markers!(
+/// Requirement diagrams (user units, themed stroke width).
+pub(crate) static REQUIREMENT: &str = requirement_markers!(
     r#" markerUnits="userSpaceOnUse""#,
     r#" stroke-width="MERMAID_THEME_strokeWidth""#,
     r#" stroke-width="MERMAID_THEME_strokeWidth" viewBox="0 0 25 20""#,
@@ -338,8 +324,6 @@ mod tests {
     /// needs the barb inside `<defs>`.
     #[test]
     fn state_barbs_sit_in_defs() {
-        for markers in [super::STATE, super::STATE_NEO] {
-            assert!(markers.starts_with("<defs><marker") && markers.ends_with("</defs>"));
-        }
+        assert!(super::STATE.starts_with("<defs><marker") && super::STATE.ends_with("</defs>"));
     }
 }

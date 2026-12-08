@@ -3,7 +3,7 @@
 // its caches make each keystroke's render faster) and renders one request at
 // a time, off the page's thread. After a crash it posts `crashed` and stops
 // answering; the page replaces the Worker (and registers the packs again).
-import init, { Renderer, detect, version } from 'zonks-wasm/zonks_wasm.js';
+import init, { Renderer, detect, looks, themes, version } from 'zonks-wasm/zonks_wasm.js';
 import wasmUrl from 'zonks-wasm/zonks_wasm_bg.wasm?url';
 import { FONTS, fontBytes } from '../fonts';
 import type { Detected, ErrorDetail, Fonts, FromWorker, ToWorker, Version } from './protocol';
@@ -59,6 +59,8 @@ async function start(fallbackFonts: boolean) {
     post({
       type: 'ready',
       version: v,
+      themes: themes(),
+      looks: looks(),
       wasmBytes: bytes.byteLength,
       fetchMs: t1 - t0,
       compileMs: t2 - t1,

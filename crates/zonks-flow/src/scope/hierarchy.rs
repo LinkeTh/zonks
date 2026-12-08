@@ -36,7 +36,6 @@ pub(crate) fn hierarchy_sweep(options: &LayoutOptions) -> bool {
 /// or `None` where no closed scope is linked into another one taking part
 /// (the scopes order themselves, each on its own). A reused scope is no
 /// nest: the others read its placed geometry as a placement would.
-#[expect(clippy::too_many_arguments)]
 pub(crate) fn hierarchy_traces(
     request: &LayoutRequest<'_>,
     orders: &Orders,
@@ -44,7 +43,6 @@ pub(crate) fn hierarchy_traces(
     repairs: &Repairs,
     faces: &BTreeMap<PortalId, Side>,
     spec: &CandidateSpec,
-    structure: Structure,
     reused: &BTreeMap<ScopeId, ScopeGeometry>,
 ) -> Result<Option<BTreeMap<ScopeId, OrderTrace>>, LayoutError> {
     if h.scopes.len() == 1 {
@@ -57,7 +55,7 @@ pub(crate) fn hierarchy_traces(
         .into_iter()
         .filter(|&id| !h[id].open && !h[id].wraps && !reused.contains_key(&id))
     {
-        let cx = Scope::new(request, orders, h, id, reused, repairs, faces, spec, structure, None);
+        let cx = Scope::new(request, orders, h, id, reused, repairs, faces, spec, None);
         // Charged nothing, as `portal_faces` ranks ahead: the placements
         // that replay the orders rank and layer every scope again.
         let layering = crate::meter::uncharged(|| {
@@ -177,14 +175,14 @@ pub(crate) fn hierarchy_traces(
                     g: std::mem::take(&mut n.g),
                     parent: n.parent.map(|p| local[&p]),
                     children: n.children.iter().map(|&(c, v)| (local[&c], v)).collect(),
-                    outer: n.outer.clone(),
+                    outer: std::mem::take(&mut n.outer),
                 }
             })
             .collect();
         match orders.find_swept(&part, budget) {
-            (_, Some((layers, units))) => {
-                // A known sweep costs what sweeping it charged.
-                crate::meter::charge(units, crate::meter::Stage::Ordering)?;
+            (_, Some(layers)) => {
+                // A known sweep is free: its work was charged once.
+                crate::meter::check(crate::meter::Stage::Ordering)?;
                 for (n, layers) in part.iter_mut().zip(layers) {
                     n.g.layers = layers;
                 }
@@ -199,7 +197,7 @@ pub(crate) fn hierarchy_traces(
                 crate::meter::charge(units, crate::meter::Stage::Ordering)?;
                 swept?;
                 let layers = part.iter().map(|n| n.g.layers.clone()).collect();
-                orders.insert_swept(hash, &unswept, budget, layers, units);
+                orders.insert_swept(hash, unswept, budget, layers);
             }
         }
         for (&m, n) in members.iter().zip(part) {
@@ -223,6 +221,7 @@ pub(crate) fn hierarchy_traces(
         .map(|(id, n)| {
             let trace = OrderTrace {
                 layers: n.g.layers,
+                #[cfg(test)]
                 graph: None,
                 swept_root: root.get(&id).copied(),
             };

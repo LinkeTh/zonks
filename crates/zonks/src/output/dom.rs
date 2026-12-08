@@ -3,7 +3,7 @@
 //! appended, inserted first or lowered, attributes set or removed in order,
 //! inline styles (values as written), text content. The tree
 //! serializes as `XMLSerializer` writes the SVG.
-use anyhow::{Result, bail, ensure};
+use anyhow::Result;
 pub(crate) mod bbox;
 
 pub(crate) type NodeId = usize;
@@ -260,6 +260,46 @@ impl Dom {
         &self.nodes[node].children
     }
 
+    /// Renames an element (`None` markup stays as it is).
+    pub(crate) fn set_tag(&mut self, node: NodeId, tag: &str) {
+        if let Kind::Element(t) = &mut self.nodes[node].kind {
+            tag.clone_into(t);
+        }
+    }
+
+    /// A copy of the element `node` (its attributes, no children) placed
+    /// right after it.
+    pub(crate) fn duplicate_after(&mut self, node: NodeId) -> NodeId {
+        let parent = self.nodes[node].parent.expect("a placed element");
+        let copy = Node {
+            kind: self.nodes[node].kind.clone(),
+            attrs: self.nodes[node].attrs.clone(),
+            style: self.nodes[node].style.clone(),
+            children: vec![],
+            text: None,
+            parent: Some(parent),
+        };
+        self.nodes.push(copy);
+        let id = self.nodes.len() - 1;
+        let siblings = &mut self.nodes[parent].children;
+        let at = siblings.iter().position(|&c| c == node).expect("a child of its parent") + 1;
+        siblings.insert(at, id);
+        id
+    }
+
+    /// A new `tag` element in place of the first of `nodes` (siblings, in
+    /// order), holding them.
+    pub(crate) fn wrap(&mut self, nodes: &[NodeId], tag: &str) -> Option<NodeId> {
+        let parent = self.nodes[*nodes.first()?].parent?;
+        let at = self.nodes[parent].children.iter().position(|&c| c == nodes[0])?;
+        let group = self.create(Kind::Element(tag.to_owned()), parent);
+        self.nodes[parent].children.insert(at, group);
+        for &node in nodes {
+            self.adopt(group, node);
+        }
+        Some(group)
+    }
+
     /// The element's tag (`None` for verbatim markup).
     pub(crate) fn tag(&self, node: NodeId) -> Option<&str> {
         match &self.nodes[node].kind {
@@ -281,7 +321,10 @@ impl Dom {
             return Ok(());
         }
         let value = match value {
-            Some(v) => Some(css_value(name, v)?),
+            Some(v) => match css_value(name, v) {
+                Some(v) => Some(v),
+                None => return Ok(()),
+            },
             None => None,
         };
         let n = &mut self.nodes[node];
@@ -577,23 +620,23 @@ fn markup_uses_xlink(markup: &str) -> bool {
 
 /// A declaration value the renderer sets, as written once it is one a
 /// browser keeps.
-fn css_value(name: &str, value: &str) -> Result<String> {
+fn css_value(name: &str, value: &str) -> Option<String> {
     let v = value.trim();
     if matches!(name, "stroke" | "fill" | "color") {
         if let Some(c) = crate::theme::classes::css_color(v) {
-            return Ok(c);
+            return Some(c);
         }
         if v == "none" || v == "transparent" {
-            return Ok(v.to_owned());
+            return Some(v.to_owned());
         }
         // `rgb()` with fractional channels (khroma's output).
         if let Some(inner) = v.strip_prefix("rgb(").and_then(|r| r.strip_suffix(')')) {
             let channels: Option<Vec<f64>> = inner.split(',').map(|c| c.trim().parse::<f64>().ok().filter(|x| x.is_finite())).collect();
             if channels.is_some_and(|c| c.len() == 3) {
-                return Ok(v.to_owned());
+                return Some(v.to_owned());
             }
         }
-        bail!("the colour {value:?} in an inline style is not implemented");
+        return None;
     }
     if name == "font-family" {
         // Unquoted names or names quoted without quotes or escapes inside.
@@ -606,19 +649,19 @@ fn css_value(name: &str, value: &str) -> Result<String> {
             match unquoted {
                 Some(name) if !name.contains(['"', '\'', '\\']) => {}
                 None if !f.is_empty() && f.chars().all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | ' ')) && !f.contains("  ") => {}
-                _ => bail!("the font family {value:?} in an inline style is not implemented"),
+                _ => return None,
             }
         }
-        return Ok(v.to_owned());
+        return Some(v.to_owned());
     }
-    if name == "font-size" {
-        ensure!(
-            v.strip_suffix("px")
-                .is_some_and(|n| n.parse::<f64>().is_ok_and(|x| x.is_finite() && crate::svg::common::number(x) == n)),
-            "the font size {value:?} in an inline style is not implemented"
-        );
+    if name == "font-size"
+        && !v
+            .strip_suffix("px")
+            .is_some_and(|n| n.parse::<f64>().is_ok_and(|x| x.is_finite() && crate::svg::common::number(x) == n))
+    {
+        return None;
     }
-    Ok(v.to_owned())
+    Some(v.to_owned())
 }
 
 #[cfg(test)]

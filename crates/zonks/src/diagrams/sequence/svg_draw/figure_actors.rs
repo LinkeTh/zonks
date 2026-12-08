@@ -72,7 +72,6 @@ impl Draw<'_> {
         let cx = a.x + a.width / 2.0;
         let cy = bands.map_or(actor_y + 32.0, |b| b.glyph_bottom_y - 22.0);
         let r = 22.0;
-        let neo = self.neo();
         let id = self.id.clone();
         let head = self.actor_part_id("filled-head-control", a, footer)?;
         let d = &mut self.dom;
@@ -91,7 +90,7 @@ impl Draw<'_> {
         d.attr_num(circle, "cx", cx);
         d.attr_num(circle, "cy", cy);
         d.attr_num(circle, "r", r);
-        d.attr(circle, "filter", if neo { format!("url(#{id}-drop-shadow)") } else { String::new() });
+        d.attr(circle, "filter", format!("url(#{id}-drop-shadow)"));
         let l = d.append(act, "line");
         d.attr(l, "marker-end", format!("url(#{head})"));
         d.attr(l, "transform", format!("translate({}, {})", num(cx), num(cy - r)));
@@ -143,10 +142,8 @@ impl Draw<'_> {
         d.attr_num(l, "y1", cy + r);
         d.attr_num(l, "y2", cy + r);
         d.attr(l, "stroke-width", "2");
-        if self.neo() {
-            let s = self.drop_shadow();
-            self.dom.attr(act, "filter", s);
-        }
+        let s = self.drop_shadow();
+        self.dom.attr(act, "filter", s);
         if self.color_theme() {
             self.palette(act, index, true)?;
         }
@@ -205,10 +202,8 @@ impl Draw<'_> {
         d.attr_num(circle, "cx", mid);
         d.attr_num(circle, "cy", icon_y);
         d.attr_num(circle, "r", radius);
-        if self.neo() {
-            let s = self.drop_shadow();
-            self.dom.attr(act, "filter", s);
-        }
+        let s = self.drop_shadow();
+        self.dom.attr(act, "filter", s);
         if self.color_theme() {
             self.palette(act, index, true)?;
         } else {

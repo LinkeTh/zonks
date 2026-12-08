@@ -174,8 +174,8 @@ fn crossing_pairs(
 
 /// The runs of shared slots, `(a's vertex, b's vertex)` per slot, where
 /// `a` and `b` lie in the other order than on both sides of the run: the
-/// exchanges that remove a crossing at each end. Only transits and border
-/// ports are exchanged.
+/// exchanges that remove a crossing at each end. Only transits, label
+/// vertices and border ports are exchanged.
 fn runs(nests: &[Nest], scopes: &[Option<Scope>], a: &[Slot], b: &[Slot]) -> Vec<Vec<(usize, VertexIx, VertexIx)>> {
     let scope = |i: usize| scopes[i].as_ref().expect("a member's scope");
     let key = |&(i, v, _): &Slot| (i, scope(i).layer_of[v]);
@@ -200,7 +200,11 @@ fn runs(nests: &[Nest], scopes: &[Option<Scope>], a: &[Slot], b: &[Slot]) -> Vec
         .collect();
     let movable = |i: usize, v: VertexIx| {
         let g = &nests[i].g;
-        g.border[v].is_none() && (g.transits.get(v).copied().unwrap_or(false) || g.ports.get(v).copied().unwrap_or(false))
+        // A label vertex: no item of its own and the label's size (an open
+        // group's anchor has none).
+        let node = &g.nodes[v];
+        let label = node.original.is_none() && node.size.width > 0.0 && node.size.height > 0.0;
+        g.border[v].is_none() && (g.transits.get(v).copied().unwrap_or(false) || g.ports.get(v).copied().unwrap_or(false) || label)
     };
     let groups: Vec<&[(usize, VertexIx, VertexIx, i8)]> = shared.chunk_by(|x, y| x.3 == y.3).collect();
     let mut out = Vec::new();

@@ -54,6 +54,8 @@ fn stylesheets_match_mermaid() {
             assert_eq!(module, "diagrams/c4/styles.js");
             continue;
         };
+        let expected = as_default_look(&without_rough_nodes(expected));
+        let expected = expected.as_str();
         let (theme, look) = (case["theme"].as_str().unwrap(), case["look"].as_str().unwrap());
         let mut state = crate::config::ConfigState::new();
         state.initialize(&serde_json::json!({"theme": theme, "look": look})).unwrap();
@@ -78,8 +80,43 @@ fn stylesheets_match_mermaid() {
             Err(error) => failures.push(format!("{module} {theme}/{look}: {error}")),
         }
     }
-    assert!(compared > 25, "only {compared} cases");
+    assert!(compared > 20, "only {compared} cases");
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// Mermaid's neo look as zonks names it: `[data-look]` selectors for every look, the
+/// `solid-line` divider class, and without the two rules for classes nothing draws.
+fn as_default_look(css: &str) -> String {
+    let mut out = css
+        .replace(r#"[data-look="neo"]"#, "[data-look]")
+        .replace("[data-look=neo]", "[data-look]");
+    out = out.replace(".neo-line ", ".solid-line ");
+    for dead in [".node .neo-node{", "[data-look].icon-shape .icon-neo path{"] {
+        if let Some(at) = out.find(dead) {
+            // From the end of the previous rule, so the namespace prefix goes too.
+            let start = out[..at].rfind('}').map_or(0, |i| i + 1);
+            let end = at + out[at..].find('}').expect("a rule ends") + 1;
+            out.replace_range(start..end, "");
+        }
+    }
+    out
+}
+
+/// `css` without its `.rough-node` selectors (the dropped handDrawn look), which zonks
+/// does not write: each is removed with its separating comma.
+fn without_rough_nodes(css: &str) -> String {
+    let mut out = css.to_owned();
+    while let Some(at) = out.find(".rough-node") {
+        let start = out[..at].rfind([',', '}', '{']).map_or(0, |i| i + 1);
+        let end = at + out[at..].find([',', '{']).expect("a selector ends");
+        if out[end..].starts_with(',') {
+            out.replace_range(start..=end, "");
+        } else {
+            assert!(out[..start].ends_with(','), "a rule of .rough-node selectors only");
+            out.replace_range(start - 1..end, "");
+        }
+    }
+    out
 }
 
 #[test]
@@ -271,4 +308,43 @@ fn planned_lines_equal_the_general_path() {
     }
     // The fast path is taken where it can be.
     assert!(planned_lines > 300, "{planned_lines}");
+}
+
+/// A look that redraws shapes as paths twins every rule naming a shape tag.
+#[test]
+fn reshaped_shapes_keep_their_tag_rules() {
+    assert_eq!(
+        super::reshaped_selector("#d .node rect.basic").as_deref(),
+        Some("#d .node path[data-shape=\"rect\"].basic")
+    );
+    assert_eq!(super::reshaped_selector("#d .rectangle,#d .rect").as_deref(), None);
+    assert_eq!(
+        super::reshaped_selector("#d :not(circle)").as_deref(),
+        Some("#d :not(path[data-shape=\"circle\"])")
+    );
+    let css = "#d .a rect{fill:red;}@keyframes k{to{x:0;}}#d .b path{fill:blue;}";
+    assert_eq!(
+        super::reshaped_tags(css),
+        "#d .a rect{fill:red;}#d .a path[data-shape=\"rect\"]{fill:red;}@keyframes k{to{x:0;}}#d .b path{fill:blue;}"
+    );
+}
+
+#[test]
+fn css_drop_shadows_become_filter_parameters() {
+    let shadow = super::parse_shadow("drop-shadow( 0px 1px 2px rgba(0, 0, 0, 0.25));").unwrap();
+    assert_eq!(
+        (shadow.dx, shadow.dy, shadow.deviation, shadow.color.as_str()),
+        (0.0, 1.0, 1.0, "rgba(0, 0, 0, 0.25)")
+    );
+    let shadow = super::parse_shadow("drop-shadow(5px 6px #333)").unwrap();
+    assert_eq!((shadow.dx, shadow.dy, shadow.deviation, shadow.color.as_str()), (5.0, 6.0, 0.0, "#333"));
+    for other in [
+        "none",
+        "url(#drop-shadow)",
+        "drop-shadow(1px red)",
+        "blur(2px)",
+        "drop-shadow(1px 2px 3px)",
+    ] {
+        assert_eq!(super::parse_shadow(other), None, "{other}");
+    }
 }

@@ -5,18 +5,13 @@ use crate::diagrams::graph::measure::{Measure, MeasuredNode, Outline, Painted};
 use crate::output::dom::Fragment;
 use crate::svg::Bounds;
 use crate::svg::common::number as n;
-use anyhow::{Context, Result, ensure};
-use serde_json::Value;
+use anyhow::{Context, Result};
 
 impl Measure<'_> {
     /// `rectWithTitle(parent, node)`.
     pub(crate) fn rect_with_title(&self, node: &LayoutNode) -> Result<MeasuredNode> {
-        let look = node.look.as_ref().and_then(Value::as_str).unwrap_or("");
-        let hand_drawn = look == "handDrawn";
-        // Only paint properties: geometry-changing styles are not measured.
-        crate::diagrams::graph::measure::check_label_styles(node.css_styles.iter().flatten().chain(&node.css_compiled_styles))?;
+        // Label styles are written but not measured.
         let (label_styles, node_styles) = crate::diagrams::graph::measure::styles_to_strings(node);
-        ensure!(label_styles.is_empty(), "styled rectWithTitle labels are not implemented");
         // `createLabel(label, text, labelStyle, true, true)`: plain text,
         // unbounded.
         let create = |text: &str| -> Result<crate::diagrams::graph::measure::LabelBox> {
@@ -40,51 +35,30 @@ impl Measure<'_> {
         let (w, h) = (bw + padding, bh + padding);
         let line_y = -bh / 2.0 - half + th + half;
         let mut out = Fragment::new();
-        // The handDrawn frame's box, the node's size (`updateNodeBounds(node,
-        // rect)`), and the line's.
-        let mut sketched = None;
-        if hand_drawn {
-            // `rc.path(createRoundedRectPathD(x, y, w, h, node.rx || 0))` and
-            // `rc.line` with `userNodeOverrides(node, {})`, each inserted
-            // first (the frame before the line), before the (empty) group
-            // the classic look draws into; no classes or styles.
-            use crate::diagrams::graph::measure::{rough_paint, sketch_into, sketch_paths_weighted};
-            use crate::svg::sketch::Shape;
-            let paint = rough_paint(self.config, node)?;
-            let r = node.rx.filter(|r| crate::config::js::number_truthy(*r)).unwrap_or(0.0);
-            let d = crate::diagrams::graph::measure::rounded_rect_path(x, y, w, h, r);
-            let (frame, frame_box) = sketch_paths_weighted(Shape::Path(&d), &paint, 1.5)?;
-            let (line, line_box) = sketch_paths_weighted(Shape::Line([x, line_y, bw / 2.0 + half, line_y]), &paint, 1.5)?;
-            sketch_into(&mut out, Fragment::ROOT, &frame, &[], None);
-            sketch_into(&mut out, Fragment::ROOT, &line, &[], None);
-            out.append(Fragment::ROOT, "g");
-            sketched = Some((frame_box, line_box));
-        } else {
-            let frame = out.append(Fragment::ROOT, "g");
-            out.append_with(
-                frame,
-                "rect",
-                &[
-                    ("class", "outer title-state"),
-                    ("style", &node_styles),
-                    ("x", &n(x)),
-                    ("y", &n(y)),
-                    ("width", &n(w)),
-                    ("height", &n(h)),
-                ],
-            );
-            out.append_with(
-                frame,
-                "line",
-                &[
-                    ("class", "divider"),
-                    ("x1", &n(x)),
-                    ("x2", &n(bw / 2.0 + half)),
-                    ("y1", &n(line_y)),
-                    ("y2", &n(line_y)),
-                ],
-            );
-        }
+        let frame = out.append(Fragment::ROOT, "g");
+        out.append_with(
+            frame,
+            "rect",
+            &[
+                ("class", "outer title-state"),
+                ("style", &node_styles),
+                ("x", &n(x)),
+                ("y", &n(y)),
+                ("width", &n(w)),
+                ("height", &n(h)),
+            ],
+        );
+        out.append_with(
+            frame,
+            "line",
+            &[
+                ("class", "divider"),
+                ("x1", &n(x)),
+                ("x2", &n(bw / 2.0 + half)),
+                ("y1", &n(line_y)),
+                ("y2", &n(line_y)),
+            ],
+        );
         let group = out.append_with(
             Fragment::ROOT,
             "g",
@@ -108,15 +82,7 @@ impl Measure<'_> {
             )?;
         }
         // `insertMeasuredNode`: the group's box (the rect encloses the label).
-        // `insertMeasuredNode`: the group's box.
-        let mut bbox = match sketched {
-            Some((frame, line)) => {
-                let mut bbox = frame;
-                bbox.union(line);
-                bbox
-            }
-            None => Bounds { x, y, w, h },
-        };
+        let mut bbox = Bounds { x, y, w, h };
         bbox.union(label_box.translated(lx, ly));
         let (width, height) = (bbox.w, bbox.h);
         Ok(MeasuredNode {
@@ -139,7 +105,6 @@ impl Measure<'_> {
             labelled: false,
             label_styles,
             node_styles,
-            insertion: Default::default(),
         })
     }
 }

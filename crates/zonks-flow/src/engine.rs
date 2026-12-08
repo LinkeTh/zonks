@@ -1,11 +1,10 @@
 //! Layout of one component: one attempt, repaired and attempted again
-//! while it fails, then the compaction and balance of its winner.
+//! while it fails.
 //!
-//! An attempt orders the component in every ordering option, judged in
-//! order space (`ordering`), routes the chosen order in its first
-//! alignment and, where that misjudged it, in a second (`finish`), judges
-//! those candidates (`judge`) and improves the winner (`finish::improve`:
-//! the trade rule over the round). A component of one candidate
+//! An attempt orders the component and places one layering (`ordering`),
+//! routes the order in its first alignment and, where that gives no valid
+//! solve, in the others (`finish`), and judges the complete candidates by their
+//! routed geometry (`judge`). A component of one candidate
 //! (`WorkBudget::candidates`, as a lone node gets) places and routes just
 //! that candidate. A round without a winner applies a space or topology
 //! repair (`repair.rs`) and the attempt runs again (`rounds`).
@@ -19,13 +18,12 @@ use crate::{
     repair::Repairs,
     route::Router,
     scope::{ScopeGeometry, Variant},
-    select::{Candidate, CandidateSpec, Phase, RoundErrors, Selection, Structure, Work},
+    select::{Candidate, CandidateSpec, RoundErrors, Selection, Work},
     validate,
 };
 use std::collections::BTreeMap;
 
 mod attribute;
-mod compact;
 mod finish;
 mod ordering;
 mod solve;
@@ -37,13 +35,14 @@ use solve::solve;
 use solve::solve_unchecked;
 pub(crate) use solve::sort_declared;
 
-/// A component's fixed inputs: the request, its hierarchy and its layout
-/// structure.
+/// A component's fixed inputs: the request and its hierarchy.
 pub(crate) struct Component<'a> {
     pub request: &'a LayoutRequest<'a>,
     pub orders: &'a crate::scope::Orders,
     pub h: &'a Hierarchy,
-    pub structure: Structure,
+    /// Which of its scenes it validates (`Validation::Deferred`: a solve
+    /// is taken as valid).
+    pub validation: crate::components::Validation,
     /// Search tables released by routed candidates, for later routers.
     pub scratch: std::cell::RefCell<Vec<crate::route::Scratch>>,
 }
@@ -63,12 +62,21 @@ impl Component<'_> {
 /// Lay out a validated graph using its checked hierarchy. Exhausted searches never leak partial scenes.
 /// Also returns the work spent, failed or not; the component charges its
 /// `Work::searched` against the components after it.
-pub(crate) fn layout_component(request: LayoutRequest<'_>, hierarchy: &Hierarchy) -> (Result<LayoutResult, LayoutError>, Work) {
+pub(crate) fn layout_component(
+    request: LayoutRequest<'_>,
+    hierarchy: &Hierarchy,
+    validation: crate::components::Validation,
+) -> (Result<LayoutResult, LayoutError>, Work) {
     let mut work = Work::default();
-    let result = component(request, hierarchy, &mut work);
+    let result = component(request, hierarchy, validation, &mut work);
     (result, work)
 }
-fn component(request: LayoutRequest<'_>, hierarchy: &Hierarchy, work: &mut Work) -> Result<LayoutResult, LayoutError> {
+fn component(
+    request: LayoutRequest<'_>,
+    hierarchy: &Hierarchy,
+    validation: crate::components::Validation,
+    work: &mut Work,
+) -> Result<LayoutResult, LayoutError> {
     if request.budget.candidates == 0 {
         return Err(LayoutError::BudgetExhausted(Diagnostic::new(
             "candidate-budget",
@@ -80,10 +88,7 @@ fn component(request: LayoutRequest<'_>, hierarchy: &Hierarchy, work: &mut Work)
         request: &request,
         orders: &orders,
         h: hierarchy,
-        structure: match request.options.placement {
-            Placement::Layered => Structure::of(&request, hierarchy),
-            Placement::Grid | Placement::Cells => Structure::Sparse,
-        },
+        validation,
         scratch: Default::default(),
     };
     let mut selection = Selection::new(&request);
@@ -97,13 +102,7 @@ fn component(request: LayoutRequest<'_>, hierarchy: &Hierarchy, work: &mut Work)
     };
     let internal = selection.internal().to_vec();
     *work = selection.work;
-    let (best, records) = selection.finish(|candidate, reserve| {
-        if request.options.placement.is_grid() {
-            return Ok(());
-        }
-        compact::compact(request.graph, request.options, candidate, reserve)?;
-        compact::balance::balance(request.graph, request.options, candidate, reserve)
-    })?;
+    let (best, records) = selection.finish();
     let Some(mut best) = best else {
         let error = last_error.unwrap_or_else(|| LayoutError::SearchExhausted(Diagnostic::new("no-candidate", "No complete layout candidate")));
         return Err(crate::select::report(error, &internal));
@@ -116,8 +115,8 @@ fn component(request: LayoutRequest<'_>, hierarchy: &Hierarchy, work: &mut Work)
     Ok(LayoutResult::new(best.scene, best.metrics, best.diagnostics, feedback, records))
 }
 
-/// The attempt in rounds until one has a winner (in `selection`, improved
-/// by `finish::improve`): a round without one applies a space or topology
+/// The attempt in rounds until one has a winner in `selection`:
+/// a round without one applies a space or topology
 /// repair (`repair.rs`) for the next, at most `WorkBudget::refinement_rounds`
 /// times; the last pass puts loops back on their documented sides. Returns
 /// the last round's error (`RoundErrors::error`), which the layout fails
@@ -147,7 +146,6 @@ fn rounds(cx: &Component<'_>, selection: &mut Selection<'_>, feedback: &mut Vec<
             // candidates are independent and are judged in candidate order.
             let routed = if single { 1 } else { finish::alignments(request) };
             let share = request.budget.search_expansions.saturating_sub(searched) / routed;
-            let mut ordered = false;
             let errors = if single {
                 let spec = CandidateSpec {
                     align_attachments: grid,
@@ -155,41 +153,16 @@ fn rounds(cx: &Component<'_>, selection: &mut Selection<'_>, feedback: &mut Vec<
                 };
                 let mut router = cx.router(share);
                 let result = solve_unchecked(cx, &repairs, Some(&mut cache), spec, None, None, &mut router);
-                judge(selection, vec![(spec, result, router)], Phase::Initial, round)?
+                judge(selection, vec![(spec, result, router)], round)?
             } else {
                 match ordering::order(cx, selection, &repairs)? {
-                    Ordering::Ordered(orders) => {
-                        let results = finish::route(cx, &repairs, &[&orders.chosen], share);
-                        let errors = judge(selection, results, Phase::Initial, round)?;
-                        if let Some(i) = (errors.iter()).position(|e| matches!(e, LayoutError::WorkLimit(_))) {
-                            return Err(errors.into_iter().nth(i).expect("the spent meter"));
-                        }
-                        // The chosen order failed in every alignment: the
-                        // other orders run as its runners-up (exploring
-                        // beyond the budgeted search), judged by `quality`.
-                        // Their failures are not the round's: the chosen
-                        // order's decide its repair. Failures alignments
-                        // rarely avoid skip them (`alignment_independent`).
-                        let independent = !errors.is_empty() && errors.iter().all(finish::alignment_independent);
-                        if selection.winner.is_none() && !independent {
-                            let next = finish::next_orders(&orders);
-                            let results = finish::route(cx, &repairs, &next, share);
-                            let phase = Phase::RunnerUp;
-                            for error in judge(selection, results, phase, round)? {
-                                if let LayoutError::WorkLimit(_) = error {
-                                    return Err(error);
-                                }
-                            }
-                        }
-                        ordered = true;
-                        errors
+                    Ordering::Ordered(chosen) => {
+                        let results = finish::route(cx, &repairs, &[&chosen], share);
+                        judge(selection, results, round)?
                     }
-                    // No ordering option could be placed: their failures
-                    // are the round's.
-                    Ordering::Unplaced(errors) => {
-                        ordering::discard(selection, &errors);
-                        errors
-                    }
+                    // The order could not be placed: its failures are the
+                    // round's (`ordering::order` kept the invariant ones).
+                    Ordering::Unplaced(errors) => errors,
                 }
             };
             // This round's exhausted budget makes its last error what the
@@ -273,9 +246,7 @@ fn rounds(cx: &Component<'_>, selection: &mut Selection<'_>, feedback: &mut Vec<
                 last_error = Some(error);
             }
             if selection.winner.is_some() {
-                if ordered {
-                    finish::improve(selection)?;
-                }
+                crate::meter::check(crate::meter::Stage::Improvement)?;
                 return Ok(last_error);
             }
             // Without a demand (only exhausted budgets or internal failures)
@@ -298,7 +269,9 @@ fn rounds(cx: &Component<'_>, selection: &mut Selection<'_>, feedback: &mut Vec<
             break;
         }
         spilled_error = last_error.take();
-        repairs = Repairs::default();
+        // The layout's placement stays: this pass turns a grid's borders by
+        // `documented_loops` (`Repairs::apply`), not as a layered layout.
+        repairs = Repairs::new(request.options.placement);
         repairs.documented_loops = true;
         cache.clear();
     }
@@ -306,14 +279,13 @@ fn rounds(cx: &Component<'_>, selection: &mut Selection<'_>, feedback: &mut Vec<
 }
 
 /// A round's routed candidates judged in candidate order
-/// (`Selection::initial_round`), counted in `phase`: `quality` picks the
-/// round's winner. Input errors fail the layout at once; with an exhausted
+/// (`Selection::initial_round`). Input errors fail the layout at once; with an exhausted
 /// budget among them, every solve is validated, so the round's errors are
 /// exact. Returns the round's errors in candidate order.
-fn judge(selection: &mut Selection<'_>, results: Vec<finish::Routed>, phase: Phase, round: usize) -> Result<Vec<LayoutError>, LayoutError> {
+fn judge(selection: &mut Selection<'_>, results: Vec<finish::Routed>, round: usize) -> Result<Vec<LayoutError>, LayoutError> {
     let mut outcomes = vec![];
     for (spec, result, mut router) in results {
-        match selection.consider(&spec, result, &mut router, phase, round) {
+        match selection.consider(&spec, result, &mut router, round) {
             Err(error @ (LayoutError::InvalidInput(_) | LayoutError::ConstraintConflict(_))) => {
                 return Err(error);
             }
@@ -321,7 +293,7 @@ fn judge(selection: &mut Selection<'_>, results: Vec<finish::Routed>, phase: Pha
         }
     }
     let exact = outcomes.iter().any(|o| matches!(o, Err(LayoutError::BudgetExhausted(_))));
-    Ok(selection.initial_round(outcomes, exact))
+    selection.initial_round(outcomes, exact)
 }
 
 /// Whether a visible edge connects a node to itself.
@@ -338,6 +310,12 @@ pub(crate) fn measure(scene: &LayoutScene, metrics: &mut QualityMetrics) -> Resu
     for e in &scene.edges {
         metrics.bends += e.points.len().saturating_sub(2);
         metrics.route_length += e.points.windows(2).map(|p| p[0].distance(p[1])).sum::<f64>();
+    }
+    if !scene.bounds.valid() || !metrics.area.is_finite() || !metrics.route_length.is_finite() {
+        return Err(LayoutError::ConstraintConflict(Diagnostic::new(
+            "metric-overflow",
+            "Layout extents exceed the finite numerical range",
+        )));
     }
     let routes = crate::geometry::SimplifiedRoutes::new(scene.edges.iter().map(|e| &e.points[..]));
     let n = scene.edges.len();

@@ -56,16 +56,12 @@ pub(super) struct AxisTheme {
 }
 
 pub(super) fn number(v: &Value, key: &str) -> Result<f64> {
-    let n = match v.get(key) {
-        // Font sizes are only written as attributes and measured with: a
-        // numeric string (`"20"`) serves as the number.
-        // `legendFontSize` takes part in `+` (string concatenation).
-        Some(Value::String(s)) if key.ends_with("FontSize") && key != "legendFontSize" => {
-            s.parse::<f64>().ok().filter(|n| crate::output::dom::num(*n) == *s)
-        }
-        other => other.and_then(Value::as_f64),
-    }
-    .with_context(|| format!("numeric xyChart.{key}"))?;
+    // A number or numeric string; otherwise the default (the axes share
+    // theirs).
+    let default = crate::config::default_value(&format!("xyChart.{key}"))
+        .or_else(|| crate::config::default_value(&format!("xyChart.xAxis.{key}")))
+        .map_or(f64::NAN, crate::config::js::number);
+    let n = crate::config::number_or(v.get(key), default);
     ensure!(n.is_finite() && n.abs() <= 1e6, "xyChart.{key} outside the supported range");
     Ok(n)
 }

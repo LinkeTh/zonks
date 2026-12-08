@@ -1,4 +1,4 @@
-use super::reduce::{finish, seed_order, seeds, sweep, sweep_limit};
+use super::reduce::{Ranks, finish, hierarchy_seeds, port_ranks, seed_order, seeds, start_ranks, sweep, sweep_limit};
 use super::*;
 
 /// Vertex `i` of a test graph.

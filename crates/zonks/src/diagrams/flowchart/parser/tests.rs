@@ -111,3 +111,32 @@ fn a_link_that_starts_a_line_is_named_where_it_starts() {
     );
     assert_eq!(offset, 13);
 }
+
+/// The `Direction*` rules are skipped only where they cannot match: the
+/// tokens equal those of trying them everywhere.
+#[test]
+fn direction_look_ahead_keeps_the_tokens() {
+    use super::lexer::tokens_trying_directions;
+    let texts = [
+        "direction TB\nflowchart LR\nA-->B",
+        "flowchart LR\nsubgraph s\ndirection BT\nA-->B\nend\n",
+        "flowchart LR\nsubgraph s\n  direction\n  RL\nA\nend\n",
+        "flowchart LR\nA[direction LR] --> B[\"direction TD\"]\nsubgraph x [direction]\ndirection TD\nend",
+        "graph TD\nA-- direction LR -->B\nB---|direction\tRL|C\nC-.direction BT.->D\nD==direction TB==>E",
+        "flowchart TB\ndirection RL direction LR\ndirectionLR\ndirection\r\nTB\u{2028}direction BT",
+        "flowchart LR\nA@{ label: \"direction LR\" }\n%% direction TB\naccTitle: direction BT\nclick A call f(\"direction LR\")\n",
+        "flowchart LR\nsubgraph a\ndirection LR\nsubgraph b\ndirection TB\nend\nend\nA:::direction --> direction",
+        "flowchart LR\nA --> B\ndirect",
+        "flowchart LR\nA --> Bdirection",
+        "direction",
+        "",
+    ];
+    fn key<'a>((tokens, error): (Vec<crate::parse::jison_lex::Token<'a, K>>, Option<usize>)) -> (Vec<(K, &'a str, usize)>, Option<usize>) {
+        (tokens.into_iter().map(|t| (t.kind, t.text, t.at)).collect(), error)
+    }
+    for text in texts {
+        for dialect in [Dialect::Flowchart, Dialect::Agentflow] {
+            assert_eq!(key(tokens(text, dialect)), key(tokens_trying_directions(text, dialect)), "{text:?}");
+        }
+    }
+}

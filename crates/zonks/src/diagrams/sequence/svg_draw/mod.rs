@@ -158,10 +158,6 @@ impl Draw<'_> {
         COLOR_THEMES.contains(&self.conf.theme.as_str())
     }
 
-    fn neo(&self) -> bool {
-        self.conf.look == "neo"
-    }
-
     fn drop_shadow(&self) -> String {
         format!("url(#{}-drop-shadow)", self.id)
     }
@@ -171,8 +167,7 @@ impl Draw<'_> {
     /// `;`-ended family and measures in the page's serif while the drawn
     /// text inherits the root family, so wider fonts overflowed their boxes.
     pub(crate) fn dims(&self, text: &str, font: &FontConf) -> Result<(f64, f64, f64)> {
-        let (size, css) = font.size()?;
-        ensure!(css.ends_with("px"), "font size {css} is not implemented");
+        let (size, _) = font.size()?;
         ensure!(!font.family.is_empty(), "sequence fonts without a family");
         let family = self.drawn_family(font)?;
         let weight = font.weight()?;
@@ -215,14 +210,13 @@ impl Draw<'_> {
         Ok(b.height)
     }
 
-    /// `svgDrawCommon.drawRect` (and `svgDraw.drawRect`'s neo `data-look`).
+    /// `svgDrawCommon.drawRect` (and `svgDraw.drawRect`'s `data-look`).
     pub(crate) fn draw_rect(&mut self, elem: NodeId, r: &Rect) -> NodeId {
-        let neo = self.neo();
-        self.draw_rect_look(elem, r, neo)
+        self.draw_rect_look(elem, r, true)
     }
 
-    /// `svgDrawCommon.drawRect`, with the neo `data-look` when `neo`.
-    fn draw_rect_look(&mut self, elem: NodeId, r: &Rect, neo: bool) -> NodeId {
+    /// `svgDrawCommon.drawRect`, with the default `data-look` when `look`.
+    fn draw_rect_look(&mut self, elem: NodeId, r: &Rect, look: bool) -> NodeId {
         let d = &mut self.dom;
         let rect = d.append(elem, "rect");
         d.attr_num(rect, "x", r.x);
@@ -249,8 +243,8 @@ impl Draw<'_> {
         if let Some(c) = r.class.as_ref().filter(|c| !c.is_empty()) {
             d.attr(rect, "class", c.as_str());
         }
-        if neo {
-            self.dom.attr(rect, "data-look", "neo");
+        if look {
+            self.dom.attr(rect, "data-look", "default");
         }
         rect
     }
@@ -279,7 +273,7 @@ impl Draw<'_> {
             name: None,
             class: Some("rect".into()),
         };
-        // `svgDrawCommon.drawRect`: without the neo `data-look`.
+        // `svgDrawCommon.drawRect`: without the `data-look`.
         let rect = self.draw_rect_look(elem, &r, false);
         self.dom.lower(rect);
     }
@@ -380,12 +374,6 @@ impl Draw<'_> {
     /// centred in the box.
     #[expect(clippy::too_many_arguments)]
     fn text_candidate(&mut self, content: &str, g: NodeId, x: f64, y: f64, width: f64, height: f64, class: &str) -> Result<()> {
-        ensure!(
-            self.conf.text_placement.is_empty() || self.conf.text_placement == "tspan",
-            "sequence textPlacement {} is not implemented",
-            self.conf.text_placement
-        );
-        ensure!(!has_katex(content), "KaTeX in sequence labels is not implemented");
         let (size, px) = self.conf.actor_font.size()?;
         let weight = self.conf.actor_font.weight_css();
         let family = self.conf.actor_font.family.clone();
@@ -484,9 +472,4 @@ pub(crate) struct LoopModel {
 pub(crate) struct Section {
     pub(crate) y: f64,
     pub(crate) height: f64,
-}
-
-/// `hasKatex(text)`: `$$…$$`.
-pub(crate) fn has_katex(text: &str) -> bool {
-    text.find("$$").is_some_and(|i| text[i + 2..].contains("$$"))
 }

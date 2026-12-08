@@ -37,7 +37,7 @@ const fn stacked(length: f64, width: f64) -> Marker {
 const NONE: Marker = marker(0.0, 0.0);
 
 /// `marker_shapes::FLOWCHART`: no marker, point, circle and cross. The
-/// point's neo `-margin` variants reach furthest: the start's 11.5 × 14 box
+/// point's `-margin` variants reach furthest: the start's 11.5 × 14 box
 /// (`refX` 1) beyond the painter's 4 pull-back, 14.5 along and 14 across.
 const SHARED: &[(&str, Marker)] = &[
     ("", NONE),
@@ -49,7 +49,7 @@ const SHARED: &[(&str, Marker)] = &[
 ];
 
 /// The flowchart's barbs (the point's plain envelope).
-const BARBS: &[(&str, Marker)] = &[("arrow_barb", stacked(12.0, 12.0)), ("arrow_barb_neo", stacked(12.0, 12.0))];
+const BARBS: &[(&str, Marker)] = &[("arrow_barb_neo", stacked(12.0, 12.0))];
 
 /// `marker_shapes::AGENTFLOW`: the hierarchy arrow (`refX` 10 of 12, 10
 /// high), its stroked tips included.
@@ -58,12 +58,12 @@ const AGENTFLOW: &[(&str, Marker)] = &[("arrow_hierarchy", marker(10.5, 11.0))];
 /// `marker_shapes::USECASE`: the generalization triangle. The painter pulls the
 /// line back by `markerOffsets`' 17.25 and the triangle (`refX` 18, tip at
 /// x 1) fills that gap up to the node, so it reaches the pull-back plus about
-/// one unit along the edge; the neo `-margin` variant's 2-wide stroke stays
+/// one unit along the edge; the `-margin` variant's 2-wide stroke stays
 /// within 18.25 along and 16 across (its 20 × 14 `viewBox` fits its 20 × 28 box at
 /// scale 1).
 const USECASE: &[(&str, Marker)] = &[("extension", marker(18.5, 16.0))];
 
-/// `marker_shapes::ER` / `ER_NEO` (the same geometry); `md_parent`
+/// `marker_shapes::ER`; `md_parent`
 /// draws no marker.
 const ER: &[(&str, Marker)] = &[
     ("", NONE),
@@ -74,7 +74,7 @@ const ER: &[(&str, Marker)] = &[
     ("zero_or_more", marker(39.0, 36.0)),
 ];
 
-/// `marker_shapes::REQUIREMENT` / `REQUIREMENT_NEO`: contains (start,
+/// `marker_shapes::REQUIREMENT`: contains (start,
 /// `refX` 0 of 20) and the arrow (end, `refX` 20), 20 high; the arrow's
 /// strokes stay within 20.5 along and 21 across.
 const REQUIREMENT: &[(&str, Marker)] = &[
@@ -87,8 +87,8 @@ const REQUIREMENT: &[(&str, Marker)] = &[
 /// The painter pulls the line back by `markerOffsets` (aggregation,
 /// extension, composition 17.25, dependency 6, lollipop 13.5) and the marker
 /// reaches from there toward the node. Each envelope holds the largest of
-/// both ends and both looks, strokes and miter joins included
-/// (`envelopes_hold_the_painted_markers`): the neo look's `-margin`
+/// both ends and both variants, strokes and miter joins included
+/// (`envelopes_hold_the_painted_markers`): the `-margin`
 /// variants reach furthest (the aggregation start, `refX` 15 of a 1-18
 /// diamond stroked 2 wide, its miter tip included; the extension's 2-wide
 /// triangle across; the lollipop's 2-wide ring along).
@@ -102,9 +102,9 @@ const CLASS: &[(&str, Marker)] = &[
     ("lollipop", marker(14.5, 14.0)),
 ];
 
-/// `marker_shapes::STATE` / `STATE_NEO`: the barb end marker
+/// `marker_shapes::STATE`: the barb end marker
 /// (`refX` 19 of 20, 14 high); a note's edge has none.
-const STATE: &[(&str, Marker)] = &[("", NONE), ("arrow_barb", stacked(19.0, 14.0)), ("arrow_barb_neo", stacked(19.0, 14.0))];
+const STATE: &[(&str, Marker)] = &[("", NONE), ("arrow_barb_neo", stacked(19.0, 14.0))];
 
 /// The table of `diagram_type`, when zonks-flow lays it out.
 pub(super) fn table(diagram_type: &str) -> Option<Table> {
@@ -142,7 +142,7 @@ mod tests {
                 "classDiagram",
                 &["none", "aggregation", "extension", "composition", "dependency", "lollipop"],
             ),
-            ("stateDiagram", &["", "arrow_barb", "arrow_barb_neo"]),
+            ("stateDiagram", &["", "arrow_barb_neo"]),
             ("mindmap", &[""]),
         ];
         for (family, names) in cases {
@@ -441,32 +441,21 @@ mod tests {
     }
 
     /// Every envelope holds what the painter draws at its end, at both ends
-    /// and in both looks (the neo look's `-margin` variants and marker
-    /// definitions), strokes included.
+    /// with and without the `-margin` variants, strokes included.
     #[test]
     fn envelopes_hold_the_painted_markers() {
         use crate::diagrams::graph::paint::{chrome, marker_id, marker_offset};
-        let neo: &[(&str, &str)] = &[
-            ("er", crate::diagrams::graph::paint::marker_shapes::ER_NEO),
-            ("requirement", crate::diagrams::graph::paint::marker_shapes::REQUIREMENT_NEO),
-        ];
         let mut checked = 0;
         let mut failures = vec![];
         for family in ["flowchart-v2", "agentflow", "usecase", "er", "requirement", "classDiagram"] {
             let table = super::table(family).expect(family);
-            let files: Vec<&str> = std::iter::once(chrome(family).expect(family).markers)
-                .chain(neo.iter().filter(|(f, _)| *f == family).map(|(_, s)| *s))
-                .collect();
+            let svg = chrome(family).expect(family).markers;
             for &(name, envelope) in table.iter().flat_map(|part| part.iter()) {
                 if envelope.length == 0.0 {
                     continue;
                 }
                 let offset = marker_offset(name).unwrap_or(0.0);
-                for (start, margin, svg) in [true, false]
-                    .into_iter()
-                    .flat_map(|s| [(s, false), (s, true)])
-                    .flat_map(|(s, m)| files.iter().map(move |f| (s, m, *f)))
-                {
+                for (start, margin) in [true, false].into_iter().flat_map(|s| [(s, false), (s, true)]) {
                     let Some((id, _)) = marker_id("MERMAID_NATIVE_ID", family, name, start, margin).unwrap() else {
                         continue;
                     };

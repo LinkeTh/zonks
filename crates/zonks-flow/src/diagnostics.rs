@@ -119,13 +119,6 @@ pub struct QualityMetrics {
     pub working_nodes: usize,
     pub rank_pivots: usize,
     pub search_expansions: usize,
-    /// Route search expansions of the explorations beyond the rounds'
-    /// candidates (`engine`: the other order of a round whose chosen order
-    /// failed), beyond
-    /// `search_expansions`: they never reduce the budget of later
-    /// components.
-    #[serde(default)]
-    pub exploration_expansions: usize,
     #[serde(default)]
     pub sparse_searches: usize,
     #[serde(default)]
@@ -150,7 +143,6 @@ impl QualityMetrics {
         self.working_nodes += other.working_nodes;
         self.rank_pivots += other.rank_pivots;
         self.search_expansions += other.search_expansions;
-        self.exploration_expansions += other.exploration_expansions;
         self.add_search_work(&other.search_work());
         self.candidates += other.candidates;
         self.refinement_rounds += other.refinement_rounds;

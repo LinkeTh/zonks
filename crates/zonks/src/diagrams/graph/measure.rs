@@ -18,16 +18,13 @@ use crate::output::dom::Fragment;
 use crate::text::fonts::FontBook;
 use serde_json::Value;
 
-pub(crate) use geometry::{label_origin, resolve_node_dir, rounded_rect_path};
+pub(crate) use geometry::{label_origin, resolve_node_dir};
 pub(crate) use label::{LabelWork, MeasuredTerminals, TerminalLabel, icon_paragraphs, icon_shape};
 pub(crate) use markdown::{SvgWord, svg_markdown_lines};
 pub(crate) use markdown::{decode_entities, replace_icons};
-pub(crate) use rough::{
-    GroupAttrs, RoughKind, RoughPath, append_paths, default_paint, drawing_seed, line_path, polyline, rough_paint, rough_path_data, sketch_into,
-    sketch_paths_weighted, sketched, styles_map,
-};
+pub(crate) use rough::{GroupAttrs, RoughKind, RoughPath, SketchPath, line_path, polyline, rough_paint, rough_path_data};
 pub(crate) use shape::{append_icon_svg, shape_handler};
-pub(crate) use style::{border_and_background_styles, check_label_styles, css_style, edge_styles_to_strings, is_label_style, styles_to_strings};
+pub(crate) use style::{border_and_background_styles, edge_styles_to_strings, is_label_style, styles_to_strings};
 
 /// What node measurement reads besides the node: `getConfig()` and fonts.
 pub(crate) struct Measure<'a> {
@@ -42,6 +39,41 @@ pub(crate) struct Measure<'a> {
     /// The diagram's stylesheet, when label `class` and `id` attributes may
     /// be checked against it (`None` rejects them).
     pub(crate) stylesheet: Option<&'a str>,
+    /// The render's configurations derived from `config` for a node's own
+    /// font (`derived_config`), kept so that each is built once per render
+    /// and not once per node; `None` builds one per use. A measurer built
+    /// over a temporary `config` must set this to `None`: the cache keys a
+    /// base by its address, which a temporary's successor may reuse.
+    pub(crate) derived: Option<&'a DerivedConfigs>,
+}
+
+/// A render's derived configurations, by what they were derived from and for.
+pub(crate) type DerivedConfigs = std::cell::RefCell<Vec<((usize, String), std::rc::Rc<Value>)>>;
+
+impl Measure<'_> {
+    /// `config` with `change` applied, built once per `key` where the
+    /// render keeps them (`derived`).
+    pub(crate) fn derived_config(&self, key: String, change: impl FnOnce(&mut Value)) -> std::rc::Rc<Value> {
+        derived_config(self.config, self.derived, key, change)
+    }
+}
+
+/// `base` with `change` applied, found in `cache` under `key` or built and
+/// kept there. The base is part of the key by its address, so every keyed
+/// base must live as long as the cache (the render's configuration, or a
+/// derived one, which the cache holds).
+fn derived_config(base: &Value, cache: Option<&DerivedConfigs>, key: String, change: impl FnOnce(&mut Value)) -> std::rc::Rc<Value> {
+    let key = (std::ptr::from_ref(base) as usize, key);
+    if let Some(found) = cache.and_then(|d| d.borrow().iter().find(|(k, _)| *k == key).map(|(_, c)| c.clone())) {
+        return found;
+    }
+    let mut config = base.clone();
+    change(&mut config);
+    let config = std::rc::Rc::new(config);
+    if let Some(cache) = cache {
+        cache.borrow_mut().push((key, config.clone()));
+    }
+    config
 }
 
 /// The outline a shape's `node.intersect` uses (`rendering-elements/intersect`),
@@ -67,6 +99,9 @@ pub(crate) enum Outline {
     /// `drawnExtent`, with caption bands around it): a diamond or a
     /// rectangle.
     Body { w: f64, h: f64, diamond: bool },
+    /// A look symbol's polygonal `w` × `h` body centred in a larger node box
+    /// (a caption below or above it), its points about the body's centre.
+    BodyPolygon { w: f64, h: f64, points: Vec<(f64, f64)> },
 }
 
 /// A measured node: `getBBox()` size and outline.
@@ -105,16 +140,6 @@ pub(crate) struct MeasuredNode {
     /// `styles2String(node)`: the label and node style strings.
     pub(crate) label_styles: String,
     pub(crate) node_styles: String,
-    /// When the node's group enters the DOM (see [`Insertion`]).
-    pub(crate) insertion: Insertion,
-}
-
-/// A node's extra groups in the `nodes` group: `erBox` under the handDrawn
-/// look draws a background copy, inserted before every node.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) struct Insertion {
-    /// The background copy (`<id>-background`, painted without `data-look`).
-    pub(crate) background: Option<Box<MeasuredNode>>,
 }
 
 /// In a [`Painted::Split`]'s attribute values: the node group's id
@@ -125,7 +150,9 @@ pub(crate) const DOM_ID: &str = "\u{e000}DOMID\u{e000}";
 /// coordinates), with the values its attributes are written from.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Painted {
-    /// A roughjs drawing (`look: handDrawn`): its `<g>` of paths.
+    /// A `<g>` of zero-roughness roughjs paths: the circles of
+    /// `filledCircle`, `crossedCircle` and the anchor (`rough::circle`),
+    /// and `windowPane`'s frame.
     Sketch {
         svg: Fragment,
     },

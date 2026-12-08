@@ -151,12 +151,7 @@ pub(super) fn horizontal(
     }
     let b = d.boxes.of(&d.dom, Dom::ROOT).context("empty timeline")?;
     if !title_text.is_empty() {
-        let x = if d.look == "neo" {
-            b.x * 2.0 + left_margin
-        } else {
-            b.w / 2.0 - left_margin
-        };
-        title(d, title_text, x)?;
+        title(d, title_text, b.x * 2.0 + left_margin)?;
     }
     let depth = if has_sections {
         max_section_height + max_task_height + 150.0

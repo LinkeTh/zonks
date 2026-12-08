@@ -1,8 +1,8 @@
 //! The actor link popup menus (`drawPopup`) with their link sanitization.
 use super::{Draw, RActor};
-use crate::output::dom::{NodeId, num};
+use crate::output::dom::NodeId;
 use crate::text::measure::split_line_breaks;
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, bail};
 use serde_json::Value;
 
 impl Draw<'_> {
@@ -68,20 +68,8 @@ impl Draw<'_> {
     /// NaN; zonks spaces the lines by the parsed pixel size instead, and a
     /// number is written in pixels as Chromium serializes it.
     fn menu_item_text(&mut self, content: &str, g: NodeId, x: f64, y: f64, height: f64) -> Result<()> {
-        ensure!(
-            self.conf.text_placement.is_empty() || self.conf.text_placement == "tspan",
-            "sequence textPlacement {} is not implemented",
-            self.conf.text_placement
-        );
-        let size = &self.conf.actor_font.size;
-        let size_css = match size {
-            Value::String(s) => s.clone(),
-            // d3 writes the number without a unit; Chromium reads a
-            // unitless `font-size` on SVG text as pixels (probed).
-            Value::Number(_) => format!("{}px", num(crate::config::js::number(size))),
-            other => bail!("sequence actorFontSize {other} is not implemented"),
-        };
-        let size_number = crate::diagrams::sequence::conf::parse_font_size(size)?.0;
+        // A number or a unitless numeric string is written in pixels.
+        let (size_number, size_css) = self.conf.actor_font.size()?;
         let weight = self.conf.actor_font.weight_css();
         let family = self.conf.actor_font.family.clone();
         let lines = split_line_breaks(content);

@@ -20,9 +20,13 @@ pub(crate) fn decode(value: &Value) -> Value {
 
 /// A checked-in capture of Mermaid's parser and database calls (a slice,
 /// captured once): the recorded `cases` and, by case id, the `tests` they
-/// ran (configuration and per-step source and render id).
+/// ran (configuration and per-step source and render id). zonks renders
+/// one look, `default`: the classic and neo captures differ from it only in `look`.
 pub(crate) fn fixture(text: &str) -> (Value, HashMap<String, Value>) {
-    let mut capture: Value = serde_json::from_str(text).unwrap();
+    let text = text
+        .replace(r#"\"look\":\"classic\""#, r#"\"look\":\"default\""#)
+        .replace(r#"\"look\":\"neo\""#, r#"\"look\":\"default\""#);
+    let mut capture: Value = serde_json::from_str(&text).unwrap();
     let tests = match capture["tests"].take() {
         Value::Object(tests) => tests.into_iter().collect(),
         _ => panic!("fixture without tests"),

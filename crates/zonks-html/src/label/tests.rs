@@ -468,3 +468,31 @@ fn a_plain_paragraph_is_what_the_parser_writes() {
         assert!(!plain_text(text), "{text:?}");
     }
 }
+
+#[test]
+fn the_markup_memo_returns_what_the_sanitizer_does() {
+    let inputs = [
+        "<b>bold</b> <i>it",
+        "<span onclick=\"x()\">a</span>",
+        "<script>x</script>",
+        "<b>bold</b> <i>it",
+        // Sanitizes differently again (a carriage return parses as a line
+        // feed): the memo keeps results by input only.
+        "<p>java\rscript:x</p>",
+    ];
+    let plain: Vec<_> = inputs.iter().map(|m| sanitize_markup(m)).collect();
+    let memoized: Vec<_> = markup_memo(|| {
+        // Each input twice, the second time from the memo.
+        inputs
+            .iter()
+            .map(|m| {
+                let first = sanitize_markup(m);
+                assert_eq!(sanitize_markup(m), first);
+                first
+            })
+            .collect()
+    });
+    assert_eq!(memoized, plain);
+    // The memo ends with its render.
+    MEMO.with(|memo| assert!(memo.borrow().is_none()));
+}

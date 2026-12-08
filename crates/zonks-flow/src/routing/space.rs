@@ -95,14 +95,19 @@ pub(super) fn build(cx: &Inputs<'_>, markers: &[(EdgeId, Rect)]) -> BTreeMap<Sco
                 .map(|&(owner, rect)| (rect, Tag::Edge(owner)))
                 .filter(|(rect, _)| rect.overlaps(region)),
         );
-        spaces.insert(
-            scope.id,
-            RoutingSpace::tagged(
-                region,
-                obstacles,
-                inside.iter().filter(|((_, g), _)| borders.contains(g)).map(|(&k, &v)| (k, v)).collect(),
-            ),
+        let mut space = RoutingSpace::tagged(
+            region,
+            obstacles,
+            inside.iter().filter(|((_, g), _)| borders.contains(g)).map(|(&k, &v)| (k, v)).collect(),
         );
+        space.set_stubs(
+            (scope.segments.iter())
+                .flat_map(|s| [true, false].map(|source| cx.docks.get(s, source)))
+                .flatten()
+                .map(|end| (end.dock.point, end.dock.stub))
+                .collect(),
+        );
+        spaces.insert(scope.id, space);
     }
     spaces
 }

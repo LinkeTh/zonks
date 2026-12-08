@@ -205,6 +205,21 @@ fn pieces_ending_at_a_carrier_keep_their_tracks_before_it() {
     assert!((track(0) - track(2)).abs() >= 8.0 - EPSILON, "{paths:?}");
 }
 #[test]
+fn a_piece_leaving_a_carrier_runs_after_a_piece_reaching_a_lower_row() {
+    // Labels in two rows: the exit piece leaves the upper row's carrier
+    // (100, 120) and must run a clearance below it; the entry piece
+    // reaches the lower row's carrier (200, 136) and must run a clearance
+    // above that: both ranges meet at 128. Counting both ends as ports,
+    // the crossings prefer the exit piece's track first, which no range
+    // holds: the entry piece's track runs first, both planned.
+    let connectors = connectors(&[[100.0, 120.0, 300.0, 200.0], [0.0, 0.0, 200.0, 136.0]]);
+    let labels = [Rect::new(90.0, 100.0, 20.0, 20.0), Rect::new(190.0, 136.0, 20.0, 20.0)];
+    let paths = plan(Direction::Down, &connectors, (0.0, 200.0), &labels, 8.0);
+    assert_eq!(paths.len(), 2, "{paths:?}");
+    crossings(&paths);
+    assert!(paths[&1][1].y < paths[&0][1].y, "{paths:?}");
+}
+#[test]
 fn carrier_ends_are_no_shared_ports() {
     // A whole connector and an exit piece start on the same line, one at
     // its stub and one at a carrier's far end: they are not merged, and

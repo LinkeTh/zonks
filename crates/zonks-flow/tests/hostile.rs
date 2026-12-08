@@ -52,19 +52,7 @@ fn try_layout(g: &MeasuredGraph, o: &LayoutOptions) -> &'static str {
 }
 
 #[test]
-fn huge_min_span_large_layout() {
-    let mut g = graph(2);
-    let id = link(&mut g, n(0), n(1));
-    g.semantic.edges[id as usize].min_span = u32::MAX;
-    let o = LayoutOptions {
-        large_layout_connectors: 0,
-        ..Default::default()
-    };
-    assert_eq!(try_layout(&g, &o), "invalid-input");
-}
-
-#[test]
-fn huge_min_span_sparse() {
+fn huge_min_span() {
     let mut g = graph(2);
     let id = link(&mut g, n(0), n(1));
     g.semantic.edges[id as usize].min_span = u32::MAX;
@@ -84,16 +72,12 @@ fn huge_rank_constraint() {
 }
 
 #[test]
-fn moderate_min_span_large_layout() {
+fn moderate_min_span() {
     let mut g = graph(3);
     let id = link(&mut g, n(0), n(1));
     link(&mut g, n(0), n(2));
     g.semantic.edges[id as usize].min_span = 100_000;
-    let o = LayoutOptions {
-        large_layout_connectors: 0,
-        ..Default::default()
-    };
-    assert_eq!(try_layout(&g, &o), "ok");
+    assert_eq!(try_layout(&g, &LayoutOptions::default()), "ok");
 }
 
 /// Finite but huge measurements fail explicitly and never panic (a route
@@ -166,8 +150,8 @@ fn cyclic() -> MeasuredGraph {
     }
     g
 }
-/// The cyclic graph and one with crossings (which the exploration after
-/// the ordering options and the refinement work on) lay out with `budget`.
+/// The cyclic graph and one with crossings (which the alignments after
+/// the ordering stage and the refinement work on) lay out with `budget`.
 fn with_budget(budget: WorkBudget) {
     let o = LayoutOptions::default();
     for g in [cyclic(), crossed()] {
@@ -405,9 +389,8 @@ fn validates_random_dag_scene() {
 /// `WorkBudget` bounds the complete solves (`metrics.candidates` counts
 /// attempts) on a graph with crossings: per round up to the winner's, one
 /// candidate (`candidates: 1`) or the attempt's order in its first
-/// alignment, the second where the first misjudged it, and every one of the
-/// first `candidates` (at most four) only where none so far is valid, then,
-/// if the chosen order failed, the other order alike.
+/// alignment, and every other one of the first `candidates` (at most four)
+/// only where none so far is valid.
 #[test]
 fn candidate_budget_bound() {
     let mut g = graph(8);
@@ -421,16 +404,15 @@ fn candidate_budget_bound() {
         let r = layout(request).unwrap();
         let m = &r.metrics;
         eprintln!(
-            "candidates {candidates}: attempts {} crossings {} search {} exploration {}",
-            m.candidates, m.crossings, m.search_expansions, m.exploration_expansions
+            "candidates {candidates}: attempts {} crossings {} search {}",
+            m.candidates, m.crossings, m.search_expansions
         );
         let rounds = m.refinement_rounds + 1;
         let per_order = (candidates as usize).min(4);
         assert!(m.candidates >= rounds);
-        assert!(m.candidates <= 2 * per_order * rounds, "{}", m.candidates);
+        assert!(m.candidates <= per_order * rounds, "{}", m.candidates);
         if candidates == 1 {
             assert_eq!(m.candidates, rounds);
-            assert_eq!(m.exploration_expansions, 0);
         }
     }
 }

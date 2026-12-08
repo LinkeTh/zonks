@@ -38,39 +38,65 @@ fn append_graph(g: &mut MeasuredGraph, seed: u64, offset: u32) {
 #[test]
 fn events_agree_with_metrics_and_the_scorer() {
     let mut judged = 0;
-    for seed in 0..14 {
+    let mut mismatched = 0;
+    for seed in 0..28 {
         let g = graph(seed);
-        for large in [usize::MAX, 1] {
-            for direction in [Direction::Down, Direction::Right, Direction::Up] {
-                let options = LayoutOptions {
-                    direction,
-                    large_layout_connectors: large,
-                    ..Default::default()
-                };
-                let r = layout(LayoutRequest::new(&g, &options))
-                    .unwrap_or_else(|err| panic!("seed {seed}, direction {direction:?}, connector threshold {large}: {err:?}"));
-                // One winner per component; together they are the layout's
-                // crossings (components never cross each other).
-                let components = r.attribution.iter().map(|c| c.component).max().unwrap() + 1;
-                for k in 0..components {
-                    let winners = r.attribution.iter().filter(|c| c.component == k && c.selected);
-                    assert_eq!(winners.count(), 1, "seed {seed} component {k}");
+        for direction in [Direction::Down, Direction::Right, Direction::Up] {
+            let options = LayoutOptions {
+                direction,
+                ..Default::default()
+            };
+            let r = layout(LayoutRequest::new(&g, &options)).unwrap_or_else(|err| panic!("seed {seed}, direction {direction:?}: {err:?}"));
+            // One winner per component; together they are the layout's
+            // crossings (components never cross each other).
+            let components = r.attribution.iter().map(|c| c.component).max().unwrap() + 1;
+            for k in 0..components {
+                let winners = r.attribution.iter().filter(|c| c.component == k && c.selected);
+                assert_eq!(winners.count(), 1, "seed {seed} component {k}");
+            }
+            let selected: usize = r.attribution.iter().filter(|c| c.selected).map(|c| c.crossings).sum();
+            assert_eq!(selected, r.metrics.crossings, "seed {seed}");
+            let bends: usize = r.attribution.iter().filter(|c| c.selected).map(|c| c.bends).sum();
+            assert_eq!(bends, r.metrics.bends, "seed {seed}");
+            for c in r.attribution.iter().filter(|c| c.outcome == "ok") {
+                judged += 1;
+                let stage = |s: &str| c.stages.get(s).map_or(0, Vec::len);
+                assert_eq!(stage("routed"), c.crossings, "seed {seed} trial {}", c.trial);
+                assert_eq!(stage("order"), c.scorer_crossings, "seed {seed} trial {}", c.trial);
+                assert!(c.edges.iter().all(|e| !e.method.is_empty() && e.docks.iter().all(Option::is_some)));
+                if let Some(mismatch) = &c.first_mismatch {
+                    mismatched += 1;
+                    let count = |stage: &str| c.stages[stage].iter().filter(|e| [e.a, e.b] == mismatch.pair).count();
+                    assert_eq!(mismatch.crossings[0], count("order"));
+                    assert_eq!(mismatch.crossings[1], count("placement"));
+                    assert_eq!(mismatch.crossings[2], count("channels"));
+                    assert_eq!(mismatch.crossings[4], count("routed"));
+                    assert!(mismatch.crossings[4] > mismatch.crossings[0]);
+                    // Only the selected trial's routes move after routing.
+                    assert!(c.selected || mismatch.crossings[3] == mismatch.crossings[4]);
+                    // Both connectors are in the orders.
+                    let modeled = |id| c.edges.iter().any(|e| e.edge == id && !e.order_segments.is_empty());
+                    assert!(mismatch.pair.iter().all(|&id| modeled(id)), "seed {seed} trial {}", c.trial);
                 }
-                let selected: usize = r.attribution.iter().filter(|c| c.selected).map(|c| c.crossings).sum();
-                assert_eq!(selected, r.metrics.crossings, "seed {seed}");
-                let bends: usize = r.attribution.iter().filter(|c| c.selected).map(|c| c.bends).sum();
-                assert_eq!(bends, r.metrics.bends, "seed {seed}");
-                for c in r.attribution.iter().filter(|c| c.outcome == "ok") {
-                    judged += 1;
-                    let stage = |s: &str| c.stages.get(s).map_or(0, Vec::len);
-                    assert_eq!(stage("routed"), c.crossings, "seed {seed} trial {}", c.trial);
-                    assert_eq!(stage("order"), c.scorer_crossings, "seed {seed} trial {}", c.trial);
-                    assert!(c.edges.iter().all(|e| !e.method.is_empty()));
+                for edge in &c.edges {
+                    for segment in &edge.order_segments {
+                        assert!(segment.ranks[0] < segment.ranks[1]);
+                        assert!(segment.positions.iter().all(|p| p.is_finite()));
+                    }
+                    // One segment per rank gap, top to bottom.
+                    assert!(edge.order_segments.windows(2).all(|w| w[0].ranks[1] == w[1].ranks[0]));
+                    if let Some(carrier) = &edge.carrier {
+                        assert!(edge.labeled && carrier.start != carrier.end);
+                        if let Some(rank) = carrier.rank {
+                            assert!(edge.order_segments.iter().any(|s| s.ranks.contains(&rank)));
+                        }
+                    }
                 }
             }
         }
     }
     assert!(judged > 100, "{judged} candidates judged");
+    assert!(mismatched > 0, "no candidate with a mismatched pair");
 }
 
 #[test]
@@ -188,4 +214,9 @@ fn selected_routed_stage_follows_the_finished_geometry() {
     assert!(winner.stages["routed"].is_empty());
     assert_eq!(winner.crossings, result.metrics.crossings);
     assert_eq!(winner.bends, result.metrics.bends);
+    // The finished geometry also decides the winner's mismatch: none is left.
+    assert_eq!(winner.first_mismatch, None);
+    // One layering, routed in its first alignment: no other trial is
+    // recorded.
+    assert_eq!(result.attribution.len(), 1);
 }

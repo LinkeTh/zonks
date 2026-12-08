@@ -6,13 +6,12 @@ use crate::theme::vars::{nullish, s as text, to_string};
 pub(super) fn styles(s: &mut Sheet, o: &Options) -> Res<()> {
     let shadow = to_string(&nullish(o.get(K::DROP_SHADOW), text("none")));
     let stroke = to_string(&nullish(o.get(K::STROKE_WIDTH), Some(1.into())));
-    let neo = o.config.get("look").and_then(|l| l.as_str()) == Some("neo");
-    let label_box_shadow = if neo { shadow.as_str() } else { "none" };
+    let label_box_shadow = shadow.as_str();
     s.template(
         r#"
 .actor{stroke:${actorBorder};fill:${actorBkg};stroke-width:${stroke};}
-rect.actor.outer-path[data-look="neo"]{filter:${shadow};}
-rect.note[data-look="neo"]{stroke:${noteBorderColor};fill:${noteBkgColor};filter:${shadow};}
+rect.actor.outer-path[data-look]{filter:${shadow};}
+rect.note[data-look]{stroke:${noteBorderColor};fill:${noteBkgColor};filter:${shadow};}
 text.actor>tspan{fill:${actorTextColor};stroke:none;}
 .actor-line{stroke:${actorLineColor};}
 .innerArc{stroke-width:1.5;stroke-dasharray:none;}

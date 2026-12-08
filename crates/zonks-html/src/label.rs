@@ -437,16 +437,72 @@ pub(crate) fn sanitize_markup(dirty: &str) -> Result<String, String> {
     if dirty.len() > MAX_MARKUP_BYTES {
         return Err(format!("label markup of {} bytes exceeds the limit of {MAX_MARKUP_BYTES}", dirty.len()));
     }
-    if dirty
-        .strip_prefix("<p>")
-        .and_then(|rest| rest.strip_suffix("</p>"))
-        .is_some_and(plain_text)
-    {
+    if plain_paragraph(dirty).is_some() {
         // One paragraph of plain text (what a markdown label is): parsed
         // and serialized as written.
         return Ok(dirty.to_owned());
     }
-    parsed_markup(dirty)
+    // A render meets the same markup again (a label measured more than
+    // once, a stage that leaves it as it was, repeated labels): within a
+    // render (`markup_memo`) the results of this pure function are kept by
+    // input, up to `MEMO_BYTES` of inputs and outputs (then dropped
+    // together). Never an output as an input: sanitizing it again may
+    // change it.
+    let cached = MEMO.with(|memo| memo.borrow().as_ref().map(|m| m.entries.get(dirty).cloned()));
+    let Some(cached) = cached else {
+        return parsed_markup(dirty);
+    };
+    if let Some(result) = cached {
+        return result;
+    }
+    let result = parsed_markup(dirty);
+    MEMO.with(|memo| {
+        if let Some(memo) = memo.borrow_mut().as_mut() {
+            let size = dirty.len() + result.as_ref().map_or_else(String::len, String::len);
+            if memo.bytes + size > MEMO_BYTES {
+                *memo = Memo::default();
+            }
+            memo.bytes += size;
+            memo.entries.insert(dirty.to_owned(), result.clone());
+        }
+    });
+    result
+}
+
+/// Runs `f` with [`sanitize_markup`] keeping its results by input, and
+/// drops them afterwards (also when `f` panics): one render's labels share
+/// them, the next render starts afresh. Nested calls share the outer memo.
+pub fn markup_memo<R>(f: impl FnOnce() -> R) -> R {
+    struct Clear(bool);
+    impl Drop for Clear {
+        fn drop(&mut self) {
+            if self.0 {
+                MEMO.with(|memo| *memo.borrow_mut() = None);
+            }
+        }
+    }
+    let outer = MEMO.with(|memo| {
+        let mut memo = memo.borrow_mut();
+        let outer = memo.is_some();
+        memo.get_or_insert_with(Memo::default);
+        outer
+    });
+    let _clear = Clear(!outer);
+    f()
+}
+
+/// The bytes of inputs and outputs [`sanitize_markup`] keeps in a render.
+const MEMO_BYTES: usize = 4 << 20;
+
+/// [`sanitize_markup`]'s results by input.
+#[derive(Default)]
+struct Memo {
+    entries: std::collections::HashMap<String, Result<String, String>>,
+    bytes: usize,
+}
+
+thread_local! {
+    static MEMO: std::cell::RefCell<Option<Memo>> = const { std::cell::RefCell::new(None) };
 }
 
 /// [`sanitize_markup`] through the parser.
@@ -462,6 +518,12 @@ fn parsed_markup(dirty: &str) -> Result<String, String> {
     let body = tree.body().ok_or_else(|| fail("a document without a body".into()))?;
     clean(&mut tree, body).map_err(fail)?;
     Ok(format!("{}{}", &dirty[..leading], tree.inner_html(body)))
+}
+
+/// The only text node of an unadorned paragraph that the HTML fragment
+/// parser reads and serializes unchanged.
+pub fn plain_paragraph(markup: &str) -> Option<&str> {
+    markup.strip_prefix("<p>")?.strip_suffix("</p>").filter(|text| plain_text(text))
 }
 
 /// Text that the HTML parser reads as one text node, [`clean`] accepts

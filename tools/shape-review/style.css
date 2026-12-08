@@ -1,0 +1,149 @@
+@font-face {
+  font-family: "DM Sans";
+  src: url("../playground/src/assets/dm-sans-latin-wght-normal.woff2") format("woff2");
+  font-weight: 100 1000;
+  font-display: swap;
+}
+:root {
+  --ink: #20232a;
+  --quiet: #5c626d;
+  --line: #d7dadf;
+  --violet: #5842af;
+  --mono: ui-monospace, "DejaVu Sans Mono", monospace;
+  color: var(--ink);
+  background: #fbfbf9;
+  font: 100%/1.45 "DM Sans", system-ui, sans-serif;
+}
+* { box-sizing: border-box }
+body, h1, h2, p { margin: 0 }
+button, input, select { font: inherit; color: inherit }
+button, select, .card { cursor: pointer }
+button:disabled { cursor: default }
+button { background: none; border: 0 }
+:focus-visible, .card:has(:focus-visible) { outline: 3px solid #8067d6; outline-offset: 3px }
+.sr, .skip:not(:focus) { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
+.skip:focus { position: absolute; background: white; z-index: 4; padding: .6rem }
+.topbar { background: #191c22; color: #fff; height: 4rem; display: flex; align-items: center; gap: 1.3rem; padding: 0 clamp(1rem, 3vw, 3rem) }
+.brand, .export, .preview h2, .preview-foot span, .search, .position, .library-head, .candidates-head { display: flex; align-items: center }
+.brand { gap: .65rem; letter-spacing: -.075em; font-size: 1.5rem }
+.brand svg { width: 1.9rem }
+.brand span { font-weight: 450; color: #d1d1d6 }
+.tool-name { border-left: 1px solid #585a61; padding-left: 1.25rem; font-size: .9rem; color: #d0cfd6 }
+.export { margin-left: auto; gap: .55rem; background: #ddf79a; color: #20271a; font-weight: 650; font-size: .88rem; border-radius: .45rem; padding: .55rem .9rem }
+.export:disabled { background: #45494a; color: #d2d6d3 }
+.export svg, .search svg, .preview h2 svg { width: 1rem; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round }
+.workspace { display: grid; grid-template-columns: clamp(14rem, 20vw, 19rem) minmax(0, 1fr) }
+aside { position: sticky; top: 0; height: calc(100dvh - 4rem); min-height: 23rem; padding: 1.7rem 1rem 1rem; display: flex; flex-direction: column; border-right: 1px solid var(--line); background: #f2f3f1 }
+.library-head, .candidates-head, .progress-box > div { justify-content: space-between }
+.library-head { margin: 0 .4rem .8rem }
+.library-head h2 { font-size: 1.12rem; letter-spacing: -.035em }
+.count { font: .78rem var(--mono); border: 1px solid #cdd0cd; padding: .12rem .45rem; border-radius: .35rem; color: #50565b }
+.search { background: #fff; border: 1px solid #cacdd1; border-radius: .45rem; gap: .55rem; padding: .55rem .65rem; margin: 0 .25rem .7rem }
+.search svg { color: #646970 }
+.search input { width: 100%; min-width: 0; outline: none; font-size: .9rem; padding: 0; border: 0; background: transparent }
+.search:focus-within { outline: 2px solid var(--violet) }
+nav { overflow: auto; scrollbar-width: thin; flex: 1; padding: 0 .25rem .6rem }
+nav h3, .preview-foot, .card-code, #position { font-family: var(--mono); font-weight: 500 }
+nav h3 { font-size: .75rem; text-transform: uppercase; letter-spacing: .075em; margin: 1.2rem .4rem .5rem; color: #676d71 }
+nav button { width: 100%; display: flex; align-items: center; text-align: left; min-height: 2.45rem; padding: .4rem .55rem; gap: .65rem; border-radius: .4rem; font-size: .92rem }
+nav button:hover { background: #e6e8e4 }
+nav button[aria-current] { background: #e4dff5; color: #463487; font-weight: 680 }
+nav svg { width: 1.5rem; height: 1.2rem; flex: none; overflow: visible }
+.thumb path { stroke-width: 6 }
+.nav-check { margin-left: auto; color: var(--violet); font-weight: bold }
+.empty { padding: .6rem; color: var(--quiet) }
+.progress-box { border-top: 1px solid var(--line); padding: 1rem .35rem .25rem; font-size: .81rem }
+.progress-box > div { display: flex; gap: .5rem }
+#progress-count { font-family: var(--mono) }
+progress { appearance: none; display: block; width: 100%; height: .35rem; margin-top: .65rem; border: 0; background: #d8dcd7; border-radius: 2rem; overflow: hidden }
+progress::-webkit-progress-bar { background: #d8dcd7 }
+progress::-webkit-progress-value { background: var(--violet) }
+progress::-moz-progress-bar { background: var(--violet) }
+main { width: 100%; max-width: 87rem; margin: 0 auto; padding: clamp(1.3rem, 3.2vw, 3.6rem) clamp(1.2rem, 3.4vw, 4rem) 2rem }
+.intro { display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin-bottom: 1.45rem }
+.breadcrumb { font-size: .85rem; color: var(--quiet); margin-bottom: .65rem }
+.breadcrumb span:first-child { padding: 0 .3rem; color: #969aa1 }
+h1 { font-size: clamp(2.2rem, 4.1vw, 4rem); line-height: 1; letter-spacing: -.065em; font-weight: 640; margin-bottom: .5rem }
+.intro p, .candidates > p { color: var(--quiet) }
+.position { gap: .5rem; flex-shrink: 0 }
+.step { width: 2rem; height: 2rem; border: 1px solid var(--line); border-radius: .4rem; font: 1.55rem/1 sans-serif; background: white }
+.step:disabled { color: #aaafb6 }
+#position { font-size: .76rem; white-space: nowrap }
+.preview { color: #f4f4fa; background-color: #232533; background-image: radial-gradient(circle, #454655 .85px, transparent 1px); background-size: 15px 15px; border: 1px solid #2a2a3a; border-radius: .85rem; overflow: hidden }
+.preview-bar, .preview-foot { display: flex; justify-content: space-between; align-items: center; padding: .9rem 1.2rem }
+.preview h2 { font-size: .9rem; font-weight: 550; gap: .6rem }
+.preview h2 svg { color: #c1b6ee }
+.preview-switch { position: relative; display: inline-flex }
+.preview-switch::after { content: ''; pointer-events: none; position: absolute; right: .75rem; top: 38%; width: .42rem; height: .42rem; border: solid #ddd6ed; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg) }
+select { appearance: none; background: #343643; color: #f7f6fb; border: 1px solid #5b5c6e; border-radius: .4rem; padding: .32rem 1.8rem .32rem .6rem; font-size: .84rem }
+#diagram { display: grid; place-items: center; padding: .45rem 1.2rem }
+#diagram > svg { width: 100%; max-width: 58rem; height: clamp(7.5rem, 12vw, 12rem); overflow: visible }
+.preview-foot { padding-top: .25rem; color: #babcc9; font-size: .75rem }
+.preview-foot span { gap: .5rem }
+.preview-foot i { width: .55rem; height: .55rem; border-radius: .12rem; background: #dff799 }
+.candidates { margin-top: 1.65rem }
+.candidates h2 { font-size: 1.5rem; font-weight: 630; line-height: 1.25; letter-spacing: -.04em }
+.candidates > p { margin: .25rem 0 1rem; font-size: .94rem }
+#clear { text-decoration: underline; text-underline-offset: .15rem; font-size: .85rem; color: var(--violet) }
+#cards { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: .85rem }
+.card { display: block; position: relative; background: white; border: 1px solid #d5d8d7; border-radius: .7rem; overflow: hidden }
+.card:hover { border-color: #8c81a9 }
+.card:has(:checked) { border-color: var(--violet); box-shadow: 0 0 0 1px var(--violet) }
+.specimen { position: relative; display: grid; place-items: center; height: clamp(7.7rem, 12vw, 12rem); padding: 1.1rem .7rem; background-color: var(--paper); background-image: radial-gradient(circle, var(--dot) .65px, transparent .9px); background-size: 10px 10px; border-bottom: 1px solid var(--line) }
+.specimen > svg { height: 94%; max-width: 90%; width: 100% }
+.specimen input { appearance: none; position: absolute; top: .65rem; right: .65rem; width: 1.1rem; height: 1.1rem; border: 1.4px solid #6c6d72; border-radius: 50%; background: #ffffffc7; margin: 0 }
+.specimen input:checked { background: var(--violet); border-color: var(--violet); box-shadow: inset 0 0 0 3px white }
+.card-text { display: block; padding: .85rem 1rem 1.05rem }
+.card-code { font-size: .75rem; color: #5d626c; letter-spacing: .065em; text-transform: uppercase }
+.card-text strong { display: block; font-size: 1.28rem; font-weight: 650; letter-spacing: -.04em; margin: .15rem 0 }
+.card-description { display: block; font-size: .9rem; color: var(--quiet); line-height: 1.4 }
+#save-message { margin-top: .9rem; min-height: 1.3em; font-size: .85rem; color: var(--quiet) }
+@media (max-width: 60rem) {
+  .workspace { grid-template-columns: 13.5rem minmax(0,1fr) }
+  main { padding-inline: 1.3rem }
+  .specimen { height: 7rem }
+  .card-text { padding: .65rem }
+}
+@media (max-width: 46rem) {
+  .topbar { height: 3.5rem; gap: .75rem }
+  .workspace { display: block }
+  aside { position: static; height: auto; min-height: 0; border: 0; border-bottom: 1px solid var(--line); padding: .7rem 1rem }
+  .library-head { margin: 0 0 .45rem }
+  .search { margin: 0 }
+  nav { max-height: 7rem; padding: .3rem .1rem }
+  nav h3 { margin: .35rem .2rem .2rem }
+  nav button { min-height: 2rem }
+  .progress-box { padding: .4rem 0 0 }
+  progress { margin-top: .3rem }
+  main { padding: 1.2rem 1rem }
+  .position { gap: .2rem }
+  .tool-name { padding-left: .75rem }
+  #cards { gap: .6rem }
+}
+@media (max-width: 35rem) {
+  .tool-name { display: none }
+  .topbar { padding-inline: .8rem; gap: .45rem }
+  .brand { white-space: nowrap; gap: .4rem; font-size: 1.25rem }
+  .export { white-space: nowrap; padding-inline: .65rem }
+  .preview h2 { gap: .35rem; white-space: nowrap }
+  .preview-switch select { max-width: 9.2rem }
+  .intro { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .35rem .65rem }
+  .intro > div:first-child { display: contents }
+  .breadcrumb { grid-column: 1; grid-row: 1; align-self: center; margin: 0 }
+  .position { grid-column: 2; grid-row: 1; margin: 0 }
+  .intro h1, .intro p { grid-column: 1 / -1; overflow-wrap: anywhere }
+  .intro h1 { margin: .15rem 0 }
+  #cards { grid-template-columns: 1fr }
+  .card { display: grid; grid-template-columns: 42% 1fr }
+  .specimen { height: auto; min-height: 7rem; padding: .8rem .45rem; border-bottom: 0; border-right: 1px solid var(--line) }
+  .specimen input { top: .35rem; right: .35rem }
+  .card-text { align-self: center }
+  .preview-bar, .preview-foot { padding-inline: .8rem }
+  #diagram { padding-inline: .5rem }
+}
+@media (min-width: 46.01rem) and (max-height: 54rem) {
+  main { padding-top: 1.65rem }
+  #diagram > svg { height: 7.5rem }
+  .specimen { height: 7.8rem }
+  .candidates { margin-top: 1.25rem }
+}

@@ -4,7 +4,9 @@ A synchronous, deterministic layout engine for measured graphs. It provides laye
 and [grid placement](#grid-placement). Callers supply graph structure and measured geometry. Its runtime dependencies are Serde, rustc-hash and libm;
 the core does not read files, shape text, or use clocks. It spawns no threads: each candidate gets a fixed share of the search budget and candidates
 are judged in order. The `attribution` feature (measurement only; it reads clocks) records every judged candidate in `LayoutResult::attribution`: its
-identity, phase timings and crossing events per stage (ordering, placement, planned channels, routes), keyed by connector pair and layer gap. The
+identity, phase timings and crossing events per stage (ordering, placement, planned channels, routes), keyed by connector pair and layer gap.
+Each segment reports its normalized order, docks and owned label carrier in the candidate's component frame. `first_mismatch` identifies a pair
+of connectors the layer orders model whose routed crossing count exceeds its order prediction, with its counts through the final improvement. The
 recording code goes through `recorder::Recorded`, a value that holds nothing without the feature and whose methods are then empty, so the code is
 type-checked in both builds, compiled away without the feature, reads no clock and has no `cfg` at its call sites.
 
@@ -68,7 +70,7 @@ rectangular layout bounds.
 | Input meaning                         | Representation                                                                                                                                                                                                         |
 |---------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | Extra link dashes                     | `Edge::min_span`, applied once in the edge's owning scope                                                                                                                                                              |
-| Invisible layout link                 | `Edge::visible = false`; participates in ranking, produces no painted route or label                                                                                                                                   |
+| Invisible layout link                 | `Edge::visible = false`; participates in ranking, produces no painted route; a measured label still takes room                                                                                                         |
 | Bidirectional connector               | One `Edge`, with both source and target marker measurements                                                                                                                                                            |
 | Connection to a subgraph              | `Endpoint::Group`, including ancestor/descendant links and self-loops                                                                                                                                                  |
 | Local direction                       | `Group::direction`, inherited when absent; ignored by a group linked to the outside, which takes its parent's (as in Mermaid, in both modes); with `LayoutOptions::wrap_isolated`, its isolated members wrap into rows |
@@ -137,7 +139,8 @@ label beside a member that reaches a horizontal flow's lane title moves all lane
 share the border). The validator checks that the lanes are contiguous bands in order with one extent along the flow (`lane-band`) and that each label
 lies in one lane (`label-lane`).
 
-Success requires independent structural and geometric validation. This checks identity coverage, measured sizes (each outline equals its measurement,
+A debug build validates every returned scene independently, structurally and geometrically; a release build returns it unchecked (the
+check costs about 5 % of a layout), and a caller that needs the guarantee calls `validate::scene` itself, as the example above does. It checks identity coverage, measured sizes (each outline equals its measurement,
 or the size the layout grows the node to: `node-bounds`), containment, sibling overlap, docking
 direction (along the outline's outward normal at the dock; at a corner, outward from both edges or within the cone of their normals), requested sides,
 minimum spans and hard constraints (against the reported ranks and orders and against the placed boxes), route continuity (no route doubles back along
@@ -146,8 +149,8 @@ structured error, never a partially routed scene. Crossings between distinct edg
 
 ## Pipeline
 
-Grid placement runs one candidate per round. Layered placement can try a second alignment if the first fails validation, fails to route,
-exceeds the layer order's crossing count, or needs a reroute. A round with no valid candidate can request more space or different attachments.
+Grid placement runs one candidate per round. Layered placement takes the Brandes–Köpf alignment whose links run straight most often and tries another one only if it fails
+validation or fails to route. A round with no valid candidate can request more space or different attachments.
 
 Ranking breaks cycles by weighted feedback selection over the strongly connected components, then runs longest-path initialization and feasible-tree
 network simplex; ordering follows ELK's layer sweep crossing minimizer (the algorithm only): stable barycenter sweeps from the model order and seeded
@@ -169,7 +172,8 @@ interval link whose positions the sweeps interpolate. The ordering scorer stores
 with occupied layers on demand. Ordering and compaction do not claim a linear running-time bound.
 
 Ranks are doubled internally (and halved again in the scene): a labeled connector owned by a scope gets a label vertex on the odd rank nearest its
-middle. Crossing reduction orders label vertices with all other vertices, coordinate assignment puts each on its own connector's line, and the label
+middle (the label-ranked layering puts it on the item rank after that one, as ELK's label dummies share their layer with nodes, so no connector
+crosses a layer of labels alone; a longer link's authored length then comes on top of the rank its label fills). Crossing reduction orders label vertices with all other vertices, coordinate assignment puts each on its own connector's line, and the label
 layer's extent is the largest label; gaps between neighbouring item ranks keep their spacing. A loop's label, or that of a segment ending at its own
 scope's boundary, sits just beyond its child's dock with the carrier along the dock normal; a reserved shelf in the owning scope is only the last
 resort. A label is hosted once even when its edge crosses several boundaries. Its own edge can pass beneath its background only through the explicit
@@ -218,7 +222,7 @@ removed runs, unless that route ends at the peer's group or the two routes' orde
 `2 * clearance` from its side's ends and title; the route's label on the slid run moves with it where its new place keeps the clearance, its group and
 the scene's bounds and stays clear of the route's own markers (one on a vanishing run keeps the route as it is); endpoints never move and no portal
 leaves its route. A second sweep retries the routes with a stair near the boxes the first sweep's slides swept (a later route's slide can free an
-earlier one). The compaction and the balance run the pass again on their trials (with the placed terminal labels as obstacles). Search failure refers
+earlier one). Search failure refers
 to the current geometry and routing choices, not a proof that the semantic graph is infeasible.
 
 On the finished nested drawing, an unlabeled connector that detours across group borders can use its first or last transverse track for a
@@ -228,43 +232,25 @@ Independent connectors may move an existing crossing across a border when neithe
 The refinement loop applies targeted channel, boundary, and attachment repairs within a deterministic budget. It retains complete valid candidates and
 never trades geometric validity for an aesthetic score.
 
-A one-dimensional compaction (`engine/compact.rs`) moves nodes, group sides, titles, labels and vertical route runs across the flow (horizontal flows
-on the transposed scene) for every component outside lane mode; no group widens, the stair pass runs again on the result, and it is kept only when it
-validates and has no more crossings, bends or route length. The two runs of a Z step (consecutive runs of a route that continue in the same direction)
-stay two clearances apart, or as far apart as they are when closer: a shorter step reads as a jog. A title floats in its group's header band (it meets
-only what overlaps that band): it never holds the group's sides apart, keeps its centred place where that costs no side any shift, and otherwise
-stands as near the centre as it fits (the renderer paints it there). Above 400,000 constraint arcs (ties, group sides and separations; parts whose
-padded extents meet keep their pair separation, others only their nearest neighbours'), with an invalid result or out of the work budget left for it,
-it is skipped with a `compaction-skipped` diagnostic. A balance (`engine/compact/balance.rs`) follows on the same constraints: the sets of parts that
-translate together (a node with its docked runs, markers and labels; a route's run; a group with its title and outermost members) move toward the
-median offset of the runs their routes continue in, in either direction, pushing the sets in their way, within the drawing's extent and with every
-group's width kept; a Z step then goes flat (two bends fewer) where one run's set can move onto the other run's line alone, keeping every other
-constraint and lengthening its routes by at most the step, when that leaves, for a step of at most two clearances, fewer such steps, and for a wider
-one fewer bends and no new such step; after the stair pass runs again on it, it is kept only when it validates, has no more crossings or bends and
-shortens the routes (or keeps their length with fewer bends), is tried again without its flattened steps when they keep it from being kept, and is
-otherwise skipped with a `balance-skipped` diagnostic.
-
 ## Budgets
 
-A component is laid out in one attempt (`engine.rs`): the ordering stage (`engine/ordering.rs`) places every ordering option (dense links and, with
-labeled connectors, dense links with label ranks; each reduced in full) as the finish routes its first alignment (bending track floor, aligned
+A component is laid out in one attempt (`engine.rs`): the ordering stage (`engine/ordering.rs`) orders and places one layering, the
+label-ranked one where a visible connector has a label (a labeled connector spans at least two ranks, and a gap beside a label layer is a half gap
+unless a connector or rank constraint needs it for its authored length) and the dense one otherwise, or where the label-ranked one cannot be
+placed, as the finish routes its first alignment (bending track floor, aligned
 attachments; the spanning floor where a scope reads its children's placed sizes or ports: a wrapping scope with a child group, shared layers or lanes
 (`LayoutOptions::nested_groups` off or `lanes` on: no hierarchy sweep), where a closed child group has a portal, and a hierarchy a repair-turned
-transit takes out of the sweep) and chooses the one of fewest order crossings or a smaller-area trade, judged on that placed area; the finish
-(`engine/finish.rs`) routes the chosen placement as placed in its first alignment (replaying the order where it was placed with the spanning floor),
-replays the order in the second only where the first has no valid solve or more routed crossings than its layer orders, and in the others of the first
-`candidates` (at most four) only where neither is valid; `quality` picks the round's winner and the trade rule lets another of the round's candidates
-replace it. An order that fails in every alignment hands the round to the other order. There are no runner-up orders of a winner and no routed
-refinement.
+transit takes out of the sweep); the finish (`engine/finish.rs`) routes the chosen placement as placed
+in its first alignment (replaying the order where it was placed with the spanning floor), replays the order in the second only where the first has no
+valid solve or more routed crossings than its layer orders, and in the others of the first `candidates` (at most four) only where neither is valid;
+the round's winner is its first valid solve in the selection order: the fewest route pairs that cross more than once, then crossings, bends, area
+(`Selection::initial_round`; candidate order on a tie). A round whose order fails in every alignment goes to its repair. There
+are no runner-up orders and no routed refinement.
 
-A component uses the large layout structure when its visible connector count reaches `LayoutOptions::large_layout_connectors` (default 100;
-`usize::MAX` disables it). At the default threshold, a single layout scope reaching that count in visible connector segments plus measured centre
-labels also selects the large structure. In the large layout structure, a long visible connector gets a transit vertex at every layer it crosses, as
-in ELK and dagre, so ordering and placement reserve its way and routing plans each layer gap instead of searching across several ranks (a connector
-whose transits change column is a chain: straight runs through the layers, joined in each gap by a piece that gap's channel plans with everything else
-crossing it); transits are spaced for lines (two clearances, at least 40 % of the node gap between transits and 60 % next to a node) rather than for
-nodes. Smaller components order with dense links too; a long connector with a vertex at every interior layer routes as a chain wherever its column
-changes, in either structure. Every component uses the same router: it keeps clear channel plans, tests direct alternatives, and searches a windowed
+A long visible connector gets a transit vertex at every layer it crosses, as in ELK and dagre, so ordering and placement reserve its way and routing
+plans each layer gap instead of searching across several ranks (a connector whose transits change column is a chain: straight runs through the
+layers, joined in each gap by a piece that gap's channel plans with everything else crossing it). Transits are spaced like other vertices. Every
+component uses the same router: it keeps clear channel plans, tests direct alternatives, and searches a windowed
 grid with lanes along committed tracks for the remaining segments. A corridor without a complete channel plan can use the improvement-probe budget to
 search for a better route. A failed probe keeps the feasible route.
 
@@ -295,8 +281,11 @@ Algorithm
 references: [Gansner et al., directed graph layout and network simplex](https://graphviz.org/documentation/TSE93.pdf), [Rüegg et al., size- and port-aware coordinate assignment](https://rtsys.informatik.uni-kiel.de/~biblio/downloads/papers/gd15.pdf),
 and [Brandes, Walter, and Zink, coordinate-assignment erratum](https://arxiv.org/abs/2008.01252).
 
-Candidate scores use dimensionless length and area, normalized by the measured node sizes. Declaration displacement compares semantic objects within
-the same rank, excluding boundary terminals and long-edge dummies.
+Candidates are ordered by double crossings, crossings, bends and area; route length only breaks a tie of the four. Declaration displacement is a
+diagnostic measurement: it compares semantic objects within the same rank, excluding boundary terminals and long-edge dummies.
+
+Every measured center label occupies one rectangle, including the text of an invisible link and of an invisible self-loop. Not exercised: such a
+label under `Placement::Grid`, which no product diagram produces.
 
 Spacing reservations are local: marker lengths belong to their terminal side, label extents to one selected rank gap, and container capacity to
 individual boundary sides. Multiple labels in one channel receive separate cross-flow slots. Asymmetric marker reservations shift the label carrier

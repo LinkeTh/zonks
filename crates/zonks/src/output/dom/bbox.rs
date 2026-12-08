@@ -22,23 +22,12 @@ impl Boxes {
         self.translate.insert(node, (x, y));
     }
 
-    /// [`Self::of`] as if `skip` were not drawn.
-    pub(crate) fn without(&self, dom: &Dom, node: NodeId, skip: NodeId) -> Option<Rect> {
-        self.of_skipping(dom, node, Some(skip))
-    }
-
     /// `node.getBBox()`: its own box, or its children's boxes (each moved by
     /// its translation) unioned in document order; `None` when empty.
+    /// Containers are walked on an explicit stack (each with its children's
+    /// union so far), so depth is not bounded by the call stack.
     pub(crate) fn of(&self, dom: &Dom, node: NodeId) -> Option<Rect> {
-        self.of_skipping(dom, node, None)
-    }
-
-    /// The box of `node` without `skip`. Containers are walked on an
-    /// explicit stack (each with its children's union so far), so depth is
-    /// not bounded by the call stack; children are unioned in document
-    /// order, each moved by its translation.
-    fn of_skipping(&self, dom: &Dom, node: NodeId, skip: Option<NodeId>) -> Option<Rect> {
-        if let Some(own) = self.own(dom, node, skip) {
+        if let Some(own) = self.own(dom, node) {
             return own;
         }
         let mut stack = vec![Container::new(dom, node)];
@@ -55,7 +44,7 @@ impl Boxes {
                 continue;
             };
             top.next += 1;
-            match self.own(dom, c, skip) {
+            match self.own(dom, c) {
                 Some(Some(b)) => top.add(self.moved(c, b)),
                 Some(None) => {}
                 None => stack.push(Container::new(dom, c)),
@@ -65,10 +54,7 @@ impl Boxes {
 
     /// A box `node` has without looking at its children (`Some(None)`:
     /// none), or `None` when its children's union is its box.
-    fn own(&self, dom: &Dom, node: NodeId, skip: Option<NodeId>) -> Option<Option<Rect>> {
-        if Some(node) == skip {
-            return Some(None);
-        }
+    fn own(&self, dom: &Dom, node: NodeId) -> Option<Option<Rect>> {
         if let Some(r) = self.leaf.get(&node) {
             return Some(Some(*r));
         }
@@ -87,7 +73,7 @@ impl Boxes {
     }
 }
 
-/// A container of [`Boxes::of_skipping`]'s walk: its children, the next one
+/// A container of [`Boxes::of`]'s walk: its children, the next one
 /// and the union of the boxes so far.
 struct Container<'d> {
     node: NodeId,

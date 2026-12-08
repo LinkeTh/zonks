@@ -1,5 +1,4 @@
 use zonks_flow::*;
-mod fixtures;
 
 fn flat() -> MeasuredGraph {
     let mut g = MeasuredGraph::default();
@@ -46,6 +45,31 @@ fn flat_layouts_preserve_arrows_loops_labels_and_parallel_edges() {
         assert!(result.scene.edges[6].points.first().unwrap() != result.scene.edges[6].points.last().unwrap());
         validate::scene(&graph, &options, &result.scene).unwrap();
     }
+}
+/// The base layout (`refinement` off) is valid in every direction; the
+/// option is serialized only when off.
+#[test]
+fn the_base_layout_is_valid_and_skips_the_quality_passes() {
+    for direction in [Direction::Down, Direction::Right] {
+        let graph = flat();
+        let refined = LayoutOptions {
+            direction,
+            ..Default::default()
+        };
+        let base = LayoutOptions {
+            refinement: false,
+            ..refined.clone()
+        };
+        let b = layout(LayoutRequest::new(&graph, &base)).unwrap();
+        validate::scene(&graph, &base, &b.scene).unwrap();
+    }
+    let text = |o: &LayoutOptions| serde_json::to_string(o).unwrap();
+    assert!(!text(&LayoutOptions::default()).contains("refinement"));
+    let base = LayoutOptions {
+        refinement: false,
+        ..Default::default()
+    };
+    assert!(!serde_json::from_str::<LayoutOptions>(&text(&base)).unwrap().refinement);
 }
 #[test]
 fn repeated_requests_are_byte_deterministic() {
@@ -96,12 +120,21 @@ fn span_beyond_the_supported_extent_is_invalid_input() {
         graph.add_node(Node::new(i), NodeMeasurement::new(i, 30.0, 20.0));
     }
     let mut e = Edge::new(0, Endpoint::Node(NodeId(0)), Endpoint::Node(NodeId(1)));
-    e.min_span = 1_000_000;
+    let source = SourceSpan { start: 5, end: 18 };
+    e.source_span = Some(source.clone());
     graph.add_edge(e, EdgeMeasurement::new(0));
-    assert!(matches!(
-        layout(LayoutRequest::new(&graph, &LayoutOptions::default())),
-        Err(LayoutError::InvalidInput(_))
-    ));
+    // The first span alone fits (the largest whose ranks fit, a rank pitch
+    // of the rank spacing and four clearances). Its endpoints and their
+    // spacing put it over the limit.
+    let o = LayoutOptions::default();
+    let fits = (validate::MAX_EXTENT / (o.rank_spacing + 4.0 * o.edge_clearance)).floor() as u32;
+    for span in [fits, 1_000_000] {
+        graph.semantic.edges[0].min_span = span;
+        assert!(matches!(
+            layout(LayoutRequest::new(&graph, &LayoutOptions::default())),
+            Err(LayoutError::InvalidInput(ds)) if ds.iter().any(|d| d.edge == Some(EdgeId(0)) && d.provenance.as_ref() == Some(&source))
+        ));
+    }
 }
 #[test]
 fn exhausted_budget_is_an_error_not_partial_geometry() {
@@ -184,26 +217,18 @@ fn a_lane_beyond_every_member_lies_in_the_scope() {
 
 #[test]
 fn a_complete_candidate_survives_later_quality_budget_exhaustion() {
-    // The candidates of this graph need different amounts of route search
-    // for the routes around its closed groups, so under a budget between
+    // The candidates of this graph (a captured suite case,
+    // `regressions/flowchart/fuzz-elk-random-357.mmd`, with its own options)
+    // need different amounts of route search, so under a budget between
     // their needs one runs out while another completes; which one runs out
-    // is not pinned. (Lanes and corridors route `dense-dag` and the labeled
-    // fixture without a search: only improvement probes search there, and
-    // those never run out.) The budget halves from the conservative first
-    // candidate's need until a candidate runs out. One more connector,
-    // from inside group 20 to inside group 30: ordered across the hierarchy,
-    // the fixture's own candidates route without a search.
-    let mut graph = fixtures::corpus()
-        .into_iter()
-        .find(|(name, _)| *name == "nested-mixed-directions")
-        .unwrap()
-        .1;
-    let id = graph.semantic.edges.len() as u32;
-    graph.add_edge(
-        Edge::new(id, Endpoint::Node(NodeId(0)), Endpoint::Node(NodeId(4))),
-        EdgeMeasurement::new(id),
-    );
-    let options = LayoutOptions::default();
+    // is not pinned. (The corpus fixtures route without a search: only
+    // improvement probes search there, and those never run out.) The budget
+    // halves from the conservative first candidate's need until a candidate
+    // runs out.
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/captures");
+    let read = |ext: &str| std::fs::read_to_string(format!("{dir}/fuzz-elk-random-357.{ext}.json")).unwrap();
+    let graph: MeasuredGraph = serde_json::from_str(&read("graph")).unwrap();
+    let options: LayoutOptions = serde_json::from_str(&read("options")).unwrap();
     let mut baseline = LayoutRequest::new(&graph, &options);
     baseline.budget.candidates = 1;
     baseline.budget.ordering_sweeps = 2;

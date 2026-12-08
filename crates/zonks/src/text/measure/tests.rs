@@ -141,7 +141,7 @@ fn line_boxes_grow_for_scripts_and_images() {
         margin_bottom: 0.0,
         paint: Paint::default(),
     };
-    let height = |b: HtmlBlock| super::html_blocks_box(book, &fonts, &[b], 1e6, 0.0).unwrap().1;
+    let height = |b: HtmlBlock| super::html::html_blocks_box(book, &fonts, &[b], 1e6, 0.0).unwrap().0.1;
     let plain = height(line(vec![("x", TextStyle::default())]));
     assert_eq!(plain, 24.0);
     let sup = TextStyle {
@@ -170,8 +170,9 @@ fn line_boxes_grow_for_scripts_and_images() {
     let below = descent + (24.0 - ascent - descent) / 2.0;
     assert!((tall - (50.0 + below)).abs() < 1e-9, "{tall}");
     // Its width is its own, not a glyph's.
-    let width = super::html_blocks_box(book, &fonts, &[line(vec![("\u{fffc}", image)])], 1e6, 0.0)
+    let width = super::html::html_blocks_box(book, &fonts, &[line(vec![("\u{fffc}", image)])], 1e6, 0.0)
         .unwrap()
+        .0
         .0;
     assert_eq!(width, 10.0);
 }

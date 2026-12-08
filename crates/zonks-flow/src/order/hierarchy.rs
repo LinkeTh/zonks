@@ -14,7 +14,7 @@
 //! ports free), the rest swept from one start around it without entering it; the
 //! trial stays where it lowers the summed score. Each scope then ends its
 //! reduction (`reduce::finish`) with its border ports held in their order.
-use super::reduce::{SWEEP_VERTICES, SweepState, finish, seed_order, seeds, sweep_indices, sweep_layer, sweep_limit};
+use super::reduce::{SWEEP_VERTICES, SweepState, finish, hierarchy_seeds, seed_order, start_ranks, sweep_indices, sweep_layer, sweep_limit};
 use super::*;
 
 /// One closed scope's layering in the hierarchy sweep.
@@ -38,13 +38,16 @@ struct State {
     st: SweepState,
     /// Each vertex's layer.
     layer_of: IxVec<VertexIx, LayerIx>,
+    /// The nest's linked children by layer, in `Nest::children` order: a child
+    /// stays in its layer as the sweep permutes the layer.
+    children_at: IxVec<LayerIx, Vec<(usize, VertexIx)>>,
 }
 
 /// One nest's layer orders.
 type Layers = IxVec<LayerIx, Vec<VertexIx>>;
 
 /// Every linked nest's layer orders by one sweep over its hierarchy from
-/// each start of a reduction (`reduce::seeds`; the best kept), each large
+/// each start of a hierarchy sweep (`reduce::hierarchy_seeds`; the best kept), each large
 /// child tried as a fixed block (`fix_children`), then the end of the
 /// reduction (`reduce::finish`) with its border ports in their swept order
 /// (hard precedence); the nests fixed as blocks. A hierarchy is a nest
@@ -59,7 +62,19 @@ pub(crate) fn hierarchy(nests: &mut [Nest], budget: WorkBudget) -> Result<Vec<us
         let scorer = Scorer::new(&nest.g)?;
         let st = SweepState::new(&scorer, &nest.g);
         let layer_of = nest.g.layer_index();
-        states.push(State { scorer, st, layer_of });
+        let mut children_at = IxVec::default();
+        if !nest.children.is_empty() {
+            children_at = IxVec::filled(nest.g.layers.len(), Vec::new());
+            for &(child, vertex) in &nest.children {
+                children_at[layer_of[vertex]].push((child, vertex));
+            }
+        }
+        states.push(State {
+            scorer,
+            st,
+            layer_of,
+            children_at,
+        });
     }
     let original: Vec<Layers> = nests.iter().map(|n| n.g.layers.clone()).collect();
     let roots: Vec<usize> = (0..nests.len())
@@ -149,8 +164,10 @@ fn summed(nests: &[Nest], states: &mut [State], members: &[usize]) -> f64 {
 }
 
 /// The best order of the hierarchy of `root` (its `members`) over the
-/// starts of a reduction (`reduce::seeds`), each from the `original`
-/// orders (the `frozen` nests keep theirs), and its summed score.
+/// starts of a hierarchy sweep (`reduce::hierarchy_seeds`), each from the `original`
+/// orders (the `frozen` nests keep theirs) and varied as a scope's own
+/// reduction varies it (`reduce::start_ranks` and the perturbation, see
+/// `reduce::HIERARCHY_RESTARTS`), and its summed score.
 fn starts(
     nests: &mut [Nest],
     states: &mut [State],
@@ -162,7 +179,7 @@ fn starts(
 ) -> Result<Option<(f64, Vec<Layers>)>, LayoutError> {
     let mut best: Option<(f64, Vec<Layers>)> = None;
     let vertices = members.iter().map(|&i| nests[i].g.nodes.len()).sum();
-    for seed in seeds(vertices) {
+    for (k, seed) in hierarchy_seeds().into_iter().enumerate() {
         for &i in members {
             if frozen(nests, fixed, i) {
                 continue;
@@ -177,6 +194,11 @@ fn starts(
             respect_precedence(g);
         }
         reset(nests, states, members);
+        // Each start varies as a scope's own reduction does
+        // (`reduce::start_ranks`, the perturbation from its seed).
+        for &i in members {
+            states[i].st.vary(start_ranks(k, seed), seed);
+        }
         let (score, layers) = sweeps(nests, states, root, members, vertices, fixed, budget)?;
         if best.as_ref().is_none_or(|b| score < b.0) {
             best = Some((score, layers));
@@ -337,7 +359,7 @@ struct Frame {
     at: usize,
     /// The linked children in layer `all[at]` (once it is sorted) and the
     /// next one to enter.
-    kids: Vec<usize>,
+    kids: Vec<(usize, VertexIx)>,
     kid: usize,
 }
 impl Frame {
@@ -370,7 +392,7 @@ fn pass(nests: &mut [Nest], states: &mut [State], root: usize, downward: bool, f
     let mut stack = vec![Frame::new(nests, root, downward)];
     while let Some(f) = stack.last_mut() {
         let i = f.i;
-        if let Some(&c) = f.kids.get(f.kid) {
+        if let Some(&(c, _)) = f.kids.get(f.kid) {
             f.kid += 1;
             if !fixed[c] {
                 enter(nests, states, c, downward);
@@ -381,16 +403,16 @@ fn pass(nests: &mut [Nest], states: &mut [State], root: usize, downward: bool, f
         if !f.kids.is_empty() {
             // The layer's children are swept.
             let li = f.all[f.at];
-            f.kids.clear();
-            f.kid = 0;
-            f.at += 1;
-            if child_ports(nests, states, i) {
+            if child_ports(nests, states, i, &f.kids) {
                 let State { scorer, st, .. } = &mut states[i];
                 scorer.reshift(&nests[i].g);
                 // The moved ports lie on links at this layer's children:
                 // only the windows the layer affects change.
                 st.cache.invalidate(scorer, li);
             }
+            f.kids.clear();
+            f.kid = 0;
+            f.at += 1;
             continue;
         }
         if let Some(&li) = f.all.get(f.at) {
@@ -399,12 +421,10 @@ fn pass(nests: &mut [Nest], states: &mut [State], root: usize, downward: bool, f
                 let State { scorer, st, .. } = &mut states[i];
                 sweep_layer(&mut nests[i].g, scorer, st, li, downward, true, ties.as_ref())?;
             }
-            let mut kids: Vec<(usize, VertexIx)> = (nests[i].children.iter())
-                .copied()
-                .filter(|&(_, v)| states[i].layer_of[v] == li)
-                .collect();
-            kids.sort_by_key(|&(_, v)| states[i].st.pos[v]);
-            f.kids = kids.into_iter().map(|(c, _)| c).collect();
+            if let Some(children) = states[i].children_at.get(li) {
+                f.kids.extend_from_slice(children);
+                f.kids.sort_by_key(|&(_, v)| states[i].st.pos[v]);
+            }
             if f.kids.is_empty() {
                 f.at += 1;
             }
@@ -489,12 +509,12 @@ pub(super) fn port_fraction(pos: usize, width: usize) -> f64 {
     (pos as f64 + 0.5) / width as f64
 }
 
-/// Nest `i`'s links at its linked children's border ports placed by the
-/// children's current port orders; whether any moved.
-fn child_ports(nests: &mut [Nest], states: &[State], i: usize) -> bool {
+/// Nest `i`'s links at the border ports of `children` (its linked children
+/// in one layer) placed by the children's current port orders; whether any
+/// moved.
+fn child_ports(nests: &mut [Nest], states: &[State], i: usize, children: &[(usize, VertexIx)]) -> bool {
     let mut moved = false;
-    for k in 0..nests[i].children.len() {
-        let c = nests[i].children[k].0;
+    for &(c, _) in children {
         for o in 0..nests[c].outer.len() {
             let (v, link, at_source) = nests[c].outer[o];
             let s = &states[c];

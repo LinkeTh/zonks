@@ -284,6 +284,16 @@ pub fn version() -> Value {
     })
 }
 
+/// The built-in theme names `config.theme` accepts.
+pub fn themes() -> Value {
+    json!(zonks::themes().collect::<Vec<_>>())
+}
+
+/// The look names `config.look` accepts, `default` first.
+pub fn looks() -> Value {
+    json!(zonks::looks().collect::<Vec<_>>())
+}
+
 /// An Iconify JSON icon set as a resolved pack registered under `name`
 /// (an entry of [`RenderOptions::icon_packs`]).
 pub fn icon_pack_from_iconify(name: &str, iconify_json: &str) -> Result<Value, Value> {
@@ -345,6 +355,23 @@ mod tests {
                 "diagram": null, "configured": [],
             })
         );
+    }
+
+    /// The lists name what the configuration accepts, each a working value.
+    #[test]
+    fn themes_and_looks_are_reported() {
+        let themes = themes();
+        let themes: Vec<&str> = themes.as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
+        assert_eq!(&themes[..2], ["zonks", "zonks-dark"]);
+        assert!(themes.contains(&"neo") && themes.contains(&"forest"));
+        let looks = looks();
+        let looks: Vec<&str> = looks.as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
+        assert_eq!(looks[0], "default");
+        assert_eq!(looks.len(), 10, "{looks:?}");
+        for look in looks {
+            let svg = render_json("flowchart LR\n  A --> B", &format!(r#"{{"config": {{"look": "{look}"}}}}"#)).unwrap();
+            assert!(svg.contains(&format!("data-look=\"{look}\"")), "{look}");
+        }
     }
 
     const NOW: i64 = 1_700_000_000_000;

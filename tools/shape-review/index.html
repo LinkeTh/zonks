@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#191c22">
+  <title>Shape review · zonks flow</title>
+  <link rel="icon" href="../playground/public/zonks-dragon.png">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="outlines.js"></script>
+  <script defer src="catalog.js"></script>
+  <script defer src="reshape.js"></script>
+  <script defer src="review.js"></script>
+</head>
+<body>
+  <a class="skip" href="#study">Skip to shape review</a>
+  <header class="topbar">
+    <div class="brand"><svg aria-hidden="true" viewBox="0 0 36 36"><rect width="36" height="36" rx="8" fill="#dcfa89"/><path d="M7 9h23L17 23h10l-2 5H5l14-15H7z" fill="#191c22"/></svg><b>zonks<span> flow</span></b></div>
+    <div class="tool-name">Shape studio</div>
+    <button id="export" class="export" disabled><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>Export picks</button>
+  </header>
+  <div class="workspace">
+    <aside aria-label="Shape library">
+      <div class="library-head"><h2>Shape library</h2><span id="total" class="count"></span></div>
+      <label class="search"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg><input id="filter" type="search" aria-label="Find a shape" placeholder="Find a shape…"></label>
+      <nav id="library" aria-label="Shape types"></nav>
+      <div class="progress-box"><div><strong>Review progress</strong><span id="progress-count"></span></div><progress id="progress" aria-label="Shapes reviewed"></progress></div>
+    </aside>
+    <main id="study" tabindex="-1">
+      <div class="intro">
+        <div><div class="breadcrumb">Shape review <span>/</span> <span id="group"></span></div>
+          <h1 id="title"></h1><p id="description"></p></div>
+        <div class="position"><button id="previous" class="step" aria-label="Previous shape">‹</button><span id="position"></span><button id="next" class="step" aria-label="Next shape">›</button></div>
+      </div>
+      <section class="preview" aria-labelledby="preview-title">
+        <div class="preview-bar"><h2 id="preview-title"><svg aria-hidden="true" viewBox="0 0 18 18"><path d="M2 7V2h5m4 0h5v5m0 4v5h-5m-4 0H2v-5"/></svg>Flow preview</h2>
+          <label class="preview-switch"><span class="sr">Preview drawing</span><select id="preview-choice"></select></label></div>
+        <div id="diagram"></div>
+        <div class="preview-foot"><span><i></i>Active shape</span><span id="study-id"></span></div>
+      </section>
+      <section class="candidates" aria-labelledby="candidates-title">
+        <div class="candidates-head"><h2 id="candidates-title">Design candidates</h2><button id="clear" hidden>Clear pick</button></div>
+        <p>Pick one direction for this shape.</p>
+        <div id="cards" role="radiogroup" aria-labelledby="candidates-title"></div>
+      </section>
+      <div id="save-message" role="status" aria-live="polite"></div>
+    </main>
+  </div>
+  <noscript>Enable JavaScript to compare and select prototypes.</noscript>
+</body>
+</html>

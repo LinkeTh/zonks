@@ -7,9 +7,6 @@ use serde_json::Value;
 
 impl Draw<'_> {
     pub(super) fn bands(&self, a: &RActor, footer: bool, actor_y: f64) -> Result<Option<Bands>> {
-        if !self.neo() {
-            return Ok(None);
-        }
         let text_height = match a.actor_text_height {
             Some(h) => h,
             None => self.dims(&a.description, &self.conf.actor_font)?.1,
@@ -93,9 +90,7 @@ impl Draw<'_> {
             // `actor.links != null`: always (an object).
             let id = self.actor_id("root-", self.actor_cnt);
             self.dom.attr(g, "id", id);
-            if self.neo() {
-                self.dom.attr(g, "data-look", "neo");
-            }
+            self.dom.attr(g, "data-look", "default");
         }
         g
     }

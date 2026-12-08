@@ -87,3 +87,26 @@ fn playground_palettes_use_the_ui_canvas_and_text() {
         assert_eq!(vars["darkMode"], name.ends_with("-dark"), "{name}");
     }
 }
+
+/// `setSiteConfig` feeds the variables `initialize` derived back in as
+/// overrides; without user overrides the site reuses them, which needs
+/// every built-in theme's variables to reproduce themselves.
+#[test]
+fn builtin_variables_are_their_own_fixed_point() {
+    for (name, ..) in super::THEMES {
+        let plain = theme(name, json!({}));
+        let again = theme(name, plain.clone());
+        assert_eq!(serde_json::to_string(&again).unwrap(), serde_json::to_string(&plain).unwrap(), "{name}");
+    }
+}
+
+/// The default theme's variables are read from the bundled configuration
+/// instead of derived, so both must agree.
+#[test]
+fn the_bundled_configuration_holds_the_default_variables() {
+    let derived = serde_json::to_string(&theme("default", json!({}))).unwrap();
+    let bundled = crate::config::default_value("themeVariables").unwrap();
+    assert_eq!(serde_json::to_string(bundled).unwrap(), derived);
+    let served = crate::theme::variables("default", None).unwrap().unwrap();
+    assert_eq!(serde_json::to_string(&served).unwrap(), derived);
+}

@@ -4,7 +4,6 @@
   "rank_spacing": 4.58343,
   "edge_clearance": 0.2180346,
   "component_spacing": 48.0,
-  "large_layout_connectors": 100,
   "lanes": false,
   "wrap_isolated": false,
   "nested_groups": true

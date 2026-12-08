@@ -51,7 +51,8 @@ export type ToWorker =
   | { type: 'iconPack'; reqId: number; name: string; iconify: string }
   | { type: 'removeIconPack'; reqId: number; name: string };
 
-export type ReadyInfo = { version: Version; fonts: Fonts } & (
+/** `themes` and `looks`: the names the engine's `config.theme` and `config.look` accept. */
+export type ReadyInfo = { version: Version; fonts: Fonts; themes: string[]; looks: string[] } & (
   | { native: true }
   | { native?: false; wasmBytes: number; fetchMs: number; compileMs: number }
 );

@@ -122,17 +122,12 @@ pub(crate) fn render(
         icons,
         merged_svg: false,
         stylesheet: None,
+        derived: None,
     };
     // `block.padding` (`getConfig()?.block?.padding`).
-    let padding = match cfg.pointer("/block/padding") {
-        None | Some(Value::Null) => 8.0,
-        Some(v) => v.as_f64().context("numeric block.padding")?,
-    };
+    let padding = crate::config::number_or(cfg.pointer("/block/padding"), 8.0);
     // `getNodeFromBlock`'s `padding ?? getConfig()?.block?.padding ?? 0`.
-    let node_padding = match cfg.pointer("/block/padding") {
-        None | Some(Value::Null) => 0.0,
-        Some(v) => v.as_f64().context("numeric block.padding")?,
-    };
+    let node_padding = crate::config::number_or(cfg.pointer("/block/padding"), 0.0);
     let look = cfg.get("look").cloned().unwrap_or(Value::Null);
     let mut tree = vec![];
     walk(&db, ROOT, &mut tree);
@@ -231,7 +226,6 @@ fn parse(code: &crate::config::Preprocessed, cfg: &Value) -> Result<BlockDb> {
         diagram_type == "block",
         "diagram type {diagram_type} is not rendered by the block renderer"
     );
-    ensure!(code.title.is_none(), "block diagram titles are not implemented");
     let db = parse_db_with(code, cfg)?;
     // `classDef default` styles every block through the stylesheet's
     // `.default` rule, which the measurement does not see.

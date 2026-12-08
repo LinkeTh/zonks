@@ -8,19 +8,20 @@ use std::hash::{Hash, Hasher};
 type Layers = IxVec<LayerIx, Vec<VertexIx>>;
 
 /// Crossing reductions of one layout by their whole input: candidates
-/// that differ only after the ordering (alignments; ordering options whose
+/// that differ only after the ordering (alignments; layerings whose
 /// median sweeps see the same input) reduce each input once. One entry per
 /// distinct reduction, dropped with the layout (`engine::component`).
 /// Entries are found by the input's hash in a map; only an entry under the
-/// same hash compares the whole input. Each entry keeps the work units its
-/// reduction charged ([`crate::meter`]): a hit charges them again, so the
-/// units do not depend on which candidate reduced first. Beside them, the
-/// scopes' rankings (`Ranks`), shared alike.
+/// same hash compares the whole input. A hit charges no work
+/// ([`crate::meter`]): the reduction was charged once, when it ran. Beside
+/// them, the scopes' rankings (`Ranks`), which keep their units: a ranking
+/// is charged at every use (`ranking::ranked`), since the one that made it
+/// may have run ahead, uncharged.
 #[derive(Default)]
 pub(crate) struct Orders {
     reduced: std::cell::RefCell<rustc_hash::FxHashMap<u64, Vec<OrderEntry>>>,
     /// The hierarchy sweeps (`hierarchy::hierarchy_traces`) alike, by
-    /// every nest's input: ordering options whose layerings come out alike
+    /// every nest's input: candidates whose layerings come out alike
     /// in every closed scope (often the dense and the plain one) sweep once.
     swept: std::cell::RefCell<rustc_hash::FxHashMap<u64, Vec<SweptEntry>>>,
     /// The scopes' rankings (`ranking::ranked`, and `ranking::ranks_ahead`
@@ -32,24 +33,21 @@ struct OrderEntry {
     layers: Layers,
     /// The reduced orders' `order::scored` crossings and detours.
     scored: (usize, usize),
-    units: u64,
 }
 /// A hierarchy sweep's input and result: per nest its layering (as an
 /// `OwnedInput`), parent, children and border ports (`order::Nest`), then
-/// every nest's swept orders and the units the sweep charged.
+/// every nest's swept orders.
 struct SweptEntry {
     nests: Vec<(OwnedInput, NestLinks)>,
     layers: Vec<Layers>,
-    units: u64,
 }
 /// A nest's links in its hierarchy: `order::Nest`'s parent, children and
 /// border ports.
 type NestLinks = (Option<usize>, Vec<(usize, VertexIx)>, Vec<(VertexIx, usize, bool)>);
 impl Orders {
     /// The hash of the hierarchy sweep's input (`nests` reduced with
-    /// `budget`) and its swept orders with the units the
-    /// sweep charged, if known.
-    pub(super) fn find_swept(&self, nests: &[crate::order::Nest], budget: WorkBudget) -> (u64, Option<(Vec<Layers>, u64)>) {
+    /// `budget`) and its swept orders, if known.
+    pub(super) fn find_swept(&self, nests: &[crate::order::Nest], budget: WorkBudget) -> (u64, Option<Vec<Layers>>) {
         fn input(n: &crate::order::Nest, budget: WorkBudget) -> OrderInput<'_> {
             OrderInput { layered: &n.g, budget }
         }
@@ -70,48 +68,43 @@ impl Orders {
                             .zip(nests)
                             .all(|((owned, links), n)| owned.view() == input(n) && links.0 == n.parent && links.1 == n.children && links.2 == n.outer)
                 })
-                .map(|e| (e.layers.clone(), e.units))
+                .map(|e| e.layers.clone())
         });
         (hash, found)
     }
     /// Records the hierarchy sweep of `nests` (their inputs as
-    /// `find_swept` hashed them, under `hash`) with its orders and units.
-    pub(super) fn insert_swept(&self, hash: u64, nests: &[crate::order::Nest], budget: WorkBudget, layers: Vec<Layers>, units: u64) {
-        let nests = (nests.iter())
-            .map(|n| {
-                let input = OrderInput { layered: &n.g, budget };
-                let links = (n.parent, n.children.clone(), n.outer.clone());
-                (input.owned(), links)
-            })
+    /// `find_swept` hashed them, under `hash`) with its orders.
+    pub(super) fn insert_swept(&self, hash: u64, nests: Vec<crate::order::Nest>, budget: WorkBudget, layers: Vec<Layers>) {
+        let nests = nests
+            .into_iter()
+            .map(|n| (OwnedInput { layered: n.g, budget }, (n.parent, n.children, n.outer)))
             .collect();
-        let entry = SweptEntry { nests, layers, units };
+        let entry = SweptEntry { nests, layers };
         self.swept.borrow_mut().entry(hash).or_default().push(entry);
     }
     /// The hash of `input` and the layers reduced from it with their
-    /// `order::scored` counts and the units the reduction charged, if known.
+    /// `order::scored` counts, if known.
     #[expect(clippy::type_complexity)]
-    pub(super) fn find(&self, input: &OrderInput<'_>) -> (u64, Option<(Layers, (usize, usize), u64)>) {
+    pub(super) fn find(&self, input: &OrderInput<'_>) -> (u64, Option<(Layers, (usize, usize))>) {
         let mut hasher = rustc_hash::FxHasher::default();
         input.hash(&mut hasher);
         let hash = hasher.finish();
-        let found = self.reduced.borrow().get(&hash).and_then(|entries| {
-            entries
-                .iter()
-                .find(|e| e.input.view() == *input)
-                .map(|e| (e.layers.clone(), e.scored, e.units))
-        });
+        let found = self
+            .reduced
+            .borrow()
+            .get(&hash)
+            .and_then(|entries| entries.iter().find(|e| e.input.view() == *input).map(|e| (e.layers.clone(), e.scored)));
         (hash, found)
     }
     /// Records the layers reduced from `input` (with its hash from `find`;
-    /// the input as `OrderInput::owned` took it before the reduction), their
-    /// `order::scored` counts and the units the reduction charged.
-    pub(super) fn insert(&self, hash: u64, input: OwnedInput, layers: Layers, scored: (usize, usize), units: u64) {
-        self.reduced.borrow_mut().entry(hash).or_default().push(OrderEntry {
-            input,
-            layers,
-            scored,
-            units,
-        });
+    /// the input as `OrderInput::owned` took it before the reduction) and their
+    /// `order::scored` counts.
+    pub(super) fn insert(&self, hash: u64, input: OwnedInput, layers: Layers, scored: (usize, usize)) {
+        self.reduced
+            .borrow_mut()
+            .entry(hash)
+            .or_default()
+            .push(OrderEntry { input, layers, scored });
     }
     #[cfg(test)]
     pub fn len(&self) -> usize {
@@ -173,8 +166,8 @@ impl Ranks {
     }
 }
 
-/// Everything `order::reduce` reads: the layering (including its `large`
-/// screening flag) and the budget; a candidate's `Variant` only shapes the
+/// Everything `order::reduce` reads: the layering (without the
+/// vertices' sizes: `node`) and the budget; a candidate's `Variant` only shapes the
 /// layering. Inputs are equal when every value is identical (an `f64` by
 /// its bits), so equal inputs reduce alike.
 #[derive(Clone, Copy)]
@@ -204,14 +197,13 @@ impl OwnedInput {
     }
 }
 
-/// Exact (bit) views of the input's parts.
-fn node(n: &WorkNode) -> (u64, u64, i64, Option<usize>) {
-    let WorkNode {
-        size: Size { width, height },
-        rank,
-        original,
-    } = *n;
-    (width.to_bits(), height.to_bits(), rank, original)
+/// Exact (bit) views of the input's parts. A vertex's size is left out:
+/// the crossing reduction and the hierarchy sweep read no size (a closed
+/// child's is unknown where its parent is ordered before it is placed:
+/// `hierarchy::hierarchy_traces`).
+fn node(n: &WorkNode) -> (i64, Option<usize>) {
+    let WorkNode { size: _, rank, original } = *n;
+    (rank, original)
 }
 fn link(l: &Link) -> (VertexIx, VertexIx, EdgeId, u64, u64, Option<u64>, Option<u64>) {
     let Link {
@@ -260,10 +252,9 @@ impl Hash for OrderInput<'_> {
             border,
             separation: separations,
             transits,
-            transit_gaps,
             line_room,
             ports,
-            large,
+            held_ports: _,
             lanes,
         } = self.layered;
         hash_all(state, nodes.iter().map(node));
@@ -277,14 +268,12 @@ impl Hash for OrderInput<'_> {
         border.hash(state);
         hash_all(state, separations.iter().map(separation));
         transits.hash(state);
-        transit_gaps.as_ref().map(pair).hash(state);
         hash_all(state, line_room.iter().map(|x| x.to_bits()));
         // Only a layering with border ports hashes them (their length
         // first), so layerings without keep the hash stream they had.
         if !ports.is_empty() {
             ports.hash(state);
         }
-        large.hash(state);
         lanes.hash(state);
         self.budget.hash(state);
     }
@@ -303,10 +292,9 @@ impl PartialEq for OrderInput<'_> {
             border,
             separation: separations,
             transits,
-            transit_gaps,
             line_room,
             ports,
-            large,
+            held_ports: _,
             lanes,
         } = self.layered;
         let o = other.layered;
@@ -321,22 +309,10 @@ impl PartialEq for OrderInput<'_> {
             && *border == o.border
             && separations.iter().map(separation).eq(o.separation.iter().map(separation))
             && *transits == o.transits
-            && transit_gaps.as_ref().map(pair) == o.transit_gaps.as_ref().map(pair)
             && line_room.iter().map(|x| x.to_bits()).eq(o.line_room.iter().map(|x| x.to_bits()))
             && *ports == o.ports
-            && *large == o.large
             && *lanes == o.lanes
             && self.budget == other.budget
     }
 }
 impl Eq for OrderInput<'_> {}
-
-/// Whether two layerings are the same, orders included (every value
-/// identical, an `f64` by its bits; `OrderInput`'s equality).
-pub(crate) fn same_layered(a: &Layered, b: &Layered) -> bool {
-    let view = |layered| OrderInput {
-        layered,
-        budget: WorkBudget::default(),
-    };
-    view(a) == view(b)
-}

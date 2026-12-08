@@ -11,10 +11,11 @@ use crate::routing::stairs::Stairs;
 const MAX_TESTS: usize = 1_000_000;
 
 pub(super) fn finish(graph: &MeasuredGraph, options: &LayoutOptions, scene: &mut LayoutScene, m: &mut QualityMetrics) -> Result<(), LayoutError> {
-    if m.crossings == 0 && m.bends < 4 {
+    // The base exchanges only, where the drawing crosses.
+    if m.crossings == 0 && (m.bends < 4 || !options.refinement) {
         return Ok(());
     }
-    let changed = meter::optional(Stage::Improvement, 0, || {
+    let changed = meter::optional(Stage::Improvement, || {
         // When the drawing has crossings, the original exchange gets the
         // budget first. Otherwise check for an eligible turn before building
         // the semantic and portal indexes.
@@ -27,14 +28,18 @@ pub(super) fn finish(graph: &MeasuredGraph, options: &LayoutOptions, scene: &mut
         } else {
             None
         };
-        improved(graph, options, scene, m.crossings, fans)
+        let Some((trial, quality, exchanged)) = improved(graph, options, scene, m.crossings, fans)? else {
+            return Ok::<_, LayoutError>(None);
+        };
+        // An exchange has to make the drawing better. A split of a common
+        // turn moves one track by a clearance, which the selection order
+        // does not see: it is kept unless the drawing gets worse.
+        let cmp = crate::select::compare(&trial, &quality, scene, m)?;
+        Ok((cmp.is_lt() || (!exchanged && cmp.is_eq())).then_some((trial, quality)))
     })?;
-    if let Some(Ok(Some((new, quality)))) = changed
-        && quality.crossings <= m.crossings
-        && quality.bends <= m.bends
-        && quality.route_length <= m.route_length + EPSILON
-    {
+    if let Some(Ok(Some((new, quality)))) = changed {
         *scene = new;
+        m.area = quality.area;
         m.crossings = quality.crossings;
         m.bends = quality.bends;
         m.route_length = quality.route_length;
@@ -68,7 +73,7 @@ fn improved(
     scene: &LayoutScene,
     crossings: usize,
     fans: Option<Vec<(usize, usize, bool)>>,
-) -> Result<Option<(LayoutScene, QualityMetrics)>, LayoutError> {
+) -> Result<Option<(LayoutScene, QualityMetrics, bool)>, LayoutError> {
     let setup = meter::count_units([
         graph.semantic.nodes.len(),
         graph.semantic.edges.len(),
@@ -154,7 +159,7 @@ fn improved(
         }
     }
     let exchanged = result.is_some();
-    if !exchanged {
+    if !exchanged && options.refinement {
         let fans = match fans {
             Some(fans) => fans,
             None => merged_turns(scene)?,
@@ -173,7 +178,7 @@ fn improved(
     }
     // Inspect the remaining detours on the finished drawing, after candidate
     // selection. A rejected trial leaves the selected geometry intact.
-    if result.is_none() && crossings > 0 && options.placement == Placement::Layered && options.nested() {
+    if result.is_none() && options.refinement && crossings > 0 && options.placement == Placement::Layered && options.nested() {
         let mut stairs = None;
         for (k, route) in scene.edges.iter().enumerate() {
             let Some(portals) = drawing.portals.get(&route.id) else { continue };
@@ -223,7 +228,7 @@ fn improved(
     }
     let mut quality = QualityMetrics::default();
     engine::measure(&result, &mut quality)?;
-    Ok((!exchanged || quality.crossings < crossings).then_some((result, quality)))
+    Ok(Some((result, quality, exchanged)))
 }
 
 /// Exchange the approaches to two elbows. Each keeps the line leading to

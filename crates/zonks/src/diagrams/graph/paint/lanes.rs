@@ -1,8 +1,8 @@
 //! Swimlane lanes and use-case system boundaries.
+use super::Painting;
 use super::clusters::rotated_minus_90;
 use super::labels::append_html_label;
 use super::nodes::color_slot_id;
-use super::{Painting, append_sketch, style_sketch_paths};
 use crate::output::dom::bbox::grow;
 use crate::output::dom::{Dom, NodeId};
 use crate::svg::Bounds as Rect;
@@ -10,40 +10,6 @@ use crate::svg::common::number as n;
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 use zonks_num::math::max as js_max;
-
-/// A lane's body or title band, computed before its group is written.
-enum Band {
-    /// A handDrawn roughjs rectangle in a group with the class; the
-    /// title's paths take the background and border styles.
-    Sketch {
-        class: &'static str,
-        paths: Vec<crate::svg::sketch::SketchPath>,
-        styles: Option<[String; 2]>,
-    },
-    /// A `<rect>`'s attributes.
-    Rect(Vec<(&'static str, String)>),
-}
-
-impl Band {
-    fn append(self, dom: &mut Dom, parent: NodeId) -> Result<()> {
-        match self {
-            Band::Sketch { class, paths, styles } => {
-                let (g, paths) = append_sketch(dom, parent, &paths);
-                dom.attr(g, "class", class);
-                if let Some([background, border]) = &styles {
-                    style_sketch_paths(dom, &paths, &[background, border], "swimlane")?;
-                }
-            }
-            Band::Rect(attrs) => {
-                let rect = dom.append(parent, "rect");
-                for (name, value) in attrs {
-                    dom.attr(rect, name, value);
-                }
-            }
-        }
-        Ok(())
-    }
-}
 
 /// The `swimlane` cluster shape (`clusters/swimlane.js`): a body and a
 /// title band (on top, or a vertical strip on the left for LR lanes) and
@@ -56,12 +22,10 @@ pub(super) fn swimlane_lane(dom: &mut Dom, parent: NodeId, bbox: &mut Option<Rec
         .and_then(|s| s.lanes.get(i).cloned().flatten())
         .context("swimlane lanes outside the swimlane layout are not implemented")?;
     let look = node.look.as_ref().and_then(Value::as_str);
-    let hand_drawn = look == Some("handDrawn");
     let theme = &p.config["themeVariables"];
     let fill = theme["clusterBkg"].as_str().context("themeVariables.clusterBkg")?;
     let stroke = theme["clusterBorder"].as_str().context("themeVariables.clusterBorder")?;
-    crate::diagrams::graph::measure::check_label_styles(node.css_styles.iter().flatten().chain(&node.css_compiled_styles))?;
-    let (label_styles, node_styles) = crate::diagrams::graph::measure::styles_to_strings(node);
+    let (_, node_styles) = crate::diagrams::graph::measure::styles_to_strings(node);
     // `createText(labelEl, node.label, {isNode: true, width: node.width})`,
     // measured unwrapped for the layout.
     let label = match lane.title.clone() {
@@ -87,28 +51,9 @@ pub(super) fn swimlane_lane(dom: &mut Dom, parent: NodeId, bbox: &mut Option<Rec
     let content_top = lane.content_top.unwrap_or(lane_top + height / 3.0);
     let title_padding = if lr { 4.0 } else { 0.0 };
     let desired = bh + 2.0 * title_padding;
-    // `rc.rectangle(x, y, w, h, userNodeOverrides(node, {roughness: 0.7,
-    // fill, stroke, seed, fillWeight?}))` in a group with the class; the
-    // title's hachure takes the background styles (`fill` read as
-    // `stroke`), its outline the border styles.
-    let rough = |class: &'static str, x: f64, y: f64, w: f64, h: f64, fill: &str, weight: f64| -> Result<(Band, Rect)> {
-        let mut paint = crate::diagrams::graph::measure::rough_paint(p.config, node)?;
-        paint.roughness = 0.7;
-        paint.fill = fill.to_owned();
-        paint.stroke = stroke.to_owned();
-        let (paths, b) = crate::diagrams::graph::measure::sketch_paths_weighted(crate::svg::sketch::Shape::Rectangle([x, y, w, h]), &paint, weight)?;
-        let styles = (class == "swimlane-title").then(|| {
-            let (border, background) = crate::diagrams::graph::measure::border_and_background_styles(node);
-            [background.join(";").replacen("fill", "stroke", 1), border.join(";")]
-        });
-        Ok((Band::Sketch { class, paths, styles }, b))
-    };
-    let rect = |class: &'static str, x: f64, y: f64, w: f64, h: f64, fill: &str, weight: f64| -> Result<(Band, Rect)> {
-        if hand_drawn {
-            return rough(class, x, y, w, h, fill, weight);
-        }
-        Ok((
-            Band::Rect(vec![
+    let rect = |class: &'static str, x: f64, y: f64, w: f64, h: f64, fill: &str| -> (Vec<(&'static str, String)>, Rect) {
+        (
+            vec![
                 ("class", class.into()),
                 ("style", node_styles.clone()),
                 ("x", n(x)),
@@ -117,9 +62,9 @@ pub(super) fn swimlane_lane(dom: &mut Dom, parent: NodeId, bbox: &mut Option<Rec
                 ("height", n(h)),
                 ("fill", fill.into()),
                 ("stroke", stroke.into()),
-            ]),
+            ],
             Rect { x, y, w, h },
-        ))
+        )
     };
     let ((body, body_box), (title, title_rect_box), transform, label_box) = if lr {
         let title_width = js_max(desired, bh + 2.0 * title_padding);
@@ -128,9 +73,8 @@ pub(super) fn swimlane_lane(dom: &mut Dom, parent: NodeId, bbox: &mut Option<Rec
         let (cx, cy) = (lane_left + title_width / 2.0, placed.y);
         let local = title_box.translated(-bw / 2.0, -bh / 2.0);
         (
-            rect("swimlane-body", body_x, lane_top, body_width, height, "none", 1.5)?,
-            // The LR title keeps roughjs's fill weight.
-            rect("swimlane-title", lane_left, lane_top, title_width, height, fill, 1.5)?,
+            rect("swimlane-body", body_x, lane_top, body_width, height, "none"),
+            rect("swimlane-title", lane_left, lane_top, title_width, height, fill),
             format!(
                 "translate({}, {}) rotate(-90) translate({}, {})",
                 n(cx),
@@ -148,8 +92,8 @@ pub(super) fn swimlane_lane(dom: &mut Dom, parent: NodeId, bbox: &mut Option<Rec
         let x = placed.x - width / 2.0;
         let (lx, ly) = (placed.title_centre() - bw / 2.0, lane_top + (title_height - bh) / 2.0);
         (
-            rect("swimlane-body", x, body_y, width, content_height, "none", 1.5)?,
-            rect("swimlane-title", x, lane_top, width, title_height, fill, 3.0)?,
+            rect("swimlane-body", x, body_y, width, content_height, "none"),
+            rect("swimlane-title", x, lane_top, width, title_height, fill),
             format!("translate({}, {})", n(lx), n(ly)),
             title_box.translated(lx, ly),
         )
@@ -179,11 +123,14 @@ pub(super) fn swimlane_lane(dom: &mut Dom, parent: NodeId, bbox: &mut Option<Rec
     if let Some(color) = color_slot_id(p.config, node.color_index) {
         dom.attr(g, "data-color-id", color);
     }
-    body.append(dom, g)?;
-    title.append(dom, g)?;
+    for band in [body, title] {
+        let rect = dom.append(g, "rect");
+        for (name, value) in band {
+            dom.attr(rect, name, value);
+        }
+    }
     let title_group = dom.append_with(g, "g", &[("class", "cluster-label swimlane-label"), ("transform", &transform)]);
     append_html_label(dom, title_group, &label, "nodeLabel", crate::output::svg_text::Background::None, "")?;
-    ensure!(label_styles.is_empty(), "styled HTML swimlane titles are not implemented");
     let mut local = None;
     grow(&mut local, body_box);
     grow(&mut local, title_rect_box);
@@ -198,37 +145,7 @@ pub(super) fn usecase_boundary(dom: &mut Dom, parent: NodeId, bbox: &mut Option<
     let node = &p.data.nodes[i];
     let placed = &p.nodes[i];
     let look = node.look.as_ref().and_then(Value::as_str).unwrap_or("");
-    // `userNodeOverrides(node, { fill: stylesMap fill || clusterBkg, stroke:
-    // stylesMap stroke || clusterBorder, strokeWidth: stylesMap stroke-width
-    // || 1, seed: handDrawnSeed })` under the handDrawn look.
-    let paint = if look == "handDrawn" {
-        let styles = crate::diagrams::graph::measure::styles_map(node);
-        let style = |key: &str| styles.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone()).filter(|v| !v.is_empty());
-        let theme = &p.config["themeVariables"];
-        let theme_color = |key: &str| -> Result<String> { Ok(theme[key].as_str().with_context(|| format!("themeVariables.{key}"))?.to_owned()) };
-        let mut paint = crate::diagrams::graph::measure::rough_paint(p.config, node)?;
-        paint.fill = match style("fill") {
-            Some(fill) => fill,
-            None => theme_color("clusterBkg")?,
-        };
-        paint.stroke = match style("stroke") {
-            Some(stroke) => stroke,
-            None => theme_color("clusterBorder")?,
-        };
-        if style("stroke-width").is_none() {
-            paint.width = 1.0;
-        }
-        ensure!(
-            !paint.fill.is_empty() && !paint.stroke.is_empty(),
-            "handDrawn use-case boundaries with an empty fill or stroke are not implemented"
-        );
-        Some(paint)
-    } else {
-        None
-    };
-    crate::diagrams::graph::measure::check_label_styles(node.css_styles.iter().flatten().chain(&node.css_compiled_styles))?;
-    let (label_styles, node_styles) = crate::diagrams::graph::measure::styles_to_strings(node);
-    ensure!(label_styles.is_empty(), "styled use-case boundary titles are not implemented");
+    let (_, node_styles) = crate::diagrams::graph::measure::styles_to_strings(node);
     // `createText(labelEl, node.label, { isNode: true })`: markdown at the
     // default width.
     ensure!(!node.label.is_empty(), "untitled use-case boundaries are not painted yet");
@@ -276,13 +193,8 @@ pub(super) fn usecase_boundary(dom: &mut Dom, parent: NodeId, bbox: &mut Option<
     if let Some(color) = color_slot_id(p.config, node.color_index) {
         dom.attr(g, "data-color-id", color);
     }
-    // A `<rect>`, or `rc.rectangle` with only the class; its box.
-    let rect = |dom: &mut Dom, class: &str, ry: f64, w: f64, h: f64| -> Result<Rect> {
-        if let Some(paint) = &paint {
-            let (paths, b) = crate::diagrams::graph::measure::sketch_paths_weighted(crate::svg::sketch::Shape::Rectangle([x, ry, w, h]), paint, 1.5)?;
-            crate::diagrams::graph::measure::sketch_into(dom, g, &paths, &[("class", Some(class))], None);
-            return Ok(b);
-        }
+    // A `<rect>`; its box.
+    let rect = |dom: &mut Dom, class: &str, ry: f64, w: f64, h: f64| -> Rect {
         dom.append_with(
             g,
             "rect",
@@ -295,16 +207,15 @@ pub(super) fn usecase_boundary(dom: &mut Dom, parent: NodeId, bbox: &mut Option<
                 ("height", &n(h)),
             ],
         );
-        Ok(Rect { x, y: ry, w, h })
+        Rect { x, y: ry, w, h }
     };
     let mut local_box = None;
-    // Mermaid draws the body first (each drawing restarts the seeded
-    // stream) and inserts the tab before it.
+    // The tab goes before the body.
     if package {
-        let tab = rect(dom, "boundary-tab system-boundary-package-tab label-container", y, tab_width, tab_height)?;
+        let tab = rect(dom, "boundary-tab system-boundary-package-tab label-container", y, tab_width, tab_height);
         grow(&mut local_box, tab);
     }
-    let body = rect(dom, "boundary-body label-container", y + tab_height, width, height - tab_height)?;
+    let body = rect(dom, "boundary-body label-container", y + tab_height, width, height - tab_height);
     grow(&mut local_box, body);
     let title = dom.append_with(
         g,

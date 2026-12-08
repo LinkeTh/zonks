@@ -151,7 +151,6 @@ keys! {
     LABEL_COLOR = "labelColor",
     LABEL_TEXT_COLOR = "labelTextColor",
     LINE_COLOR = "lineColor",
-    LOOK = "look",
     LOOP_TEXT_COLOR = "loopTextColor",
     MAIN_BKG = "mainBkg",
     MAIN_CONTRAST_COLOR = "mainContrastColor",

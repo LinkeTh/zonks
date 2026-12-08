@@ -53,13 +53,25 @@ pub(crate) type StyleKey = (JsonText, &'static str, Vec<ClassDef>, String);
 
 /// A JSON value as a key that stands for its compact text: equal when the
 /// texts are (same key order, numbers of the same spelling), hashed
-/// without writing the text. The value is shared, not copied.
+/// without writing the text. The value is shared, not copied; its hash is
+/// computed once, so a key kept with the value hashes in constant time.
 #[derive(Clone, Debug)]
-pub(crate) struct JsonText(pub(crate) std::sync::Arc<Value>);
+pub(crate) struct JsonText {
+    pub(crate) value: Arc<Value>,
+    hash: u64,
+}
+
+impl JsonText {
+    pub(crate) fn new(value: Arc<Value>) -> Self {
+        use std::hash::BuildHasher;
+        let hash = rustc_hash::FxBuildHasher.hash_one(Text(&value));
+        Self { value, hash }
+    }
+}
 
 impl PartialEq for JsonText {
     fn eq(&self, other: &Self) -> bool {
-        std::sync::Arc::ptr_eq(&self.0, &other.0) || same_text(&self.0, &other.0)
+        Arc::ptr_eq(&self.value, &other.value) || (self.hash == other.hash && same_text(&self.value, &other.value))
     }
 }
 
@@ -67,12 +79,21 @@ impl Eq for JsonText {}
 
 impl Hash for JsonText {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        hash_text(&self.0, state);
+        state.write_u64(self.hash);
+    }
+}
+
+/// A borrowed value hashed by its text ([`hash_text`]).
+struct Text<'a>(&'a Value);
+
+impl Hash for Text<'_> {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        hash_text(self.0, state);
     }
 }
 
 /// Whether `a` and `b` serialize to the same compact JSON text.
-fn same_text(a: &Value, b: &Value) -> bool {
+pub(crate) fn same_text(a: &Value, b: &Value) -> bool {
     match (a, b) {
         (Value::Null, Value::Null) => true,
         (Value::Bool(x), Value::Bool(y)) => x == y,
@@ -178,6 +199,11 @@ impl Caches {
     /// Lookup with borrowed text. Only a newly cached run owns its key.
     pub(crate) fn shaped(&self, face: FaceKey, text: &str) -> Option<Arc<[FontRun]>> {
         self.runs.map.borrow().get(&(face, Cow::Borrowed(text))).cloned()
+    }
+
+    /// Whether the budget keeps anything (0 keeps nothing).
+    pub(crate) fn keeps(&self) -> bool {
+        self.budget > 0
     }
 
     /// The estimated bytes held.

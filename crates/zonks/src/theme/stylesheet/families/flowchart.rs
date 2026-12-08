@@ -1,6 +1,6 @@
 //! `diagrams/flowchart/styles.ts` (also the `flowchart-elk` and `swimlane`
 //! diagrams, `diagrams/swimlanes/styles.ts` adding the lane rules).
-use super::palette::{color_slot_count, is_color_theme, palette, safe_look};
+use super::palette::{color_slot_count, is_color_theme, palette};
 use super::{ICON_STYLES, Options, Res, Sheet};
 use crate::theme::khroma;
 use crate::theme::vars::key as K;
@@ -19,9 +19,9 @@ pub(super) fn styles(s: &mut Sheet, o: &Options) -> Res<()> {
 .cluster-label span p{background-color:transparent;}
 .label text,span{fill:${text};color:${text};}
 .node rect,.node circle,.node ellipse,.node polygon,.node path{fill:${mainBkg};stroke:${nodeBorder};stroke-width:${nodeStroke}px;}
-.rough-node .label text,.node .label text,.image-shape .label,.icon-shape .label{text-anchor:middle;}
+.node .label text,.image-shape .label,.icon-shape .label{text-anchor:middle;}
 .node .katex path{fill:#000;stroke:#000;stroke-width:1px;}
-.rough-node .label,.node .label,.image-shape .label,.icon-shape .label{text-align:center;}
+.node .label,.image-shape .label,.icon-shape .label{text-align:center;}
 .node.clickable{cursor:pointer;}
 .root .anchor path{fill:${lineColor}!important;stroke-width:0;stroke:${lineColor};}
 .arrowheadPath{fill:${arrowheadColor};}
@@ -60,7 +60,7 @@ pub(super) fn swimlane(s: &mut Sheet, o: &Options) -> Res<()> {
     s.template(
         r#"
 .swimlane.cluster:not([data-color-id]) rect{stroke:${clusterBorder}!important;}
-[data-look="neo"].cluster rect{filter:none;}
+[data-look].cluster rect{filter:none;}
 "#,
         o,
         &[],
@@ -75,35 +75,34 @@ pub(super) fn fade(color: &str, opacity: f64) -> Res<String> {
 
 /// A palette slot's rules (`genColor`) with a lane fill.
 const SLOT_RULES_FILLED: &str = r#"
-[data-look="${look}"][data-color-id="color-${i}"].cluster:not(.swimlane) rect{stroke:${color};fill:${fill};}
-[data-look="${look}"][data-color-id="color-${i}"].cluster:not(.swimlane) path{stroke:${color};fill:${fill};}
-[data-look="${look}"][data-color-id="color-${i}"].swimlane.cluster rect.swimlane-title,[data-look="${look}"][data-color-id="color-${i}"].swimlane.cluster rect.swimlane-body{stroke:${color};fill:${fill};}
-[data-look="${look}"][data-color-id="color-${i}"].swimlane.cluster .swimlane-title path:nth-of-type(2),[data-look="${look}"][data-color-id="color-${i}"].swimlane.cluster .swimlane-body path:nth-of-type(2){stroke:${color};}
-[data-look="${look}"][data-color-id="color-${i}"].swimlane.cluster .swimlane-title path:first-of-type,[data-look="${look}"][data-color-id="color-${i}"].swimlane.cluster .swimlane-body path:first-of-type{stroke:${fill};}
-[data-look="${look}"][data-color-id="color-${i}"].node .collapsed-group,[data-look="${look}"][data-color-id="color-${i}"].rough-node .collapsed-group,[data-look="${look}"][data-color-id="color-${i}"].node .collapsed-group path,[data-look="${look}"][data-color-id="color-${i}"].rough-node .collapsed-group path{stroke:${color};fill:${fill};}
-[data-look="${look}"][data-color-id="color-${i}"].node .collapsed-indicator,[data-look="${look}"][data-color-id="color-${i}"].rough-node .collapsed-indicator{fill:${color};}
-[data-look="${look}"][data-color-id="color-${i}"].node .collapsed-separator,[data-look="${look}"][data-color-id="color-${i}"].rough-node .collapsed-separator{stroke:${color};}
+[data-look][data-color-id="color-${i}"].cluster:not(.swimlane) rect{stroke:${color};fill:${fill};}
+[data-look][data-color-id="color-${i}"].cluster:not(.swimlane) path{stroke:${color};fill:${fill};}
+[data-look][data-color-id="color-${i}"].swimlane.cluster rect.swimlane-title,[data-look][data-color-id="color-${i}"].swimlane.cluster rect.swimlane-body{stroke:${color};fill:${fill};}
+[data-look][data-color-id="color-${i}"].swimlane.cluster .swimlane-title path:nth-of-type(2),[data-look][data-color-id="color-${i}"].swimlane.cluster .swimlane-body path:nth-of-type(2){stroke:${color};}
+[data-look][data-color-id="color-${i}"].swimlane.cluster .swimlane-title path:first-of-type,[data-look][data-color-id="color-${i}"].swimlane.cluster .swimlane-body path:first-of-type{stroke:${fill};}
+[data-look][data-color-id="color-${i}"].node .collapsed-group,[data-look][data-color-id="color-${i}"].node .collapsed-group path{stroke:${color};fill:${fill};}
+[data-look][data-color-id="color-${i}"].node .collapsed-indicator{fill:${color};}
+[data-look][data-color-id="color-${i}"].node .collapsed-separator{stroke:${color};}
 "#;
 
 /// A palette slot's rules (`genColor`) without lane fills.
 const SLOT_RULES: &str = r#"
-[data-look="${look}"][data-color-id="color-${i}"].cluster:not(.swimlane) rect{stroke:${color};}
-[data-look="${look}"][data-color-id="color-${i}"].cluster:not(.swimlane) path{stroke:${color};}
-[data-look="${look}"][data-color-id="color-${i}"].swimlane.cluster rect.swimlane-title,[data-look="${look}"][data-color-id="color-${i}"].swimlane.cluster rect.swimlane-body{stroke:${color};}
-[data-look="${look}"][data-color-id="color-${i}"].swimlane.cluster .swimlane-title path:nth-of-type(2),[data-look="${look}"][data-color-id="color-${i}"].swimlane.cluster .swimlane-body path:nth-of-type(2){stroke:${color};}
-[data-look="${look}"][data-color-id="color-${i}"].node .collapsed-group,[data-look="${look}"][data-color-id="color-${i}"].rough-node .collapsed-group,[data-look="${look}"][data-color-id="color-${i}"].node .collapsed-group path,[data-look="${look}"][data-color-id="color-${i}"].rough-node .collapsed-group path{stroke:${color};}
-[data-look="${look}"][data-color-id="color-${i}"].node .collapsed-indicator,[data-look="${look}"][data-color-id="color-${i}"].rough-node .collapsed-indicator{fill:${color};}
-[data-look="${look}"][data-color-id="color-${i}"].node .collapsed-separator,[data-look="${look}"][data-color-id="color-${i}"].rough-node .collapsed-separator{stroke:${color};}
+[data-look][data-color-id="color-${i}"].cluster:not(.swimlane) rect{stroke:${color};}
+[data-look][data-color-id="color-${i}"].cluster:not(.swimlane) path{stroke:${color};}
+[data-look][data-color-id="color-${i}"].swimlane.cluster rect.swimlane-title,[data-look][data-color-id="color-${i}"].swimlane.cluster rect.swimlane-body{stroke:${color};}
+[data-look][data-color-id="color-${i}"].swimlane.cluster .swimlane-title path:nth-of-type(2),[data-look][data-color-id="color-${i}"].swimlane.cluster .swimlane-body path:nth-of-type(2){stroke:${color};}
+[data-look][data-color-id="color-${i}"].node .collapsed-group,[data-look][data-color-id="color-${i}"].node .collapsed-group path{stroke:${color};}
+[data-look][data-color-id="color-${i}"].node .collapsed-indicator{fill:${color};}
+[data-look][data-color-id="color-${i}"].node .collapsed-separator{stroke:${color};}
 "#;
 
 /// `genColor(options)`: subgraph containers, lanes and collapsed subgraphs
-/// per palette slot (rect and handDrawn path forms).
+/// per palette slot.
 fn colors(s: &mut Sheet, o: &Options) -> Res<()> {
     let border = o.get(K::BORDER_COLOR_ARRAY);
     if !is_color_theme(&o.get(K::THEME), &border) {
         return Ok(());
     }
-    let look = safe_look(&o.get(K::LOOK));
     let borders = palette(&border)?.unwrap_or_default();
     let fills = palette(&o.get(K::BKG_COLOR_ARRAY))?;
     for i in 0..color_slot_count(&o.get(K::THEME_COLOR_LIMIT), &border) {
@@ -111,8 +110,8 @@ fn colors(s: &mut Sheet, o: &Options) -> Res<()> {
         let lane_fill = fills.as_ref().map(|f| &f[i % f.len()]);
         let i = i.to_string();
         match lane_fill {
-            Some(f) => s.template(SLOT_RULES_FILLED, o, &[("look", &look), ("i", &i), ("color", color), ("fill", f)])?,
-            None => s.template(SLOT_RULES, o, &[("look", &look), ("i", &i), ("color", color)])?,
+            Some(f) => s.template(SLOT_RULES_FILLED, o, &[("i", &i), ("color", color), ("fill", f)])?,
+            None => s.template(SLOT_RULES, o, &[("i", &i), ("color", color)])?,
         }
     }
     Ok(())

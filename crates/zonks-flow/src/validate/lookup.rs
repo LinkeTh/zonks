@@ -25,21 +25,16 @@ pub(crate) fn first<K: std::hash::Hash + Eq, V>(items: impl Iterator<Item = (K, 
     map
 }
 
-/// The scene places every semantic node and group once, and routes every
-/// visible edge once.
-pub(crate) fn covers(graph: &MeasuredGraph, scene: &LayoutScene) -> bool {
-    places(graph, scene)
-        && scene.edges.iter().map(|e| e.id).collect::<BTreeSet<_>>() == graph.semantic.edges.iter().filter(|e| e.visible).map(|e| e.id).collect()
-        && scene.edges.iter().map(|e| e.id).collect::<BTreeSet<_>>().len() == scene.edges.len()
-}
-/// The scene places every semantic node and group once.
-pub(crate) fn places(graph: &MeasuredGraph, scene: &LayoutScene) -> bool {
-    let nodes: BTreeSet<_> = scene.nodes.iter().map(|n| n.id).collect();
-    let groups: BTreeSet<_> = scene.groups.iter().map(|g| g.id).collect();
-    nodes == graph.semantic.nodes.iter().map(|n| n.id).collect()
-        && nodes.len() == scene.nodes.len()
-        && groups == graph.semantic.groups.iter().map(|g| g.id).collect()
-        && groups.len() == scene.groups.len()
+/// The scene places every validated node and group once, and routes every visible edge once.
+pub(super) fn covers(graph: &MeasuredGraph, scene: &LayoutScene) -> bool {
+    fn exactly_once<K: Eq + std::hash::Hash>(expected: impl Iterator<Item = K>, mut actual: impl Iterator<Item = K>) -> bool {
+        let mut missing: rustc_hash::FxHashSet<_> = expected.collect();
+        actual.all(|id| missing.remove(&id)) && missing.is_empty()
+    }
+    let sem = &graph.semantic;
+    exactly_once(sem.nodes.iter().map(|n| n.id), scene.nodes.iter().map(|n| n.id))
+        && exactly_once(sem.groups.iter().map(|g| g.id), scene.groups.iter().map(|g| g.id))
+        && exactly_once(sem.edges.iter().filter(|e| e.visible).map(|e| e.id), scene.edges.iter().map(|e| e.id))
 }
 
 /// Rectangles found by area. `find` returns, in ascending order, the

@@ -2,35 +2,6 @@ use super::*;
 use crate::ix::{LayerIx, VertexIx};
 use crate::select::Unchecked;
 #[test]
-fn placement_threshold_does_not_change_a_search_in_the_same_space() {
-    let graph = MeasuredGraph::default();
-    let space = crate::route::RoutingSpace::new(Rect::new(0.0, 0.0, 200.0, 120.0), vec![(Rect::new(70.0, 40.0, 40.0, 40.0), None)]);
-    let search = |threshold| {
-        let options = LayoutOptions {
-            large_layout_connectors: threshold,
-            ..Default::default()
-        };
-        let request = LayoutRequest::new(&graph, &options);
-        let h = Hierarchy::build(&graph, &options).unwrap();
-        let cx = Component {
-            request: &request,
-            orders: &crate::scope::Orders::default(),
-            h: &h,
-            structure: Structure::of(&request, &h),
-            scratch: Default::default(),
-        };
-        let mut router = cx.router(40_000);
-        let path = router
-            .capped(4_000, |r| {
-                r.path(&space, None, Point::new(20.0, 60.0), Point::new(180.0, 60.0), None, None)
-            })
-            .unwrap();
-        (path, router.expanded)
-    };
-    assert_eq!(search(0), search(usize::MAX));
-}
-
-#[test]
 fn a_replayed_order_rebuilds_its_candidate() {
     // A chain 0 -> 1 -> 2 and a long edge 0 -> 2 beside 1.
     let mut graph = MeasuredGraph::default();
@@ -50,7 +21,7 @@ fn a_replayed_order_rebuilds_its_candidate() {
         request: &request,
         orders: &crate::scope::Orders::default(),
         h: &h,
-        structure: Structure::Sparse,
+        validation: crate::components::Validation::Each,
         scratch: Default::default(),
     };
     // One cache for all runs: a replay must not reuse its geometry.
@@ -110,8 +81,8 @@ fn an_invariant_failure_fails_debug_builds() {
 #[test]
 fn a_visible_long_connector_gets_a_vertex_per_rank_an_invisible_one_two() {
     // A chain 0 -> 1 -> 2 -> 3 -> 4 and a long edge 0 -> 4 past three
-    // occupied ranks: visible, it gets a vertex per rank (dense links, also
-    // below the large-layout threshold); invisible, an entry and an exit.
+    // occupied ranks: visible, it gets a vertex per rank (dense links);
+    // invisible, an entry and an exit.
     let working_nodes = |visible: bool| {
         let mut graph = MeasuredGraph::default();
         for n in 0..5 {
@@ -129,7 +100,7 @@ fn a_visible_long_connector_gets_a_vertex_per_rank_an_invisible_one_two() {
             request: &request,
             orders: &crate::scope::Orders::default(),
             h: &h,
-            structure: Structure::Sparse,
+            validation: crate::components::Validation::Each,
             scratch: Default::default(),
         };
         let result = solve(
@@ -170,7 +141,7 @@ fn label_ranks_give_a_labeled_connector_a_layer_of_its_own() {
         request: &request,
         orders: &crate::scope::Orders::default(),
         h: &h,
-        structure: Structure::Sparse,
+        validation: crate::components::Validation::Each,
         scratch: Default::default(),
     };
     let ranks = |label_ranks: bool| {
@@ -197,6 +168,125 @@ fn label_ranks_give_a_labeled_connector_a_layer_of_its_own() {
     assert_eq!(ranks(false), [0, 1, 2]);
     assert_eq!(ranks(true), [0, 2, 3]);
 }
+
+/// Two nodes joined by one labeled connector of `min_span` ranks, and by a
+/// rank constraint of `constraint` ranks if any: the gap between their boxes
+/// along the flow, laid out in `variant`.
+fn labeled_gap(min_span: u32, constraint: Option<u32>, variant: Variant) -> f64 {
+    labeled_chain_gap(1, min_span, constraint, variant)
+}
+
+/// The distance from the first to the last node of a chain of `links`
+/// labeled connectors (each of `min_span`), with an optional rank
+/// constraint of `constraint` ranks from the first to the last node.
+fn labeled_chain_gap(links: u32, min_span: u32, constraint: Option<u32>, variant: Variant) -> f64 {
+    let mut graph = MeasuredGraph::default();
+    for n in 0..=links {
+        graph.add_node(Node::new(n), NodeMeasurement::new(n, 60.0, 30.0));
+    }
+    for e in 0..links {
+        let mut edge = Edge::new(e, Endpoint::Node(NodeId(e)), Endpoint::Node(NodeId(e + 1)));
+        edge.label = Some("label".into());
+        edge.min_span = min_span;
+        let mut m = EdgeMeasurement::new(e);
+        m.label = Some(Size::new(40.0, 16.0));
+        graph.add_edge(edge, m);
+    }
+    if let Some(min_span) = constraint {
+        graph.semantic.rank_constraints.push(RankConstraint {
+            source: Endpoint::Node(NodeId(0)),
+            target: Endpoint::Node(NodeId(links)),
+            min_span,
+            provenance: None,
+        });
+    }
+    let options = LayoutOptions::default();
+    let request = LayoutRequest::new(&graph, &options);
+    let h = Hierarchy::build(&graph, &options).unwrap();
+    let cx = Component {
+        request: &request,
+        orders: &crate::scope::Orders::default(),
+        h: &h,
+        validation: crate::components::Validation::Each,
+        scratch: Default::default(),
+    };
+    let spec = CandidateSpec {
+        variant,
+        ..CandidateSpec::initial(1)
+    };
+    let result = solve(
+        &cx,
+        &Repairs::default(),
+        &mut BTreeMap::new(),
+        spec,
+        None,
+        &mut Router::new(request.budget, 8.0),
+    )
+    .unwrap();
+    validate::scene(&graph, &options, &result.scene).unwrap();
+    let [a, b] = [0, links].map(|n| result.scene.nodes.iter().find(|p| p.id == NodeId(n)).unwrap().bounds);
+    b.y - (a.y + a.height)
+}
+
+/// A labeled graph's ordering option is the label-ranked layering (the
+/// ordering stage orders the dense one beside it), any other's the dense
+/// one; an invisible connector's label does not count.
+#[test]
+fn a_labeled_graph_has_the_label_ranked_option() {
+    let option = |label: bool, visible: bool| {
+        let mut graph = MeasuredGraph::default();
+        for n in 0..2 {
+            graph.add_node(Node::new(n), NodeMeasurement::new(n, 60.0, 30.0));
+        }
+        let mut edge = Edge::new(0, Endpoint::Node(NodeId(0)), Endpoint::Node(NodeId(1)));
+        edge.visible = visible;
+        let mut m = EdgeMeasurement::new(0);
+        if label {
+            edge.label = Some("label".into());
+            m.label = Some(Size::new(40.0, 16.0));
+        }
+        graph.add_edge(edge, m);
+        let options = LayoutOptions::default();
+        let h = Hierarchy::build(&graph, &options).unwrap();
+        ordering::option(&graph, &options, &h, &Repairs::default()).variant.label_ranks
+    };
+    assert!(option(true, true));
+    assert!(!option(false, true));
+    assert!(!option(true, false));
+}
+
+/// A longer labeled link (an authored minimum of two ranks) keeps its extra
+/// rank in the label-ranked layering, on top of the rank its label fills
+/// (the label shares an item rank, as ELK's label layer).
+#[test]
+fn a_longer_labeled_link_keeps_its_length_in_the_label_ranked_layering() {
+    let labels = Variant { label_ranks: true };
+    let (short, long) = (labeled_gap(1, None, labels), labeled_gap(2, None, labels));
+    assert!(long > short + 1.0, "{long} against {short}");
+}
+
+/// A rank constraint keeps its authored length beside a labeled connector
+/// in the label-ranked layering: two ranks are the labeled connector's own
+/// (its label fills one), three and four each add one.
+#[test]
+fn a_rank_constraint_keeps_its_length_in_the_label_ranked_layering() {
+    let labels = Variant { label_ranks: true };
+    let gaps = [2, 3, 4].map(|c| labeled_gap(1, Some(c), labels));
+    assert!((gaps[0] - labeled_gap(1, None, labels)).abs() < 1e-9, "{gaps:?}");
+    assert!(gaps[0] < gaps[1] && gaps[1] < gaps[2], "{gaps:?}");
+}
+
+/// A constraint longer than its labeled chain gets back only the missing
+/// length: two labeled links span four ranks, so a five-rank constraint
+/// adds one rank to the chain, not a full rank to every gap.
+#[test]
+fn a_rank_constraint_gets_back_only_its_missing_length() {
+    let labels = Variant { label_ranks: true };
+    let rank = labeled_gap(1, Some(3), labels) - labeled_gap(1, Some(2), labels);
+    let (free, held) = (labeled_chain_gap(2, 1, None, labels), labeled_chain_gap(2, 1, Some(5), labels));
+    assert!((held - free - rank).abs() < 1e-9, "{held} against {free}, rank {rank}");
+}
+
 #[test]
 fn orderings_are_shared_by_their_whole_input_only() {
     // Two crossing connectors over two layers: one scope, one layering.
@@ -216,7 +306,7 @@ fn orderings_are_shared_by_their_whole_input_only() {
         request: &request,
         orders: &orders,
         h: &h,
-        structure: Structure::Sparse,
+        validation: crate::components::Validation::Each,
         scratch: Default::default(),
     };
     let entries = |k: usize, variant: Variant| {
@@ -267,7 +357,7 @@ fn channel_repair_reuses_siblings_and_repacks_ancestors() {
         request: &request,
         orders: &crate::scope::Orders::default(),
         h: &h,
-        structure: Structure::Sparse,
+        validation: crate::components::Validation::Each,
         scratch: Default::default(),
     };
     let mut repairs = Repairs::default();
@@ -318,9 +408,7 @@ fn channel_repair_reuses_siblings_and_repacks_ancestors() {
     assert_eq!(repairs.terminal_side(sibling, EdgeId(1), Side::Bottom), Side::Bottom);
 }
 /// An initial round validates lazily (`Selection::initial_round`) and chooses
-/// what validating every solve would: an invalid solve that scores best is
-/// left out of the round, and an invalid contender that would beat the
-/// winner is left out of `settle`.
+/// the best valid solve, preserving the first candidate on a geometry tie.
 #[test]
 fn lazy_validation_chooses_as_validating_every_solve() {
     // K(3,3): its two layers cannot be ordered without crossings.
@@ -344,7 +432,7 @@ fn lazy_validation_chooses_as_validating_every_solve() {
         request: &request,
         orders: &crate::scope::Orders::default(),
         h: &h,
-        structure: Structure::Sparse,
+        validation: crate::components::Validation::Each,
         scratch: Default::default(),
     };
     let candidate = |k| {
@@ -358,45 +446,31 @@ fn lazy_validation_chooses_as_validating_every_solve() {
         )
         .unwrap()
     };
-    let (a, b) = (candidate(1), candidate(2));
-    // Invalid: a node moved onto another.
-    let invalid = |mut c: Candidate, crossings: usize, length: f64| {
+    let mut a = candidate(1);
+    let mut b = a.clone();
+    b.metrics.declaration_displacement += 1;
+    b.metrics.route_length += 10.0;
+    a.diagnostics.push(Diagnostic::new("first", "stable tie"));
+    let invalid = |mut c: Candidate, crossings: usize| {
         c.scene.nodes[0].bounds = c.scene.nodes[1].bounds;
         c.metrics.crossings = crossings;
-        c.metrics.route_length = length;
         assert!(crate::validate::scene(&graph, &options, &c.scene).is_err());
         c
     };
-    // Scores best (no crossings, no length): the round's choice if valid.
-    let best = invalid(candidate(3), 0, 0.0);
-    // Fewer crossings than any valid one but a long route: never the
-    // round's winner, yet it would beat the winner by the trade rule.
-    let trader = invalid(candidate(0), 0, 1e9);
-    let outcomes = || {
-        [&best, &a, &trader, &b]
-            .map(|c| Ok(Unchecked::new(c.clone(), false)))
-            .into_iter()
-            .collect::<Vec<_>>()
-    };
-    let eager = {
-        let mut selection = Selection::new(&request);
-        for c in [&a, &b] {
-            selection.initial(c.clone());
-        }
-        selection.settle();
-        selection.winner.unwrap()
-    };
+    let best = invalid(candidate(3), 0);
+    let worst = invalid(candidate(0), usize::MAX);
     for exact in [false, true] {
         let mut selection = Selection::new(&request);
-        let errors = selection.initial_round(outcomes(), exact);
+        let outcomes = [&best, &a, &b, &worst]
+            .into_iter()
+            .map(|c| Ok(Unchecked::new(c.clone(), false)))
+            .collect();
+        let errors = selection.initial_round(outcomes, exact).unwrap();
         assert!(errors.iter().all(|e| matches!(e, LayoutError::InvalidGeometry(_))));
-        // The best-scoring invalid solve was validated (and failed); with
-        // `exact` the trader too.
         assert_eq!(errors.len(), if exact { 2 } else { 1 });
-        selection.settle();
-        assert!(!selection.is_contender(&trader));
         let winner = selection.winner.unwrap();
-        assert_eq!(&winner.scene, &eager.scene);
+        assert_eq!(winner.diagnostics, a.diagnostics);
+        assert_eq!(winner.metrics.route_length, a.metrics.route_length);
     }
 }
 #[test]
@@ -429,7 +503,7 @@ fn the_bending_floor_shrinks_a_crowded_rank_gap() {
         request: &request,
         orders: &crate::scope::Orders::default(),
         h: &h,
-        structure: Structure::Sparse,
+        validation: crate::components::Validation::Each,
         scratch: Default::default(),
     };
     let top = |scene: &LayoutScene, n: u32| {
@@ -528,11 +602,11 @@ fn an_attempt_routes_a_well_judged_order_once() {
         let mut request = LayoutRequest::new(&graph, &options);
         request.budget.candidates = candidates;
         let m = crate::layout(request).unwrap().metrics;
-        (m.candidates, m.exploration_expansions)
+        m.candidates
     };
-    assert_eq!(solves(4), (1, 0));
-    assert_eq!(solves(2), (1, 0));
-    assert_eq!(solves(1), (1, 0));
+    assert_eq!(solves(4), 1);
+    assert_eq!(solves(2), 1);
+    assert_eq!(solves(1), 1);
 }
 /// Three chains 0 -> 1 -> 2 with long edges past the middle nodes, across
 /// the chains and back, and a loop; every other connector requests a side
@@ -587,7 +661,7 @@ fn solve_chains(budget: WorkBudget) -> (Result<Candidate, LayoutError>, Router) 
         request: &request,
         orders: &crate::scope::Orders::default(),
         h: &h,
-        structure: Structure::Sparse,
+        validation: crate::components::Validation::Each,
         scratch: Default::default(),
     };
     let mut router = Router::new(request.budget, 8.0);
@@ -805,7 +879,7 @@ fn portals_face_before_placement_as_placed_ranks_do() {
             request: &request,
             orders: &crate::scope::Orders::default(),
             h: &h,
-            structure: Structure::Sparse,
+            validation: crate::components::Validation::Each,
             scratch: Default::default(),
         };
         let placed = solve::place(&cx, &Repairs::default(), None, CandidateSpec::initial(0), None).unwrap();
@@ -893,7 +967,7 @@ fn group_geometry(graph: &MeasuredGraph, options: &LayoutOptions, k: usize) -> S
         request: &request,
         orders: &crate::scope::Orders::default(),
         h: &h,
-        structure: Structure::of(&request, &h),
+        validation: crate::components::Validation::Each,
         scratch: Default::default(),
     };
     let spec = CandidateSpec::initial(k);
@@ -918,7 +992,8 @@ fn a_fan_of_border_ports_keeps_distinct_places() {
 }
 
 /// A straight transit takes no room beyond the padding and the perimeter
-/// the group keeps anyway; a bending fan takes its tracks.
+/// the group keeps anyway; a fan wider than its member's side (whose ports
+/// cannot all line up with their docks) takes its tracks.
 #[test]
 fn border_room_grows_only_for_bending_connectors() {
     let options = nested_options();
@@ -927,8 +1002,8 @@ fn border_room_grows_only_for_bending_connectors() {
     let straight = group_geometry(&border_fan(1, false, false, true), &options, 0);
     assert_eq!(straight.border_ports.len(), 1);
     assert!((straight.size.height - kept).abs() < 1e-6, "{:?}", straight.size);
-    let bending = group_geometry(&border_fan(4, false, false, true), &options, 0);
-    assert_eq!(bending.border_ports.len(), 4);
+    let bending = group_geometry(&border_fan(6, false, false, true), &options, 0);
+    assert_eq!(bending.border_ports.len(), 6);
     assert!(bending.size.height > kept + c, "{:?}", bending.size);
 }
 
@@ -1003,7 +1078,7 @@ fn solved_in(graph: &MeasuredGraph, options: &LayoutOptions, k: usize) -> Candid
         request: &request,
         orders: &crate::scope::Orders::default(),
         h: &h,
-        structure: Structure::of(&request, &h),
+        validation: crate::components::Validation::Each,
         scratch: Default::default(),
     };
     let spec = ordering::finishing(CandidateSpec::initial(k), k);
@@ -1027,7 +1102,15 @@ fn solved_in(graph: &MeasuredGraph, options: &LayoutOptions, k: usize) -> Candid
 #[test]
 fn a_border_port_keeps_its_place_beside_peers_without_one() {
     let graph = border_port_beside_group_targets(2);
-    let options = nested_options();
+    // At the spacing before 2026-12-07: the group is then wide enough for
+    // both peers beside the port (at the tighter default it is not, and
+    // every peer moves the least, `attach::nearest_border_places`).
+    let options = LayoutOptions {
+        node_spacing: 32.0,
+        rank_spacing: 48.0,
+        component_spacing: 48.0,
+        ..nested_options()
+    };
     for k in [0, 1] {
         let full = crate::layout(LayoutRequest::new(&graph, &options)).unwrap();
         let result = solved_in(&graph, &options, k);
@@ -1119,6 +1202,26 @@ fn border_ports_a_margin_beside_the_title_keep_their_places() {
     );
 }
 
+/// Where the places do not fit as they are, the peers move the least to
+/// lie `spacing` apart: a crowded run pushes its neighbours aside, and the
+/// places far from it stay (`attach::nearest_border_places`).
+#[test]
+fn a_crowded_run_moves_only_its_neighbours() {
+    use crate::attach::{keep_border_places, nearest_border_places};
+    let crowded = [
+        (Some(0.1), 0.1),
+        (Some(0.4), 0.4),
+        (None, 0.0),
+        (None, 0.0),
+        (Some(0.5), 0.5),
+        (Some(0.9), 0.9),
+    ];
+    assert_eq!(keep_border_places(&crowded, 0.1, 0.1, 1.0, |f| f), None);
+    let out = nearest_border_places(&crowded, 0.1).expect("placed");
+    let expected = [0.1, 0.3, 0.4, 0.5, 0.6, 0.9];
+    assert!(out.iter().zip(expected).all(|(a, b)| (a - b).abs() < 1e-9), "{out:?}");
+}
+
 /// The rule itself: kept places stay, each free run is shared evenly by
 /// the peers without a place in it, and a run too short (or a kept place
 /// off the side, or two kept places too close) keeps nothing.
@@ -1194,7 +1297,7 @@ fn a_portal_toward_an_open_group_on_its_rank_faces_by_the_ranks() {
             request: &request,
             orders: &crate::scope::Orders::default(),
             h: &h,
-            structure: Structure::Sparse,
+            validation: crate::components::Validation::Each,
             scratch: Default::default(),
         };
         let placed = solve::place(&cx, &Repairs::default(), None, CandidateSpec::initial(0), None).unwrap();
@@ -1247,15 +1350,14 @@ fn placed_and_routed(graph: &MeasuredGraph, options: &LayoutOptions) -> (solve::
         request: &request,
         orders: &crate::scope::Orders::default(),
         h: &h,
-        structure: Structure::Sparse,
+        validation: crate::components::Validation::Each,
         scratch: Default::default(),
     };
     let spec = CandidateSpec::initial(0);
-    let place = || solve::place(&cx, &Repairs::default(), None, spec, None).unwrap();
-    let placed = place();
+    let placed = solve::place(&cx, &Repairs::default(), None, spec, None).unwrap();
     let geometries = placed.geometries.clone();
     let mut router = Router::new(request.budget, 8.0);
-    let routed = solve::route(&cx, &Repairs::default(), place(), &mut router).unwrap();
+    let routed = solve::route(&cx, &Repairs::default(), &placed, &mut router).unwrap();
     (placed, geometries, routed.get().scene.clone())
 }
 
@@ -1488,7 +1590,7 @@ fn a_replay_rebuilds_its_ports() {
         request: &request,
         orders: &crate::scope::Orders::default(),
         h: &h,
-        structure: Structure::Sparse,
+        validation: crate::components::Validation::Each,
         scratch: Default::default(),
     };
     let spec = CandidateSpec::initial(2);
@@ -1631,7 +1733,7 @@ fn border_port_orders_replay_with_the_hierarchy_sweep() {
         request: &request,
         orders: &crate::scope::Orders::default(),
         h: &h,
-        structure: Structure::of(&request, &h),
+        validation: crate::components::Validation::Each,
         scratch: Default::default(),
     };
     let spec = CandidateSpec::initial(0);
@@ -1710,7 +1812,7 @@ fn the_hierarchy_sweep_gives_a_child_its_parents_port_order() {
             request: &request,
             orders: &crate::scope::Orders::default(),
             h: &h,
-            structure: Structure::of(&request, &h),
+            validation: crate::components::Validation::Each,
             scratch: Default::default(),
         };
         let groups: &[u32] = if deep { &[10, 20] } else { &[10] };
@@ -1780,7 +1882,7 @@ fn placed_nested(graph: &MeasuredGraph) -> solve::Placed {
         request: &request,
         orders: &crate::scope::Orders::default(),
         h: &h,
-        structure: Structure::of(&request, &h),
+        validation: crate::components::Validation::Each,
         scratch: Default::default(),
     };
     let spec = CandidateSpec::initial(0);
@@ -1963,7 +2065,7 @@ fn crossed_sibling_groups_cross_nowhere_inside() {
         request: &request,
         orders: &crate::scope::Orders::default(),
         h: &h,
-        structure: Structure::of(&request, &h),
+        validation: crate::components::Validation::Each,
         scratch: Default::default(),
     };
     let spec = CandidateSpec::initial(0);
@@ -1992,7 +2094,7 @@ fn a_childs_border_ports_follow_its_parents_order_of_their_outer_ends() {
         request: &request,
         orders: &crate::scope::Orders::default(),
         h: &h,
-        structure: Structure::of(&request, &h),
+        validation: crate::components::Validation::Each,
         scratch: Default::default(),
     };
     let swept = solve::place(&cx, &Repairs::default(), None, CandidateSpec::initial(0), None).unwrap();
@@ -2070,7 +2172,7 @@ fn a_turned_portal_takes_its_hierarchy_out_of_the_sweep() {
         request: &request,
         orders: &crate::scope::Orders::default(),
         h: &h,
-        structure: Structure::of(&request, &h),
+        validation: crate::components::Validation::Each,
         scratch: Default::default(),
     };
     let swept = |repairs: &Repairs| {
@@ -2084,20 +2186,16 @@ fn a_turned_portal_takes_its_hierarchy_out_of_the_sweep() {
     turned.rotate_portal(portal.id, 1);
     assert_eq!(swept(&turned), [false, false]);
     // Its scopes then order against their children's placed ports, which
-    // the finishing spec changes: the ordering options keep the spanning
+    // the finishing spec changes: the ordering option keeps the spanning
     // floor (and the finish replays the chosen order).
-    let floors = |repairs: &Repairs| {
-        (ordering::options(&graph, &options, &h, repairs).iter())
-            .map(|s| s.track_floor)
-            .collect::<Vec<_>>()
-    };
-    assert!(floors(&Repairs::default()).iter().all(|&f| f == crate::select::TrackFloor::Bending));
-    assert!(floors(&turned).iter().all(|&f| f == crate::select::TrackFloor::Spanning));
+    let floor = |repairs: &Repairs| ordering::option(&graph, &options, &h, repairs).track_floor;
+    assert_eq!(floor(&Repairs::default()), crate::select::TrackFloor::Bending);
+    assert_eq!(floor(&turned), crate::select::TrackFloor::Spanning);
 }
 
 /// With shared layers no hierarchy is swept: a scope orders itself when
 /// placed, against its closed children's placed ports, so a child group
-/// with a portal keeps the ordering options' spanning floor
+/// with a portal keeps the ordering option's spanning floor
 /// (`ordering::reads_children`); an unlinked child without one does not.
 #[test]
 fn shared_layers_replay_only_beside_a_child_with_a_portal() {
@@ -2148,7 +2246,7 @@ fn alike_options_sweep_the_hierarchy_once() {
         request: &request,
         orders: &orders,
         h: &h,
-        structure: Structure::of(&request, &h),
+        validation: crate::components::Validation::Each,
         scratch: Default::default(),
     };
     let spec = CandidateSpec::initial(1);
@@ -2196,7 +2294,7 @@ fn a_repair_round_reuses_the_hierarchies_it_did_not_touch() {
         request: &request,
         orders: &crate::scope::Orders::default(),
         h: &h,
-        structure: Structure::of(&request, &h),
+        validation: crate::components::Validation::Each,
         scratch: Default::default(),
     };
     let spec = CandidateSpec::initial(0);

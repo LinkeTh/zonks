@@ -1,7 +1,7 @@
 //! Canonical quality regressions: small diagrams with an obvious good drawing.
 use zonks_flow::*;
 
-mod balance;
+mod captures;
 mod groups;
 mod labels;
 mod layering;
@@ -63,11 +63,31 @@ fn solve_shared(graph: &MeasuredGraph, direction: Direction) -> LayoutResult {
     solve_with(graph, direction, false)
 }
 
+/// The spacing before 2026-12-07 (rank spacing above a connector's stubs),
+/// for the tests whose gaps compare with it.
+fn spaced() -> LayoutOptions {
+    LayoutOptions {
+        node_spacing: 32.0,
+        rank_spacing: 48.0,
+        component_spacing: 48.0,
+        ..Default::default()
+    }
+}
+
+/// [`solve`] at [`spaced`].
+fn solve_spaced(graph: &MeasuredGraph, direction: Direction) -> LayoutResult {
+    solve_from(graph, direction, MODE.with(std::cell::Cell::get).unwrap_or(true), &spaced())
+}
+
 fn solve_with(graph: &MeasuredGraph, direction: Direction, nested_groups: bool) -> LayoutResult {
+    solve_from(graph, direction, nested_groups, &LayoutOptions::default())
+}
+
+fn solve_from(graph: &MeasuredGraph, direction: Direction, nested_groups: bool, base: &LayoutOptions) -> LayoutResult {
     let options = LayoutOptions {
         direction,
         nested_groups,
-        ..Default::default()
+        ..base.clone()
     };
     let result = layout(LayoutRequest::new(graph, &options)).unwrap_or_else(|e| panic!("{direction:?}: {e}"));
     validate::scene(graph, &options, &result.scene).unwrap();

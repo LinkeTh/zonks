@@ -61,6 +61,11 @@ const THEMES: &[(&str, Preset)] = &[
 /// The number of built-in themes.
 pub(super) const COUNT: usize = THEMES.len();
 
+/// The built-in theme names, in [`THEMES`] order.
+pub(super) fn names() -> impl Iterator<Item = &'static str> {
+    THEMES.iter().map(|(name, _)| *name)
+}
+
 /// The position of a built-in theme in [`THEMES`]; `None` for an unknown name.
 pub(super) fn index(name: &str) -> Option<usize> {
     THEMES.iter().position(|(theme, ..)| *theme == name)

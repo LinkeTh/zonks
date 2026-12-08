@@ -269,6 +269,9 @@ impl Scorer {
             c.sort_unit_pairs.0 += 1;
             c.sort_unit_pairs.1 += pairs.len() as u64;
         });
+        if pairs.len() <= SMALL_UNIT {
+            return opposed(pairs);
+        }
         pairs.sort_unstable();
         let below = pairs.iter().map(|&(_, t)| t as usize + 1).max().unwrap_or(0);
         inversions(bit, below, pairs.iter().map(|&(_, target)| target as usize))
@@ -405,6 +408,21 @@ impl Scorer {
         crossings as f64 + g.layers.indices().map(|li| self.layer(g, pos, li)).sum::<f64>()
     }
 }
+/// The pairs of `pairs` whose sources and targets lie in opposite orders,
+/// counted pair by pair: the inversions of their targets sorted by
+/// (source, target), where equal sources sort by target and equal targets
+/// never count.
+fn opposed(pairs: &[(u32, u32)]) -> usize {
+    let mut total = 0;
+    for (i, &(s, t)) in pairs.iter().enumerate() {
+        // Positions in a unit window stay below `UNIT_WIDTH`: no overflow.
+        let (s, t) = (i64::from(s), i64::from(t));
+        total += (pairs[i + 1..].iter())
+            .filter(|&&(u, v)| (s - i64::from(u)) * (t - i64::from(v)) < 0)
+            .count();
+    }
+    total
+}
 /// The inversions of `targets` (each below `bound`): pairs whose later
 /// element is smaller, counted with the Fenwick tree `bit`.
 fn inversions(bit: &mut Vec<usize>, bound: usize, targets: impl Iterator<Item = usize>) -> usize {
@@ -470,6 +488,9 @@ pub(super) struct WindowScratch {
     /// `count_unit`: the pieces' (source, target) positions.
     pairs: Vec<(u32, u32)>,
 }
+/// Unit windows of at most this many pieces count their crossings pair by
+/// pair (`opposed`), cheaper than sorting at that size.
+const SMALL_UNIT: usize = 64;
 /// Layers narrower than this have coordinates (`Scorer::coordinate`) more
 /// than `EPSILON` apart (`Scorer::count_unit`).
 const UNIT_WIDTH: usize = 1 << 20;
@@ -481,6 +502,23 @@ fn order_key(x: f64) -> i64 {
 /// The value of an `order_key` (the transform is its own inverse).
 fn from_order_key(key: i64) -> f64 {
     f64::from_bits((key ^ ((((key >> 63) as u64) >> 1) as i64)) as u64)
+}
+#[cfg(test)]
+#[test]
+fn opposed_pairs_are_the_sorted_inversions() {
+    let mut seed = 7u64;
+    let mut next = |m: u64| {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        ((seed >> 33) % m) as u32
+    };
+    let mut bit = vec![];
+    for len in 0..80 {
+        let mut pairs: Vec<(u32, u32)> = (0..len).map(|_| (next(12), next(12))).collect();
+        let direct = opposed(&pairs);
+        pairs.sort_unstable();
+        let below = pairs.iter().map(|&(_, t)| t as usize + 1).max().unwrap_or(0);
+        assert_eq!(direct, inversions(&mut bit, below, pairs.iter().map(|&(_, t)| t as usize)), "{len}");
+    }
 }
 #[cfg(test)]
 #[test]

@@ -1,8 +1,6 @@
 //! Icon shapes and collapsed groups.
 use super::super::geometry::{label_origin, rounded_rect_path};
-use super::super::rough::sketch_into;
-use super::super::rough::{sketch, sketch_paths_weighted};
-use super::super::style::{css_style, style_map, styles_to_strings};
+use super::super::style::{style_map, styles_to_strings};
 use super::super::{Measure, Outline, Painted};
 use super::{ShapeInput, ShapeState};
 use crate::output::dom::{Dom, Fragment, NodeId};
@@ -13,14 +11,7 @@ use serde_json::Value;
 impl Measure<'_> {
     /// `collapsedGroup`.
     pub(super) fn collapsed_group(&self, input: &ShapeInput<'_>, state: &mut ShapeState) -> Result<(Outline, Painted)> {
-        let ShapeInput {
-            node,
-            label,
-            bw,
-            bh,
-            hand_drawn,
-            ..
-        } = *input;
+        let ShapeInput { node, label, bw, bh, .. } = *input;
         let ShapeState { bounds, label_translate, .. } = state;
         // `getCollapsedStyle(node.metadata?.containerType)`.
         let theme = &self.config["themeVariables"];
@@ -49,54 +40,25 @@ impl Measure<'_> {
         *label_translate = Some(t);
         let (_, node_styles) = styles_to_strings(node);
         let mut before = Fragment::new();
-        if hand_drawn {
-            // `rc.path(createRoundedRectPathD(x, y, w, h, rx))` with
-            // the collapsed style's colours: a solid fill, or
-            // `fill: none` (no fill pass, so `fillWeight: 0` has no
-            // effect) and its stroke width.
-            let mut paint = self.rough_paint(node)?;
-            paint.fill = fill.clone();
-            paint.stroke = stroke.clone();
-            if let Some(width) = stroke_width {
-                paint.width = width;
-            }
-            if fill != "none" {
-                paint.fill_style = crate::svg::sketch::FillStyle::Solid;
-            }
-            let d = rounded_rect_path(x, y, w, h, rx);
-            let (svg, b) = sketch(crate::svg::sketch::Shape::Path(&d), &paint)?;
-            bounds.add(b);
-            sketch_into(
-                &mut before,
-                Fragment::ROOT,
-                &svg,
-                &[
-                    ("class", Some(&format!("basic label-container {css_class}"))),
-                    ("style", css_style(node).as_deref()),
-                ],
-                None,
-            );
-        } else {
-            bounds.rect(x, y, w, h);
-            let rect = before.append_with(
-                Fragment::ROOT,
-                "rect",
-                &[
-                    ("class", &format!("basic label-container {css_class}")),
-                    ("style", &node_styles),
-                    ("rx", &n(rx)),
-                    ("ry", &n(rx)),
-                    ("x", &n(x)),
-                    ("y", &n(y)),
-                    ("width", &n(w)),
-                    ("height", &n(h)),
-                    ("fill", &fill),
-                    ("stroke", &stroke),
-                ],
-            );
-            if let Some(s) = stroke_width {
-                before.attr(rect, "stroke-width", format!("{}px", n(s)));
-            }
+        bounds.rect(x, y, w, h);
+        let rect = before.append_with(
+            Fragment::ROOT,
+            "rect",
+            &[
+                ("class", &format!("basic label-container {css_class}")),
+                ("style", &node_styles),
+                ("rx", &n(rx)),
+                ("ry", &n(rx)),
+                ("x", &n(x)),
+                ("y", &n(y)),
+                ("width", &n(w)),
+                ("height", &n(h)),
+                ("fill", &fill),
+                ("stroke", &stroke),
+            ],
+        );
+        if let Some(s) = stroke_width {
+            before.attr(rect, "stroke-width", format!("{}px", n(s)));
         }
         let separator = y + pad + bh + SEPARATOR_GAP;
         let mut after = Fragment::new();
@@ -139,7 +101,6 @@ impl Measure<'_> {
             label,
             bw,
             bh,
-            hand_drawn,
             ..
         } = *input;
         let ShapeState {
@@ -219,10 +180,8 @@ impl Measure<'_> {
         };
         // `userNodeOverrides(node, {})` with roughness 0, a solid fill
         // and the fill colour as stroke (forms only).
-        let form_paint = || -> Result<crate::svg::sketch::Paint> {
+        let form_paint = || -> Result<super::super::rough::Paint> {
             let mut paint = self.rough_paint(node)?;
-            paint.roughness = 0.0;
-            paint.fill_style = crate::svg::sketch::FillStyle::Solid;
             paint.stroke = paint.fill.clone();
             Ok(paint)
         };
@@ -252,103 +211,45 @@ impl Measure<'_> {
         let fill_colour = form_paint()?.fill;
         let mut shape = Fragment::new();
         let translate = format!("translate(0,{})", n(shift));
-        let hand_outer = if hand_drawn {
-            // The handDrawn look keeps `userNodeOverrides`' roughness 0.7
-            // and hachures: `rc.rectangle` (`icon`: no stroke, fill
-            // `none`), `rc.path(createRoundedRectPathD(...))` or
-            // `rc.circle` with the fill colour as stroke, then the outer
-            // box, `rc.rectangle` with `fill: "transparent", stroke:
-            // "none"`, whose hachure's box is the node's size.
-            let mut paint = self.rough_paint(node)?;
-            let mut unpainted = false;
-            let (drawn, b) = match handler {
-                "iconSquare" | "iconRounded" => {
-                    let radius = if handler == "iconRounded" { 5.0 } else { 0.1 };
-                    let d = rounded_rect_path(-w / 2.0, -h / 2.0, w, h, radius);
-                    // The fill is also the stroke. `transparent` strokes the
-                    // outline, unfilled; `none` makes `generator.path` draw
-                    // nothing (an empty group without a box), though it
-                    // still sketches the outline (its random numbers).
-                    unpainted = paint.fill == "none";
-                    paint.stroke = if unpainted { "#000".into() } else { paint.fill.clone() };
-                    sketch_paths_weighted(crate::svg::sketch::Shape::Path(&d), &paint, 1.5)?
+        match handler {
+            "iconSquare" | "iconRounded" => {
+                let radius = if handler == "iconRounded" { 5.0 } else { 0.1 };
+                // `generator.path` fills only a fill other than
+                // `transparent` or `none`.
+                let filled = !matches!(fill_colour.as_str(), "none" | "transparent");
+                let stroke = rounded_rect_path(-w / 2.0, -h / 2.0, w, h, radius);
+                let fill = filled.then(|| stroke.clone());
+                let g = shape.append(Fragment::ROOT, "g");
+                if handler == "iconRounded" {
+                    shape.attr(g, "class", "icon-shape2");
                 }
-                "iconCircle" => {
-                    paint.stroke = paint.fill.clone();
-                    sketch_paths_weighted(crate::svg::sketch::Shape::Circle([0.0, 0.0, w]), &paint, 1.5)?
-                }
-                _ => {
-                    paint.stroke = "none".into();
-                    paint.fill = "none".into();
-                    let half = size / 2.0;
-                    sketch_paths_weighted(crate::svg::sketch::Shape::Rectangle([-half, -half, size, size]), &paint, 1.5)?
-                }
-            };
-            let g = shape.append(Fragment::ROOT, "g");
-            if handler == "iconRounded" {
-                shape.attr(g, "class", "icon-shape2");
+                shape.attr(g, "transform", translate.as_str());
+                paths(&mut shape, g, fill.as_deref(), &stroke)?;
             }
-            shape.attr(g, "transform", translate.as_str());
-            if !unpainted {
-                super::super::rough::append_paths(&mut shape, g, &drawn, None);
-                bounds.add(b.translated(0.0, shift));
+            "iconCircle" => {
+                // `rc.circle` at roughness 0; `generator.ellipse` fills
+                // any truthy fill.
+                let d = super::super::rough::circle_path(w);
+                bounds.add(crate::svg::path::path_with_arcs(&d)?.translated(0.0, shift));
+                let g = shape.append_with(Fragment::ROOT, "g", &[("transform", &translate)]);
+                paths(&mut shape, g, Some(&d), &d)?;
             }
-            paint.fill = "transparent".into();
-            paint.stroke = "none".into();
-            let (outer_paths, outer_box) = sketch_paths_weighted(
-                crate::svg::sketch::Shape::Rectangle([-outer_w / 2.0, -outer_h / 2.0, outer_w, outer_h]),
-                &paint,
-                1.5,
-            )?;
-            bounds.add(outer_box);
-            *rough_size = Some((outer_box.w, outer_box.h));
-            Some(outer_paths)
-        } else {
-            match handler {
-                "iconSquare" | "iconRounded" => {
-                    let radius = if handler == "iconRounded" { 5.0 } else { 0.1 };
-                    // `generator.path` fills only a fill other than
-                    // `transparent` or `none`.
-                    let filled = !matches!(fill_colour.as_str(), "none" | "transparent");
-                    let stroke = rounded_rect_path(-w / 2.0, -h / 2.0, w, h, radius);
-                    let fill = filled.then(|| stroke.clone());
-                    let g = shape.append(Fragment::ROOT, "g");
-                    if handler == "iconRounded" {
-                        shape.attr(g, "class", "icon-shape2");
-                    }
-                    shape.attr(g, "transform", translate.as_str());
-                    paths(&mut shape, g, fill.as_deref(), &stroke)?;
-                }
-                "iconCircle" => {
-                    // `rc.circle` at roughness 0; `generator.ellipse` fills
-                    // any truthy fill.
-                    let d = super::super::rough::circle_path(w);
-                    bounds.add(crate::svg::path::path_with_arcs(&d)?.translated(0.0, shift));
-                    let g = shape.append_with(Fragment::ROOT, "g", &[("transform", &translate)]);
-                    paths(&mut shape, g, Some(&d), &d)?;
-                }
-                _ => {
-                    let g = shape.append_with(Fragment::ROOT, "g", &[("transform", &translate)]);
-                    shape.append_with(
-                        g,
-                        "path",
-                        &[
-                            ("d", &rect_path(-size / 2.0, -size / 2.0, size, size)),
-                            ("stroke", "none"),
-                            ("stroke-width", "0"),
-                            ("fill", "none"),
-                        ],
-                    );
-                }
+            _ => {
+                let g = shape.append_with(Fragment::ROOT, "g", &[("transform", &translate)]);
+                shape.append_with(
+                    g,
+                    "path",
+                    &[
+                        ("d", &rect_path(-size / 2.0, -size / 2.0, size, size)),
+                        ("stroke", "none"),
+                        ("stroke-width", "0"),
+                        ("fill", "none"),
+                    ],
+                );
             }
-            None
-        };
+        }
         let outer = |dom: &mut Dom| {
             let g = dom.append(Fragment::ROOT, "g");
-            if let Some(paths) = &hand_outer {
-                super::super::rough::append_paths(dom, g, paths, None);
-                return;
-            }
             dom.append_with(
                 g,
                 "path",
@@ -408,10 +309,8 @@ impl Measure<'_> {
         *label_tight = true;
         *label_translate = Some(t);
         bounds.label_at(label, t.0, t.1);
-        if !hand_drawn {
-            bounds.rect(-w / 2.0, -h / 2.0 + shift, w, h);
-            bounds.rect(-outer_w / 2.0, -outer_h / 2.0, outer_w, outer_h);
-        }
+        bounds.rect(-w / 2.0, -h / 2.0 + shift, w, h);
+        bounds.rect(-outer_w / 2.0, -outer_h / 2.0, outer_w, outer_h);
         bounds.rect(icon_x + bbox.x, icon_top + bbox.y, bbox.w, bbox.h);
         let painted = Painted::Split { before: shape, after };
         let outline = if node.label.is_empty() || handler == "iconCircle" {

@@ -22,6 +22,32 @@ fn saving_bends_preserves_the_order_of_a_port_fan() {
 }
 
 #[test]
+fn a_partial_lane_is_pending_as_its_planned_pieces_and_their_runs() {
+    use super::*;
+    let p = Point::new;
+    let piece = |a: Point, b: Point| Some(vec![a, b]);
+    let slots = Slots {
+        pieces: vec![
+            (p(0.0, 0.0), p(10.0, 10.0), piece(p(0.0, 0.0), p(10.0, 10.0))),
+            (p(10.0, 20.0), p(20.0, 30.0), piece(p(10.0, 20.0), p(20.0, 30.0))),
+            (p(20.0, 40.0), p(30.0, 50.0), None),
+            (p(30.0, 60.0), p(40.0, 70.0), piece(p(30.0, 60.0), p(40.0, 70.0))),
+        ],
+        reversed: false,
+        direction: Direction::Down,
+        carrier: None,
+    };
+    // The first two pieces joined by their run; the missing one splits.
+    assert_eq!(
+        slots.planned(),
+        vec![
+            vec![p(0.0, 0.0), p(10.0, 10.0), p(10.0, 20.0), p(20.0, 30.0)],
+            vec![p(30.0, 60.0), p(40.0, 70.0)]
+        ]
+    );
+}
+
+#[test]
 fn a_label_chain_keeps_its_planned_lane_without_searching() {
     use super::*;
     let edge = EdgeId(0);

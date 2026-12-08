@@ -1,0 +1,14 @@
+{
+ "name": "fillet",
+ "description": "Study D: one even radius on every corner of the default shapes.",
+ "rules": [
+  {
+   "fillet": {
+    "cut": 11
+   }
+  }
+ ],
+ "css": [
+  "[data-look=\"fillet\"].node rect,[data-look=\"fillet\"].node polygon,[data-look=\"fillet\"].node circle,[data-look=\"fillet\"].node ellipse,[data-look=\"fillet\"].node path{stroke-linejoin:round;}"
+ ]
+}

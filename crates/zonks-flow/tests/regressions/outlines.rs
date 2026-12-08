@@ -9,16 +9,13 @@ fn markers_near_a_corner_leave_the_next_side_free() {
     // (`route-marker`). Envelopes stop at their dock's line.
     for seed in [0, 3, 16, 28, 29, 45, 51, 58, 66, 73, 76, 77, 80, 89, 95, 125, 135, 136, 139, 158, 173] {
         let g = random_multigraph(seed, 14, false);
-        for large in [usize::MAX, 1] {
-            for direction in DIRECTIONS {
-                let options = LayoutOptions {
-                    direction,
-                    large_layout_connectors: large,
-                    ..Default::default()
-                };
-                let r = layout(LayoutRequest::new(&g, &options)).unwrap_or_else(|e| panic!("seed {seed} {direction:?}: {e}"));
-                validate::scene(&g, &options, &r.scene).unwrap();
-            }
+        for direction in DIRECTIONS {
+            let options = LayoutOptions {
+                direction,
+                ..Default::default()
+            };
+            let r = layout(LayoutRequest::new(&g, &options)).unwrap_or_else(|e| panic!("seed {seed} {direction:?}: {e}"));
+            validate::scene(&g, &options, &r.scene).unwrap();
         }
     }
 }

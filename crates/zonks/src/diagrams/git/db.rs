@@ -1,7 +1,7 @@
 //! Mermaid's git graph database (`gitGraphAst.ts`) filled from the Langium
 //! AST as `gitGraphParser.ts` does (`populate`).
 use super::parser::{Ast, Statement};
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 use std::collections::HashMap;
 
@@ -66,7 +66,8 @@ pub(crate) struct GitDb {
     curr_branch: String,
     pub(crate) direction: String,
     seq: usize,
-    config: Value,
+    /// The configuration's `gitGraph` section (`sanitize_command`).
+    git: Value,
     pub(crate) acc_title: String,
     pub(crate) acc_description: String,
     pub(crate) title: String,
@@ -90,14 +91,11 @@ impl GitDb {
     /// configuration (its `gitGraph` section merged over the defaults).
     pub(crate) fn from_ast(ast: &Ast, frontmatter_title: Option<&str>, config: &Value) -> Result<Self> {
         let git = &config["gitGraph"];
-        let main = match &git["mainBranchName"] {
-            Value::String(s) => s.clone(),
-            other => bail!("gitGraph.mainBranchName {other} is not implemented"),
-        };
+        // Values of other types are the defaults.
+        let main = git["mainBranchName"].as_str().unwrap_or("main").to_owned();
         let main_order = match &git["mainBranchOrder"] {
             Value::Null => None,
-            Value::Number(n) => n.as_f64(),
-            other => bail!("gitGraph.mainBranchOrder {other} is not implemented"),
+            v => Some(v.as_f64().unwrap_or(0.0)),
         };
         let mut db = GitDb {
             commits: Ordered::default(),
@@ -107,7 +105,7 @@ impl GitDb {
             curr_branch: main.clone(),
             direction: "LR".into(),
             seq: 0,
-            config: config.clone(),
+            git: git.clone(),
             acc_title: String::new(),
             acc_description: String::new(),
             title: String::new(),
@@ -150,7 +148,7 @@ impl GitDb {
     /// `getConfig` is the gitGraph section, which has no `securityLevel`,
     /// so markup and `=` are escaped.
     fn sanitize_command(&self, text: &str) -> Result<String> {
-        crate::text::sanitize::sanitize_text(text, &self.config["gitGraph"]).map_err(anyhow::Error::msg)
+        crate::text::sanitize::sanitize_text(text, &self.git).map_err(anyhow::Error::msg)
     }
 
     /// [`Self::sanitize_command`] with its entities decoded: commit ids,

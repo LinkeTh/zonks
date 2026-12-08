@@ -27,9 +27,9 @@ pub(super) fn order(cx: &Scope<'_>, l: &mut Layering) -> Result<Option<(usize, u
         };
         let (hash, known) = cx.orders.find(&input);
         match known {
-            Some((layers, counted, units)) => {
-                // A known reduction costs what reducing it charged.
-                crate::meter::charge(units, crate::meter::Stage::Ordering)?;
+            Some((layers, counted)) => {
+                // A known reduction is free: its work was charged once.
+                crate::meter::check(crate::meter::Stage::Ordering)?;
                 layered.layers = layers;
                 scored = Some(counted);
             }
@@ -42,7 +42,7 @@ pub(super) fn order(cx: &Scope<'_>, l: &mut Layering) -> Result<Option<(usize, u
                 let units = meter.map_or(0, |m| m.spent());
                 crate::meter::charge(units, crate::meter::Stage::Ordering)?;
                 let counted = reduced?;
-                cx.orders.insert(hash, input, layered.layers.clone(), counted, units);
+                cx.orders.insert(hash, input, layered.layers.clone(), counted);
                 scored = Some(counted);
             }
         }

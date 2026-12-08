@@ -1,7 +1,7 @@
-//! Node and edge styles: `styles2String`, label-style checks and the label
+//! Node and edge styles: `styles2String` and the label
 //! font settings read from styles.
 use crate::diagrams::graph::data::{LayoutEdge, LayoutNode};
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result};
 
 /// `isLabelStyle`.
 pub(crate) fn is_label_style(key: &str) -> bool {
@@ -111,7 +111,7 @@ pub(crate) fn css_then_node_style(node: &LayoutNode) -> Option<String> {
 }
 
 /// The node's label-wide `font-weight` (its span style): bold or not.
-pub(super) fn label_bold(node: &LayoutNode) -> Result<bool> {
+pub(super) fn label_bold(node: &LayoutNode) -> bool {
     // A use-case font's weight applies unless the node's own styles set
     // one (their `!important` inline style wins).
     let configured = node.usecase.as_ref().and_then(|u| u.font.as_ref()).is_some_and(|f| f.2);
@@ -122,22 +122,18 @@ pub(super) fn label_bold(node: &LayoutNode) -> Result<bool> {
         .find(|(k, _)| k == "font-weight")
         .map(|(_, v)| v.as_deref().unwrap_or(""))
     {
-        None => Ok(configured),
-        Some("normal" | "400") => Ok(false),
-        Some("bold" | "700") => Ok(true),
-        Some(other) => bail!("font-weight {other} is not implemented"),
+        Some("bold" | "700") => true,
+        Some("normal" | "400") => false,
+        // Absent or another weight: the configured one.
+        _ => configured,
     }
 }
 
-/// Whether the node's styles set `font-style: italic` on its label
-/// (`normal` is upright; other values are refused).
-pub(super) fn label_italic(node: &LayoutNode) -> Result<bool> {
+/// Whether the node's styles set `font-style: italic` on its label (any
+/// other value is upright).
+pub(super) fn label_italic(node: &LayoutNode) -> bool {
     let styles = style_map(node.css_compiled_styles.iter().chain(node.css_styles.iter().flatten()));
-    match styles.iter().find(|(k, _)| k == "font-style").map(|(_, v)| v.as_deref().unwrap_or("")) {
-        None | Some("normal") => Ok(false),
-        Some("italic") => Ok(true),
-        Some(other) => bail!("font-style {other} is not implemented"),
-    }
+    styles.iter().any(|(k, v)| k == "font-style" && v.as_deref() == Some("italic"))
 }
 
 /// The node's label-wide `font-size` (its span and `div` style), in pixels.
@@ -159,8 +155,6 @@ pub(super) fn label_font_size(node: &LayoutNode) -> Result<Option<f64>> {
     }
 }
 
-/// Node and edge styles: only paint properties, which change neither the
-/// label metrics nor the shape geometry, are supported.
 /// Whether the node's own styles set `white-space: nowrap` (on the label
 /// span, as class diagram notes do).
 pub(super) fn label_nowrap(node: &LayoutNode) -> bool {
@@ -172,54 +166,18 @@ pub(super) fn label_nowrap(node: &LayoutNode) -> bool {
 
 /// The alignment the node's own last `text-align` style gives its label's
 /// lines (`left`, as class diagram notes set it, or `start`, or `center`);
-/// `None` without one. Other values are refused.
-pub(super) fn label_align(node: &LayoutNode) -> Result<Option<crate::output::svg_text::Align>> {
+/// `None` without one or for another value.
+pub(super) fn label_align(node: &LayoutNode) -> Option<crate::output::svg_text::Align> {
     use crate::output::svg_text::Align;
     let value = node.css_styles.iter().flatten().rev().find_map(|s| {
         let (key, value) = s.split_once(':')?;
         (key.trim() == "text-align").then(|| value.trim().trim_end_matches("!important").trim().to_ascii_lowercase())
     });
     match value.as_deref() {
-        None => Ok(None),
-        Some("left" | "start") => Ok(Some(Align::Start)),
-        Some("center") => Ok(Some(Align::Center)),
-        Some(other) => bail!("text-align {other} labels are not implemented"),
+        Some("left" | "start") => Some(Align::Start),
+        Some("center") => Some(Align::Center),
+        _ => None,
     }
-}
-
-pub(crate) fn check_label_styles<'a>(styles: impl Iterator<Item = &'a String>) -> Result<()> {
-    const PAINT: &[&str] = &[
-        "fill",
-        "fill-opacity",
-        "stroke",
-        "stroke-width",
-        "stroke-opacity",
-        "stroke-dasharray",
-        "stroke-dashoffset",
-        "stroke-linecap",
-        "stroke-linejoin",
-        "color",
-        "opacity",
-        "background",
-        "background-color",
-        // Corner radii only change how a rect is painted, not its box.
-        "rx",
-        "ry",
-        // Not a CSS property: Chromium ignores it.
-        "shape",
-        // Mermaid writes it on the SVG shape, where it changes nothing
-        // (probed in Mermaid 12.2.0). Safe only while class definitions
-        // refuse it (`theme::classes`): a `.cls span` rule would pad labels.
-        "padding",
-    ];
-    for style in styles {
-        let key = style.split(':').next().unwrap_or("").trim().to_ascii_lowercase();
-        ensure!(
-            key.is_empty() || key == "undefined" || PAINT.contains(&key.as_str()),
-            "style {key} on measured elements is not implemented"
-        );
-    }
-    Ok(())
 }
 
 /// Whether an inline `style` cannot change text metrics: custom

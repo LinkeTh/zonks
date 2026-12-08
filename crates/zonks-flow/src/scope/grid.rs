@@ -166,7 +166,7 @@ pub(crate) fn place(
     }
     let mut labelled = BTreeMap::<_, Vec<_>>::new();
     for (p, e) in h.edges.iter().zip(&req.graph.semantic.edges) {
-        if e.visible && req.graph.edge(e.id).label.is_some() {
+        if req.graph.edge(e.id).label.is_some() {
             let owner = h.layout_owner(p);
             let seg = p.segments.iter().find(|s| s.scope == owner).expect("edge's owner segment");
             labelled.entry(owner).or_default().push(seg);
@@ -402,7 +402,6 @@ impl Grid<'_> {
                     border_ports: ports.clone(),
                     ports,
                     order_crossings: 0,
-                    sweep_crossings: 0,
                     swept_root: None,
                     record,
                 },

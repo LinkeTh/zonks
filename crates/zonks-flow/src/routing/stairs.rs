@@ -23,8 +23,7 @@
 //! back) slides the same way and shortens the run after it (never the last),
 //! which keeps its direction or vanishes (two more bends gone): the route
 //! gets shorter. A second sweep retries the routes near the boxes the first
-//! one's slides swept. The compaction and the balance run the pass again on
-//! their trials, where the placed terminal labels block every route.
+//! one's slides swept.
 use crate::{
     geometry::*,
     model::*,
@@ -272,11 +271,7 @@ fn side_line(r: Rect, side: Side) -> (Point, Point) {
 
 impl Stairs {
     pub(crate) fn new(graph: &MeasuredGraph, scene: &LayoutScene, c: f64) -> Self {
-        let count = scene.nodes.len()
-            + scene.labels.len()
-            + scene.terminal_labels.len()
-            + 5 * scene.groups.len()
-            + (scene.edges.iter()).map(|e| e.points.len() + 2).sum::<usize>();
+        let count = scene.nodes.len() + scene.labels.len() + 5 * scene.groups.len() + (scene.edges.iter()).map(|e| e.points.len() + 2).sum::<usize>();
         let mut rects = Vec::with_capacity(count);
         let mut obstacles = Vec::with_capacity(count);
         let mut push = |r: Rect, o: Obstacle| {
@@ -289,11 +284,6 @@ impl Stairs {
         let owner = Keyed::new(scene.edges.iter().map(|e| e.id));
         for l in &scene.labels {
             push(l.bounds.inflate(c), Obstacle::Box(owner.get(l.edge).next()));
-        }
-        // Placed terminal labels (a pass after `terminals::place`) block
-        // every route.
-        for t in &scene.terminal_labels {
-            push(t.bounds.inflate(c), Obstacle::Box(None));
         }
         for (k, g) in scene.groups.iter().enumerate() {
             if let Some(t) = g.title_band(c) {
@@ -570,8 +560,7 @@ impl Stairs {
 
     /// Route `k`'s label `from`, carried to `to`, keeps the clearance from
     /// everything but its own route, stays clear of the route's own
-    /// markers and inside the scene's bounds (the compaction's and the
-    /// balance's trials fix them before the pass), and the area between
+    /// markers and inside the scene's bounds, and the area between
     /// them meets no group border (the label keeps its scope).
     fn label_fits(&self, scene: &LayoutScene, k: usize, from: Rect, to: Rect) -> bool {
         let route = &scene.edges[k];

@@ -31,6 +31,39 @@ pub(super) fn html_lines(
     let html = replace_icons(html);
     ensure!(!html.contains("$$"), "KaTeX labels are not implemented");
     let sanitized = crate::text::sanitize::sanitize_text(&html, config).map_err(anyhow::Error::msg)?;
+    if let Some(text) = zonks_html::label::plain_paragraph(&sanitized) {
+        // With no attributes, inline objects or nested tags, the DOM walk
+        // produces one paragraph with a single collapsed run, between two
+        // anonymous blocks whose only line is empty: they take no line box
+        // (`HtmlBlock::kept_lines`), margin or paint.
+        let mut words = text.split_ascii_whitespace();
+        let mut runs = Vec::new();
+        let mut paints = Vec::new();
+        if let Some(first) = words.next() {
+            let mut collapsed = String::with_capacity(text.len());
+            collapsed.push_str(first);
+            for word in words {
+                collapsed.push(' ');
+                collapsed.push_str(word);
+            }
+            let style = TextStyle {
+                bold: base.bold,
+                italic: base.italic,
+                mono: base.mono,
+                ..TextStyle::default()
+            };
+            runs.push((collapsed, style));
+            paints.push(Paint::default());
+        }
+        let block = HtmlBlock {
+            lines: vec![HtmlLine { runs, paints }],
+            line_height: LineHeight::Inherited,
+            margin_top: 0.0,
+            margin_bottom: 0.0,
+            paint: Paint::default(),
+        };
+        return Ok((sanitized, vec![block]));
+    }
     // The label's DOM: the sanitized string assigned to `span.nodeLabel`'s
     // `innerHTML`.
     let tree = crate::text::html_tree::Tree::parse_fragment(&sanitized, "span");
@@ -203,12 +236,7 @@ impl LineWalk<'_> {
     /// policy; a missing or refused source draws nothing in its box.
     fn image(&mut self, e: &crate::text::html_tree::Element) -> Result<()> {
         let attr = |name: &str| e.attrs.iter().find(|(n, _)| n == name).map(|(_, v)| v);
-        let rest = without(e, &["src", "width", "height", "alt"]);
-        ensure!(
-            self.check_attributes(&rest, &mut |_| Ok(false))?,
-            "element <{}> in HTML labels is not implemented",
-            crate::text::html_tree::start_tag(e)
-        );
+        // Other attributes are ignored.
         // The sanitizer drops a `src` outside its URI policy, but keeps a
         // raster `data:image/…` one (`zonks_html::label::data_image`): an
         // image without a source keeps its box, empty.
@@ -352,7 +380,8 @@ impl LineWalk<'_> {
                 Ok(())
             }
             Kind::Element(e) => self.element(tree, id, e),
-            _ => bail!("a non-element node in an HTML label is not implemented"),
+            // Comments and other nodes draw nothing.
+            _ => Ok(()),
         }
     }
 
@@ -360,6 +389,8 @@ impl LineWalk<'_> {
     /// `title`, `data-*`, `aria-*`, and `class`/`id` values no stylesheet
     /// rule can match.
     fn check_attributes(&self, e: &crate::text::html_tree::Element, style_ok: &mut dyn FnMut(&str) -> Result<bool>) -> Result<bool> {
+        // Every attribute is visited: `style` counts wherever it stands.
+        let mut all = true;
         for (name, value) in &e.attrs {
             let ok = match name.as_str() {
                 "style" => style_ok(value)?,
@@ -374,11 +405,9 @@ impl LineWalk<'_> {
                 "id" => self.stylesheet.is_some_and(|css| !selector_mentions(css, '#', value)),
                 _ => false,
             };
-            if !ok {
-                return Ok(false);
-            }
+            all &= ok;
         }
-        Ok(true)
+        Ok(all)
     }
 
     /// A paragraph's line-height and vertical margins from its attributes.
@@ -386,11 +415,11 @@ impl LineWalk<'_> {
         let mut style = (LineHeight::Inherited, 0.0, 0.0, Paint::default());
         let mut found = None;
         let size = self.size;
-        let ok = self.check_attributes(e, &mut |value| {
+        // Other attributes are ignored.
+        self.check_attributes(e, &mut |value| {
             found = Some(block_style(value, size)?);
             Ok(true)
         })?;
-        ensure!(ok, "element <{}> in HTML labels is not implemented", crate::text::html_tree::start_tag(e));
         if let Some(computed) = found {
             style = computed;
         }
@@ -408,11 +437,10 @@ impl LineWalk<'_> {
         let linked;
         let e = if name == "a" {
             let attr = |n: &str| e.attrs.iter().find(|(k, _)| k == n).map(|(_, v)| v);
-            let target = attr("target").cloned();
-            ensure!(
-                target.as_deref().is_none_or(|t| matches!(t, "_blank" | "_self" | "_parent" | "_top")),
-                "the link target {target:?} in labels is not implemented"
-            );
+            // Another target is ignored.
+            let target = attr("target")
+                .filter(|t| matches!(t.as_str(), "_blank" | "_self" | "_parent" | "_top"))
+                .cloned();
             if let Some(href) = attr("href") {
                 link = crate::text::sanitize::checked_plain_link(href).map(|href| Link { href, target });
             }
@@ -428,7 +456,8 @@ impl LineWalk<'_> {
         {
             return self.icon(tree, id, e, class);
         }
-        // Only inline styles that cannot change the text's metrics.
+        // Only inline styles that cannot change the text's metrics paint;
+        // other styles and attributes are ignored.
         let mut paint = Paint::default();
         let inert = self.check_attributes(e, &mut |value| {
             if !inert_style(value) {
@@ -437,24 +466,27 @@ impl LineWalk<'_> {
             paint = inline_paint(value)?;
             Ok(true)
         })?;
+        if !inert {
+            paint = Paint::default();
+        }
         let (mut bold, mut italic, mut mono, mut script) = (0, 0, 0, self.script);
         match name {
             "p" => return self.paragraph(tree, id, e),
-            "br" if inert => self.new_line(),
+            "br" => self.new_line(),
             // `font-weight: bolder`: 400 -> 700 -> 900.
-            "strong" | "b" if inert => bold = 1,
-            "em" | "i" if inert => italic = 1,
+            "strong" | "b" => bold = 1,
+            "em" | "i" => italic = 1,
             // The UA's `code { font-family: monospace }` (the size stays
             // inherited inside a label: probed in Mermaid 12.2.0).
-            "code" if inert => mono = 1,
+            "code" => mono = 1,
             // Runs shape across span boundaries. Strike-through and
             // underline paint only.
-            "span" if inert => {}
-            "a" if inert => paint.link = link,
-            "sup" | "sub" if inert => script = self.script.nested(name == "sup")?,
-            "u" if inert => paint.underline = true,
-            "s" | "del" if inert => paint.strike = true,
-            _ => bail!("element <{}> in HTML labels is not implemented", crate::text::html_tree::start_tag(e)),
+            "a" => paint.link = link,
+            "sup" | "sub" => script = self.script.nested(name == "sup")?,
+            "u" => paint.underline = true,
+            "s" | "del" => paint.strike = true,
+            // `span` and unknown elements: their children as text.
+            _ => {}
         }
         paint.title = e.attrs.iter().find(|(n, _)| n == "title").map(|(_, v)| v.clone());
         self.bold += bold;
@@ -516,28 +548,26 @@ fn selector_mentions(css: &str, sigil: char, name: &str) -> bool {
 
 /// A paragraph's computed `line-height` and vertical margins from its
 /// `style` (declarations in order, `!important` ones winning; empty values
-/// are invalid and dropped). Anything else that could change the layout
-/// fails.
+/// are invalid and dropped). Other declarations and unreadable values are
+/// ignored; margins are clamped to 0..=10000px.
 fn block_style(style: &str, size: f64) -> Result<(LineHeight, f64, f64, Paint)> {
     use crate::text::style_attribute::{Component, declarations};
     let mut line_height = (LineHeight::Inherited, false);
     // Colour and background, with their `!important` flags.
     let mut paint: [Option<(String, bool)>; 2] = [None, None];
     let mut margins = [(0.0, false), (0.0, false)];
-    let length = |value: &[Component]| -> Result<f64> {
+    let length = |value: &[Component]| -> Option<f64> {
         let px = match value {
             [Component::Number(n)] if *n == 0.0 => 0.0,
             [Component::Dimension(v, unit)] => match unit.as_str() {
                 "px" => *v,
                 "pt" => v * 4.0 / 3.0,
                 "em" => v * size,
-                _ => bail!("margin unit {unit} in HTML labels is not implemented"),
+                _ => return None,
             },
-            _ => bail!("margin {value:?} in HTML labels is not implemented"),
+            _ => return None,
         };
-        ensure!(px >= 0.0, "negative margins in HTML labels are not implemented");
-        ensure!(px <= 10_000.0, "margins above 10000px in HTML labels are not implemented");
-        Ok(px)
+        px.is_finite().then(|| px.clamp(0.0, 10_000.0))
     };
     for d in declarations(style).map_err(anyhow::Error::msg)? {
         if d.name.starts_with("--") || d.value.is_empty() {
@@ -558,7 +588,7 @@ fn block_style(style: &str, size: f64) -> Result<(LineHeight, f64, f64, Paint)> 
                     [Component::Number(n)] if (0.0..=100.0).contains(n) => LineHeight::Number(*n),
                     [Component::Dimension(v, unit)] if unit == "px" && (0.0..=10_000.0).contains(v) => LineHeight::Px(*v),
                     [Component::Percentage(p)] if (0.0..=10_000.0).contains(p) => LineHeight::Px(p / 100.0 * size),
-                    other => bail!("line-height {other:?} in HTML labels is not implemented"),
+                    _ => continue,
                 };
                 if d.important || !line_height.1 {
                     line_height = (value, d.important);
@@ -566,14 +596,12 @@ fn block_style(style: &str, size: f64) -> Result<(LineHeight, f64, f64, Paint)> 
             }
             "margin-top" | "margin-bottom" => {
                 let k = usize::from(d.name == "margin-bottom");
-                let value = length(&d.value)?;
+                let Some(value) = length(&d.value) else { continue };
                 if d.important || !margins[k].1 {
                     margins[k] = (value, d.important);
                 }
             }
-            other => {
-                bail!("the style property {other} on HTML label paragraphs is not implemented")
-            }
+            _ => {}
         }
     }
     let [color, background] = paint.map(|p| p.map(|p| p.0));

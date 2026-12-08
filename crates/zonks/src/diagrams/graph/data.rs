@@ -305,14 +305,9 @@ pub(crate) fn layout_algorithm(diagram_type: &str, layout: &str) -> Result<&'sta
 impl LayoutSettings {
     /// The settings for a render of `diagram_type` with id `diagram_id`.
     pub(crate) fn new(diagram_type: &str, config: &Value, diagram_id: &str) -> Res<Self> {
-        // `getRegisteredLayoutAlgorithm(algorithm = '')` looks the value up
-        // as an object key. Only an array's key (its `join`) could name a
-        // registered algorithm.
-        let layout = match config.get("layout") {
-            Some(Value::String(s)) => s.as_str(),
-            Some(Value::Array(_)) => return Err("unsupported non-string layout".into()),
-            _ => "",
-        };
+        // `getRegisteredLayoutAlgorithm(algorithm = '')`: a value that is
+        // not text is the default.
+        let layout = config.get("layout").and_then(Value::as_str).unwrap_or("");
         let layout_algorithm = layout_algorithm(diagram_type, layout)?.to_owned();
         // The renderer's configuration section and `markers`.
         let (section, markers): (&'static str, &'static [&'static str]) = match diagram_type {
@@ -320,17 +315,10 @@ impl LayoutSettings {
             // `conf?.nodeSpacing || 50` from `agentflow`.
             "agentflow" => ("agentflow", &["point", "circle", "cross", "hierarchy"]),
             "classDiagram" => ("state", &["aggregation", "extension", "composition", "dependency", "lollipop"]),
-            // `state` spacing; the markers follow the look.
-            "stateDiagram" => (
-                "state",
-                if config.get("look").and_then(Value::as_str) == Some("neo") {
-                    &["barbNeo"]
-                } else {
-                    &["barb"]
-                },
-            ),
+            // `state` spacing.
+            "stateDiagram" => ("state", &["barbNeo"]),
             // `conf?.nodeSpacing ?? 50` from `state` (nullish, a zero
-            // stays); the markers follow the look.
+            // stays).
             "requirement" => {
                 let spacing = |key: &str| {
                     config
@@ -340,17 +328,12 @@ impl LayoutSettings {
                         .cloned()
                         .unwrap_or_else(|| Value::from(50))
                 };
-                let neo = config.get("look").and_then(Value::as_str) == Some("neo");
                 return Ok(Self {
                     diagram_type: diagram_type.to_owned(),
                     layout_algorithm,
                     node_spacing: spacing("nodeSpacing"),
                     rank_spacing: spacing("rankSpacing"),
-                    markers: if neo {
-                        &["requirement_contains_neo", "requirement_arrow_neo"]
-                    } else {
-                        &["requirement_contains", "requirement_arrow"]
-                    },
+                    markers: &["requirement_contains_neo", "requirement_arrow_neo"],
                     diagram_id: diagram_id.to_owned(),
                 });
             }
@@ -378,17 +361,12 @@ impl LayoutSettings {
                         .cloned()
                         .unwrap_or_else(|| Value::from(default))
                 };
-                let neo = config.get("look").and_then(Value::as_str) == Some("neo");
                 return Ok(Self {
                     diagram_type: diagram_type.to_owned(),
                     layout_algorithm,
                     node_spacing: spacing("nodeSpacing", 140),
                     rank_spacing: spacing("rankSpacing", 80),
-                    markers: if neo {
-                        &["only_one_neo", "zero_or_one_neo", "one_or_more_neo", "zero_or_more_neo"]
-                    } else {
-                        &["only_one", "zero_or_one", "one_or_more", "zero_or_more"]
-                    },
+                    markers: &["only_one_neo", "zero_or_one_neo", "one_or_more_neo", "zero_or_more_neo"],
                     diagram_id: diagram_id.to_owned(),
                 });
             }

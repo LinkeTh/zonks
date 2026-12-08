@@ -1,6 +1,5 @@
 //! One render: preprocessing, diagram detection and the dispatch to the
 //! family's renderer.
-use serde_json::Value;
 
 use super::error::{error, failure, unsupported_context};
 use super::preprocess;
@@ -44,25 +43,28 @@ impl EngineSession {
             ));
         }
         let user = crate::config::user_config(&self.configuration, &code);
-        let title = code.title.clone();
         let resolved = crate::config::Resolved::from_code(&self.config_state, source, code, Some(&self.caches))
             .map_err(|e| error(ErrorCategory::Preprocess, e))?;
         let config = RenderConfig { user, resolved };
-        self.render_configured(source, render_id, &processed, title.as_deref(), &config)
+        self.render_configured(source, render_id, &processed, &config)
             .map_err(|e| unsupported_context(e, &processed, &config.user))
     }
 
-    fn render_configured(&self, source: &str, render_id: &str, processed: &str, title: Option<&str>, config: &RenderConfig<'_>) -> Svg {
-        if let Some(message) = crate::config::setting_magnitude_error(&config.resolved.config) {
+    fn render_configured(&self, source: &str, render_id: &str, processed: &str, config: &RenderConfig<'_>) -> Svg {
+        if let Some(message) = config.resolved.magnitude_error() {
             return Err(error(ErrorCategory::Configuration, message));
         }
-        if config.resolved.config.get("securityLevel").and_then(Value::as_str) == Some("sandbox") {
-            use crate::diagnostics::{At, Site};
-            return Err(anyhow::anyhow!("securityLevel sandbox (the iframe wrapper) is not implemented"))
-                .at(Site::Config {
-                    path: "securityLevel".to_owned(),
-                })
-                .map_err(|e| failure(ErrorCategory::Unsupported, &e));
+        // Every family: `sandbox` was rewritten to `strict` at initialize.
+        let security = config.resolved.config.get("securityLevel");
+        let known = security.is_none_or(|v| matches!(v.as_str(), Some("strict" | "antiscript" | "loose")));
+        if !known {
+            let e = crate::diagnostics::unsupported_setting(
+                "securityLevel",
+                security
+                    .map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_owned))
+                    .unwrap_or_default(),
+            );
+            return Err(failure(ErrorCategory::Unsupported, &e));
         }
         // Per render: the label icons it validates and spends.
         let icons = super::IconPacks::new(self.icon_packs.clone());
@@ -71,7 +73,6 @@ impl EngineSession {
             session: self,
             icons: &icons,
             source,
-            title,
             render_id,
             config,
             fonts: &fonts,
@@ -109,8 +110,6 @@ struct Render<'a> {
     /// The source as given (renderers read its preprocessing through
     /// `RenderConfig::code_for`).
     source: &'a str,
-    /// The front matter title.
-    title: Option<&'a str>,
     render_id: &'a str,
     config: &'a RenderConfig<'a>,
     fonts: &'a RenderFonts<'a>,
@@ -130,17 +129,6 @@ fn unsupported(result: anyhow::Result<String>) -> Svg {
     result.map_err(|e| failure(ErrorCategory::Unsupported, &e))
 }
 
-/// How a family treats a front matter title.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Titles {
-    /// The renderer handles it itself.
-    Own,
-    /// Painted (or deliberately ignored, as Mermaid does) by the renderer.
-    Painted,
-    /// Not implemented: a titled source fails.
-    Rejected,
-}
-
 /// Which diagram heads (the first word after preprocessing) a family
 /// renders.
 enum Heads {
@@ -149,11 +137,11 @@ enum Heads {
     Railroad,
 }
 
-/// One diagram family: the heads it renders, its front matter title policy
-/// and its renderer.
+/// One diagram family: the heads it renders and its renderer. A front
+/// matter title is the renderer's (drawn, or ignored where the family
+/// draws none).
 struct Family {
     heads: Heads,
-    titles: Titles,
     render: fn(&Render<'_>, &str) -> Svg,
 }
 
@@ -171,62 +159,50 @@ impl Family {
 const FAMILIES: &[Family] = &[
     Family {
         heads: Heads::List(&["usecase-beta"]),
-        titles: Titles::Own,
         render: |r, _| unsupported(diagrams::usecase::general::render(r.source, r.render_id, r.config, r.fonts, r.icons)),
     },
     Family {
         heads: Heads::List(&["venn-beta"]),
-        titles: Titles::Own,
         render: |r, _| unsupported(diagrams::venn::render(r.source, r.render_id, r.config, r.fonts)),
     },
     Family {
         heads: Heads::List(&["agentflow", "agentflow-beta"]),
-        titles: Titles::Own,
         render: |r, _| unsupported(diagrams::agentflow::general::render(r.source, r.render_id, r.config, r.fonts, r.icons)),
     },
     Family {
         heads: Heads::List(&["gitGraph"]),
-        titles: Titles::Own,
         render: |r, _| unsupported(diagrams::git::render(r.source, r.render_id, r.config, r.fonts)),
     },
     Family {
         heads: Heads::List(&["erDiagram"]),
-        titles: Titles::Own,
         render: |r, _| unsupported(diagrams::er::general::render(r.source, r.render_id, r.config, r.fonts, r.icons)),
     },
     Family {
         heads: Heads::List(&["requirementDiagram"]),
-        titles: Titles::Own,
         render: |r, _| unsupported(diagrams::requirement::general::render(r.source, r.render_id, r.config, r.fonts, r.icons)),
     },
     Family {
         heads: Heads::List(&["packet", "packet-beta"]),
-        titles: Titles::Own,
         render: |r, _| unsupported(text(diagrams::packet::svg(r.source, r.render_id, r.config))),
     },
     Family {
         heads: Heads::List(&["radar-beta", "radar-beta:"]),
-        titles: Titles::Own,
         render: |r, _| unsupported(diagrams::radar::render(r.source, r.render_id, r.config)),
     },
     Family {
         heads: Heads::List(&["journey"]),
-        titles: Titles::Own,
         render: |r, _| unsupported(diagrams::journey::render(r.source, r.render_id, r.config, r.fonts)),
     },
     Family {
         heads: Heads::List(&["wardley-beta"]),
-        titles: Titles::Own,
         render: |r, _| unsupported(diagrams::wardley::render(r.source, r.render_id, r.config, r.fonts)),
     },
     Family {
         heads: Heads::List(&["timeline"]),
-        titles: Titles::Own,
         render: |r, _| unsupported(diagrams::timeline::render(r.source, r.render_id, r.config, r.fonts)),
     },
     Family {
         heads: Heads::Railroad,
-        titles: Titles::Rejected,
         render: |r, head| {
             let dialect = diagrams::railroad::Dialect::of(head).expect("a railroad head");
             unsupported(diagrams::railroad::render(r.source, r.render_id, dialect, r.config, r.fonts))
@@ -234,57 +210,42 @@ const FAMILIES: &[Family] = &[
     },
     Family {
         heads: Heads::List(&["stateDiagram-v2", "stateDiagram"]),
-        // The general state renderer paints the title.
-        titles: Titles::Painted,
         render: |r, _| unsupported(diagrams::state::general::render(r.source, r.render_id, r.config, r.fonts, r.icons)),
     },
     Family {
         heads: Heads::List(&["kanban"]),
-        titles: Titles::Rejected,
         render: |r, _| unsupported(diagrams::kanban::render(r.source, r.render_id, r.config, r.fonts, r.icons)),
     },
     Family {
         heads: Heads::List(&["treeView-beta"]),
-        titles: Titles::Rejected,
         render: |r, _| unsupported(diagrams::treeview::render(r.source, r.render_id, r.config, r.fonts, r.icons)),
     },
     Family {
         heads: Heads::List(&["sankey", "sankey-beta"]),
-        // Set, but not drawn.
-        titles: Titles::Painted,
         render: |r, _| unsupported(diagrams::sankey::render(r.source, r.render_id, r.config, r.fonts)),
     },
     Family {
         heads: Heads::List(&["treemap", "treemap-beta"]),
-        titles: Titles::Rejected,
         render: |r, _| unsupported(diagrams::treemap::render(r.source, r.render_id, r.config, r.fonts)),
     },
     Family {
         heads: Heads::List(&["eventmodeling"]),
-        // Set, but not drawn.
-        titles: Titles::Painted,
         render: |r, _| unsupported(diagrams::eventmodeling::render(r.source, r.render_id, r.config, r.fonts)),
     },
     Family {
         heads: Heads::List(&["mindmap"]),
-        titles: Titles::Rejected,
         render: |r, _| unsupported(diagrams::mindmap::general::render(r.source, r.render_id, r.config, r.fonts, r.icons)),
     },
     Family {
         heads: Heads::List(&["block", "block-beta"]),
-        titles: Titles::Rejected,
         render: |r, _| unsupported(diagrams::block::render(r.source, r.render_id, r.config, r.fonts, r.icons)),
     },
     Family {
         heads: Heads::List(&["xychart", "xychart-beta"]),
-        // `setDiagramTitle` before parsing.
-        titles: Titles::Painted,
         render: |r, _| unsupported(diagrams::xychart::render(r.source, r.render_id, r.config, r.fonts)),
     },
     Family {
         heads: Heads::List(&["C4Context", "C4Container", "C4Component", "C4Dynamic", "C4Deployment"]),
-        // `c4Db` has no `setDiagramTitle`: the title is ignored.
-        titles: Titles::Painted,
         render: |r, _| {
             unsupported(diagrams::c4::render(
                 r.source,
@@ -297,80 +258,56 @@ const FAMILIES: &[Family] = &[
     },
     Family {
         heads: Heads::List(&["info"]),
-        // info has no title.
-        titles: Titles::Painted,
         render: |r, _| unsupported(text(diagrams::info::svg(r.source, r.render_id, r.config))),
     },
     Family {
         heads: Heads::List(&["ishikawa", "ishikawa-beta"]),
-        titles: Titles::Rejected,
         render: |r, _| unsupported(diagrams::ishikawa::render(r.source, r.render_id, r.config, r.fonts)),
     },
     Family {
         heads: Heads::List(&["quadrantChart"]),
-        titles: Titles::Painted,
         render: |r, _| unsupported(diagrams::quadrant::render(r.source, r.render_id, r.config)),
     },
     Family {
         // Swimlanes are flowcharts with the swimlane layout.
         heads: Heads::List(&["swimlane-beta"]),
-        titles: Titles::Rejected,
         render: |r, _| unsupported(diagrams::flowchart::general::render(r.source, r.render_id, r.config, r.fonts, r.icons)),
     },
     Family {
         heads: Heads::List(&["gantt"]),
-        titles: Titles::Painted,
         render: |r, _| r.gantt(),
     },
     Family {
         heads: Heads::List(&["architecture-beta"]),
-        // Set, but not drawn.
-        titles: Titles::Painted,
         render: |r, _| unsupported(text(diagrams::architecture::svg(r.source, r.render_id, r.config, r.fonts, r.icons))),
     },
     Family {
         // Mermaid's sequence renderer, also for ZenUML.
         heads: Heads::List(&["sequenceDiagram", "zenuml"]),
-        // `SequenceDB` takes the title; the renderer paints it.
-        titles: Titles::Painted,
         render: |r, _| unsupported(diagrams::sequence::general::render(r.source, r.render_id, r.config, r.fonts)),
     },
     Family {
         heads: Heads::List(&["classDiagram", "classDiagram-v2"]),
-        // The general class renderer paints the title.
-        titles: Titles::Painted,
         render: |r, _| unsupported(diagrams::class::general::render(r.source, r.render_id, r.config, r.fonts, r.icons)),
     },
     Family {
         heads: Heads::List(&["pie"]),
-        titles: Titles::Painted,
         render: |r, _| unsupported(diagrams::pie::render(r.source, r.render_id, r.config, r.fonts)),
     },
     Family {
         heads: Heads::List(&["cynefin-beta", "cynefin-beta:"]),
-        titles: Titles::Painted,
         render: |r, _| unsupported(diagrams::cynefin::render(r.source, r.render_id, r.config, r.fonts)),
     },
     Family {
         heads: Heads::List(&["graph", "flowchart", "flowchart-elk"]),
-        // The general renderer paints the title.
-        titles: Titles::Painted,
         render: |r, _| unsupported(diagrams::flowchart::general::render(r.source, r.render_id, r.config, r.fonts, r.icons)),
     },
 ];
 
 impl Render<'_> {
-    /// The family's renderer for `head`, after its front matter title
-    /// policy.
+    /// The family's renderer for `head`.
     fn dispatch(&self, head: &str) -> Svg {
         let family = FAMILIES.iter().find(|f| f.renders(head));
-        let titles = family.map_or(Titles::Rejected, |f| f.titles);
-        if self.title.is_some() && titles == Titles::Rejected {
-            return Err(error(
-                ErrorCategory::Unsupported,
-                "frontmatter diagram titles are not implemented for this family",
-            ));
-        }
         match family {
             Some(family) => (family.render)(self, head),
             None => Err(error(

@@ -13,6 +13,7 @@ pub(crate) fn intersect_outline(outline: &Outline, x: f64, y: f64, w: f64, h: f6
         }
         Outline::Circle(r) => intersect_ellipse(x, y, *r, *r, point),
         Outline::Ellipse { rx, ry } => intersect_ellipse(x, y, *rx, *ry, point),
+        Outline::BodyPolygon { w, h, points } => intersect_polygon(x, y, *w, *h, points, point),
         Outline::Polygon(points) => intersect_polygon(x, y, w, h, points, point),
         Outline::Question => {
             let s = w;

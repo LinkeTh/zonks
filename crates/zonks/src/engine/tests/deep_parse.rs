@@ -92,9 +92,13 @@ fn cases() -> Vec<Case> {
     };
     // `maxTextSize` raised to the source limit.
     let sequence: Parse = |s| {
-        crate::parse::from_source(sequence::general::parse_db_with, s, &json!({"maxTextSize": 2_000_000}))
-            .err()
-            .map(|e| format!("{e:#}"))
+        crate::parse::from_source(
+            |code, cfg| sequence::general::parse_db_with(code, &std::sync::Arc::new(cfg.clone())),
+            s,
+            &json!({"maxTextSize": 2_000_000}),
+        )
+        .err()
+        .map(|e| format!("{e:#}"))
     };
     // `maxTextSize` raised to the source limit.
     let block: Parse = |s| block::parse_db(s, &json!({"maxTextSize": 2_000_000})).err().map(|e| format!("{e:#}"));

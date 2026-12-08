@@ -25,7 +25,7 @@ pub(crate) fn render(source: &str, id: &str, config: &RenderConfig, fonts: &crat
 
 /// `source` preprocessed and parsed into a sequence database (`config`:
 /// the effective configuration).
-pub(crate) fn parse_db_with(code: &crate::config::Preprocessed, cfg: &serde_json::Value) -> Result<SequenceDb> {
+pub(crate) fn parse_db_with(code: &crate::config::Preprocessed, cfg: &std::sync::Arc<serde_json::Value>) -> Result<SequenceDb> {
     let text = crate::config::render_text(&code.cleaned, cfg).map_err(anyhow::Error::msg)?;
     let input = crate::config::parser_input(text);
     let map = crate::diagnostics::SourceMap::new(code, &input);

@@ -2,7 +2,6 @@
 //! (`getBBox()`) of painted shapes and labels.
 use super::{LabelBox, Rect};
 use crate::diagrams::graph::data::LayoutNode;
-use crate::svg::common::number as n;
 use anyhow::{Result, ensure};
 
 /// The `getBBox()` size of straight segments through `points`.
@@ -32,17 +31,6 @@ pub(super) fn sine_wave(x1: f64, y1: f64, x2: f64, y2: f64, amplitude: f64, cycl
             (x, mid + amplitude * zonks_num::math::sin(frequency * (x - x1)))
         })
         .collect())
-}
-
-/// `createPathFromPoints(points)`.
-pub(super) fn path_from_points(points: &[(f64, f64)]) -> String {
-    let mut parts: Vec<String> = points
-        .iter()
-        .enumerate()
-        .map(|(i, (x, y))| format!("{}{},{}", if i == 0 { "M" } else { "L" }, n(*x), n(*y)))
-        .collect();
-    parts.push("Z".into());
-    parts.join(" ")
 }
 
 /// `createRoundedRectPathD(x, y, totalWidth, totalHeight, radius)`.

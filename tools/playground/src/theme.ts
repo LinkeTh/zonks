@@ -42,6 +42,11 @@ const LEGACY_PALETTES: Record<string, { label: string; theme: string; night: Var
     night: { background: 0x1e1e2e, accent: 0xcba6f7, secondary: 0x89b4fa, starred: 0xf9e2af, text: 0xcdd6f4, danger: 0xf38ba8 },
     day: { background: 0xeff1f5, accent: 0x8839ef, secondary: 0x1e66f5, starred: 0xdf8e1d, text: 0x4c4f69, danger: 0xd20f39 },
   },
+  Hornet: {
+    label: "Hornet", theme: "hornet",
+    night: { background: 0x161a20, accent: 0xf8c500, secondary: 0x58a6ff, starred: 0xfce383, text: 0xe6e9ef, danger: 0xf85149 },
+    day: { background: 0xffffff, accent: 0x8a6c00, secondary: 0x0969da, starred: 0xb38d00, text: 0x000000, danger: 0xcf222e },
+  },
 };
 
 /** Syntax colors of the Mermaid highlighter, night and day. */

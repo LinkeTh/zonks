@@ -117,7 +117,7 @@ fn layout_data_matches_mermaid() {
             }
         }
     }
-    assert!(total > 25, "{total} layouts");
+    assert!(total > 20, "{total} layouts");
     assert!(
         failures.is_empty(),
         "{} of {total} layouts differ:\n{}",

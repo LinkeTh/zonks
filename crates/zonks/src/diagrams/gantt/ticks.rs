@@ -167,13 +167,11 @@ impl Interval {
     }
 }
 
-/// `timeSunday` … `timeSaturday` for Mermaid's `weekday` names.
-pub(super) fn weekday_unit(name: &str) -> Result<Unit> {
+/// `timeSunday` … `timeSaturday` for Mermaid's `weekday` names (an unknown
+/// name is sunday).
+pub(super) fn weekday_unit(name: &str) -> Unit {
     const NAMES: [&str; 7] = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
-    match NAMES.iter().position(|d| *d == name) {
-        Some(i) => Ok(Unit::Week(i as i64)),
-        None => bail!("the gantt weekday {name:?} is not implemented"),
-    }
+    Unit::Week(NAMES.iter().position(|d| *d == name).unwrap_or(0) as i64)
 }
 
 /// d3-array's `tickStep(start, stop, count)`.

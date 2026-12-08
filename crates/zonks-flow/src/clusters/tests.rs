@@ -29,10 +29,17 @@ fn dummies_stay_in_the_source_cluster_then_enter_the_target_cluster() {
 fn labels_prefer_ranks_between_the_one_sided_clusters() {
     let c = clusters(vec![None, None], vec![(0, 6), (10, 12)]);
     // Middle of 0..12 is 6, inside cluster 0: the label moves to 7..9.
-    assert_eq!(c.label_rank(ix(0), ix(1), 0, 12), 7);
+    assert_eq!(c.label_rank(ix(0), ix(1), 0, 12, false), 7);
     // Without room between the clusters, the middle wins.
     let tight = clusters(vec![None, None], vec![(0, 6), (6, 12)]);
-    assert_eq!(tight.label_rank(ix(0), ix(1), 0, 12), 5);
+    assert_eq!(tight.label_rank(ix(0), ix(1), 0, 12, false), 5);
     // A label inside one cluster takes the plain middle.
-    assert_eq!(c.label_rank(ix(0), ix(0), 0, 4), 1);
+    assert_eq!(c.label_rank(ix(0), ix(0), 0, 4, false), 1);
+    // On item ranks: the next rank, where it stays between the ends and
+    // before the target's cluster.
+    assert_eq!(c.label_rank(ix(0), ix(0), 0, 4, true), 2);
+    assert_eq!(c.label_rank(ix(0), ix(1), 0, 12, true), 8);
+    assert_eq!(c.label_rank(ix(0), ix(0), 0, 2, true), 1);
+    // Without room between the clusters, never onto the target cluster's first rank.
+    assert_eq!(tight.label_rank(ix(0), ix(1), 0, 12, true), 5);
 }

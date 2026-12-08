@@ -23,9 +23,9 @@ pub(super) fn styles(s: &mut Sheet, o: &Options) -> Res<()> {
 .icon-container{height:100%;display:flex;justify-content:center;align-items:center;}
 .edge{fill:none;}
 .mindmap-node-label{dy:1em;alignment-baseline:middle;text-anchor:middle;dominant-baseline:middle;text-align:center;}
-[data-look="neo"].mindmap-node{filter:${shadow};}
-[data-look="neo"].mindmap-node.section-root rect,[data-look="neo"].mindmap-node.section-root path,[data-look="neo"].mindmap-node.section-root circle,[data-look="neo"].mindmap-node.section-root polygon{fill:${rootFill};}
-[data-look="neo"].mindmap-node.section-root .text-inner-tspan,[data-look="neo"].mindmap-node.section-root span{fill:${rootLabel};color:${rootLabel};}
+[data-look].mindmap-node{filter:${shadow};}
+[data-look].mindmap-node.section-root rect,[data-look].mindmap-node.section-root path,[data-look].mindmap-node.section-root circle,[data-look].mindmap-node.section-root polygon{fill:${rootFill};}
+[data-look].mindmap-node.section-root .text-inner-tspan,[data-look].mindmap-node.section-root span{fill:${rootLabel};color:${rootLabel};}
 "#,
         o,
         &[
@@ -39,7 +39,7 @@ pub(super) fn styles(s: &mut Sheet, o: &Options) -> Res<()> {
         for i in limit(o) {
             s.template(
                 r#"
-[data-look="neo"].mindmap-node.section-${n} rect,[data-look="neo"].mindmap-node.section-${n} path,[data-look="neo"].mindmap-node.section-${n} circle,[data-look="neo"].mindmap-node.section-${n} polygon{stroke:url(${svgId}-gradient);fill:${mainBkg};}
+[data-look].mindmap-node.section-${n} rect,[data-look].mindmap-node.section-${n} path,[data-look].mindmap-node.section-${n} circle,[data-look].mindmap-node.section-${n} polygon{stroke:url(${svgId}-gradient);fill:${mainBkg};}
 .section-${n} line{stroke-width:0;}
 "#,
                 o,
@@ -72,25 +72,24 @@ pub(super) fn check_line_colors(o: &Options) -> Res<()> {
 /// `genSections(options)`.
 fn sections(s: &mut Sheet, o: &Options, theme: &str) -> Res<()> {
     check_line_colors(o)?;
-    let neo = o.get(Key::name("look")).and_then(|l| l.as_str().map(|l| l == "neo")).unwrap_or(false);
     let redux = theme == "redux" || theme == "redux-dark";
     for i in limit(o) {
         let at = |name: &str| o.text(Key::name(&format!("{name}{i}")));
-        let width = if neo { (10 - (i as i64 - 1) * 2).max(2) } else { 17 - 3 * i as i64 };
-        let neo_label = if redux {
+        let width = (10 - (i as i64 - 1) * 2).max(2);
+        let section_label = if redux {
             o.text(K::NODE_BORDER)
         } else if theme == "neutral" {
             o.text(K::C_SCALE_LABEL1)
         } else {
             at("cScaleLabel")
         };
-        let neo_fill = if redux || theme == "neutral" {
+        let section_fill = if redux || theme == "neutral" {
             o.text(K::MAIN_BKG)
         } else {
             at("cScale")
         };
-        let neo_stroke = if redux { o.text(K::NODE_BORDER) } else { at("cScale") };
-        let neo_edge = if theme.contains("redux") || theme == "neo-dark" {
+        let section_stroke = if redux { o.text(K::NODE_BORDER) } else { at("cScale") };
+        let section_edge = if theme.contains("redux") || theme == "neo-dark" {
             o.text(K::NODE_BORDER)
         } else {
             at("cScale")
@@ -106,9 +105,9 @@ fn sections(s: &mut Sheet, o: &Options, theme: &str) -> Res<()> {
 .section-${n} line{stroke:${inv};stroke-width:3;}
 .disabled,.disabled circle,.disabled text{fill:lightgray;}
 .disabled text{fill:#efefef;}
-[data-look="neo"].mindmap-node.section-${n} rect,[data-look="neo"].mindmap-node.section-${n} path,[data-look="neo"].mindmap-node.section-${n} circle,[data-look="neo"].mindmap-node.section-${n} polygon{fill:${neoFill};stroke:${neoStroke};stroke-width:${stroke}px;}
-[data-look="neo"].section-edge-${n}{stroke:${neoEdge};}
-[data-look="neo"].mindmap-node.section-${n} text,[data-look="neo"].mindmap-node.section-${n} span{fill:${neoLabel};color:${neoLabel};}
+[data-look].mindmap-node.section-${n} rect,[data-look].mindmap-node.section-${n} path,[data-look].mindmap-node.section-${n} circle,[data-look].mindmap-node.section-${n} polygon{fill:${sectionFill};stroke:${sectionStroke};stroke-width:${stroke}px;}
+[data-look].section-edge-${n}{stroke:${sectionEdge};}
+[data-look].mindmap-node.section-${n} text,[data-look].mindmap-node.section-${n} span{fill:${sectionLabel};color:${sectionLabel};}
 "#,
             o,
             &[
@@ -117,10 +116,10 @@ fn sections(s: &mut Sheet, o: &Options, theme: &str) -> Res<()> {
                 ("label", &at("cScaleLabel")),
                 ("inv", &at("cScaleInv")),
                 ("width", &width.to_string()),
-                ("neoFill", &neo_fill),
-                ("neoStroke", &neo_stroke),
-                ("neoEdge", &neo_edge),
-                ("neoLabel", &neo_label),
+                ("sectionFill", &section_fill),
+                ("sectionStroke", &section_stroke),
+                ("sectionEdge", &section_edge),
+                ("sectionLabel", &section_label),
                 ("stroke", &to_string(&nullish(o.get(K::STROKE_WIDTH), Some(2.into())))),
             ],
         )?;

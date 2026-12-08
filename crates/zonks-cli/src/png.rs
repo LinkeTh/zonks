@@ -31,16 +31,20 @@ pub(crate) fn rasterize(svg: &str, fonts: &FontSet, scale: f32) -> Result<Vec<u8
     let background = doc.root_element().attribute("style").map(background).transpose()?.flatten();
     let svg = &for_usvg(&inlined, &doc);
     let options = usvg::Options {
-        fontdb: fonts.database(),
         font_family: "sans-serif".into(),
-        // No file system access from the document's references.
-        image_href_resolver: usvg::ImageHrefResolver {
-            resolve_data: usvg::ImageHrefResolver::default_data_resolver(),
-            resolve_string: Box::new(|_, _| None),
-        },
         ..usvg::Options::default()
     };
-    let tree = usvg::Tree::from_str(svg, &options).context("the rendered SVG could not be read for PNG output")?;
+    let database = fonts.database();
+    let font = usvg::FontdbResolver::new(move || database);
+    let resolvers = usvg::Resolvers {
+        // No file system access from the document's references.
+        image_href: usvg::ImageHrefResolver {
+            resolve_data: usvg::ImageHrefResolver::default_data_resolver(),
+            resolve_string: Box::new(|_, _, _| None),
+        },
+        font: &font,
+    };
+    let tree = usvg::Tree::from_str(svg, &options, &resolvers).context("the rendered SVG could not be read for PNG output")?;
     let size = tree.size();
     let (width, height) = ((size.width() * scale).ceil().max(1.0), (size.height() * scale).ceil().max(1.0));
     ensure!(

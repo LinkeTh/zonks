@@ -1,6 +1,6 @@
 //! `diagrams/er/styles.ts`.
 use super::flowchart::fade;
-use super::palette::{is_color_theme, palette, safe_look};
+use super::palette::{is_color_theme, palette};
 use super::{Options, Res, Sheet};
 use crate::theme::vars::key as K;
 use crate::theme::vars::{Key, nullish, or, to_string};
@@ -10,8 +10,7 @@ pub(super) fn styles(s: &mut Sheet, o: &Options) -> Res<()> {
     let er_label = er_label(o);
     let label_bkg = label_bkg(o)?;
     let faded = fade(&o.text(K::TERTIARY_COLOR), 0.5)?;
-    let neo = o.get(Key::name("look")).and_then(|l| l.as_str().map(|l| l == "neo")).unwrap_or(false);
-    let line = if neo { o.text(K::STROKE_WIDTH) } else { "1px".into() };
+    let line = o.text(K::STROKE_WIDTH);
     let either = |a: &str, b: &str| to_string(&nullish(o.get(Key::name(a)), o.get(Key::name(b))));
     s.template(
         r#"
@@ -28,7 +27,7 @@ pub(super) fn styles(s: &mut Sheet, o: &Options) -> Res<()> {
 .node rect,.node circle,.node ellipse,.node polygon{fill:${mainBkg};stroke:${nodeBorder};stroke-width:${line};}
 .relationshipLine{stroke:${lineColor};stroke-width:${line};fill:none;}
 .marker{fill:none!important;stroke:${lineColor}!important;stroke-width:1;}
-[data-look=neo].labelBkg{background-color:${faded};}
+[data-look].labelBkg{background-color:${faded};}
 .cluster rect{fill:${clusterFill};stroke:${clusterStroke};stroke-width:1px;}
 .cluster text{fill:${title};}
 .cluster-label text{fill:${title};}
@@ -68,11 +67,10 @@ fn colors(s: &mut Sheet, o: &Options) -> Res<()> {
     if !is_color_theme(&o.get(K::THEME), &border) {
         return Ok(());
     }
-    let look = safe_look(&o.get(K::LOOK));
     let fills = palette(&o.get(K::BKG_COLOR_ARRAY))?;
     for (i, color) in palette(&border)?.unwrap_or_default().iter().enumerate() {
         let fill = fills.as_ref().map_or(String::new(), |f| format!("fill:{};", f[i % f.len()]));
-        let slot = format!(r#"[data-look="{look}"][data-color-id="color-{i}"].node"#);
+        let slot = format!(r#"[data-look][data-color-id="color-{i}"].node"#);
         s.rule(&format!("{slot} path"), &format!("stroke:{color};{fill}"))?;
         s.rule(&format!("{slot} rect"), &format!("stroke:{color};{fill}"))?;
     }

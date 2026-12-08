@@ -10,6 +10,8 @@ pub(crate) struct Boxes<'a> {
     pub(super) nodes: rustc_hash::FxHashMap<NodeId, &'a NodePlacement>,
     pub(crate) groups: rustc_hash::FxHashMap<GroupId, &'a GroupPlacement>,
     pub(super) measured_nodes: rustc_hash::FxHashMap<NodeId, &'a NodeMeasurement>,
+    /// Each placed node's outline, prepared once for the docking checks.
+    pub(super) outlines: rustc_hash::FxHashMap<NodeId, crate::model::Outline<'a>>,
     measured_groups: rustc_hash::FxHashMap<GroupId, &'a GroupMeasurement>,
     pub(crate) measured_edges: rustc_hash::FxHashMap<EdgeId, &'a EdgeMeasurement>,
     pub(super) semantic_nodes: rustc_hash::FxHashMap<NodeId, &'a Node>,
@@ -26,7 +28,7 @@ pub(crate) struct Boxes<'a> {
     pub(super) title_groups: Vec<usize>,
 }
 impl<'a> Boxes<'a> {
-    /// Call with a graph that passed `input` and a scene that `places` it.
+    /// Call with a graph that passed `input` and a scene that covers it.
     pub(crate) fn new(graph: &'a MeasuredGraph, options: &LayoutOptions, scene: &'a LayoutScene) -> Self {
         use crate::geometry::Rect;
         let c = options.edge_clearance;
@@ -37,13 +39,19 @@ impl<'a> Boxes<'a> {
             .filter(|(_, g)| g.title.is_some())
             .map(|(i, _)| i)
             .collect();
+        let nodes = first(scene.nodes.iter().map(|n| (n.id, n)));
+        let measured_nodes: rustc_hash::FxHashMap<NodeId, &NodeMeasurement> = first(graph.nodes.iter().map(|n| (n.id, n)));
+        let outlines = (nodes.iter())
+            .filter_map(|(id, n)| Some((*id, measured_nodes.get(id)?.shape.outline(n.outline))))
+            .collect();
         Self {
             graph,
             clearance: c,
             scene,
-            nodes: first(scene.nodes.iter().map(|n| (n.id, n))),
+            nodes,
             groups: first(scene.groups.iter().map(|g| (g.id, g))),
-            measured_nodes: first(graph.nodes.iter().map(|n| (n.id, n))),
+            measured_nodes,
+            outlines,
             measured_groups: first(graph.groups.iter().map(|g| (g.id, g))),
             measured_edges: first(graph.edges.iter().map(|e| (e.id, e))),
             semantic_nodes: first(graph.semantic.nodes.iter().map(|n| (n.id, n))),

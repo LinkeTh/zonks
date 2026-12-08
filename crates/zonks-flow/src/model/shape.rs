@@ -92,6 +92,11 @@ impl Shape {
         }
     }
     pub fn attachment(&self, r: Rect, side: Side, fraction: f64) -> Point {
+        self.attachment_within(r, side, fraction, || self.extent(side))
+    }
+    /// `attachment` given the side's `extent` (read by a polygon only), for
+    /// asking one side many times (`docks::diagonal`).
+    pub(crate) fn attachment_within(&self, r: Rect, side: Side, fraction: f64, extent: impl FnOnce() -> (f64, f64)) -> Point {
         let p = side.point(r, fraction);
         let c = r.center();
         let u = (p.x - c.x) / (r.width / 2.0);
@@ -108,7 +113,7 @@ impl Shape {
                 // inner frame): beyond the outline's extent along the side
                 // the ray would miss it, so it meets the outline's end.
                 // Docking allocates within the extent.
-                let (low, high) = self.extent(side);
+                let (low, high) = extent();
                 let at = fraction.clamp(low, high);
                 for (a, b) in vertices.iter().zip(vertices.iter().cycle().skip(1)).take(vertices.len()) {
                     let (av, bv) = if horizontal { (a.y, b.y) } else { (a.x, b.x) };
@@ -197,50 +202,29 @@ impl Shape {
     /// The outward unit normals of the outline at `p` (a point on it):
     /// equal on a smooth part, the two adjacent edges' normals at a corner.
     pub(crate) fn normals(&self, r: Rect, p: Point) -> Normals {
-        let unit = |x: f64, y: f64| {
-            let l = libm::hypot(x, y);
-            if l > 0.0 { Point::new(x / l, y / l) } else { Point::default() }
-        };
-        let smooth = |n: Point| Normals { a: n, b: n, reflex: false };
-        let c = r.center();
-        // The normal of an axis-aligned ellipse around `center`.
-        let ellipse = |center: Point, a: f64, b: f64| smooth(unit((p.x - center.x) / (a * a), (p.y - center.y) / (b * b)));
-        let polygon = |vertices: &[Point]| {
-            let real: Vec<Point> = vertices.iter().map(|v| Point::new(r.x + v.x * r.width, r.y + v.y * r.height)).collect();
-            polygon_normals(&real, p, EPSILON * 10.0 * r.width.max(r.height).max(1.0))
-        };
-        match self {
+        self.outline(r).normals(p)
+    }
+    /// The outline in `r`, for queries at many points (`Outline`).
+    pub(crate) fn outline(&self, r: Rect) -> Outline<'_> {
+        let unit: &[Point] = match self {
             Self::Rectangle | Self::CaptionedRectangle { .. } => {
-                polygon(&[Point::new(0.0, 0.0), Point::new(1.0, 0.0), Point::new(1.0, 1.0), Point::new(0.0, 1.0)])
+                &[Point::new(0.0, 0.0), Point::new(1.0, 0.0), Point::new(1.0, 1.0), Point::new(0.0, 1.0)]
             }
-            Self::Diamond => polygon(&[Point::new(0.5, 0.0), Point::new(1.0, 0.5), Point::new(0.5, 1.0), Point::new(0.0, 0.5)]),
-            Self::Polygon(vertices) => polygon(vertices),
-            Self::Ellipse => ellipse(c, r.width / 2.0, r.height / 2.0),
-            Self::Cylinder { depth } => {
-                // Elliptic caps (the upper half of the top ellipse, the
-                // lower half of the bottom one) joined by straight sides.
-                let b = depth.clamp(0.0, 0.5) * r.height;
-                if b <= EPSILON {
-                    return Self::Rectangle.normals(r, p);
-                }
-                let (top, bottom) = (r.y + b, r.bottom() - b);
-                if p.y < top {
-                    ellipse(Point::new(c.x, top), r.width / 2.0, b)
-                } else if p.y > bottom {
-                    ellipse(Point::new(c.x, bottom), r.width / 2.0, b)
-                } else {
-                    smooth(Point::new(if p.x < c.x { -1.0 } else { 1.0 }, 0.0))
-                }
+            Self::Diamond => &[Point::new(0.5, 0.0), Point::new(1.0, 0.5), Point::new(0.5, 1.0), Point::new(0.0, 0.5)],
+            Self::Polygon(vertices) => vertices,
+            _ => {
+                return Outline {
+                    shape: self,
+                    r,
+                    polygon: None,
+                };
             }
-            Self::HorizontalCylinder { depth } => {
-                let flip = |q: Point| Point::new(q.y, q.x);
-                let n = Self::Cylinder { depth: *depth }.normals(Rect::new(r.y, r.x, r.height, r.width), flip(p));
-                Normals {
-                    a: flip(n.a),
-                    b: flip(n.b),
-                    reflex: n.reflex,
-                }
-            }
+        };
+        let real = unit.iter().map(|v| Point::new(r.x + v.x * r.width, r.y + v.y * r.height)).collect();
+        Outline {
+            shape: self,
+            r,
+            polygon: Some(RealPolygon::new(real, EPSILON * 10.0 * r.width.max(r.height).max(1.0))),
         }
     }
     /// Whether the outline crosses itself at `p` (a self-crossing polygon's
@@ -253,6 +237,65 @@ impl Shape {
         leaves_crossing(&real, p, Point::new(1.0, 0.0), EPSILON * 10.0 * r.width.max(r.height).max(1.0)).is_some()
     }
     /// Whether a route leaving the outline at `p` in `direction` moves away
+    /// from it (`Outline::faces_outward`).
+    pub(crate) fn faces_outward(&self, r: Rect, p: Point, direction: Point) -> bool {
+        self.outline(r).faces_outward(p, direction)
+    }
+}
+/// A shape's outline in its box, for queries at many points: a polygonal
+/// one's vertices in real coordinates and what does not depend on the
+/// point (`RealPolygon`), computed once.
+pub(crate) struct Outline<'a> {
+    shape: &'a Shape,
+    r: Rect,
+    polygon: Option<RealPolygon>,
+}
+impl Outline<'_> {
+    /// `Shape::normals`.
+    pub(crate) fn normals(&self, p: Point) -> Normals {
+        if let Some(polygon) = &self.polygon {
+            return polygon.normals(p);
+        }
+        let r = self.r;
+        let unit = |x: f64, y: f64| {
+            let l = libm::hypot(x, y);
+            if l > 0.0 { Point::new(x / l, y / l) } else { Point::default() }
+        };
+        let smooth = |n: Point| Normals { a: n, b: n, reflex: false };
+        let c = r.center();
+        // The normal of an axis-aligned ellipse around `center`.
+        let ellipse = |center: Point, a: f64, b: f64| smooth(unit((p.x - center.x) / (a * a), (p.y - center.y) / (b * b)));
+        match self.shape {
+            Shape::Ellipse => ellipse(c, r.width / 2.0, r.height / 2.0),
+            Shape::Cylinder { depth } => {
+                // Elliptic caps (the upper half of the top ellipse, the
+                // lower half of the bottom one) joined by straight sides.
+                let b = depth.clamp(0.0, 0.5) * r.height;
+                if b <= EPSILON {
+                    return Shape::Rectangle.normals(r, p);
+                }
+                let (top, bottom) = (r.y + b, r.bottom() - b);
+                if p.y < top {
+                    ellipse(Point::new(c.x, top), r.width / 2.0, b)
+                } else if p.y > bottom {
+                    ellipse(Point::new(c.x, bottom), r.width / 2.0, b)
+                } else {
+                    smooth(Point::new(if p.x < c.x { -1.0 } else { 1.0 }, 0.0))
+                }
+            }
+            Shape::HorizontalCylinder { depth } => {
+                let flip = |q: Point| Point::new(q.y, q.x);
+                let n = Shape::Cylinder { depth: *depth }.normals(Rect::new(r.y, r.x, r.height, r.width), flip(p));
+                Normals {
+                    a: flip(n.a),
+                    b: flip(n.b),
+                    reflex: n.reflex,
+                }
+            }
+            Shape::Rectangle | Shape::CaptionedRectangle { .. } | Shape::Diamond | Shape::Polygon(_) => unreachable!(),
+        }
+    }
+    /// Whether a route leaving the outline at `p` in `direction` moves away
     /// from it: along the outward normal on a smooth part (positive
     /// component). At a corner it must point outward from both adjacent
     /// edges (positive along both normals), or, at a convex corner, lie
@@ -261,7 +304,7 @@ impl Shape {
     /// curve) the rule approaches the smooth one. Where a polygon crosses
     /// itself the direction must run into a wedge outside the region
     /// (`leaves_crossing`).
-    pub(crate) fn faces_outward(&self, r: Rect, p: Point, direction: Point) -> bool {
+    pub(crate) fn faces_outward(&self, p: Point, direction: Point) -> bool {
         const TOLERANCE: f64 = 1e-9;
         let l = libm::hypot(direction.x, direction.y);
         if l.is_nan() || l <= EPSILON {
@@ -270,13 +313,12 @@ impl Shape {
         let d = Point::new(direction.x / l, direction.y / l);
         let dot = |a: Point, b: Point| a.x * b.x + a.y * b.y;
         let cross = |a: Point, b: Point| a.x * b.y - a.y * b.x;
-        if let Self::Polygon(vertices) = self {
-            let real: Vec<Point> = vertices.iter().map(|v| Point::new(r.x + v.x * r.width, r.y + v.y * r.height)).collect();
-            if let Some(outside) = leaves_crossing(&real, p, d, EPSILON * 10.0 * r.width.max(r.height).max(1.0)) {
-                return outside;
-            }
+        if let (Shape::Polygon(_), Some(polygon)) = (self.shape, &self.polygon)
+            && let Some(outside) = leaves_crossing(&polygon.vertices, p, d, polygon.tolerance)
+        {
+            return outside;
         }
-        let Normals { a, b, reflex } = self.normals(r, p);
+        let Normals { a, b, reflex } = self.normals(p);
         if dot(d, a) > TOLERANCE && dot(d, b) > TOLERANCE {
             return true;
         }
@@ -371,110 +413,274 @@ fn winding(vertices: &[Point], p: Point) -> i32 {
     }
     count
 }
-
-/// The normals of a polygon (real coordinates) at `p`: its edge's, or both
-/// adjacent edges' at a vertex within `tolerance` (at most a quarter of the
-/// shortest edge, so that a short edge keeps its own normal between its
-/// corners). Only edges at rounding scale (a thousandth of `tolerance`) are
-/// skipped. The nearest edge decides
-/// when `p` is off the outline. A polygon that traces itself (an outline
-/// with inner lines and the seams joining them, as the subroutine's frame)
-/// has edges inside the filled region: those are skipped, and an edge that
-/// runs against the traversal (a seam along the border) takes the normal
-/// that points out of the region.
-fn polygon_normals(vertices: &[Point], p: Point, tolerance: f64) -> Normals {
-    let n = vertices.len();
-    let area: f64 = (0..n)
-        .map(|i| {
-            let (a, b) = (vertices[i], vertices[(i + 1) % n]);
-            a.x * b.y - b.x * a.y
-        })
-        .sum();
-    // Outward is to the left of travel in y-down coordinates when the
-    // vertices run clockwise on screen (positive area).
-    let traversal = |i: usize| {
-        let (a, b) = (vertices[i], vertices[(i + 1) % n]);
-        let (ex, ey) = (b.x - a.x, b.y - a.y);
-        let l = libm::hypot(ex, ey);
-        if area >= 0.0 {
-            Point::new(ey / l, -ex / l)
-        } else {
-            Point::new(-ey / l, ex / l)
-        }
-    };
-    let length = |i: usize| vertices[i].distance(vertices[(i + 1) % n]);
-    // The region's side of each edge: `Some(n)` with `n` toward the outside,
-    // `None` for an edge with the region (or nothing) on both sides.
-    // Judged beside the edge's point nearest `p` (a self-crossing outline,
-    // the hourglass, changes sides at the crossing), else at its middle.
-    let outward = |i: usize| {
-        let (a, b) = (vertices[i], vertices[(i + 1) % n]);
-        let (ex, ey) = (b.x - a.x, b.y - a.y);
-        let near = (((p.x - a.x) * ex + (p.y - a.y) * ey) / (ex * ex + ey * ey)).clamp(1e-3, 1.0 - 1e-3);
-        let v = traversal(i);
-        let off = tolerance.max(length(i) * 1e-6);
-        [near, 0.5].into_iter().find_map(|t| {
-            let m = Point::new(a.x + t * ex, a.y + t * ey);
-            let inside = |s: f64| winding(vertices, Point::new(m.x + s * off * v.x, m.y + s * off * v.y)) != 0;
-            match (inside(1.0), inside(-1.0)) {
-                (false, true) => Some(v),
-                (true, false) => Some(Point::new(-v.x, -v.y)),
-                _ => None,
-            }
-        })
-    };
-    let kept: Vec<usize> = (0..n).filter(|&i| length(i) > tolerance * 1e-3).collect();
-    let normals: Vec<Option<Point>> = (0..n).map(|i| kept.contains(&i).then(|| outward(i)).flatten()).collect();
-    // A degenerate polygon (no edge between the region and the outside)
-    // keeps its traversal's normals.
-    let bounded = kept.iter().any(|&i| normals[i].is_some());
-    let normal = |i: usize| normals[i].unwrap_or_else(|| traversal(i));
-    let edges: Vec<usize> = kept.into_iter().filter(|&i| !bounded || normals[i].is_some()).collect();
-    let tolerance = edges.iter().map(|&i| length(i) / 4.0).fold(tolerance, f64::min);
-    // From `p` to the segment `a`-`b` (a point when they coincide).
-    let to_segment = |a: Point, b: Point| {
-        let (ex, ey) = (b.x - a.x, b.y - a.y);
-        let l2 = ex * ex + ey * ey;
-        if l2 == 0.0 {
-            return p.distance(a);
-        }
-        let t = (((p.x - a.x) * ex + (p.y - a.y) * ey) / l2).clamp(0.0, 1.0);
-        p.distance(Point::new(a.x + t * ex, a.y + t * ey))
-    };
-    let distance = |i: usize| to_segment(vertices[i], vertices[(i + 1) % n]);
-    let Some(&nearest) = edges.iter().min_by(|&&i, &&j| distance(i).total_cmp(&distance(j))) else {
-        return Normals {
-            a: Point::default(),
-            b: Point::default(),
-            reflex: false,
-        };
-    };
-    // A vertex: the edge ending there and the edge starting there. Skipped
-    // edges between them belong to the vertex (a run of near-duplicates).
-    let end = |i: usize| vertices[(i + 1) % n];
-    for (k, &i) in edges.iter().enumerate() {
-        let next = edges[(k + 1) % edges.len()];
-        if next != i && to_segment(end(i), vertices[next]) <= tolerance {
-            let (a, b) = (normal(i), normal(next));
-            let (ein, eout) = (
-                Point::new(end(i).x - vertices[i].x, end(i).y - vertices[i].y),
-                Point::new(end(next).x - vertices[next].x, end(next).y - vertices[next].y),
-            );
-            let turn = ein.x * eout.y - ein.y * eout.x;
-            return Normals {
-                a,
-                b,
-                reflex: turn * area < 0.0,
+/// `winding` for many points on one polygon: its edges bucketed by the
+/// band between consecutive vertex heights. An edge counts at `p` only
+/// when exactly one end lies at or above `p.y`, which the band of `p.y`
+/// decides; the test per edge is `winding`'s, so the counts are equal.
+struct Windings {
+    /// The distinct vertex heights, ascending; `None` (the plain count) with a
+    /// NaN among them or a band index too large to pay off.
+    heights: Option<Vec<f64>>,
+    /// Per band (the number of heights at or above `p.y`), the range of
+    /// its edges (start and end vertex) in `edges`.
+    bands: Vec<usize>,
+    edges: Vec<(usize, usize)>,
+}
+impl Windings {
+    fn new(vertices: &[Point]) -> Self {
+        let n = vertices.len();
+        if vertices.iter().any(|v| v.y.is_nan()) {
+            return Self {
+                heights: None,
+                bands: vec![],
+                edges: vec![],
             };
         }
+        let mut heights: Vec<f64> = vertices.iter().map(|v| v.y).collect();
+        heights.sort_by(f64::total_cmp);
+        heights.dedup();
+        let band: Vec<usize> = vertices.iter().map(|v| heights.partition_point(|&h| h < v.y)).collect();
+        // An edge counts in the bands above its lower end up to its upper end.
+        let span = |j: usize| {
+            let (a, b) = (band[(j + n - 1) % n], band[j]);
+            a.min(b) + 1..=a.max(b)
+        };
+        // Edges spanning many bands (a zigzag outline) would make the index
+        // quadratic in size and time; such outlines keep the plain count.
+        let filed: usize = (0..n).map(|j| band[(j + n - 1) % n].abs_diff(band[j])).sum();
+        if filed > 8 * n + 64 {
+            return Self {
+                heights: None,
+                bands: vec![],
+                edges: vec![],
+            };
+        }
+        let mut bands = vec![0; heights.len() + 2];
+        for j in 0..n {
+            for k in span(j) {
+                bands[k + 1] += 1;
+            }
+        }
+        for k in 1..bands.len() {
+            bands[k] += bands[k - 1];
+        }
+        let mut fill = bands.clone();
+        let mut edges = vec![(0, 0); bands[bands.len() - 1]];
+        for j in 0..n {
+            for k in span(j) {
+                edges[fill[k]] = ((j + n - 1) % n, j);
+                fill[k] += 1;
+            }
+        }
+        Self {
+            heights: Some(heights),
+            bands,
+            edges,
+        }
     }
-    let a = normal(nearest);
-    Normals { a, b: a, reflex: false }
+    /// `winding(vertices, p)`, `vertices` those the bands were built from.
+    fn at(&self, vertices: &[Point], p: Point) -> i32 {
+        let Some(heights) = &self.heights else {
+            return winding(vertices, p);
+        };
+        let k = heights.partition_point(|&h| h <= p.y);
+        let mut count = 0;
+        for &(i, j) in &self.edges[self.bands[k]..self.bands[k + 1]] {
+            let (a, b) = (vertices[i], vertices[j]);
+            if (a.y <= p.y) != (b.y <= p.y) {
+                let side = (b.x - a.x) * (p.y - a.y) - (p.x - a.x) * (b.y - a.y);
+                if a.y <= p.y && side > 0.0 {
+                    count += 1;
+                } else if b.y <= p.y && side < 0.0 {
+                    count -= 1;
+                }
+            }
+        }
+        count
+    }
+}
+
+/// A polygon in real coordinates with what its normals at any point share
+/// (`RealPolygon::normals`): the orientation, each edge's length and
+/// traversal normal, the edges kept, and the winding bands.
+struct RealPolygon {
+    vertices: Vec<Point>,
+    tolerance: f64,
+    /// Twice the signed area: positive when the vertices run clockwise on screen.
+    area: f64,
+    lengths: Vec<f64>,
+    /// Each edge's unit normal to the left of travel in y-down coordinates
+    /// on a clockwise polygon (positive area), to the right otherwise.
+    traversal: Vec<Point>,
+    /// The edges beyond rounding scale (a thousandth of `tolerance`).
+    kept: Vec<usize>,
+    windings: Windings,
+}
+impl RealPolygon {
+    fn new(vertices: Vec<Point>, tolerance: f64) -> Self {
+        let n = vertices.len();
+        let area: f64 = (0..n)
+            .map(|i| {
+                let (a, b) = (vertices[i], vertices[(i + 1) % n]);
+                a.x * b.y - b.x * a.y
+            })
+            .sum();
+        let traversal = (0..n)
+            .map(|i| {
+                let (a, b) = (vertices[i], vertices[(i + 1) % n]);
+                let (ex, ey) = (b.x - a.x, b.y - a.y);
+                let l = libm::hypot(ex, ey);
+                if area >= 0.0 {
+                    Point::new(ey / l, -ex / l)
+                } else {
+                    Point::new(-ey / l, ex / l)
+                }
+            })
+            .collect();
+        let lengths: Vec<f64> = (0..n).map(|i| vertices[i].distance(vertices[(i + 1) % n])).collect();
+        let kept = (0..n).filter(|&i| lengths[i] > tolerance * 1e-3).collect();
+        let windings = Windings::new(&vertices);
+        Self {
+            vertices,
+            tolerance,
+            area,
+            lengths,
+            traversal,
+            kept,
+            windings,
+        }
+    }
+    /// The normals at `p`: its edge's, or both adjacent edges' at a vertex
+    /// within `tolerance` (at most a quarter of the shortest edge, so that a
+    /// short edge keeps its own normal between its corners). Only edges at
+    /// rounding scale are skipped. The nearest edge decides when `p` is off
+    /// the outline. A polygon that traces itself (an outline with inner
+    /// lines and the seams joining them, as the subroutine's frame) has
+    /// edges inside the filled region: those are skipped, and an edge that
+    /// runs against the traversal (a seam along the border) takes the
+    /// normal that points out of the region.
+    fn normals(&self, p: Point) -> Normals {
+        let Self {
+            vertices,
+            tolerance,
+            area,
+            lengths,
+            traversal,
+            kept,
+            windings,
+        } = self;
+        let (n, tolerance, area) = (vertices.len(), *tolerance, *area);
+        // The region's side of each edge: `Some(n)` with `n` toward the outside,
+        // `None` for an edge with the region (or nothing) on both sides.
+        // Judged beside the edge's point nearest `p` (a self-crossing outline,
+        // the hourglass, changes sides at the crossing), else at its middle.
+        let outward = |i: usize| {
+            let (a, b) = (vertices[i], vertices[(i + 1) % n]);
+            let (ex, ey) = (b.x - a.x, b.y - a.y);
+            let near = (((p.x - a.x) * ex + (p.y - a.y) * ey) / (ex * ex + ey * ey)).clamp(1e-3, 1.0 - 1e-3);
+            let v = traversal[i];
+            let off = tolerance.max(lengths[i] * 1e-6);
+            [near, 0.5].into_iter().find_map(|t| {
+                let m = Point::new(a.x + t * ex, a.y + t * ey);
+                let inside = |s: f64| windings.at(vertices, Point::new(m.x + s * off * v.x, m.y + s * off * v.y)) != 0;
+                match (inside(1.0), inside(-1.0)) {
+                    (false, true) => Some(v),
+                    (true, false) => Some(Point::new(-v.x, -v.y)),
+                    _ => None,
+                }
+            })
+        };
+        let mut normals: Vec<Option<Point>> = vec![None; n];
+        for &i in kept {
+            normals[i] = outward(i);
+        }
+        // A degenerate polygon (no edge between the region and the outside)
+        // keeps its traversal's normals.
+        let bounded = kept.iter().any(|&i| normals[i].is_some());
+        let normal = |i: usize| normals[i].unwrap_or(traversal[i]);
+        let edges: Vec<usize> = kept.iter().copied().filter(|&i| !bounded || normals[i].is_some()).collect();
+        let tolerance = edges.iter().map(|&i| lengths[i] / 4.0).fold(tolerance, f64::min);
+        // From `p` to the segment `a`-`b` (a point when they coincide).
+        let to_segment = |a: Point, b: Point| {
+            let (ex, ey) = (b.x - a.x, b.y - a.y);
+            let l2 = ex * ex + ey * ey;
+            if l2 == 0.0 {
+                return p.distance(a);
+            }
+            let t = (((p.x - a.x) * ex + (p.y - a.y) * ey) / l2).clamp(0.0, 1.0);
+            p.distance(Point::new(a.x + t * ex, a.y + t * ey))
+        };
+        // The first nearest, as `min_by` finds it.
+        let nearest = edges
+            .iter()
+            .map(|&i| (i, to_segment(vertices[i], vertices[(i + 1) % n])))
+            .min_by(|x, y| x.1.total_cmp(&y.1));
+        let Some((nearest, _)) = nearest else {
+            return Normals {
+                a: Point::default(),
+                b: Point::default(),
+                reflex: false,
+            };
+        };
+        // A vertex: the edge ending there and the edge starting there. Skipped
+        // edges between them belong to the vertex (a run of near-duplicates).
+        let end = |i: usize| vertices[(i + 1) % n];
+        for (k, &i) in edges.iter().enumerate() {
+            let next = edges[(k + 1) % edges.len()];
+            if next != i && to_segment(end(i), vertices[next]) <= tolerance {
+                let (a, b) = (normal(i), normal(next));
+                let (ein, eout) = (
+                    Point::new(end(i).x - vertices[i].x, end(i).y - vertices[i].y),
+                    Point::new(end(next).x - vertices[next].x, end(next).y - vertices[next].y),
+                );
+                let turn = ein.x * eout.y - ein.y * eout.x;
+                return Normals {
+                    a,
+                    b,
+                    reflex: turn * area < 0.0,
+                };
+            }
+        }
+        let a = normal(nearest);
+        Normals { a, b: a, reflex: false }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The banded winding counts equal the plain ones: on a polygon with
+    /// repeated and signed-zero heights, a self-crossing one and one with a
+    /// NaN, at every vertex height and between them.
+    #[test]
+    fn banded_windings_equal_plain_windings() {
+        let p = |x: f64, y: f64| Point::new(x, y);
+        let polygons = [
+            vec![p(0.0, -0.0), p(4.0, 0.0), p(4.0, 2.0), p(2.0, 1.0), p(0.0, 2.0), p(-1.0, 1.0)],
+            vec![p(0.0, 0.0), p(2.0, 2.0), p(2.0, 0.0), p(0.0, 2.0)],
+            vec![p(0.0, 0.0), p(2.0, f64::NAN), p(2.0, 2.0)],
+            vec![p(0.0, 0.0), p(1.0, f64::INFINITY), p(2.0, 0.0)],
+            // A zigzag whose edges each span about half the heights: past the
+            // index's size cap, so it keeps the plain count.
+            (0..400u32)
+                .map(|i| {
+                    let i = f64::from(i);
+                    p(i * 0.01, if i % 2.0 == 0.0 { i * 0.01 } else { 4.0 - i * 0.01 })
+                })
+                .collect(),
+        ];
+        assert!(Windings::new(&polygons[4]).heights.is_none());
+        let values = [-1.5, -0.0, 0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 5.0, f64::NAN, f64::INFINITY];
+        for vertices in &polygons {
+            let windings = Windings::new(vertices);
+            for &x in &values {
+                for &y in &values {
+                    assert_eq!(windings.at(vertices, p(x, y)), winding(vertices, p(x, y)), "{vertices:?} {x} {y}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn captioned_rectangle_keeps_side_docks_on_the_body() {

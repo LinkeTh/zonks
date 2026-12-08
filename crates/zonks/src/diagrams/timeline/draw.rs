@@ -3,7 +3,7 @@
 use super::{Draw, Node, Rect};
 use crate::output::dom::bbox;
 use crate::output::dom::{Dom, NodeId, num};
-use anyhow::{Result, ensure};
+use anyhow::Result;
 
 /// `text.split(/(\s+|<br>)/)`: the words with the separators (runs of
 /// JavaScript white space, `<br>`) kept between them.
@@ -90,10 +90,6 @@ impl Draw<'_> {
             if !line.is_empty() {
                 y += if i == 0 { size } else { 1.1 * size };
             }
-            ensure!(
-                !line.contains(['\t', '\r', '\n']),
-                "timeline texts with tabs or line feeds are not implemented"
-            );
             if let Some(e) = crate::text::measure::svg_line_edges(self.book, self.font, line, shift)? {
                 crate::output::dom::bbox::grow(&mut out, e.bounds(0.0, y, "middle"));
             }
@@ -171,24 +167,22 @@ impl Draw<'_> {
             self.dom.attr(l, "y2", num(height));
             self.boxes.leaf(l, bbox::line(0.0, height, width, height));
         }
-        if self.look == "neo" {
-            self.dom.attr(g, "data-look", "neo");
-            if redux && !self.drop_shadow {
-                // One `<filter id="{svgId}-drop-shadow">` in the first defs.
-                self.drop_shadow = true;
-                let dark = self.theme.contains("dark");
-                let defs = self.defs;
-                let f = self.dom.append(defs, "filter");
-                self.dom.attr(f, "id", format!("{}-drop-shadow", self.id));
-                self.dom.attr(f, "height", "130%");
-                self.dom.attr(f, "width", "130%");
-                let s = self.dom.append(f, "feDropShadow");
-                self.dom.attr(s, "dx", "4");
-                self.dom.attr(s, "dy", "4");
-                self.dom.attr(s, "stdDeviation", "0");
-                self.dom.attr(s, "flood-opacity", if dark { "0.2" } else { "0.06" });
-                self.dom.attr(s, "flood-color", if dark { "#FFFFFF" } else { "#000000" });
-            }
+        self.dom.attr(g, "data-look", "default");
+        if redux && !self.drop_shadow {
+            // One `<filter id="{svgId}-drop-shadow">` in the first defs.
+            self.drop_shadow = true;
+            let dark = self.theme.contains("dark");
+            let defs = self.defs;
+            let f = self.dom.append(defs, "filter");
+            self.dom.attr(f, "id", format!("{}-drop-shadow", self.id));
+            self.dom.attr(f, "height", "130%");
+            self.dom.attr(f, "width", "130%");
+            let s = self.dom.append(f, "feDropShadow");
+            self.dom.attr(s, "dx", "4");
+            self.dom.attr(s, "dy", "4");
+            self.dom.attr(s, "stdDeviation", "0");
+            self.dom.attr(s, "flood-opacity", if dark { "0.2" } else { "0.06" });
+            self.dom.attr(s, "flood-color", if dark { "#FFFFFF" } else { "#000000" });
         }
         Ok((height, width))
     }
@@ -271,7 +265,6 @@ pub(super) fn title(d: &mut Draw, text: &str, x: f64) -> Result<()> {
     // `ex`: the parent font's x-height.
     let size = crate::text::measure::x_height(d.book, d.font)? * 4.0;
     let bold = d.book.font_or_standard(&d.family, 700, false, size)?;
-    d.title = Some(t);
     if let Some(e) = crate::text::measure::svg_line_edges(d.book, bold, text, 0.0)? {
         d.boxes.leaf(t, e.bounds(x, 20.0, "start"));
     }

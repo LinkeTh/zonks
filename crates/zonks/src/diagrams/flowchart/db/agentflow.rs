@@ -275,7 +275,8 @@ impl<'c> AgentflowDb<'c> {
                 node_list.push(item);
             }
         }
-        if dir.is_none() && js::truthy_opt(f.config.get("flowchart").and_then(|c| c.get("inheritDir"))) {
+        let inherited_root_dir = dir.is_none() && js::truthy_opt(f.config.get("flowchart").and_then(|c| c.get("inheritDir")));
+        if inherited_root_dir {
             dir = match f.direction() {
                 Some(d) => Some(d.to_owned()),
                 None => f.config.get("direction").and_then(Value::as_str).map(str::to_owned),
@@ -304,8 +305,9 @@ impl<'c> AgentflowDb<'c> {
                 if !title.is_empty() {
                     existing.title = title;
                 }
-                if dir.is_some() {
+                if dir.is_some() && (!inherited_root_dir || existing.inherited_root_dir || existing.dir.is_none()) {
                     existing.dir = dir;
+                    existing.inherited_root_dir = inherited_root_dir;
                 }
                 i
             }
@@ -317,6 +319,7 @@ impl<'c> AgentflowDb<'c> {
                     title: trim(&title).to_owned(),
                     classes: vec![],
                     dir,
+                    inherited_root_dir,
                     label_type,
                     metadata: None,
                 });
@@ -531,7 +534,7 @@ impl<'c> AgentflowDb<'c> {
                 padding: Value::from(8),
                 css_compiled_styles: f.compiled_styles(sg.classes.iter().map(String::as_str)),
                 css_classes: sg.classes.join(" "),
-                dir: sg.dir.clone(),
+                dir: sg.dir.clone().filter(|_| !sg.inherited_root_dir || !parent_db.contains_key(&sg.id)),
                 look: look.clone(),
                 is_group: !is_collapsed,
                 shape: if is_collapsed { "collapsedGroup" } else { "flowGroup" }.into(),
@@ -542,10 +545,6 @@ impl<'c> AgentflowDb<'c> {
         let padding = match config.pointer("/flowchart/padding") {
             v if js::truthy_opt(v) => v.cloned().unwrap(),
             _ => Value::from(8),
-        };
-        let vertex_look = match &look {
-            v if js::truthy_opt(v.as_ref()) => v.clone(),
-            _ => Some(Value::from("classic")),
         };
         for vertex in &f.vertices {
             if hidden.contains(&vertex.id) {
@@ -578,7 +577,7 @@ impl<'c> AgentflowDb<'c> {
                 css_classes: format!("default {}", vertex.classes.join(" ")),
                 dir: vertex.dir.clone(),
                 dom_id: Some(vertex.dom_id.clone()),
-                look: vertex_look.clone(),
+                look: look.clone(),
                 link: vertex.link.clone(),
                 link_target: vertex.link_target.clone(),
                 tooltip: f.tooltips.get(&vertex.id).cloned(),

@@ -10,7 +10,7 @@ use crate::config::js::number_truthy;
 use crate::svg::Bounds as Rect;
 use crate::svg::{common::number as n, escape as e};
 use crate::text::d3_format::Format;
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use db::{class_defs, items};
 use draw::Draw;
 use layout::{hierarchy, layout};
@@ -197,12 +197,9 @@ struct Config {
 
 impl Config {
     fn new(tc: &Value) -> Result<Self> {
-        let number = |key: &str| -> Result<Option<f64>> {
-            match tc.get(key) {
-                None | Some(Value::Null) => Ok(None),
-                Some(v) => Ok(Some(v.as_f64().with_context(|| format!("numeric treemap.{key}"))?)),
-            }
-        };
+        // A value that is neither a number nor a numeric string is absent.
+        let number =
+            |key: &str| -> Result<Option<f64>> { Ok(tc.get(key).map(|v| crate::config::number_or(Some(v), f64::NAN)).filter(|v| !v.is_nan())) };
         let inner = number("padding")?.unwrap_or(DEFAULT_INNER_PADDING);
         let width = match number("nodeWidth")? {
             Some(w) if number_truthy(w) => w * SECTION_INNER_PADDING,
@@ -242,8 +239,7 @@ impl ValueFormat {
     fn new(tc: &Value) -> Result<Self> {
         let format_str = match tc.get("valueFormat") {
             Some(Value::String(s)) if !s.is_empty() => s.clone(),
-            None | Some(Value::Null) | Some(Value::String(_)) => ",".into(),
-            Some(other) => bail!("treemap.valueFormat {other} is not implemented"),
+            _ => ",".into(),
         };
         let make = |spec: &str| -> Result<Format> {
             match Format::new(spec) {

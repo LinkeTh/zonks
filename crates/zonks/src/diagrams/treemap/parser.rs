@@ -341,7 +341,9 @@ pub(crate) fn db(ast: Ast, frontmatter_title: Option<&str>, config: &Value) -> R
 /// The database of a treemap source.
 pub(crate) fn parse_db_with(code: &crate::config::Preprocessed, config: &Value) -> Result<Db> {
     let (ast, title) = crate::parse::langium_input_with(code, config, parse)?;
-    db(ast, title.as_deref(), config)
+    // A front matter title is not drawn: ignored.
+    let _ = title;
+    db(ast, None, config)
 }
 
 #[cfg(test)]

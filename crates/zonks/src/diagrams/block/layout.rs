@@ -65,15 +65,14 @@ fn set_block_sizes(db: &mut BlockDb, padding: f64) -> Result<()> {
         next: usize,
         max: (f64, f64),
     }
-    let mut visits = 0u64;
+    // Mermaid's `setBlockSizes` visits each child twice: exponential in the
+    // nesting depth, so the visits are charged to the render's work budget,
+    // all of them before the first: a sizing beyond the budget fails at once.
+    let expected = visits(db);
+    zonks_flow::meter::charge(expected / VISITS_PER_UNIT, zonks_flow::meter::Stage::BlockLayout)?;
+    let mut entered = 0u64;
     let mut enter = |db: &mut BlockDb, i: usize, sibling: (f64, f64)| -> Result<Option<Call>> {
-        // Mermaid's `setBlockSizes` visits each child twice: exponential in
-        // the nesting depth, so the visits are charged to the render's work
-        // budget.
-        visits += 1;
-        if visits.is_multiple_of(VISITS_PER_UNIT) {
-            zonks_flow::meter::charge(1, zonks_flow::meter::Stage::BlockLayout)?;
-        }
+        entered += 1;
         if or_zero(db.blocks[i].size.map_or(0.0, |s| s.width)) == 0.0 {
             db.blocks[i].size = Some(Size {
                 width: sibling.0,
@@ -122,7 +121,57 @@ fn set_block_sizes(db: &mut BlockDb, padding: f64) -> Result<()> {
         let call = calls.pop().expect("a call");
         finish_block_size(db, &call.children, call.i, call.sibling, call.max, padding);
     }
+    debug_assert_eq!(entered, expected, "the charged visits are the visits made");
     Ok(())
+}
+
+/// How many blocks `set_block_sizes` enters (saturating): the root once,
+/// and each child of a block once per pass over them each time the block is
+/// entered. A block reached again on its own path (no sizing ends) counts
+/// as `u64::MAX`.
+fn visits(db: &BlockDb) -> u64 {
+    // Per block: not reached, on the current path, or its count.
+    #[derive(Clone, Copy)]
+    enum Count {
+        New,
+        Open,
+        Done(u64),
+    }
+    let mut counts = vec![Count::New; db.blocks.len()];
+    // Postorder on an explicit stack: a block, and whether its children are counted.
+    let mut stack = vec![(ROOT, false)];
+    while let Some((i, counted)) = stack.pop() {
+        if counted {
+            let children = (db.blocks[i].children.iter()).map(|&c| match counts[c] {
+                Count::Done(n) => n,
+                Count::New | Count::Open => u64::MAX,
+            });
+            let n = children.fold(1u64, |n, c| n.saturating_add(c.saturating_mul(2)));
+            counts[i] = Count::Done(n);
+            continue;
+        }
+        match counts[i] {
+            Count::Done(_) => continue,
+            // A cycle: every count on it saturates.
+            Count::Open => {
+                counts[i] = Count::Done(u64::MAX);
+                continue;
+            }
+            Count::New => counts[i] = Count::Open,
+        }
+        stack.push((i, true));
+        for &c in db.blocks[i].children.iter().rev() {
+            match counts[c] {
+                Count::New => stack.push((c, false)),
+                Count::Open => counts[c] = Count::Done(u64::MAX),
+                Count::Done(_) => {}
+            }
+        }
+    }
+    match counts[ROOT] {
+        Count::Done(n) => n,
+        Count::New | Count::Open => u64::MAX,
+    }
 }
 
 /// The rest of `setBlockSizes` for block `i`, after both passes over its
@@ -342,4 +391,26 @@ pub(crate) fn layout(db: &mut BlockDb, padding: f64) -> Result<(f64, f64, f64, f
     let mut b = (0.0, 0.0, 0.0, 0.0);
     find_bounds(db, &mut b);
     Ok((b.0, b.1, b.2 - b.0, b.3 - b.1))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn visits_of(source: &str) -> u64 {
+        visits(&crate::diagrams::block::parse_db(source, &serde_json::json!({})).unwrap())
+    }
+
+    /// The root once, each child twice per entry of its parent.
+    #[test]
+    fn visits_count_both_passes() {
+        // Root and three leaves: 1 + 2 * 3.
+        assert_eq!(visits_of("block-beta\n  a b c\n"), 7);
+        // A chain of k blocks under the root, a leaf in the last: 2^(k+2) - 1.
+        let chain = |k: usize| format!("block-beta\n{}a\n{}", "block\n".repeat(k), "end\n".repeat(k));
+        assert_eq!(visits_of(&chain(1)), 7);
+        assert_eq!(visits_of(&chain(5)), 127);
+        // Deep enough to overflow: saturated, so the charge fails at once.
+        assert_eq!(visits_of(&chain(70)), u64::MAX);
+    }
 }

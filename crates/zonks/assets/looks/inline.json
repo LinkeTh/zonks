@@ -1,0 +1,12 @@
+{
+ "name": "inline",
+ "description": "Study F: the default shapes' bodies drawn as an engraved double rule.",
+ "rules": [
+  {
+   "inline": {
+    "outer": 6.6,
+    "channel": 3
+   }
+  }
+ ]
+}

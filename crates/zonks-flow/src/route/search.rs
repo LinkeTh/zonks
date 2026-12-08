@@ -183,7 +183,28 @@ impl Router {
             }
             false
         });
-        for lines in [&mut tracks, &mut departures, &mut arrivals] {
+        // Other ends' dock-to-stub runs not yet routed, reaching a clearance
+        // past the stub: their routes will start there, so a move across
+        // one (or through its stub) costs a crossing.
+        let mut stubs = TrackLines::default();
+        space.stubs_near(window, |p, q| {
+            let bounds = segment_bounds(p, q);
+            if q.distance(start) <= EPSILON || q.distance(end) <= EPSILON || p.distance(q) <= EPSILON {
+                return false;
+            }
+            if !space.tracks_near(bounds, |_, a, b| shared_length(p, q, a, b) > EPSILON) {
+                let d = p.distance(q);
+                stubs.add(p, Point::new(q.x + (q.x - p.x) / d * c, q.y + (q.y - p.y) / d * c));
+            }
+            false
+        });
+        // Other connectors' planned runs still to come cost a crossing.
+        let mut pending = TrackLines::default();
+        space.pending_near(edge, window, |p, q| {
+            pending.add(p, q);
+            false
+        });
+        for lines in [&mut tracks, &mut departures, &mut arrivals, &mut stubs, &mut pending] {
             lines.sort();
         }
         let lines = |mut v: Vec<f64>, low: f64, high: f64| {
@@ -194,7 +215,7 @@ impl Router {
         };
         let xs = lines(xs, window.x, window.right());
         let ys = lines(ys, window.y, window.bottom());
-        for lines in [&mut tracks, &mut departures, &mut arrivals] {
+        for lines in [&mut tracks, &mut departures, &mut arrivals, &mut stubs, &mut pending] {
             lines.index(&xs, &ys);
         }
         let (nx, ny) = (xs.len(), ys.len());
@@ -213,7 +234,7 @@ impl Router {
             edge,
             &mut scratch,
             window,
-            (&xs, &ys, [&tracks, &departures, &arrivals]),
+            (&xs, &ys, [&tracks, &departures, &arrivals, &stubs, &pending]),
             trunks.headings,
             [source, target],
             [start, end],
@@ -233,7 +254,7 @@ impl Router {
         edge: Option<EdgeId>,
         scratch: &mut Scratch,
         window: Rect,
-        (xs, ys, [tracks, departures, arrivals]): (&[f64], &[f64], [&TrackLines; 3]),
+        (xs, ys, [tracks, departures, arrivals, stubs, pending]): (&[f64], &[f64], [&TrackLines; 5]),
         headings: [Option<Point>; 2],
         [source, target]: [usize; 2],
         [start, end]: [Point; 2],
@@ -338,6 +359,21 @@ impl Router {
                 if shared {
                     return None;
                 }
+                // Its dock-to-stub run (short of the clearance past the
+                // stub) becomes that end's track: no move runs along it.
+                let along_stub = stubs.near(a, b, low, |p, q| {
+                    cross(p, q);
+                    let d = p.distance(q);
+                    let stub = Point::new(q.x - (q.x - p.x) / d * c, q.y - (q.y - p.y) / d * c);
+                    shared_length(a, b, p, stub) > EPSILON
+                });
+                if along_stub {
+                    return None;
+                }
+                pending.near(a, b, low, |p, q| {
+                    cross(p, q);
+                    false
+                });
                 let mut along = |lines: &TrackLines| {
                     let mut shares = false;
                     lines.near(a, b, low, |p, q| {

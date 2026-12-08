@@ -3,7 +3,7 @@ use super::super::parse_db_with;
 use serde_json::json;
 
 fn db(source: &str) -> anyhow::Result<C4Db> {
-    crate::parse::from_source(parse_db_with, source, &json!({}))
+    crate::parse::from_source(|code, cfg| parse_db_with(code, &std::sync::Arc::new(cfg.clone())), source, &json!({}))
 }
 
 #[test]

@@ -1,5 +1,15 @@
 use super::*;
 #[test]
+fn simplification_keeps_u_turns_and_the_route_buffer() {
+    let p = Point::new;
+    let mut route = vec![p(0.0, 0.0), p(1.0, 0.0), p(1.0, 0.0), p(2.0, 0.0), p(0.0, 0.0), p(0.0, 1.0)];
+    let buffer = route.as_ptr();
+    simplify(&mut route);
+    assert_eq!(route, [p(0.0, 0.0), p(2.0, 0.0), p(0.0, 0.0), p(0.0, 1.0)]);
+    assert_eq!(route.as_ptr(), buffer);
+}
+
+#[test]
 fn crossings_are_proper_and_counted_once() {
     let p = Point::new;
     // A horizontal and a vertical segment through each other.
@@ -74,7 +84,10 @@ fn routes_by_direction_count_what_route_crossings_counts() {
         .collect();
     let simplified = SimplifiedRoutes::new(routes.iter().map(|r| &r[..]));
     let mut crossings = 0;
+    let mut doubles = 0;
+    let mut work = crate::meter::pair_units(routes.len());
     for i in 0..routes.len() {
+        let mut row_tests = 0;
         for j in i + 1..routes.len() {
             let mut tests = 0;
             let counted = simplified.crossings_tested(i, j, &mut tests);
@@ -84,9 +97,22 @@ fn routes_by_direction_count_what_route_crossings_counts() {
             assert!(tests == 0 || tests == segments(&routes[i]) * segments(&routes[j]));
             assert!(counted == 0 || tests > 0);
             assert_eq!(counted, route_crossings(&routes[i], &routes[j]), "{:?} and {:?}", routes[i], routes[j]);
+            row_tests += tests;
             crossings += counted;
+            doubles += usize::from(route_crossings(&routes[i], &routes[j]) >= 2);
         }
+        work += row_tests / crate::meter::SEGMENT_TESTS_PER_UNIT;
     }
+    assert!(doubles > 0);
+    let at_limit = |limit| {
+        let meter = std::sync::Arc::new(crate::meter::Meter::new(Some(limit)));
+        let result = crate::meter::scope(Some(meter.clone()), || simplified.double_pairs());
+        (result, meter.spent())
+    };
+    let (result, spent) = at_limit(work);
+    assert_eq!(result.unwrap(), doubles);
+    assert_eq!(spent, work);
+    assert!(matches!(at_limit(work - 1).0, Err(crate::LayoutError::WorkLimit(_))));
     // The routes do cross.
     assert!(crossings > 50, "{crossings}");
     // Split as `engine::measure` counts them, with the same tests.
@@ -99,4 +125,55 @@ fn routes_by_direction_count_what_route_crossings_counts() {
     }
     assert_eq!(split + simplified.straight_crossings(), crossings);
     assert_eq!(split_tests, all_tests);
+}
+
+#[test]
+fn distant_serpentines_exhaust_a_range_scan_and_keep_every_actual_double() {
+    let p = Point::new;
+    // One orthogonal and one slanted crossing make a single repeated pair.
+    // The same x range then holds many segments whose owners are far away in y.
+    let mut routes = vec![
+        vec![p(0.0, 5.0), p(10.0, 5.0)],
+        vec![p(2.0, 0.0), p(2.0, 10.0), p(4.0, 10.0), p(4.5, 0.0)],
+    ];
+    let pair = SimplifiedRoutes::new(routes.iter().map(Vec::as_slice).chain(std::iter::repeat_n(&[][..], 32)));
+    assert_eq!(pair.slanted_tested(0, 1, &mut 0), 1);
+    assert_eq!(pair.double_pairs().unwrap(), 1);
+    for i in 0..20 {
+        let y = 100.0 + 100.0 * i as f64;
+        routes.push(
+            (0..20)
+                .flat_map(|j| {
+                    let x = 5.0 + j as f64 * 0.2;
+                    let (a, b) = if j % 2 == 0 { (y, y + 10.0) } else { (y + 10.0, y) };
+                    [p(x, a), p(x, b)]
+                })
+                .collect(),
+        );
+    }
+    // The few overlapping routes do too little work to need an index.
+    let few = SimplifiedRoutes::new(routes.iter().map(Vec::as_slice));
+    assert_eq!(few.double_pairs().unwrap(), 1);
+    // When earlier rows have already built an index, visiting every distant
+    // segment would exceed this row's budget. Its pairwise recount still wins.
+    routes.resize_with(140, Vec::new);
+    let many = SimplifiedRoutes::new(routes.iter().map(Vec::as_slice));
+    let vertical = many.ordered_segments(|r| &r.vertical);
+    let horizontal = many.ordered_segments(|r| &r.horizontal);
+    let mut counts = vec![0; routes.len()];
+    let mut tests = 0;
+    assert_eq!(many.indexed_doubles(0, &vertical, &horizontal, &mut counts, &mut tests), 1);
+    let first = &many.routes[0];
+    assert!(!many.scan_crossings(
+        first,
+        &first.horizontal,
+        &vertical,
+        |j| j > 0,
+        |_| {},
+        Some(&mut (tests + routes.len() as u64))
+    ));
+    assert_eq!(many.double_pairs().unwrap(), 1);
+    let mut disjoint = 0;
+    assert_eq!(many.indexed_doubles(2, &vertical, &horizontal, &mut counts, &mut disjoint), 0);
+    assert_eq!(disjoint, 0);
 }

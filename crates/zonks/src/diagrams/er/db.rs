@@ -328,7 +328,6 @@ impl<'c> ErDb<'c> {
                 ..LayoutNode::default()
             });
         }
-        let entity_look = look.clone().or_else(|| Some(Value::from("default")));
         let mut color = 0;
         for (key, entity) in &self.entities {
             if self.sub_graphs.iter().any(|s| &s.id == key) {
@@ -343,7 +342,7 @@ impl<'c> ErDb<'c> {
                 css_styles: Some(entity.css_styles.clone()),
                 css_compiled_styles: self.compiled_styles(&classes),
                 shape: "erBox".into(),
-                look: entity_look.clone(),
+                look: look.clone(),
                 parent_id: parent.get(key).cloned(),
                 placement_id: Some(key.clone()),
                 color_index: Some(color),

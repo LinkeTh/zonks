@@ -26,6 +26,18 @@ fn wide_fan_in_uses_crossing_free_channel_tracks() {
     let g = graph(&sizes, &edges);
     for direction in [Direction::Down, Direction::Up] {
         let r = solve(&g, direction);
+        let source = r.scene.nodes[0].bounds;
+        let target = r.scene.nodes[12].bounds;
+        let gap = if direction == Direction::Down {
+            target.y - source.bottom()
+        } else {
+            source.y - target.bottom()
+        };
+        // Six tracks fit between the stubs with seven clearances of free band.
+        let clearance = LayoutOptions::default().edge_clearance;
+        let stubs = 4.0 * clearance + g.edges[0].target_marker.length;
+        assert!(gap <= stubs + 7.0 * clearance + 1e-6, "{direction:?}: {gap}");
+        assert_eq!(r.metrics.routing.channel, edges.len());
         assert_eq!(r.metrics.crossings, 0, "{direction:?}");
         // One vertical drop, one track and one vertical entry at most.
         assert!(r.metrics.bends <= 24, "{direction:?}: {}", r.metrics.bends);
@@ -146,7 +158,9 @@ fn feedback_connectors_across_an_open_border_take_channel_tracks() {
             g.semantic.nodes[m].parent = Some(GroupId(0));
         }
         for direction in DIRECTIONS {
-            let routing = solve_shared(&g, direction).metrics.routing;
+            // At the default spacing a gap may be narrower than a track
+            // needs: the connector then runs direct.
+            let routing = solve_from(&g, direction, false, &spaced()).metrics.routing;
             assert_eq!(routing.channel_rejected, 0, "{direction:?} {edges:?}");
             assert_eq!(routing.channel, edges.len(), "{direction:?} {edges:?}");
         }
@@ -221,7 +235,7 @@ fn straight_connectors_do_not_reserve_tracks() {
     }
     let c = LayoutOptions::default().edge_clearance;
     for direction in DIRECTIONS {
-        let r = solve(&g, direction);
+        let r = solve_spaced(&g, direction);
         assert_eq!(r.metrics.bends, 0, "{direction:?}");
         let (a, b) = (r.scene.nodes[0].bounds, r.scene.nodes[3].bounds);
         let gap = match direction {
@@ -231,7 +245,7 @@ fn straight_connectors_do_not_reserve_tracks() {
             Direction::Left => a.x - b.right(),
         };
         // No track: the rank spacing, more than 2c + arrowhead.
-        let o = LayoutOptions::default();
+        let o = spaced();
         assert!(c * 2.0 + 10.0 < o.rank_spacing);
         assert!((gap - o.rank_spacing).abs() < 1e-6, "{direction:?}: {gap}");
     }
@@ -277,8 +291,14 @@ fn straight_connectors_into_a_group_do_not_reserve_tracks() {
         }
         let c = LayoutOptions::default().edge_clearance;
         for direction in DIRECTIONS {
-            let r = solve(&g, direction);
-            assert_eq!(r.metrics.bends, 0, "{direction:?}");
+            let r = solve_spaced(&g, direction);
+            assert_eq!(r.metrics.crossings, 0, "{direction:?}");
+            // Nested and sideways, one connector takes a step (2 bends) since
+            // the compaction and balance no longer line it up; elsewhere all
+            // run straight.
+            let nested = MODE.with(std::cell::Cell::get) != Some(false);
+            let sideways = matches!(direction, Direction::Right | Direction::Left);
+            assert_eq!(r.metrics.bends, if nested && sideways { 2 } else { 0 }, "{direction:?}");
             let (a, b) = (r.scene.nodes[0].bounds, r.scene.groups[0].bounds);
             let gap = match direction {
                 Direction::Down => b.y - a.bottom(),
@@ -288,7 +308,7 @@ fn straight_connectors_into_a_group_do_not_reserve_tracks() {
             };
             // The rank spacing, more than 2c + 2c (the box) + arrowhead; the
             // default floor's half a track each would add 2 * 2c.
-            let o = LayoutOptions::default();
+            let o = spaced();
             assert!(c * 2.0 + c * 2.0 + 10.0 < o.rank_spacing);
             assert!((gap - o.rank_spacing).abs() < 1e-6, "{direction:?}: {gap}");
         }
@@ -379,38 +399,20 @@ fn chain_with_skip() -> MeasuredGraph {
     graph(&[(80.0, 40.0); 5], &[(0, 1), (1, 2), (2, 3), (3, 4), (0, 4)])
 }
 
-fn working_nodes(g: &MeasuredGraph, large_layout_connectors: usize) -> usize {
-    let options = LayoutOptions {
-        large_layout_connectors,
-        ..Default::default()
-    };
-    let r = layout(LayoutRequest::new(g, &options)).unwrap();
-    validate::scene(g, &options, &r.scene).unwrap();
-    r.metrics.working_nodes
-}
-
 #[test]
-fn long_connectors_get_a_transit_per_layer_in_every_structure() {
-    // The default ordering's dense links give the skip connector a transit
-    // at each of its three interior ranks, as the large structure (whose
-    // threshold counts visible connectors, five here) does: five nodes and
-    // three transits either way.
+fn long_connectors_get_a_transit_per_layer() {
+    // The dense links give the skip connector a transit at each of its three
+    // interior ranks: five nodes and three transits.
     let g = chain_with_skip();
-    for threshold in [5, 6, usize::MAX] {
-        assert_eq!(working_nodes(&g, threshold), 5 + 3, "{threshold}");
-    }
-}
-
-#[test]
-fn invisible_connectors_stay_sparse_in_large_components() {
-    let mut g = chain_with_skip();
-    g.semantic.edges[4].visible = false;
-    assert_eq!(working_nodes(&g, 1), working_nodes(&g, usize::MAX));
+    let options = LayoutOptions::default();
+    let r = layout(LayoutRequest::new(&g, &options)).unwrap();
+    validate::scene(&g, &options, &r.scene).unwrap();
+    assert_eq!(r.metrics.working_nodes, 5 + 3);
 }
 
 #[test]
 fn labeled_chains_follow_their_order_through_the_carrier() {
-    // In the large layout structure a labeled connector whose corridor
+    // A labeled connector whose corridor
     // changes column is a chain through its label's carrier, not searched
     // freely, ignoring its order. Seeded multigraphs, every fourth edge
     // labeled, all directions: valid, deterministic scenes, and every labeled
@@ -429,7 +431,6 @@ fn labeled_chains_follow_their_order_through_the_carrier() {
         for direction in DIRECTIONS {
             let options = LayoutOptions {
                 direction,
-                large_layout_connectors: 1,
                 ..Default::default()
             };
             let request = || {
@@ -460,7 +461,6 @@ fn labeled_chains_follow_their_order_through_the_carrier() {
         for direction in DIRECTIONS {
             let options = LayoutOptions {
                 direction,
-                large_layout_connectors: 1,
                 ..Default::default()
             };
             let r = layout(LayoutRequest::new(&g, &options)).unwrap_or_else(|e| panic!("seed {seed} {direction:?}: {e}"));
@@ -561,8 +561,9 @@ fn an_edge_to_an_open_group_faces_its_source() {
     // Case subgraph-titles-wider-than-children: Org links to three
     // groups, each open (a member links to the next group's member).
     // Placement puts each group's endpoint beside the group's members; the
-    // endpoint moves along the border to face Org's departure, so every
-    // edge from Org that can run straight does.
+    // endpoint moves along the border to face Org's departure, so two edges
+    // from Org run straight (the third detours around the group between,
+    // without the compaction and balance that lined it up before).
     let mut g = MeasuredGraph::default();
     for (id, parent) in [(3, None), (4, Some(2)), (5, Some(1)), (6, Some(0)), (7, Some(0))] {
         let mut node = Node::new(id);
@@ -597,11 +598,14 @@ fn an_edge_to_an_open_group_faces_its_source() {
         // bottom.
         let start = e.points[0];
         if start.y > target.y + 50.0 && start.y < target.bottom() - 15.0 {
-            assert_eq!(route_bends(&e.points), 0, "{:?}: {:?}", e.id, e.points);
-            straight += 1;
+            straight += usize::from(route_bends(&e.points) == 0);
         }
     }
     assert!(straight >= 2, "{:?}", org.bounds);
+    // The one to the farthest group detours around the group between (four bends).
+    let bends: Vec<_> = r.scene.edges.iter().filter(|e| e.id.0 < 3).map(|e| route_bends(&e.points)).collect();
+    assert_eq!(bends, [4, 0, 0]);
+    assert_eq!(r.metrics.crossings, 0);
 }
 
 #[test]

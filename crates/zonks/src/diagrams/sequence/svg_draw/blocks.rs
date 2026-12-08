@@ -1,6 +1,6 @@
 //! Participant boxes, activations and loops (`drawBox`, `drawActivation`,
 //! `drawLoop`).
-use super::{Draw, LoopModel, Rect, TextData, has_katex, palette_color};
+use super::{Draw, LoopModel, Rect, TextData, palette_color};
 use crate::output::dom::{Dom, NodeId};
 use anyhow::{Result, bail, ensure};
 
@@ -103,7 +103,7 @@ impl Draw<'_> {
             tspan: false,
             width: Some(c.label_box_width.max(50.0)),
             height: Some({
-                let h = c.label_box_height + if c.look == "neo" { 15.0 } else { 0.0 };
+                let h = c.label_box_height + 15.0;
                 if h == 0.0 || h.is_nan() { 20.0 } else { h }
             }),
             text_margin: c.box_text_margin,
@@ -112,7 +112,6 @@ impl Draw<'_> {
         };
         self.draw_label(g, &mut txt)?;
         let title = l.title.clone().unwrap_or_default();
-        ensure!(!has_katex(&title), "KaTeX in sequence loops is not implemented");
         let mut txt = TextData {
             text: if l.title.is_some() { title } else { "undefined".into() },
             x: sx + c.label_box_width / 2.0 + (ex - sx) / 2.0,
@@ -132,7 +131,6 @@ impl Draw<'_> {
                 let Some(message) = item.as_ref().filter(|m| !m.is_empty()) else {
                     continue;
                 };
-                ensure!(!has_katex(message), "KaTeX in sequence loops is not implemented");
                 txt.text = message.clone();
                 txt.x = sx + (ex - sx) / 2.0;
                 txt.y = sections[idx].y + c.box_margin + c.box_text_margin;

@@ -276,8 +276,11 @@ impl Clusters {
     /// The odd rank of a label between a vertex at `low` in cluster `a` and
     /// one at `high` in cluster `b`: nearest the middle, preferring ranks
     /// outside the clusters that hold only one of the two ends, so the label
-    /// sits where its connector runs between them.
-    pub fn label_rank(&self, a: Option<ClusterIx>, b: Option<ClusterIx>, low: i64, high: i64) -> i64 {
+    /// sits where its connector runs between them. With `items`, the item
+    /// rank after it where that still lies between the ends (and the
+    /// preferred ranks): the label shares a layer with nodes, as ELK's label
+    /// dummy does, instead of adding a layer of its own.
+    pub fn label_rank(&self, a: Option<ClusterIx>, b: Option<ClusterIx>, low: i64, high: i64, items: bool) -> i64 {
         let odd_below = |r: i64| if r.rem_euclid(2) == 1 { r } else { r - 1 };
         let middle = low + (high - low) / 2;
         let (ca, cb) = (self.chain(a), self.chain(b));
@@ -291,11 +294,13 @@ impl Clusters {
             .filter(|k| !ca.contains(k))
             .map(|&k| self.spans[k.index()].0)
             .fold(high, i64::min);
-        if before - after >= 2 {
+        let rank = if before - after >= 2 {
             odd_below(middle.clamp(after + 1, before - 1)).max(after + 1).min(before - 1)
         } else {
             odd_below(middle)
-        }
+        };
+        // `before` is at most `high`: never into the target's cluster.
+        if items && rank + 1 < before { rank + 1 } else { rank }
     }
     /// The cluster of a long-edge dummy at `rank` between a vertex in cluster
     /// `a` and a later one in cluster `b` (dagre's parent dummy chains): it

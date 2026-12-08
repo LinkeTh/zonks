@@ -44,7 +44,6 @@ pub(super) fn labels(
     } = content;
     let origin = *origin;
     let mut label_x = origin.x;
-    let label_y = height.max(origin.y) + rank_gap;
     // The labels on label vertices, where placement put them: a label
     // beside a dock keeps clear of them too, whichever edge comes first.
     let hosted: Vec<Rect> = (h.edges.iter())
@@ -52,15 +51,18 @@ pub(super) fn labels(
         .filter_map(|edge| {
             let size = graph.edge(edge.edge).label?;
             let order = scope.segments.iter().position(|s| s.edge == edge.edge)?;
-            let v = label_vertex[segment_arc[order]?]?;
+            let v = segment_arc[order]
+                .and_then(|k| label_vertex[k])
+                .or_else(|| l.hidden_labels.get(&edge.edge).copied())?;
             Some(place::physical(x[v], along[v], size, direction, cursor).translated(origin))
         })
         .collect();
+    // The shelf: below the items and the labels placed on label vertices.
+    let label_y = hosted.iter().map(|r| r.bottom()).fold(height.max(origin.y), f64::max) + rank_gap;
     for edge in &h.edges {
         if h.layout_owner(edge) != id {
             continue;
         }
-        let semantic = graph.semantic_edge(edge.edge).expect("a validated edge");
         if let Some(size) = graph.edge(edge.edge).label {
             let mut host_direction = direction;
             // A label vertex places the label on its connector's line; the
@@ -73,14 +75,10 @@ pub(super) fn labels(
                 .and_then(|k| label_vertex[k].map(|v| (k, v)))
                 .map(|(k, v)| {
                     host_direction = if arcs[k].reversed { direction.opposite() } else { direction };
-                    place::physical(x[v], along[v], size, direction, cursor).translated(origin)
-                });
-            // An invisible edge's label is drawn where its label vertex
-            // reserved room; without one it takes none (the painter puts it
-            // on the straight line between its ends).
-            if !semantic.visible && gap_host.is_none() {
-                continue;
-            }
+                    v
+                })
+                .or_else(|| l.hidden_labels.get(&edge.edge).copied())
+                .map(|v| place::physical(x[v], along[v], size, direction, cursor).translated(origin));
             // Without a label vertex (a loop, or a segment to this scope's
             // own boundary) the label sits just beyond its child's dock, with
             // the carrier along the dock normal. The shelf below the scope is
@@ -128,6 +126,19 @@ pub(super) fn labels(
                     .unwrap_or(0.5);
                 let line_x = r.x + fraction * r.width;
                 let line_y = r.y + fraction * r.height;
+                // An arrowhead on a side across, wider than its port's
+                // distance from this side's corner, reaches past this side:
+                // the label clears it too.
+                let overhang = (l.reservations.ends.iter())
+                    .filter(|&&(v, _, _, s, _)| v == index && s != side && s != side.opposite())
+                    .filter_map(|&(_, e, source, _, width)| {
+                        let f = *ports.get(&(index, e, source))?;
+                        let along = if matches!(side, Side::Top | Side::Bottom) { r.height } else { r.width };
+                        let before = if matches!(side, Side::Top | Side::Left) { f } else { 1.0 - f };
+                        Some(width / 2.0 - before * along)
+                    })
+                    .fold(0.0, f64::max);
+                let reach = reach.max(overhang + clearance * 3.0);
                 // A loop's arrival port, on the same side.
                 let arrival = (a == b)
                     .then(|| {
@@ -151,12 +162,23 @@ pub(super) fn labels(
                     .map(|o| o.bounds)
                     .fold(r, Rect::union);
                 // The label beside the item on `side`, `extra` further out than
-                // the item's reach.
-                let at = |extra: f64| match side {
-                    Side::Right => Rect::new(r.right() + reach + extra, line_y - size.height / 2.0, size.width, size.height),
-                    Side::Left => Rect::new(r.x - reach - extra - size.width, line_y - size.height / 2.0, size.width, size.height),
-                    Side::Bottom => Rect::new(line_x - size.width / 2.0, r.bottom() + reach + extra, size.width, size.height),
-                    Side::Top => Rect::new(line_x - size.width / 2.0, r.y - reach - extra - size.height, size.width, size.height),
+                // the item's reach and `shift` along the side from its port's
+                // line.
+                let at = |extra: f64, shift: f64| match side {
+                    Side::Right => Rect::new(r.right() + reach + extra, line_y - size.height / 2.0 + shift, size.width, size.height),
+                    Side::Left => Rect::new(
+                        r.x - reach - extra - size.width,
+                        line_y - size.height / 2.0 + shift,
+                        size.width,
+                        size.height,
+                    ),
+                    Side::Bottom => Rect::new(line_x - size.width / 2.0 + shift, r.bottom() + reach + extra, size.width, size.height),
+                    Side::Top => Rect::new(
+                        line_x - size.width / 2.0 + shift,
+                        r.y - reach - extra - size.height,
+                        size.width,
+                        size.height,
+                    ),
                 };
                 let away = match side {
                     Side::Right => Direction::Right,
@@ -186,8 +208,24 @@ pub(super) fn labels(
                 // the scope's shelf (labels of other loops on the side would
                 // nest those loops around this one).
                 let alone = (l.reservations.loops.loops_on(item, side)).all(|e| e == edge.edge || graph.edge(e).label.is_none());
+                // Centred on its port's line, or else flush with either end
+                // of the item along the side where that is clear: a label
+                // reaching past the item's end into a neighbouring box
+                // would leave its loop to the shelf, far from its node.
+                let shift = {
+                    let (start, end, centre, length) = if matches!(side, Side::Top | Side::Bottom) {
+                        (r.x, r.right(), line_x, size.width)
+                    } else {
+                        (r.y, r.bottom(), line_y, size.height)
+                    };
+                    let origin = centre - length / 2.0;
+                    [0.0, start - origin, end - length - origin]
+                        .into_iter()
+                        .find(|&shift| free(at(0.0, shift)))
+                        .unwrap_or(0.0)
+                };
                 let mut extra = 0.0;
-                let mut rect = at(extra);
+                let mut rect = at(extra, shift);
                 let mut clear = false;
                 for _ in 0..4 {
                     if !free(rect) {
@@ -207,7 +245,7 @@ pub(super) fn labels(
                         break;
                     }
                     extra = far.max(extra) + clearance * 2.0;
-                    rect = at(extra);
+                    rect = at(extra, shift);
                 }
                 // A loop arriving beneath its label returns around the
                 // label's end on the arrival's side: room for its line there.
@@ -618,7 +656,6 @@ pub(super) fn finish(cx: &Scope<'_>, mut content: Content) -> Result<(ScopeGeome
             ports: BTreeMap::new(),
             border_ports: BTreeMap::new(),
             order_crossings: 0,
-            sweep_crossings: 0,
             swept_root: None,
             record: Default::default(),
         },

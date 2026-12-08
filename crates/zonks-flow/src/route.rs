@@ -63,6 +63,18 @@ pub(crate) struct RoutingSpace {
     /// and the index keeps them, so hiding needs no rebuild.
     hidden: Vec<bool>,
     tracks: RefCell<(usize, Index)>,
+    /// Every end's dock-to-stub run, the first run of its route (they stay
+    /// after that route commits, where its own tracks cover them): a route
+    /// through one forces a later route across it (`set_stubs`).
+    stubs: Vec<(Point, Point)>,
+    stub_index: Index,
+    /// The planned runs of connectors not committed yet (labeled lanes and
+    /// lanes with unplanned pieces, taken at their turn), by owner: a
+    /// route across one meets that connector there (`set_pending`).
+    pending: Vec<(EdgeId, Point, Point)>,
+    pending_index: Index,
+    /// Owners whose pending runs are taken (`retire`): every query skips them.
+    retired: FxHashSet<EdgeId>,
 }
 impl RoutingSpace {
     /// Obstacles tagged with an edge do not block that edge.
@@ -93,6 +105,11 @@ impl RoutingSpace {
             owners: vec![],
             hidden: vec![],
             tracks: RefCell::new((0, Index::new(vec![]))),
+            stubs: vec![],
+            stub_index: Index::new(vec![]),
+            pending: vec![],
+            pending_index: Index::new(vec![]),
+            retired: FxHashSet::default(),
         }
     }
     fn ends(&self, e: EdgeId, g: GroupId) -> Ends {
@@ -155,6 +172,43 @@ impl RoutingSpace {
         self.obstacles.query(Rect::new(p.x, p.y, 0.0, 0.0), |i| {
             self.applies(i, edge) && self.obstacles.rect(i).interior(p)
         })
+    }
+    /// Whether the run `a`-`b` meets another end's dock-to-stub run (one
+    /// whose stub is neither `start` nor `end`, a route's own or a merged
+    /// port's).
+    pub fn meets_stub(&self, a: Point, b: Point, [start, end]: [Point; 2]) -> bool {
+        self.stubs_near(segment_bounds(a, b), |_, q| q.distance(start) > EPSILON && q.distance(end) > EPSILON)
+    }
+    pub fn set_stubs(&mut self, stubs: Vec<(Point, Point)>) {
+        self.stub_index = Index::new(stubs.iter().map(|&(p, q)| segment_bounds(p, q)).collect());
+        self.stubs = stubs;
+    }
+    /// Visit the dock-to-stub runs near `bounds`; stops when `visit` returns true.
+    pub fn stubs_near(&self, bounds: Rect, mut visit: impl FnMut(Point, Point) -> bool) -> bool {
+        self.stub_index.query(bounds, |i| {
+            let (p, q) = self.stubs[i];
+            visit(p, q)
+        })
+    }
+    pub fn set_pending(&mut self, pending: Vec<(EdgeId, Point, Point)>) {
+        self.pending_index = Index::new(pending.iter().map(|&(_, p, q)| segment_bounds(p, q)).collect());
+        self.pending = pending;
+    }
+    /// `owner`'s connector takes its turn: its pending runs no longer count.
+    pub fn retire(&mut self, owner: EdgeId) {
+        self.retired.insert(owner);
+    }
+    /// Visit the pending runs of connectors other than `edge` near `bounds`;
+    /// stops when `visit` returns true.
+    pub fn pending_near(&self, edge: Option<EdgeId>, bounds: Rect, mut visit: impl FnMut(Point, Point) -> bool) -> bool {
+        self.pending_index.query(bounds, |i| {
+            let (owner, p, q) = self.pending[i];
+            Some(owner) != edge && !self.retired.contains(&owner) && visit(p, q)
+        })
+    }
+    /// Whether the run `a`-`b` properly crosses another connector's pending run.
+    pub fn meets_pending(&self, edge: Option<EdgeId>, a: Point, b: Point) -> bool {
+        self.pending_near(edge, segment_bounds(a, b), |p, q| proper_crossing(a, b, p, q))
     }
     pub fn committed_len(&self) -> usize {
         self.committed.len()

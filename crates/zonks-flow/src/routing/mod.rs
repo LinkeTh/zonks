@@ -67,6 +67,20 @@ pub(crate) fn route_scene(cx: &Inputs<'_>, scene: &mut LayoutScene, router: &mut
     for scope in h.scopes.iter().filter(|s| !s.open) {
         plan::scope(cx, scope, &mut spaces, router, &mut methods, &mut planned, &mut label_lanes)?;
     }
+    // The labeled lanes' parts and carriers and the lanes' planned pieces
+    // with the runs between, until their connectors' turn.
+    let mut pending = BTreeMap::<ScopeId, Vec<(EdgeId, Point, Point)>>::new();
+    for (&(edge, scope), lane) in &label_lanes {
+        let runs: Vec<Vec<Point>> = match &lane.slots {
+            Some(slots) => slots.planned(),
+            None => vec![lane.parts.concat()],
+        };
+        let runs = runs.iter().flat_map(|r| r.windows(2).map(|w| (edge, w[0], w[1])));
+        pending.entry(scope).or_default().extend(runs);
+    }
+    for (scope, runs) in pending {
+        spaces.get_mut(&scope).expect("a planned scope's space").set_pending(runs);
+    }
     router.probe.with(|probe| {
         probe.planned = planned.iter().map(|(&k, v)| (k, v.0.clone())).collect();
         probe.planned_done = true;
@@ -82,7 +96,7 @@ pub(crate) fn route_scene(cx: &Inputs<'_>, scene: &mut LayoutScene, router: &mut
             probe.planned.insert((edge, scope), path);
         }
     });
-    assemble::routes(cx, scene, &mut spaces, &planned, &label_lanes, router, &mut methods)?;
+    assemble::routes(cx, scene, &mut spaces, planned, &label_lanes, router, &mut methods)?;
     attach::record_open_portals(cx.request, h, scene, cx.index)?;
     Ok(methods)
 }

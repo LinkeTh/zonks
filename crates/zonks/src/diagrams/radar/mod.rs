@@ -1,7 +1,7 @@
 //! Mermaid's radar diagram (`diagrams/radar`): the radar grammar into
 //! `radarDb` (`parser.rs`), drawn as `radar/renderer.ts` does (no text measurement).
 use crate::output::dom::{Dom, NodeId, num};
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Result, ensure};
 use serde_json::Value;
 use std::f64::consts::PI;
 
@@ -35,24 +35,18 @@ struct Config {
 impl Config {
     /// `cleanAndMerge({...DEFAULT_RADAR_CONFIG, ...getConfig().radar})`.
     fn new(radar: &Value) -> Result<Self> {
-        let number = |key: &str, default: f64| -> Result<f64> {
-            match radar.get(key) {
-                None | Some(Value::Null) => Ok(default),
-                Some(Value::Number(n)) => n.as_f64().context("number"),
-                // Strings would concatenate in upstream's arithmetic.
-                Some(other) => bail!("non-numeric radar.{key} {other} is not implemented"),
-            }
-        };
+        // A value that is not a number is the default.
+        let number = |key: &str, default: f64| crate::config::number_or(radar.get(key), default);
         Ok(Self {
-            width: number("width", 600.0)?,
-            height: number("height", 600.0)?,
-            margin_top: number("marginTop", 50.0)?,
-            margin_right: number("marginRight", 50.0)?,
-            margin_bottom: number("marginBottom", 50.0)?,
-            margin_left: number("marginLeft", 50.0)?,
-            axis_scale_factor: number("axisScaleFactor", 1.0)?,
-            axis_label_factor: number("axisLabelFactor", 1.05)?,
-            curve_tension: number("curveTension", 0.17)?,
+            width: number("width", 600.0),
+            height: number("height", 600.0),
+            margin_top: number("marginTop", 50.0),
+            margin_right: number("marginRight", 50.0),
+            margin_bottom: number("marginBottom", 50.0),
+            margin_left: number("marginLeft", 50.0),
+            axis_scale_factor: number("axisScaleFactor", 1.0),
+            axis_label_factor: number("axisLabelFactor", 1.05),
+            curve_tension: number("curveTension", 0.17),
             // `config.useMaxWidth ?? true`, then a truthiness test.
             use_max_width: match radar.get("useMaxWidth") {
                 None | Some(Value::Null) => true,

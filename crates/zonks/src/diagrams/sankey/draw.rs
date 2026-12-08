@@ -3,7 +3,7 @@
 use super::{Conf, Link, Node, Rect};
 use crate::output::dom::bbox::Boxes;
 use crate::output::dom::{Dom, num};
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 
 /// d3's `schemeTableau10`.
@@ -20,11 +20,9 @@ pub(super) struct Colors<'a> {
 
 impl Colors<'_> {
     fn get(&mut self, id: &str) -> Result<String> {
-        if let Some(c) = self.node_colors.get(id).filter(|c| !c.is_null()) {
-            return match c {
-                Value::String(s) => Ok(s.clone()),
-                other => bail!("unsupported sankey.nodeColors value {other}"),
-            };
+        // A colour that is not text takes the palette's.
+        if let Some(c) = self.node_colors.get(id).and_then(Value::as_str) {
+            return Ok(c.to_owned());
         }
         let i = match self.domain.iter().position(|d| d == id) {
             Some(i) => i,

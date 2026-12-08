@@ -1,5 +1,5 @@
-//! roughjs drawings of node shapes: seeds, `userNodeOverrides` and the
-//! sketched paths with their boxes.
+//! Mermaid's zero-roughness roughjs drawings of node shapes:
+//! `userNodeOverrides` and the drawn paths with their boxes.
 use super::geometry::Bounds;
 use super::{Measure, Painted, Rect};
 use crate::diagrams::graph::data::LayoutNode;
@@ -7,37 +7,6 @@ use crate::output::dom::{Dom, Fragment, NodeId};
 use crate::svg::common::number as n;
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
-
-/// `handDrawnSeed` as rough.js's `Random` uses it: 0 (or absent) draws from
-/// the page's `Math.random`; an integer seeds `Math.imul`, which reads it as
-/// a 32-bit integer.
-fn rough_seed(config: &Value) -> Result<u32> {
-    let Some(value) = config.get("handDrawnSeed") else {
-        return Ok(0);
-    };
-    let seed = value.as_f64().context("handDrawnSeed")?;
-    if seed == 0.0 {
-        return Ok(0);
-    }
-    // `Math.imul`'s ToInt32: the integer modulo 2^32.
-    let bits = (seed.fract() == 0.0 && seed.abs() < 9_007_199_254_740_992.0)
-        .then(|| (seed as i64).rem_euclid(1 << 32) as u32)
-        .filter(|bits| *bits != 0);
-    bits.with_context(|| format!("handDrawnSeed {seed} is not implemented"))
-}
-
-/// The seed of a rough.js drawing: `handDrawnSeed`, or 1 when it is absent
-/// or 0. Mermaid then draws from the page's
-/// `Math.random`; zonks seeds it instead, so the output stays
-/// deterministic. At roughness 0 (the classic look) the seed only moves
-/// control points along straight segments, so it does not change the
-/// drawing.
-pub(crate) fn drawing_seed(config: &Value) -> Result<u32> {
-    Ok(match rough_seed(config)? {
-        0 => 1,
-        seed => seed,
-    })
-}
 
 /// How a zero-roughness roughjs shape is drawn and styled.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -131,92 +100,12 @@ pub(super) fn rough(
 }
 
 /// A roughjs shape's drawings: the point lists of [`rough`], the group's
-/// attributes, how they are drawn, the drawing the handler gives
-/// `fillStyle: "solid"` (handDrawn only) and the group's translation.
+/// attributes, how they are drawn and the group's translation.
 pub(super) struct RoughDrawing {
     pub(super) paths: Vec<RoughPath>,
     pub(super) group: GroupAttrs,
     pub(super) kind: RoughKind,
-    pub(super) solid: Option<usize>,
     pub(super) offset: (f64, f64),
-}
-
-/// The handDrawn counterpart of [`rough`]: each drawing drawn by rough.js
-/// with `paint` (`userNodeOverrides(node, {})` keeping its roughness and
-/// hachure fill; `fill: "none"` for unfilled drawings, a solid fill for the
-/// drawing `solid` names), in the same groups, with no styles on its paths
-/// (the handlers style them only outside the handDrawn look). `Merged`
-/// drawings stay unmerged, each in its own group. The group's `getBBox()`
-/// (without its own transform) is the node's size.
-pub(super) fn sketch_rough(
-    drawing: &RoughDrawing,
-    paint: &crate::svg::sketch::Paint,
-    bounds: &mut Bounds,
-    rough_size: &mut Option<(f64, f64)>,
-) -> Result<Painted> {
-    let RoughDrawing {
-        paths,
-        group,
-        kind,
-        solid,
-        offset: (tx, ty),
-    } = drawing;
-    let (kind, solid) = (*kind, *solid);
-    use crate::svg::sketch::Shape;
-    let mut svg = Fragment::new();
-    let outer = svg.append(Fragment::ROOT, "g");
-    for (name, value) in group {
-        svg.attr(outer, name, value.as_str());
-    }
-    let mut own: Option<Rect> = None;
-    for (i, path) in paths.iter().enumerate() {
-        let mut paint = paint.clone();
-        if !path.filled {
-            paint.fill = "none".into();
-        }
-        if solid == Some(i) {
-            paint.fill_style = crate::svg::sketch::FillStyle::Solid;
-        }
-        let corners: Vec<[f64; 2]>;
-        let d: String;
-        let shape = match kind {
-            RoughKind::Polygon | RoughKind::ShadedPolygon => {
-                corners = path.points.iter().map(|&(x, y)| [x, y]).collect();
-                Shape::Polygon(&corners)
-            }
-            RoughKind::Rectangle => {
-                anyhow::bail!("handDrawn rectangles are sketched by their handlers")
-            }
-            RoughKind::Path | RoughKind::Children | RoughKind::Merged => {
-                let closed = super::geometry::path_from_points(&path.points);
-                // `createPathFromPoints(points).replace("Z", "")`.
-                d = if path.closed { closed } else { closed.replacen('Z', "", 1) };
-                Shape::Path(&d)
-            }
-        };
-        let (drawn, b) = sketch(shape, &paint)?;
-        own = Some(own.map_or(b, |o| crate::svg::path::union(o, b)));
-        let nested = match (&path.nested, kind) {
-            (Some(attrs), _) => Some(attrs.clone()),
-            (None, RoughKind::Merged) => Some(vec![]),
-            (None, _) => None,
-        };
-        let parent = match nested {
-            Some(attrs) => {
-                let g = svg.append(outer, "g");
-                for (name, value) in &attrs {
-                    svg.attr(g, name, value.as_str());
-                }
-                g
-            }
-            None => outer,
-        };
-        append_paths(&mut svg, parent, &drawn, None);
-    }
-    let own = own.context("roughjs shapes draw paths")?;
-    bounds.add(own.translated(*tx, *ty));
-    *rough_size = Some((own.w, own.h));
-    Ok(Painted::Sketch { svg })
 }
 
 /// The fill and stroke path data of one zero-roughness drawing.
@@ -253,32 +142,9 @@ pub(crate) fn circle_path(d: f64) -> String {
 
 impl Measure<'_> {
     /// `userNodeOverrides(node, {})`: the roughjs options of a node.
-    pub(super) fn rough_paint(&self, node: &LayoutNode) -> Result<crate::svg::sketch::Paint> {
+    pub(super) fn rough_paint(&self, node: &LayoutNode) -> Result<Paint> {
         rough_paint(self.config, node)
     }
-}
-
-/// `userNodeOverrides(node, {})`: the roughjs options of a node.
-pub(crate) fn rough_paint(config: &Value, node: &LayoutNode) -> Result<crate::svg::sketch::Paint> {
-    node_overrides(config, node)
-}
-
-/// rough.js's default options with only the seed set (`{seed:
-/// handDrawnSeed}`): roughness 1, a 1 px `#000` stroke, no fill, no line
-/// dashes, the default hachure gap (and fill weight: draw with -1).
-pub(crate) fn default_paint(config: &Value) -> Result<crate::svg::sketch::Paint> {
-    Ok(crate::svg::sketch::Paint {
-        seed: drawing_seed(config)?,
-        roughness: 1.0,
-        fill: String::new(),
-        fill_style: crate::svg::sketch::FillStyle::Hachure,
-        stroke: "#000".into(),
-        width: 1.0,
-        stroke_line_dash: None,
-        fill_line_dash: None,
-        hachure_angle: -41.0,
-        hachure_gap: -1.0,
-    })
 }
 
 /// `compileStyles(node).stylesMap` (`styles2Map`): class styles, then the
@@ -296,122 +162,60 @@ pub(crate) fn styles_map(node: &LayoutNode) -> Vec<(String, String)> {
     styles
 }
 
-fn node_overrides(config: &Value, node: &LayoutNode) -> Result<crate::svg::sketch::Paint> {
-    {
-        let seed = drawing_seed(config)?;
-        let styles = styles_map(node);
-        let get = |k: &str| styles.iter().find(|(key, _)| key == k).map(|(_, v)| v.clone());
-        // `getStrokeDashArray`: whitespace-separated `Number`s, NaN as 0;
-        // one value is used for both.
-        let dash = match get("stroke-dasharray").filter(|v| !v.is_empty()) {
-            None => [0.0, 0.0],
-            Some(text) => {
-                // JavaScript `Number`: decimal literals (overflow to
-                // Infinity is not supported); other text is NaN, read as 0.
-                // Hex, binary, octal and `Infinity` literals fail.
-                let number = |s: &str| -> Result<f64> {
-                    let decimal = {
-                        let t = s.strip_prefix(['+', '-']).unwrap_or(s);
-                        let (mantissa, exponent) = match t.find(['e', 'E']) {
-                            Some(i) => (&t[..i], Some(&t[i + 1..])),
-                            None => (t, None),
-                        };
-                        let digits = mantissa.chars().filter(char::is_ascii_digit).count();
-                        digits > 0
-                            && mantissa.chars().all(|c| c.is_ascii_digit() || c == '.')
-                            && mantissa.matches('.').count() <= 1
-                            && exponent.is_none_or(|e| {
-                                let e = e.strip_prefix(['+', '-']).unwrap_or(e);
-                                !e.is_empty() && e.chars().all(|c| c.is_ascii_digit())
-                            })
-                    };
-                    if decimal {
-                        return s
-                            .parse::<f64>()
-                            .ok()
-                            .filter(|v| v.is_finite())
-                            .with_context(|| format!("stroke-dasharray {text} is not implemented"));
-                    }
-                    let lower = s.to_ascii_lowercase();
-                    let literal = s.trim_start_matches(['+', '-']);
-                    ensure!(
-                        !lower.starts_with("0x") && !lower.starts_with("0b") && !lower.starts_with("0o") && literal != "Infinity",
-                        "stroke-dasharray {text} is not implemented"
-                    );
-                    Ok(0.0)
-                };
-                // `.trim().split(/\s+/)` with JavaScript's `\s`.
-                let parts: Vec<&str> = text.split(crate::parse::js_space).filter(|p| !p.is_empty()).collect();
-                match parts.as_slice() {
-                    [one] => {
-                        let v = number(one)?;
-                        [v, v]
-                    }
-                    [first, second, ..] => [number(first)?, number(second)?],
-                    [] => [0.0, 0.0],
+/// `userNodeOverrides(node, {})`: the roughjs options of a node.
+pub(crate) fn rough_paint(config: &Value, node: &LayoutNode) -> Result<Paint> {
+    let styles = styles_map(node);
+    let get = |k: &str| styles.iter().find(|(key, _)| key == k).map(|(_, v)| v.clone());
+    // `getStrokeDashArray`: whitespace-separated `Number`s, NaN as 0;
+    // one value is used for both.
+    let dash = match get("stroke-dasharray").filter(|v| !v.is_empty()) {
+        None => [0.0, 0.0],
+        Some(text) => {
+            // A number; anything else (or a negative or non-finite one) is 0.
+            let number = |s: &str| s.parse::<f64>().ok().filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(0.0);
+            // `.trim().split(/\s+/)` with JavaScript's `\s`.
+            let parts: Vec<&str> = text.split(crate::parse::js_space).filter(|p| !p.is_empty()).collect();
+            match parts.as_slice() {
+                [one] => {
+                    let v = number(one);
+                    [v, v]
                 }
+                [first, second, ..] => [number(first), number(second)],
+                [] => [0.0, 0.0],
             }
-        };
-        let theme = &config["themeVariables"];
-        let fill = match get("fill").filter(|v| !v.is_empty()) {
-            Some(f) => f,
-            None => theme["mainBkg"].as_str().context("themeVariables.mainBkg")?.to_owned(),
-        };
-        let stroke = match get("stroke").filter(|v| !v.is_empty()) {
-            Some(s) => s,
-            None => theme["nodeBorder"].as_str().context("themeVariables.nodeBorder")?.to_owned(),
-        };
-        // roughjs writes the option as given (a string here): only
-        // spellings JavaScript would print back unchanged are supported.
-        let width = match get("stroke-width").filter(|v| !v.is_empty()) {
-            Some(w) => {
-                let raw = w.replacen("px", "", 1);
-                let parsed: f64 = raw
-                    .parse()
-                    .ok()
-                    .filter(|v: &f64| v.is_finite() && n(*v) == raw)
-                    .with_context(|| format!("stroke-width {w} is not implemented"))?;
-                parsed
-            }
-            None => 1.3,
-        };
-        // roughjs skips the fill of an empty `fill` (falsy); rough-rs would
-        // hatch it.
-        ensure!(
-            !fill.is_empty() && !stroke.is_empty(),
-            "handDrawn shapes with an empty fill or stroke are not implemented"
-        );
-        Ok(crate::svg::sketch::Paint {
-            seed,
-            roughness: 0.7,
-            fill,
-            fill_style: crate::svg::sketch::FillStyle::Hachure,
-            stroke,
-            width,
-            stroke_line_dash: Some(dash.to_vec()),
-            fill_line_dash: Some(vec![0.0, 0.0]),
-            hachure_angle: -41.0,
-            hachure_gap: 1.5,
-        })
-    }
-}
-
-/// A roughjs drawing's paths (its `<g>` written by [`sketch_into`]) and the
-/// union of their boxes (the group's `getBBox()`).
-pub(super) fn sketch(shape: crate::svg::sketch::Shape<'_>, paint: &crate::svg::sketch::Paint) -> Result<(Vec<crate::svg::sketch::SketchPath>, Rect)> {
-    sketch_paths_weighted(shape, paint, 1.5)
+        }
+    };
+    let theme = &config["themeVariables"];
+    let fill = match get("fill").filter(|v| !v.is_empty()) {
+        Some(f) => f,
+        None => theme["mainBkg"].as_str().context("themeVariables.mainBkg")?.to_owned(),
+    };
+    let stroke = match get("stroke").filter(|v| !v.is_empty()) {
+        Some(s) => s,
+        None => theme["nodeBorder"].as_str().context("themeVariables.nodeBorder")?.to_owned(),
+    };
+    // An unreadable or negative width is the default.
+    let width = get("stroke-width")
+        .and_then(|w| w.replacen("px", "", 1).trim().parse::<f64>().ok())
+        .filter(|v| v.is_finite() && *v >= 0.0)
+        .unwrap_or(1.3);
+    // roughjs skips the fill of an empty `fill` (falsy).
+    ensure!(
+        !fill.is_empty() && !stroke.is_empty(),
+        "shapes with an empty fill or stroke are not implemented"
+    );
+    Ok(Paint {
+        fill,
+        stroke,
+        width,
+        stroke_line_dash: dash.to_vec(),
+    })
 }
 
 /// A roughjs drawing appended to `parent` as roughjs's `svg` writes it (its
 /// `<g>` and paths), the group taking the attributes of `attrs` that are
 /// set, in order, and every path `path_style` as its `style`.
-pub(crate) fn sketch_into(
-    dom: &mut Dom,
-    parent: NodeId,
-    paths: &[crate::svg::sketch::SketchPath],
-    attrs: &[(&str, Option<&str>)],
-    path_style: Option<&str>,
-) -> NodeId {
+pub(crate) fn sketch_into(dom: &mut Dom, parent: NodeId, paths: &[SketchPath], attrs: &[(&str, Option<&str>)], path_style: Option<&str>) -> NodeId {
     let (g, elements) = crate::diagrams::graph::paint::append_sketch(dom, parent, paths);
     for (name, value) in attrs {
         if let Some(value) = value {
@@ -428,7 +232,7 @@ pub(crate) fn sketch_into(
 
 /// A roughjs drawing's paths appended to `parent` without their group,
 /// each taking `style` last.
-pub(crate) fn append_paths(dom: &mut Dom, parent: NodeId, paths: &[crate::svg::sketch::SketchPath], style: Option<&str>) {
+pub(crate) fn append_paths(dom: &mut Dom, parent: NodeId, paths: &[SketchPath], style: Option<&str>) {
     for path in paths {
         let element = dom.append(parent, "path");
         for (name, value) in &path.attrs {
@@ -441,25 +245,110 @@ pub(crate) fn append_paths(dom: &mut Dom, parent: NodeId, paths: &[crate::svg::s
 }
 
 /// [`sketch_into`] a new fragment, without path styles.
-pub(crate) fn sketched(paths: &[crate::svg::sketch::SketchPath], attrs: &[(&str, Option<&str>)]) -> Fragment {
+pub(crate) fn sketched(paths: &[SketchPath], attrs: &[(&str, Option<&str>)]) -> Fragment {
     let mut fragment = Fragment::new();
     sketch_into(&mut fragment, Fragment::ROOT, paths, attrs, None);
     fragment
 }
 
-/// [`sketch`] with roughjs's `fillWeight`.
-pub(crate) fn sketch_paths_weighted(
-    shape: crate::svg::sketch::Shape<'_>,
-    paint: &crate::svg::sketch::Paint,
-    fill_weight: f64,
-) -> Result<(Vec<crate::svg::sketch::SketchPath>, Rect)> {
-    let drawing = crate::svg::sketch::draw_weighted(shape, paint, fill_weight)?;
-    let paths = crate::svg::sketch::svg_paths(&drawing);
-    // Each drawn path's box (the drawing's sets in order).
-    let mut rough: Option<Rect> = None;
-    for b in crate::svg::sketch::path_bounds(&drawing, &paths) {
-        let b = b?;
-        rough = Some(rough.map_or(b, |a| crate::svg::path::union(a, b)));
-    }
-    Ok((paths, rough.context("empty roughjs shape")?))
+/// `userNodeOverrides(node, {})` as the zero-roughness drawings read it:
+/// fill, stroke, stroke width and `strokeLineDash`.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Paint {
+    pub(crate) fill: String,
+    pub(crate) stroke: String,
+    pub(crate) width: f64,
+    pub(crate) stroke_line_dash: Vec<f64>,
 }
+
+impl Paint {
+    /// The `stroke-dasharray` roughjs writes for the stroke
+    /// (`strokeLineDash.join(" ")`).
+    pub(crate) fn dasharray(&self) -> String {
+        self.stroke_line_dash.iter().map(|v| n(*v)).collect::<Vec<_>>().join(" ")
+    }
+}
+
+/// One `<path>` of roughjs's `svg` output: its attributes in the order
+/// roughjs sets them, values as text.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct SketchPath {
+    pub(crate) attrs: Vec<(&'static str, String)>,
+}
+
+/// `rc.circle(0, 0, d, options)` at roughness 0 with a solid fill
+/// (rough.js 4.6.6's `ellipse`, its core points only): the fill path (with
+/// a fill), then the stroke path (unless `none`), and the union of their
+/// boxes. Numbers are written to two decimals.
+pub(super) fn circle(d: f64, paint: &Paint) -> Result<(Vec<SketchPath>, Rect)> {
+    ensure!(
+        d.is_finite()
+            && d > 0.0
+            && (0.0..=crate::svg::path::MAX_COORDINATE).contains(&paint.width)
+            && paint.fill.len() <= 128
+            && paint.stroke.len() <= 128
+            && paint.stroke_line_dash.len() <= 2,
+        "bounded sketch paint required"
+    );
+    use std::f64::consts::PI;
+    use zonks_num::math::{cos, round, sin};
+    // `generateEllipseParams` (no random offsets at roughness 0).
+    let (cx, cy) = (0.0, 0.0);
+    let half = d / 2.0;
+    let psq = (PI * 2.0 * ((half * half + half * half) / 2.0).sqrt()).sqrt();
+    let step_count = 9.0_f64.max((9.0 / 200.0_f64.sqrt()) * psq).ceil();
+    let r = half.abs();
+    // `_computeEllipsePoints` with `coreOnly`.
+    let increment = (PI * 2.0) / step_count / 4.0;
+    let mut points = vec![(cx + r * cos(-increment), cy + r * sin(-increment))];
+    let mut angle = 0.0;
+    while angle <= PI * 2.0 {
+        points.push((cx + r * cos(angle), cy + r * sin(angle)));
+        angle += increment;
+    }
+    points.push((cx + r, cy));
+    points.push((cx + r * cos(increment), cy + r * sin(increment)));
+    // `_curve(points)` (curve tightness 0), each number to two decimals.
+    let mut path = String::new();
+    let mut push = |separator: &str, (x, y): (f64, f64)| {
+        path.push_str(separator);
+        zonks_num::number::push_finite(&mut path, round(x * 100.0) / 100.0);
+        path.push(' ');
+        zonks_num::number::push_finite(&mut path, round(y * 100.0) / 100.0);
+    };
+    push("M", points[1]);
+    for i in 1..points.len() - 2 {
+        let (p, q) = (points[i], points[i + 1]);
+        let (before, after) = (points[i - 1], points[i + 2]);
+        push(" C", (p.0 + (q.0 - before.0) / 6.0, p.1 + (q.1 - before.1) / 6.0));
+        push(", ", (q.0 + (p.0 - after.0) / 6.0, q.1 + (p.1 - after.1) / 6.0));
+        push(", ", q);
+    }
+    let bounds = crate::svg::path::path(&path)?;
+    let mut paths = vec![];
+    if !paint.fill.is_empty() {
+        paths.push(SketchPath {
+            attrs: vec![
+                ("d", path.clone()),
+                ("stroke", "none".into()),
+                ("stroke-width", "0".into()),
+                ("fill", paint.fill.clone()),
+            ],
+        });
+    }
+    if paint.stroke != "none" {
+        paths.push(SketchPath {
+            attrs: vec![
+                ("d", path),
+                ("stroke", paint.stroke.clone()),
+                ("stroke-width", n(paint.width)),
+                ("fill", "none".into()),
+                ("stroke-dasharray", paint.dasharray()),
+            ],
+        });
+    }
+    Ok((paths, bounds))
+}
+
+#[cfg(test)]
+mod tests;

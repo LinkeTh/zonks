@@ -66,12 +66,6 @@ impl Measure<'_> {
         let er = self.config.get("er");
         let num = |key: &str| er.and_then(|c| c.get(key)).and_then(Value::as_f64);
         let padding = num("diagramPadding").unwrap_or(10.0);
-        // Paint properties, and the font weight and size `labelHelper`
-        // measures; other geometry-changing styles are not measured.
-        crate::diagrams::graph::measure::check_label_styles(node.css_styles.iter().flatten().chain(&node.css_compiled_styles).filter(|s| {
-            let key = s.split(':').next().unwrap_or("").trim();
-            !matches!(key, "font-weight" | "font-size")
-        }))?;
         let (label_styles, node_styles) = crate::diagrams::graph::measure::styles_to_strings(node);
         // `calculateTextWidth(label) + 2 * padding < minEntityWidth`: the
         // node takes the minimum width, which `labelHelper` wraps at.
@@ -93,45 +87,22 @@ impl Measure<'_> {
             w: text.width,
             h: text.height,
         };
-        let hand_drawn = node.look.as_ref().and_then(Value::as_str) == Some("handDrawn");
-        let (painted, mut bbox, size) = if hand_drawn {
-            // `drawRect` with the handDrawn look: the roughjs rectangle,
-            // classed, with the `cssStyles` array's `toString()` as style.
-            let paint = crate::diagrams::graph::measure::rough_paint(self.config, node)?;
-            let (svg, rough) = crate::diagrams::graph::measure::sketch_paths_weighted(
-                crate::svg::sketch::Shape::Rectangle([-w / 2.0, -h / 2.0, w, h]),
-                &paint,
-                1.5,
-            )?;
-            let style = node.css_styles.as_ref().map(|styles| styles.join(","));
-            (
-                Painted::Sketch {
-                    svg: crate::diagrams::graph::measure::sketched(&svg, &[("class", Some("basic label-container")), ("style", style.as_deref())]),
-                },
-                rough,
-                Some((rough.w, rough.h)),
-            )
-        } else {
-            (
-                Painted::Rect {
-                    w,
-                    h,
-                    rx: None,
-                    dash: None,
-                    class: "basic label-container",
-                },
-                Bounds {
-                    x: -w / 2.0,
-                    y: -h / 2.0,
-                    w,
-                    h,
-                },
-                None,
-            )
+        let painted = Painted::Rect {
+            w,
+            h,
+            rx: None,
+            dash: None,
+            class: "basic label-container",
+        };
+        let mut bbox = Bounds {
+            x: -w / 2.0,
+            y: -h / 2.0,
+            w,
+            h,
         };
         bbox.union(label_box);
         // `updateNodeBounds(node, rect)`: the drawn rectangle's box.
-        let (width, height) = size.unwrap_or((bbox.w, bbox.h));
+        let (width, height) = (bbox.w, bbox.h);
         Ok(MeasuredNode {
             width,
             height,
@@ -149,7 +120,6 @@ impl Measure<'_> {
             labelled: true,
             label_styles,
             node_styles,
-            insertion: Default::default(),
         })
     }
 
@@ -204,37 +174,9 @@ impl Measure<'_> {
         })
     }
 
-    /// `erBox(parent, node)` with HTML labels. Under the handDrawn look it
-    /// first draws a background copy (`look: default`, no stroke, the
-    /// theme background as fill) that covers the edge markers.
+    /// `erBox(parent, node)` with HTML labels.
     pub(crate) fn er_box(&self, node: &LayoutNode) -> Result<MeasuredNode> {
-        let look = node.look.as_ref().and_then(Value::as_str).unwrap_or("");
-        if look != "handDrawn" {
-            return self.er_box_drawn(node);
-        }
-
-        let background = self
-            .config
-            .pointer("/themeVariables/background")
-            .and_then(Value::as_str)
-            .context("themeVariables.background")?;
-        let mut copy = node.clone();
-        copy.id = format!("{}-background", node.id);
-        copy.dom_id = Some(format!("{}-background", node.dom_id.as_deref().unwrap_or(&node.id)));
-        copy.look = Some(Value::from("default"));
-        copy.css_styles = Some(vec!["stroke: none".to_owned(), format!("fill: {background}")]);
-        let copy = self.er_box_drawn(&copy)?;
-        let mut drawn = self.er_box_drawn(node)?;
-        drawn.insertion = crate::diagrams::graph::measure::Insertion {
-            background: Some(Box::new(copy)),
-        };
-        Ok(drawn)
-    }
-
-    /// One `erBox` drawing (the node, or its handDrawn background copy).
-    fn er_box_drawn(&self, node: &LayoutNode) -> Result<MeasuredNode> {
         let entity = node.er_box.as_ref().context("ER entity data")?;
-        let hand_drawn = node.look.as_ref().and_then(Value::as_str) == Some("handDrawn");
         let label = if entity.alias.is_empty() {
             node.label.clone()
         } else {
@@ -244,19 +186,13 @@ impl Measure<'_> {
             return self.er_name_box(node, &label);
         }
         let er = self.config.get("er");
-        let num = |key: &str, default: f64| -> Result<f64> {
-            match er.and_then(|c| c.get(key)) {
-                None | Some(Value::Null) => Ok(default),
-                Some(Value::Number(v)) => v.as_f64().with_context(|| format!("er.{key}")),
-                Some(other) => Err(crate::diagnostics::unsupported_setting(&format!("er.{key}"), other)),
-            }
-        };
+        // A value that is not a number is the default.
+        let num = |key: &str, default: f64| crate::config::number_or(er.and_then(|c| c.get(key)), default);
         // Mermaid's default scale (its `if (!config.htmlLabels)` on the
         // absent default value).
-        let (padding, text_padding) = (num("diagramPadding", 10.0)? * 1.25, num("entityPadding", 6.0)? * 1.25);
+        let (padding, text_padding) = (num("diagramPadding", 10.0) * 1.25, num("entityPadding", 6.0) * 1.25);
+        // Label styles are written but not measured.
         let (label_styles, node_styles) = crate::diagrams::graph::measure::styles_to_strings(node);
-        ensure!(label_styles.is_empty(), "styled ER entities are not implemented");
-        crate::diagrams::graph::measure::check_label_styles(node.css_styles.iter().flatten().chain(&node.css_compiled_styles))?;
         // `cssStyles!.join('')` on the outline and the row groups.
         let css_styles = node.css_styles.clone().unwrap_or_default().join("");
         let mut name = self.er_text(&label, "name", 0.0)?;
@@ -330,11 +266,11 @@ impl Measure<'_> {
         let paint = crate::diagrams::graph::measure::rough_paint(self.config, node)?;
         let theme_name = self.config.get("theme").and_then(Value::as_str);
         let theme = &self.config["themeVariables"];
-        // The final `nodeStyles` pass (not for the handDrawn look): redux
+        // The final `nodeStyles` pass: redux
         // themes style every path with them, the others only the strokes,
         // and the even rows' paths with all of them.
         let path_style = |even_row: bool| -> Option<String> {
-            if node_styles.is_empty() || hand_drawn {
+            if node_styles.is_empty() {
                 return None;
             }
             let redux = theme_name.is_some_and(|t| matches!(t, "redux" | "redux-dark" | "redux-color" | "redux-dark-color"));
@@ -375,30 +311,11 @@ impl Measure<'_> {
         let mut bbox: Option<Bounds> = None;
         let mut add = |b: Bounds| crate::output::dom::bbox::grow(&mut bbox, b);
         // `rc.rectangle`/`rc.polygon` with `options`: roughness 0 and a
-        // solid fill unless handDrawn. roughjs leaves out the outline of a
+        // solid fill. roughjs leaves out the outline of a
         // `none` stroke and the fill of an undefined one.
         let mut draw =
             |dom: &mut Dom, g: NodeId, points: &[(f64, f64)], fill: Option<&str>, stroke: &str, polygon: bool, style: Option<String>| -> Result<()> {
                 let style = style.as_deref();
-                if hand_drawn {
-                    let rough = crate::svg::sketch::Paint {
-                        fill: fill.unwrap_or("").to_owned(),
-                        stroke: stroke.to_owned(),
-                        ..paint.clone()
-                    };
-                    let corners: Vec<[f64; 2]> = points.iter().map(|&(x, y)| [x, y]).collect();
-                    let shape = if polygon {
-                        crate::svg::sketch::Shape::Polygon(&corners)
-                    } else {
-                        let [x0, y0] = corners[0];
-                        let [x2, y2] = corners[2];
-                        crate::svg::sketch::Shape::Rectangle([x0, y0, x2 - x0, y2 - y0])
-                    };
-                    let (svg, b) = crate::diagrams::graph::measure::sketch_paths_weighted(shape, &rough, 1.5)?;
-                    add(b);
-                    crate::diagrams::graph::measure::append_paths(dom, g, &svg, None);
-                    return Ok(());
-                }
                 let sd = crate::diagrams::graph::measure::polyline(points, true);
                 let fd = sd.clone();
                 if let Some(fill) = fill {
@@ -482,7 +399,6 @@ impl Measure<'_> {
             labelled: false,
             label_styles,
             node_styles,
-            insertion: Default::default(),
         })
     }
 }
