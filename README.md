@@ -14,6 +14,7 @@
 [![npm](https://img.shields.io/npm/v/@zonks/wasm.svg?label=%40zonks%2Fwasm)](https://www.npmjs.com/package/@zonks/wasm)
 [![JetBrains Marketplace](https://img.shields.io/jetbrains/plugin/v/36656?label=JetBrains%20Marketplace&logo=jetbrains)](https://plugins.jetbrains.com/plugin/36656-zonks-mermaid)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/LinkeTh/zonks/blob/main/LICENSE)
+[![downloads](https://img.shields.io/crates/d/zonks.svg)](https://crates.io/crates/zonks)
 
 **Another Mermaid renderer. Sorry about that.**
 
