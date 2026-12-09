@@ -22,20 +22,20 @@ zonks-svg = { workspace = true }
 serde = { workspace = true }
 anyhow = { workspace = true }
 serde_json = { workspace = true }
-serde-saphyr = { version = "=3.0.0", default-features = false, features = ["deserialize"] }
+serde-saphyr = { version = "3", default-features = false, features = ["deserialize"] }
 
-harfrust = "=0.16.2"
-read-fonts = "=0.47.0"
-base64 = { version = "=0.23.1", default-features = false, features = ["std"] }
-fontdb = { version = "=0.24.0", default-features = false }
-time = { version = "=0.3.55", default-features = false, features = ["large-dates"] }
-pulldown-cmark = { version = "=0.13.6", default-features = false }
+harfrust = "0.16"
+read-fonts = "0.47"
+base64 = { version = "0.23", default-features = false, features = ["std"] }
+fontdb = { version = "0.24", default-features = false }
+time = { version = "0.3", default-features = false, features = ["large-dates"] }
+pulldown-cmark = { version = "0.13", default-features = false }
 svgtypes = { workspace = true }
 
-formel = { version = "=0.4.1", default-features = false }
+formel = { version = "0.4", default-features = false }
 katex = { workspace = true }
-regex = "=1.13.2"
-unicode-linebreak = "=0.1.5"
+regex = "1"
+unicode-linebreak = "0.1"
 roxmltree = { workspace = true }
 rustc-hash = { workspace = true }
 

@@ -13,8 +13,8 @@ exclude = ["fixtures"]
 [dependencies]
 zonks-num = { workspace = true }
 serde_json = { workspace = true }
-html5ever = "=0.40.1"
-cssparser = "=0.38.0"
+html5ever = "0.40"
+cssparser = "0.38"
 
 [lints]
 workspace = true

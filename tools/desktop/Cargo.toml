@@ -1,6 +1,6 @@
 [package]
 name = "zonks-desktop"
-version = "0.2.0"
+version = "0.2.1"
 publish = false
 edition = "2024"
 rust-version = "1.95"
@@ -10,36 +10,36 @@ tauri = { version = "=2.12.5", features = [] }
 tauri-plugin-dialog = "=2.8.4"
 zonks = { path = "../../crates/zonks", features = ["noto"] }
 zonks-wasm = { path = "../../crates/zonks-wasm" }
-serde = { version = "=1.0.229", features = ["derive"] }
-serde_json = "=1.0.157"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-gtk = "=0.18.2"
-webkit2gtk = { version = "=2.0.2", features = ["v2_40"] }
-javascriptcore-rs = "=1.1.2"
-futures-channel = "=0.3.34"
-futures-util = "=0.3.34"
+gtk = "0.18"
+webkit2gtk = { version = "2", features = ["v2_40"] }
+javascriptcore-rs = "1"
+futures-channel = "0.3"
+futures-util = "0.3"
 # Encodes the WebKitGTK snapshot as PNG.
-tiny-skia = "=0.12.0"
+tiny-skia = "0.12"
 
 [target.'cfg(target_os = "windows")'.dependencies]
-webview2-com = "=0.39.1"
-windows = { version = "=0.62.2", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell"] }
+webview2-com = "0.39"
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-objc2 = "=0.6.5"
-block2 = "=0.6.2"
-objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSData", "NSDictionary", "NSError", "NSGeometry", "NSObject", "NSString", "NSValue"] }
-objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "NSBitmapImageRep", "NSImage", "NSImageRep", "NSView"] }
-objc2-web-kit = { version = "=0.3.2", default-features = false, features = ["std", "WKWebView", "WKSnapshotConfiguration", "block2", "objc2-app-kit"] }
+objc2 = "0.6"
+block2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSData", "NSDictionary", "NSError", "NSGeometry", "NSObject", "NSString", "NSValue"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSBitmapImageRep", "NSImage", "NSImageRep", "NSView"] }
+objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "WKWebView", "WKSnapshotConfiguration", "block2", "objc2-app-kit"] }
 
 [dev-dependencies]
-roxmltree = "=0.21.2"
-tiny-skia = "=0.12.0"
+roxmltree = "0.21"
+tiny-skia = "0.12"
 
 [build-dependencies]
-tauri-build = { version = "=2.7.4", features = [] }
-embed-resource = "=3.0.12"
+tauri-build = { version = "2", features = [] }
+embed-resource = "3"
 
 [features]
 # Embed the desktop frontend in packaged builds. Tauri dev uses Vite.

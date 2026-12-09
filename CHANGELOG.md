@@ -4,6 +4,12 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.1] - 2026-12-09
+
+### Changed
+
+- update serde (1.0.229 was yanked)
+
 ## 0.2.0 (alpha) - 07-12-2026
 
 ### Added
@@ -31,10 +37,9 @@ All notable changes to this project are documented here. The format follows
 ### Fixed
 
 - Node shadows show in the desktop app on Linux: WebKitGTK dropped CSS `drop-shadow()` on SVG shapes in the zoomed
-  preview. The looks' shadows and a theme's `drop-shadow()` (graph families and kanban) are SVG filters
-  (`{id}-look-shadow`, `{id}-theme-shadow`) now.
-- Kanban section titles no longer overlap the first item: the items start below the title margin
-  (`flowchart.subGraphTitleMargin.top`, 10 by default) as the title does.
+  preview. The looks' shadows and a theme's `drop-shadow()` (graph families and kanban) are SVG filters (`{id}-look-shadow`, `{id}-theme-shadow`) now.
+- Kanban section titles no longer overlap the first item: the items start below the title margin (`flowchart.subGraphTitleMargin.top`, 10 by default)
+  as the title does.
 - Edge labels sit on their routes again: they were moved down by half the subgraph title margins (Mermaid's
   `positionRenderedEdgeLabel`), 5 px with the default `flowchart.subGraphTitleMargin.top` of 10, though the
   layout already places them.
@@ -73,7 +78,8 @@ All notable changes to this project are documented here. The format follows
   `classic`. Any `look` value (`neo`, `classic`, `handDrawn` or another) is accepted and draws `default`;
   `handDrawnSeed` is accepted and ignored. Drawn elements carry `data-look="default"`, the stylesheet selects
   `[data-look]`, and the class diagram's divider class `neo-line` is now `solid-line`.
-- `securityLevel: sandbox` renders as `strict` instead of failing; an unknown level fails in every diagram family (before, only the graph families checked it).
+- `securityLevel: sandbox` renders as `strict` instead of failing; an unknown level fails in every diagram family (before, only the graph families
+  checked it).
 - Settings of the wrong type (a numeric string reads as its number) and some out-of-range settings fall back to their defaults, and
   unknown or invalid styles, label markup and collapsible white space are ignored or collapsed, instead of failing
   the render.
