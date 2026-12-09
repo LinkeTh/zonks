@@ -4,7 +4,7 @@ import faBrands from "@iconify-json/fa7-brands/icons.json?url";
 import faRegular from "@iconify-json/fa7-regular/icons.json?url";
 import faSolid from "@iconify-json/fa7-solid/icons.json?url";
 import { RenderClient, type EngineState, type IconPackResult } from "./engine/client";
-import type { ErrorDetail, RenderOptions } from "./engine/protocol";
+import type { ErrorDetail, RenderOptions, RenderWarning } from "./engine/protocol";
 import { SAMPLES } from "./samples";
 import { rendererTheme, ZONKS } from "./theme";
 
@@ -32,6 +32,8 @@ export interface Preview {
   superseded?: boolean;
   /** How long the engine took (rendered or failed). */
   ms?: number;
+  /** Fallbacks the engine took for a rendered diagram. */
+  warnings?: RenderWarning[];
 }
 
 /** Render settings beyond the source (the settings drawer). */
@@ -241,7 +243,7 @@ async function render(source: string, session: RenderSession, mode: Mode, signal
   switch (result.kind) {
     case "rendered": {
       const svg = session.dark === false && !request.background ? dayCanvas(result.svg) : result.svg;
-      return { svg, error: null, diagram: describe(result.detected?.family), ms: result.ms };
+      return { svg, error: null, diagram: describe(result.detected?.family), ms: result.ms, warnings: result.warnings };
     }
     case "failed":
       return { svg: null, error: fromError(result.error, settings), diagram: describe(result.detected?.family), ms: result.ms };

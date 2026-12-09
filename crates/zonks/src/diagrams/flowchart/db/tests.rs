@@ -161,3 +161,13 @@ fn layout_data_matches_mermaid() {
         failures[..failures.len().min(8)].join("\n")
     );
 }
+
+/// Generated edge ids stay Mermaid's (`L_<start>_<end>_<n>`, `n` skipping 1)
+/// and are bumped only where Mermaid's would repeat.
+#[test]
+fn generated_edge_ids_are_unique() {
+    let input = super::super::parser::Dialect::Flowchart.parser_input("flowchart LR\nA_B --> C\nA --> B_C\nA_B --> C\nX --> Y\nX --> Y");
+    let db = FlowDb::from_input(&input, None, Cow::Owned(serde_json::json!({}))).unwrap();
+    let ids: Vec<&str> = db.edges.iter().map(|e| e.id.as_str()).collect();
+    assert_eq!(ids, ["L_A_B_C_0", "L_A_B_C_1", "L_A_B_C_2", "L_X_Y_0", "L_X_Y_2"]);
+}

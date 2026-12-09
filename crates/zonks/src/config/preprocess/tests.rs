@@ -24,6 +24,12 @@ fn directives_merge_into_config_with_wrap_and_relocation() {
     assert_eq!(detect_type("%% c\ngraph TD"), Some("flowchart-v2"));
     assert_eq!(detect_type("sequenceDiagram"), Some("sequence"));
     assert_eq!(detect_type("nothing"), None);
+    // Headers are case-sensitive like the renderers' (Mermaid's railroad
+    // and wardley grammars reject what their detectors accept).
+    assert_eq!(detect_type("railroad-ebnf-beta"), Some("railroadEbnf"));
+    for head in ["RAILROAD-BETA", "Railroad-ebnf-beta", "WARDLEY-BETA"] {
+        assert_eq!(detect_type(head), None, "{head}");
+    }
 }
 
 #[test]

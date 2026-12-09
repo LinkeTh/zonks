@@ -18,7 +18,8 @@ pub(super) struct Conf {
     pub(super) left_padding: f64,
     pub(super) grid_line_start_padding: f64,
     pub(super) font_size: f64,
-    pub(super) section_font_size: f64,
+    /// The `font-size` attribute (a string as given).
+    pub(super) section_font_size: String,
     pub(super) number_section_styles: f64,
     pub(super) axis_format: Option<String>,
     pub(super) tick_interval: Option<String>,
@@ -43,7 +44,10 @@ pub(super) fn conf(gc: &Value) -> Result<Conf> {
         left_padding: n("leftPadding"),
         grid_line_start_padding: n("gridLineStartPadding"),
         font_size: n("fontSize"),
-        section_font_size: n("sectionFontSize"),
+        section_font_size: match gc.get("sectionFontSize") {
+            Some(Value::String(s)) => s.clone(),
+            _ => num(n("sectionFontSize")),
+        },
         // Mermaid's section classes read NaN for 0; zonks takes it as 1.
         number_section_styles: Some(n("numberSectionStyles")).filter(|n| *n != 0.0).unwrap_or(1.0),
         axis_format: s("axisFormat"),
@@ -393,7 +397,7 @@ impl Chart<'_> {
                 height * gap / 2.0 + top_pad
             };
             dom.attr(text, "y", num(y));
-            dom.attr(text, "font-size", num(conf.section_font_size));
+            dom.attr(text, "font-size", &conf.section_font_size);
             let class = match self.categories.iter().position(|c| c == category) {
                 Some(n) => format!("sectionTitle sectionTitle{}", num(js_rem(n as f64, conf.number_section_styles))),
                 None => "sectionTitle".into(),

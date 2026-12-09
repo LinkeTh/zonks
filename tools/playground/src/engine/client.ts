@@ -14,7 +14,7 @@
 //   crashes is dropped); the input that crashed (its source, options and
 //   pack revisions) is not rendered again until it changes (it resolves
 //   `crashed` right away).
-import type { Detected, ErrorDetail, ReadyInfo, FromWorker, RenderOptions, ToWorker } from './protocol';
+import type { Detected, ErrorDetail, ReadyInfo, FromWorker, RenderOptions, RenderWarning, ToWorker } from './protocol';
 import { createTransport, type Transport } from './transport';
 
 export type EngineState =
@@ -24,7 +24,7 @@ export type EngineState =
   | { status: 'failed'; message: string };
 
 export type RenderResult =
-  | { kind: 'rendered'; ms: number; detected: Detected | null; svg: string }
+  | { kind: 'rendered'; ms: number; detected: Detected | null; svg: string; warnings: RenderWarning[] }
   | { kind: 'failed'; ms: number; detected: Detected | null; error: ErrorDetail }
   | { kind: 'crashed'; message: string }
   /** The native worker hung past its safety stop and was replaced. */
@@ -292,7 +292,7 @@ export class RenderClient {
         this.inFlight = null;
         resolve(
           message.type === 'rendered'
-            ? { kind: 'rendered', ms: message.ms, detected: message.detected, svg: message.svg }
+            ? { kind: 'rendered', ms: message.ms, detected: message.detected, svg: message.svg, warnings: message.warnings }
             : { kind: 'failed', ms: message.ms, detected: message.detected, error: message.error },
         );
         this.pump();

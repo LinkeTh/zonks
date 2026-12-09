@@ -356,24 +356,70 @@ fn a_left_text_align_style_starts_every_line_at_the_label_start() {
 }
 
 #[test]
-fn text_align_styles_take_the_last_value_and_ignore_unsupported_ones() {
-    let flow = |style: &str| {
-        render(
-            &format!("flowchart TB\n B[\"short<br>and a much longer second line\"]\n style B {style}"),
-            "align",
-        )
-        .map_err(|e| e.message)
+fn text_align_styles_take_the_last_value_and_warn_on_unsupported_ones() {
+    use crate::engine::{EngineSession, WarningKind};
+    // The tspans' starts and the warnings of a two-line label with `style`.
+    let flow = |shape: &str, style: &str| {
+        let mut engine = EngineSession::new(crate::fonts::default());
+        let svg = engine.render_svg(&format!("flowchart TB\n B{shape}\n style B {style}"), "align").unwrap();
+        let at = svg.find(r#"id="align-flowchart-B"#).expect("the node");
+        let text = &svg[at..at + svg[at..].find("</text>").expect("its text")];
+        let xs: Vec<f64> = text
+            .split("<tspan x=\"")
+            .skip(1)
+            .map(|t| t[..t.find('"').unwrap()].parse().unwrap())
+            .collect();
+        (xs, engine.warnings().iter().map(|w| w.kind).collect::<Vec<_>>())
     };
+    let plain = "[\"short<br>and a much longer second line\"]";
+    let (left, none) = flow(plain, "text-align:left");
+    assert!(left.iter().all(|&x| x == 0.0) && none.is_empty(), "{left:?}");
+    let (centred, _) = flow(plain, "text-align:center");
     // The last declaration wins.
-    let centred = flow("text-align:left,text-align:center").unwrap();
-    assert!(!centred.contains(r#"<tspan x="0""#), "{centred}");
-    assert!(flow("text-align:LEFT !important").unwrap().contains(r#"<tspan x="0""#));
-    // Other values are ignored: the lines stay centred.
-    for value in ["right", "justify"] {
-        assert!(!flow(&format!("text-align:{value}")).unwrap().contains(r#"<tspan x="0""#));
-    }
+    assert_eq!(flow(plain, "text-align:left,text-align:center").0, centred);
+    assert_eq!(flow(plain, "text-align:LEFT !important").0, left);
+    // `right` and `end` (left to right) end every line at the box's end:
+    // twice as far in as the centred line.
+    let (right, none) = flow(plain, "text-align:right");
+    assert!(none.is_empty());
+    assert!(
+        right.iter().zip(&centred).all(|(r, c)| (r - 2.0 * c).abs() < 1e-9),
+        "{right:?} {centred:?}"
+    );
+    assert!(right[0] > 0.0);
+    // (`End`: a lowercase `end` is the flowchart keyword.)
+    assert_eq!(flow(plain, "text-align:End").0, right);
+    // `justify` is drawn left-aligned with a warning (its last line is
+    // left-aligned in a browser too).
+    assert_eq!(flow(plain, "text-align:justify"), (left.clone(), vec![WarningKind::UnsupportedSetting]));
+    assert_eq!(flow("[one line]", "text-align:justify").1, []);
+    // A value a browser drops leaves the lines centred.
+    assert_eq!(flow(plain, "text-align:sideways"), (centred, vec![WarningKind::UnsupportedSetting]));
     // A math label ignores it (its marks stay centred).
-    assert!(render("flowchart TB\n B[\"$$x^2$$\"]\n style B text-align:right", "align").is_ok());
+    let mut engine = EngineSession::new(crate::fonts::default());
+    assert!(
+        engine
+            .render_svg("flowchart TB\n B[\"$$x^2$$\"]\n style B text-align:right", "align")
+            .is_ok()
+    );
+    // So does a row of text and formulas.
+    let row = "[\"area $$x^2$$\"]";
+    assert_eq!(flow(row, "text-align:right"), flow(row, "text-align:center"));
+    // An icon shape's paragraph padding (2 px) keeps aligned lines off the
+    // label box's edges.
+    let icon = "@{ icon: \"fa:user\", form: square, label: \"short<br>and a much longer second line\" }";
+    let (icon_left, _) = flow(icon, "text-align:left");
+    assert!(icon_left.iter().all(|&x| x == 2.0), "{icon_left:?}");
+    let (icon_centred, _) = flow(icon, "text-align:center");
+    let (icon_right, _) = flow(icon, "text-align:right");
+    // Centred lines sit at 2 + c, right-aligned ones at 2 + 2c.
+    assert!(
+        icon_right
+            .iter()
+            .zip(&icon_centred)
+            .all(|(r, c)| (r - 2.0 - 2.0 * (c - 2.0)).abs() < 1e-9),
+        "{icon_right:?} {icon_centred:?}"
+    );
 }
 
 #[test]

@@ -49,7 +49,7 @@ class FakeWorker {
   /** Answers the last render with an SVG naming its source. */
   rendered() {
     const m = this.renders().at(-1)!;
-    this.reply({ type: 'rendered', reqId: m.reqId, ms: 1, detected: null, svg: `<svg ${m.source}/>` });
+    this.reply({ type: 'rendered', reqId: m.reqId, ms: 1, detected: null, svg: `<svg ${m.source}/>`, warnings: [] });
   }
   /** Acknowledges the last pack message (an add as added, or failed). */
   ackPack(ok = true) {
@@ -116,11 +116,11 @@ test('renders wait for the engine; a waiting preview is superseded, the in-fligh
   current().rendered();
   await settle();
   // `a` gets its own result although `c` waits; then `c` goes out.
-  expect(a.result).toEqual({ kind: 'rendered', ms: 1, detected: null, svg: '<svg a/>' });
+  expect(a.result).toEqual({ kind: 'rendered', ms: 1, detected: null, svg: '<svg a/>', warnings: [] });
   expect(sources()).toEqual(['a', 'c']);
   current().rendered();
   await settle();
-  expect(c.result).toEqual({ kind: 'rendered', ms: 1, detected: null, svg: '<svg c/>' });
+  expect(c.result).toEqual({ kind: 'rendered', ms: 1, detected: null, svg: '<svg c/>', warnings: [] });
 });
 
 test('exports and previews never replace each other', async () => {

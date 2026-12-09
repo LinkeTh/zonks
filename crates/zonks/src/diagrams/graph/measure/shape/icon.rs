@@ -113,7 +113,6 @@ impl Measure<'_> {
         } = state;
         // `getIconSVG`: the registered pack's icon, else the built-in unknown icon.
         let icon = node.icon.as_deref().context("icon shapes without an icon are not implemented")?;
-        let registered = icon.split_once(':').filter(|(prefix, name)| self.icons.resolves(prefix, name));
         ensure!(
             node.asset_width.is_none() && node.asset_height.is_none(),
             "icon shapes with asset sizes are not implemented"
@@ -123,14 +122,12 @@ impl Measure<'_> {
         // The icon markup (Iconify's `iconToHTML` at 48 px) and its
         // `getBBox()`: the content's box inside the 48 px viewport (the
         // unknown icon fills it).
+        let registered = match icon.split_once(':') {
+            Some((prefix, name)) => self.icons.registered(prefix, name, size)?,
+            None => None,
+        };
         let (svg, bbox) = match registered {
-            Some((prefix, name)) => {
-                let pack = &self.icons[prefix];
-                let data = &pack.icons[name];
-                let (w, h) = (data.width.unwrap_or(pack.width), data.height.unwrap_or(pack.height));
-                let bbox = crate::icons::path::viewport(&data.body, w, h, size)?;
-                (Some((w, h, data.body.as_str())), bbox)
-            }
+            Some((svg, bbox)) => (Some(svg), bbox),
             None => (
                 None,
                 crate::svg::Bounds {

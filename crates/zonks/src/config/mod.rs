@@ -66,18 +66,40 @@ pub(crate) fn default_value(path: &str) -> Option<&'static Value> {
 }
 
 /// A numeric setting as `Number` reads a number or a string (`"800"` is
-/// 800), or `default` when it is absent, of another type or not finite.
+/// 800), or `default` when it is absent, of another type or not finite
+/// (a warning unless absent or `null`).
 pub(crate) fn number_or(value: Option<&Value>, default: f64) -> f64 {
-    value
-        .filter(|v| matches!(v, Value::Number(_) | Value::String(_)))
-        .map(js::number)
-        .filter(|n| n.is_finite())
-        .unwrap_or(default)
+    number_at(value, default, None)
 }
 
 /// [`number_or`] with the default configuration's value at `path`.
 pub(crate) fn number_or_default(value: Option<&Value>, path: &str) -> f64 {
-    number_or(value, default_value(path).map_or(0.0, js::number))
+    number_at(value, default_value(path).map_or(0.0, js::number), Some(path))
+}
+
+fn number_at(value: Option<&Value>, default: f64, path: Option<&str>) -> f64 {
+    let number = value
+        .filter(|v| matches!(v, Value::Number(_) | Value::String(_)))
+        .map(js::number)
+        .filter(|n| n.is_finite());
+    match (number, value) {
+        (Some(n), _) => n,
+        (None, None | Some(Value::Null)) => default,
+        (None, Some(v)) => {
+            let setting = path.map_or_else(|| "a numeric setting".to_owned(), |p| format!("`{p}`"));
+            // A NaN default stands for "unset" (treemap).
+            let fallback = if default.is_nan() {
+                "it is ignored".to_owned()
+            } else {
+                format!("{default} is used")
+            };
+            crate::engine::warn(
+                crate::engine::WarningKind::InvalidSetting,
+                format!("{setting} is {v}, not a number; {fallback}"),
+            );
+            default
+        }
+    }
 }
 
 /// `assign({}, defaultConfig)`: the site configuration before `initialize`.

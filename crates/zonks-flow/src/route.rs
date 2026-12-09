@@ -173,12 +173,6 @@ impl RoutingSpace {
             self.applies(i, edge) && self.obstacles.rect(i).interior(p)
         })
     }
-    /// Whether the run `a`-`b` meets another end's dock-to-stub run (one
-    /// whose stub is neither `start` nor `end`, a route's own or a merged
-    /// port's).
-    pub fn meets_stub(&self, a: Point, b: Point, [start, end]: [Point; 2]) -> bool {
-        self.stubs_near(segment_bounds(a, b), |_, q| q.distance(start) > EPSILON && q.distance(end) > EPSILON)
-    }
     pub fn set_stubs(&mut self, stubs: Vec<(Point, Point)>) {
         self.stub_index = Index::new(stubs.iter().map(|&(p, q)| segment_bounds(p, q)).collect());
         self.stubs = stubs;
@@ -315,9 +309,14 @@ impl RoutingSpace {
                     && shared_length(t.0, t.1, a, b) >= overlap - EPSILON
             })
         };
+        let ends = [path.first(), path.last()].map(|p| p.copied().unwrap_or_default());
         path.iter().all(|p| self.region.contains(*p))
             && path.windows(2).all(|p| {
                 !self.blocked(Some(edge), p[0], p[1], &mut tests)
+                    // Another end's dock-to-stub run is its route's track.
+                    && !self.stubs_near(segment_bounds(p[0], p[1]), |d, q| {
+                        ends.iter().all(|e| q.distance(*e) > EPSILON) && shared_length(p[0], p[1], d, q) > EPSILON
+                    })
                     && !self.tracks_near(segment_bounds(p[0], p[1]), |i, a, b| {
                         i < committed && shared_length(p[0], p[1], a, b) > EPSILON && !within(i, (p[0], p[1]), a, b)
                     })
@@ -390,6 +389,19 @@ impl Router {
         let result = route(self);
         self.docks = outer;
         result
+    }
+    /// Whether a route from `start` to `end` may run along the
+    /// dock-to-stub run `dock`-`stub`: one of its segment's own docks
+    /// (`at_docks`; a merged port's is the same dock), or else a run whose
+    /// stub is one of its ends. A label's carrier end is no stub of the
+    /// route, and another end's stub meeting its own is not its own.
+    fn own_stub(&self, dock: Point, stub: Point, start: Point, end: Point) -> bool {
+        match self.docks {
+            [Some(a), Some(b)] => [a, b]
+                .iter()
+                .any(|d| d.point.distance(dock) <= EPSILON && d.stub.distance(stub) <= EPSILON),
+            _ => stub.distance(start) <= EPSILON || stub.distance(end) <= EPSILON,
+        }
     }
     /// Route from `start` to `end` for `edge`. `entry` is the travel direction
     /// arriving at `start` and `exit` the direction leaving `end`; the path

@@ -3,11 +3,14 @@
 //!
 //! Tokens (dayjs's core, customParseFormat and advancedFormat, en locale):
 //! `YYYY YY M MM MMM MMMM D DD Do H HH h hh m mm s ss SSS A a Z ZZ Q` parse
-//! and format; `d dd ddd dddd k kk W WW GGGG X x` only format (`x` and `X`
-//! alone are millisecond and second timestamps both ways). `[text]` is
-//! literal text, other characters stand for themselves. The tokens of
-//! plugins Mermaid does not load (`w`, `gggg`, `z`, localized `L`/`l`) and
-//! other run lengths of token letters (`Y`, `DDD`, `S`, …) fail explicitly.
+//! and format; `d dd ddd dddd k kk W WW GGGG X x` format, and a parse only
+//! skips their text (the round trip of the strict parse checks it; `x` and
+//! `X` alone are millisecond and second timestamps both ways). `[text]` is
+//! literal text, other characters stand for themselves. `Y`, `S`, `SS` and
+//! the localized `L`/`l` format as text and never parse (dayjs's strict
+//! parse rejects them, so Mermaid falls back to `new Date`). The tokens of
+//! plugins Mermaid does not load (`w`, `gggg`, `z`) and other run lengths of
+//! token letters (`YYY`, `DDD`, …) fail explicitly.
 use super::calendar::{self, MS_PER_HOUR, MS_PER_MINUTE, MS_PER_SECOND};
 use anyhow::{Result, bail};
 
@@ -50,8 +53,9 @@ enum Token {
 }
 
 impl Token {
-    /// Whether strict parsing reads this token.
-    fn parses(self) -> bool {
+    /// Whether parsing reads a date field from this token (the others only
+    /// skip their text).
+    fn sets_field(self) -> bool {
         !matches!(
             self,
             Token::Weekday
@@ -73,6 +77,8 @@ impl Token {
 enum Part {
     Literal(String),
     Token(Token),
+    /// Text in a format that no parse accepts.
+    Unparsable(String),
 }
 
 /// The parts of a format.
@@ -128,11 +134,15 @@ fn tokenize(format: &str) -> Result<Vec<Part>> {
             ('G', 4) => (Token::IsoYear, 4),
             ('X', 1) => (Token::UnixSeconds, 1),
             ('x', 1) => (Token::UnixMillis, 1),
-            (
-                'Y' | 'M' | 'D' | 'd' | 'H' | 'h' | 'k' | 'm' | 's' | 'S' | 'a' | 'A' | 'Z' | 'Q' | 'W' | 'G' | 'X' | 'x' | 'w' | 'g' | 'z' | 'L'
-                | 'l',
-                _,
-            ) => {
+            ('Y', 1) | ('S', 1 | 2) | ('L' | 'l', _) => {
+                if !literal.is_empty() {
+                    parts.push(Part::Literal(std::mem::take(&mut literal)));
+                }
+                parts.push(Part::Unparsable(chars[i..i + run].iter().collect()));
+                i += run;
+                continue;
+            }
+            ('Y' | 'M' | 'D' | 'd' | 'H' | 'h' | 'k' | 'm' | 's' | 'S' | 'a' | 'A' | 'Z' | 'Q' | 'W' | 'G' | 'X' | 'x' | 'w' | 'g' | 'z', _) => {
                 let text: String = chars[i..i + run].iter().collect();
                 bail!("the gantt date format token {text:?} is not supported")
             }
@@ -201,7 +211,7 @@ pub(super) fn format(t: i64, format: &str) -> Result<String> {
     let mut out = String::new();
     for part in tokenize(format)? {
         let token = match part {
-            Part::Literal(l) => {
+            Part::Literal(l) | Part::Unparsable(l) => {
                 out.push_str(&l);
                 continue;
             }
@@ -353,7 +363,11 @@ fn read(token: Token, s: &mut Input, f: &mut Fields) -> Option<()> {
             }
         }
         Token::Quarter => f.month = Some(3 * (s.digits(1, 1)? - 1) + 1),
-        _ => return None,
+        Token::Weekday => _ = s.digits(1, 1)?,
+        Token::WeekdayMin | Token::WeekdayShort | Token::WeekdayLong => _ = s.word()?,
+        Token::Hour24 | Token::Hour24Pad | Token::IsoWeek | Token::IsoWeek2 => _ = s.digits(1, 2)?,
+        Token::IsoYear => _ = s.digits(4, 4)?,
+        Token::UnixSeconds | Token::UnixMillis => _ = s.digits(1, 18)?,
     }
     Some(())
 }
@@ -389,14 +403,9 @@ fn parse(input: &str, format_text: &str, now: i64, strict: bool) -> Result<Optio
         return Ok((!strict || format(t, format_text)? == input).then_some(t));
     }
     let parts = tokenize(format_text)?;
-    if parts.is_empty() {
+    let reads_field = parts.iter().any(|p| matches!(p, Part::Token(t) if t.sets_field()));
+    if !reads_field || parts.iter().any(|p| matches!(p, Part::Unparsable(_))) {
         return Ok(None);
-    }
-    if let Some(t) = parts.iter().find_map(|p| match p {
-        Part::Token(t) if !t.parses() => Some(*t),
-        _ => None,
-    }) {
-        bail!("the gantt date format token {t:?} only formats dates; parsing with it is not supported");
     }
     let chars: Vec<char> = input.chars().collect();
     let mut s = Input {
@@ -409,6 +418,7 @@ fn parse(input: &str, format_text: &str, now: i64, strict: bool) -> Result<Optio
         let ok = match part {
             Part::Literal(l) => l.chars().all(|c| s.eat(c)),
             Part::Token(t) => read(*t, &mut s, &mut f).is_some(),
+            Part::Unparsable(_) => false,
         };
         if !ok {
             return Ok(None);

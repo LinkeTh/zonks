@@ -59,20 +59,22 @@ pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfi
         "gantt tasks without valid start and end dates are not implemented"
     );
     let non_vert: Vec<usize> = (0..db.tasks.len()).filter(|&i| !db.tasks[i].vert).collect();
-    // `categoryHeights` and `categoryElements` are plain objects keyed by
-    // section: `Object.prototype` member names behave differently there.
-    if let Some(s) = non_vert
-        .iter()
-        .map(|&i| &db.tasks[i].section)
-        .find(|s| crate::diagrams::venn::OBJECT_PROTOTYPE_MEMBERS.contains(&s.as_str()))
+    // The compact mode's `categoryElements[section].push` throws for an
+    // `Object.prototype` member (it finds the inherited member).
+    if conf.compact
+        && let Some(s) = non_vert
+            .iter()
+            .map(|&i| &db.tasks[i].section)
+            .find(|s| crate::diagrams::venn::OBJECT_PROTOTYPE_MEMBERS.contains(&s.as_str()))
     {
-        bail!("the gantt section {s:?} (an Object.prototype member) is not implemented");
+        bail!("categoryElements[element.section].push is not a function (gantt section {s:?})");
     }
-    // `checkUnique(categories)`.
+    // `checkUnique(categories)`: `hash.__proto__ = true` sets nothing, so
+    // every `__proto__` task adds another entry.
     let mut categories: Vec<String> = vec![];
     for &i in &non_vert {
         let s = &db.tasks[i].section;
-        if !categories.contains(s) {
+        if s == "__proto__" || !categories.contains(s) {
             categories.push(s.clone());
         }
     }
@@ -179,6 +181,8 @@ fn category_heights(db: &mut Db, conf: &Conf, non_vert: &[usize], categories: &[
             heights.push((c.clone(), count as f64));
         }
     }
+    // `categoryHeights.__proto__ = n` sets no key.
+    heights.retain(|e| e.0 != "__proto__");
     let keys: Vec<String> = heights.iter().map(|e| e.0.clone()).collect();
     let heights = crate::diagrams::venn::vennjs::key_order(&keys)
         .into_iter()

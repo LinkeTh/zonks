@@ -173,6 +173,8 @@ pub(crate) struct Preset {
 #[derive(Clone, Debug, PartialEq, Default)]
 pub(crate) struct UsecaseFields {
     pub(crate) actor_type: Option<String>,
+    /// The icon actor's `icon`.
+    pub(crate) icon: Option<String>,
     pub(crate) business: bool,
     pub(crate) stereotype: Option<String>,
     pub(crate) note_target: Option<String>,

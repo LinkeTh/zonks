@@ -256,20 +256,61 @@ fn collapsible_white_space_lays_out_collapsed() {
     render("treeView-beta\n a\tb\n");
 }
 
-/// KaTeX in sequence labels draws as its raw text, delimiters included.
+/// KaTeX in sequence labels draws as formulas (`drawKatex`, `byKatex`):
+/// actor descriptions, messages, notes and loop titles; text with line
+/// breaks or markup beside a formula stays raw.
 #[test]
-fn sequence_katex_draws_as_raw_text() {
+fn sequence_katex_draws_formulas() {
     let mut s = EngineSession::new(crate::fonts::default());
     s.initialize(Some(&json!({"fontFamily": "courier"})));
     let svg = s
         .render_svg(
-            "sequenceDiagram\nparticipant A as $$a$$\nA->>B: $$x^2$$\nNote over A: $$y$$\nloop $$z$$\nA->>A: w\nend\n",
+            "sequenceDiagram\nparticipant A as $$a$$\nA->>B: send $$x^2$$\nNote over A: $$\\frac{p}{q}$$\nloop $$z$$\nA->>A: w\nend\nNote over B: y\n",
             "a",
         )
         .unwrap();
-    for raw in ["$$a$$", "$$x^2$$", "$$y$$", "$$z$$"] {
-        assert!(svg.contains(raw), "{raw}: {svg}");
+    assert!(!svg.contains("$$"), "{svg}");
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let glyph = |t: &str| {
+        doc.descendants()
+            .find(|n| n.has_tag_name("text") && n.text() == Some(t))
+            .unwrap_or_else(|| panic!("{t}: {svg}"))
+    };
+    for t in ["a", "x", "2", "p", "q", "z"] {
+        glyph(t);
     }
+    // The text beside a formula (the loop title is `[$$z$$]`).
+    assert!(svg.contains(">send<") && svg.contains(">[<tspan") && svg.contains(">]</tspan>"), "{svg}");
+    // The note grows to the fraction: taller than the text note.
+    let notes: Vec<f64> = doc
+        .descendants()
+        .filter(|n| n.has_tag_name("rect") && n.attribute("class") == Some("note"))
+        .map(|n| n.attribute("height").unwrap().parse().unwrap())
+        .collect();
+    assert!(notes[0] > notes[1], "{notes:?}");
+    // The message's formula sits above its line.
+    let line_y: f64 = doc
+        .descendants()
+        .find(|n| n.has_tag_name("line") && n.attribute("class").is_some_and(|c| c.starts_with("messageLine")))
+        .unwrap()
+        .attribute("y1")
+        .unwrap()
+        .parse()
+        .unwrap();
+    let sup: f64 = glyph("2").attribute("y").unwrap().parse().unwrap();
+    let g = glyph("2").ancestors().find(|n| n.attribute("transform").is_some()).unwrap();
+    let dy: f64 = g
+        .attribute("transform")
+        .unwrap()
+        .split([',', ')'])
+        .nth(1)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    assert!(dy + sup < line_y, "{svg}");
+    let raw = s.render_svg("sequenceDiagram\nA->>B: $$x$$<br>y\n", "b").unwrap();
+    assert!(raw.contains("$$x$$"), "{raw}");
 }
 
 /// A front matter title of a family that draws none is ignored.
@@ -397,6 +438,12 @@ fn ishikawa_edge_cases_fail_explicitly() {
     let spaced = render(json!({"fontFamily": "courier"}), "ishikawa-beta\n  Effect\n    A \t B\n").unwrap();
     let single = render(json!({"fontFamily": "courier"}), "ishikawa-beta\n  Effect\n    A B\n").unwrap();
     assert_eq!(viewbox(spaced), viewbox(single));
+    // The header ignores case, as Mermaid's detector and lexer do.
+    let upper = render(json!({"fontFamily": "courier"}), "ISHIKAWA-Beta\n  Effect\n    A B\n").unwrap();
+    assert_eq!(
+        viewbox(upper),
+        viewbox(render(json!({"fontFamily": "courier"}), "ishikawa-beta\n  Effect\n    A B\n").unwrap())
+    );
     // `ishikawa` without `-beta` renders too.
     assert!(render(json!({"fontFamily": "courier"}), "ishikawa\n  Effect\n").is_ok());
     // `wrapText` splits white-space runs: no line starts with a space.
@@ -573,9 +620,18 @@ fn wardley_edge_cases_follow_mermaid() {
     }
     // A setting of the wrong type is the default.
     render(json!({"wardley-beta": {"padding": "48"}}), "wardley-beta\n  component A [0.5, 0.5]\n").unwrap();
-    // The renderer removes the stylesheet.
-    let svg = render(plain, "wardley-beta\n  component A [0.5, 0.5]\n").unwrap();
-    assert!(!svg.contains("<style"), "{svg}");
+    // Unlike Mermaid, the stylesheet stays, so the theme's annotation fill applies.
+    let source = "wardley-beta\n  annotation 1,[0.5, 0.5] \"Wide annotation text\"\n  annotations [0.1, 0.9]\n";
+    let svg = render(json!({"themeVariables": {"wardley": {"annotationFill": "#123456"}}}), source).unwrap();
+    assert!(svg.contains(".wardley-annotations-box rect{fill:#123456;"), "{svg}");
+    // The annotations box is measured with the theme's font family.
+    let box_width = |family: &str| {
+        let svg = render(json!({"fontFamily": family}), source).unwrap();
+        let at = svg.find("class=\"wardley-annotations-box\"").unwrap();
+        let w = &svg[at..][svg[at..].find("width=\"").unwrap() + 7..];
+        w[..w.find('"').unwrap()].to_owned()
+    };
+    assert_ne!(box_width("courier"), box_width("serif"));
 }
 
 #[test]
@@ -592,6 +648,12 @@ fn cynefin_edge_cases_follow_mermaid() {
     s.initialize(Some(&json!({"fontFamily": "courier"})));
     let svg = s.render_svg("cynefin-beta\n  complex\n  \"A\"\n  clear --> clear\n", "b").unwrap();
     assert!(!svg.contains("cynefin-arrow-b"), "{svg}");
+    // Neo and Redux define no `cynefin` block: the default theme's values.
+    for theme in ["neo", "redux-dark"] {
+        s.initialize(Some(&json!({"theme": theme})));
+        let svg = s.render_svg("cynefin-beta\n  complex\n", "c").unwrap();
+        assert!(svg.contains("fill=\"#E8F5E9\""), "{theme}: {svg}");
+    }
 }
 
 #[test]
@@ -1091,8 +1153,8 @@ fn gantt_edge_cases_follow_mermaid() {
     assert!(err("gantt\n  A :done\n").contains("reading 'match'"));
     // An invalid date for every parser.
     assert!(err("gantt\n  A :a, 2024-99-99, 1d\n").contains("Invalid date:2024-99-99"));
-    // Dates outside `dateFormat` are ISO dates only (no `new Date` forms).
-    assert!(err("gantt\n  A :a, Jan 5 2024, 1d\n").contains("Invalid date:Jan 5 2024"));
+    // Dates outside `dateFormat` go to `new Date`, which rejects ordinals.
+    assert!(err("gantt\n  A :a, Jan 5th 2024, 1d\n").contains("Invalid date:Jan 5th 2024"));
     // Task ids belong to their chart: a later render does not resolve
     // `after x` to an earlier chart's task (Mermaid's `taskDb` would).
     let mut s = session();
@@ -1119,8 +1181,27 @@ fn gantt_edge_cases_follow_mermaid() {
         )
         .unwrap();
     assert!(svg.contains("class=\"task task0 clickable\""), "{svg}");
-    // Section names key plain objects upstream.
-    assert!(err("gantt\n  section constructor\n  A :a, 2024-01-01, 1d\n").contains("Object.prototype"));
+    // Section names key plain objects upstream: the compact mode throws on
+    // an `Object.prototype` member; otherwise `__proto__` gets no label and
+    // repeats in `categories` (shifting the later sections' styles).
+    assert!(err("---\ndisplayMode: compact\n---\ngantt\n  section constructor\n  A :a, 2024-01-01, 1d\n").contains("not a function"));
+    let svg = session()
+        .render_svg(
+            "gantt\n  section constructor\n  A :a, 2024-01-01, 1d\n  section __proto__\n  B :b, 2024-01-01, 1d\n  C :c, 2024-01-01, 1d\n  section D\n  D :d, 2024-01-01, 1d\n",
+            "p",
+        )
+        .unwrap();
+    assert!(svg.contains(">constructor</tspan>") && !svg.contains(">__proto__</tspan>"), "{svg}");
+    // `categories` is [constructor, __proto__, __proto__, D].
+    assert!(
+        svg.contains("class=\"task task2\"") && svg.contains("class=\"sectionTitle sectionTitle3\""),
+        "{svg}"
+    );
+    // A string `sectionFontSize` is the attribute as given.
+    let mut s = session();
+    s.initialize(Some(&json!({"fontFamily": "courier", "gantt": {"sectionFontSize": "24px"}})));
+    let svg = s.render_svg("gantt\n  section S\n  A :a, 2024-01-01, 1d\n", "f").unwrap();
+    assert!(svg.contains("font-size=\"24px\" class=\"sectionTitle"), "{svg}");
     assert!(err("gantt\n  A :a, 2024_01_01, 1d\n").contains("Invalid date:2024_01_01"));
     // `useWidth` sets the chart's width over the session's.
     let mut s = session();

@@ -4,6 +4,51 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.2] - 2026-12-09
+
+### Added
+
+- Render warnings: a render that accepts input with a fallback records a warning instead of staying silent.
+  `EngineSession::warnings()` returns the last render's (`Warning`, `WarningKind` with stable codes such as
+  `invalid-setting`); `Options::render_with_warnings` returns them with a one-shot render. The CLI prints them to stderr
+  (`warning: …`, exit code unchanged); the WebAssembly `Renderer` returns them from `lastRenderWarnings()`. Reported:
+  mistyped numeric settings, `securityLevel: sandbox` drawn as `strict`, KaTeX drawn as raw text, front-matter titles a
+  family does not draw, and grid's unknown keys, unknown placement targets and extra placement entries. Output is
+  unchanged.
+- The playground and Zonks Desktop show render warnings beside the rendered diagram (and as editor diagnostics when
+  a warning names a line); the desktop's render worker returns them with the SVG.
+- Math labels mix formulas and text: `text $$x^2$$ more` (several formulas per label) lays out as Mermaid's flex row in
+  every graph family.
+- Sequence diagrams draw KaTeX (`$$…$$`) in actor descriptions, messages, notes and loop and section titles as
+  formulas, where Mermaid's `drawKatex` places them. Formulas beside line breaks or markup still draw as raw text, with a
+  warning.
+- `\tilde` accents in math labels (drawn at their natural size, like `\hat`).
+- HTML labels follow `text-align: right` and `end`; `justify` draws left-aligned lines (a multi-line label warns), and
+  other values keep the centred lines with a warning. Icon-shape labels can be aligned left or right.
+- Architecture services and groups, tree views and use-case icon actors draw icons from registered icon packs.
+- Gantt task dates outside the `dateFormat` are read as JavaScript's `new Date` reads them (`5/1/24`, `May 1, 2024`,
+  `1 May 2024 10:30 PM`, `GMT+0200`), and formats with weekday, week, hour (`k`) and timestamp tokens parse.
+
+### Changed
+
+- Wardley maps keep their stylesheet (Mermaid removes it): `themeVariables.wardley.*` colours and the theme font apply,
+  and annotation boxes are measured in the theme font instead of serif.
+- `layout: grid` grows crowded nodes to fit their connector ends, as the layered layout does, so a grid node with many
+  ends on one side is taller or wider than before.
+- `detect` no longer recognises uppercase `RAILROAD-BETA` and `WARDLEY-BETA` headers, which rendering rejects.
+
+### Fixed
+
+- Cynefin diagrams render with the Neo and Redux themes, which lack `themeVariables.cynefin` (each missing value comes
+  from the default theme).
+- Flowchart edge ids are unique: `A_B --> C` and `A --> B_C` no longer both get `L_A_B_C_0`.
+- An uppercase `ISHIKAWA` header renders, as `detect` already accepted it.
+- Gantt sections named after `Object.prototype` members (`constructor`) render outside compact mode, and a string
+  `gantt.sectionFontSize` (`"24px"`) is written as given.
+- Layered layouts no longer let routes share a connector's stub, part facing stubs of two connectors, keep loops off a
+  side holding a flat edge's end, and keep a loop label's open group box off other labels.
+- `layout: grid` widens the gaps between items stacked in one cell when routes need room.
+
 ## [0.2.1] - 2026-12-09
 
 ### Changed

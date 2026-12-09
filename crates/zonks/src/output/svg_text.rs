@@ -63,6 +63,9 @@ pub(crate) enum ImageSource {
     /// A registered icon (`fa:fa-user`), drawn as Mermaid's inlined
     /// `svg.label-icon` with its paths in `currentColor`.
     Icon(crate::icons::label::LabelIcon),
+    /// A formula beside text in a math label: its marks, from its box's
+    /// top left.
+    Formula(Vec<Mark>),
 }
 
 impl Paint {
@@ -89,6 +92,7 @@ pub(crate) enum Align {
     Start,
     #[default]
     Center,
+    End,
 }
 
 /// A text run: one font and one paint.
@@ -192,6 +196,9 @@ pub(crate) struct TextLabel {
     pub(crate) ascent: f64,
     pub(crate) descent: f64,
     pub(crate) align: Align,
+    /// The lines' box inset on both sides (an icon label's paragraph
+    /// padding), which start and end aligned lines keep off the box edge.
+    pub(crate) inset: f64,
     pub(crate) lines: Vec<TextLine>,
     pub(crate) fills: Vec<BlockFill>,
     /// Positioned glyphs and rules (a math label's), from the box's top
@@ -212,6 +219,7 @@ impl TextLabel {
             ascent: 0.0,
             descent: 0.0,
             align: Align::Center,
+            inset: 0.0,
             lines: vec![],
             fills: vec![],
             marks: vec![],
@@ -335,11 +343,12 @@ fn plain_number(s: &str) -> bool {
         && frac.is_none_or(|f| f.chars().all(|c| c.is_ascii_digit()))
 }
 
-/// A line's start in a box `width` wide.
-fn line_x(align: Align, width: f64, line: f64) -> f64 {
-    match align {
-        Align::Start => 0.0,
-        Align::Center => (width - line) / 2.0,
+/// A line's start in `label`'s box.
+fn line_x(label: &TextLabel, line: f64) -> f64 {
+    match label.align {
+        Align::Start => label.inset,
+        Align::Center => (label.width - line) / 2.0,
+        Align::End => label.width - label.inset - line,
     }
 }
 
@@ -392,7 +401,7 @@ pub(crate) fn append_label(w: &mut Dom, parent: NodeId, label: &TextLabel, look:
         rect(w, 0.0, fill.y, label.width, fill.height, &fill.color);
     }
     for line in &label.lines {
-        let x = line_x(label.align, label.width, line.width);
+        let x = line_x(label, line.width);
         for run in &line.runs {
             if let Some(fill) = &run.paint.background {
                 let (top, height) = match &run.paint.image {
@@ -404,7 +413,7 @@ pub(crate) fn append_label(w: &mut Dom, parent: NodeId, label: &TextLabel, look:
         }
     }
     for line in &label.lines {
-        let x = line_x(label.align, label.width, line.width);
+        let x = line_x(label, line.width);
         for run in &line.runs {
             if let Some(image) = &run.paint.image {
                 let color = run.paint.color.as_ref().or(style.color.as_ref());
@@ -412,7 +421,7 @@ pub(crate) fn append_label(w: &mut Dom, parent: NodeId, label: &TextLabel, look:
             }
         }
     }
-    append_marks(w, parent, label, &style, &opacity);
+    append_marks(w, parent, &label.marks, style.color.as_ref(), &opacity);
     let text = |r: &TextRun| !r.text.is_empty() && r.paint.image.is_none();
     if label.lines.iter().all(|l| !l.runs.iter().any(text)) {
         return Ok(());
@@ -446,7 +455,7 @@ pub(crate) fn append_label(w: &mut Dom, parent: NodeId, label: &TextLabel, look:
         if !line.runs.iter().any(text) {
             continue;
         }
-        let start = line_x(label.align, label.width, line.width);
+        let start = line_x(label, line.width);
         let row = w.append_with(text_element, "tspan", &[("x", &n(start)), ("y", &n(line.baseline))]);
         // The baseline shift in effect (`dy` moves every later glyph).
         let mut risen = 0.0;
@@ -527,9 +536,9 @@ pub(crate) fn label_fragment(label: &TextLabel, look: &Look) -> Result<crate::ou
 
 /// A label's marks: the rules filled and the glyphs drawn with the text's
 /// colour, each glyph run as a `<text>` in its own face.
-fn append_marks(w: &mut Dom, parent: NodeId, label: &TextLabel, style: &LabelStyle, opacity: &str) {
-    let fill = |own: &Option<String>| own.as_ref().or(style.color.as_ref()).map(|c| format!(" fill: {c};")).unwrap_or_default();
-    for mark in &label.marks {
+fn append_marks(w: &mut Dom, parent: NodeId, marks: &[Mark], text_color: Option<&String>, opacity: &str) {
+    let fill = |own: &Option<String>| own.as_ref().or(text_color).map(|c| format!(" fill: {c};")).unwrap_or_default();
+    for mark in marks {
         match mark {
             Mark::Rule { x, y, width, height, color } => {
                 w.append_with(
@@ -546,7 +555,7 @@ fn append_marks(w: &mut Dom, parent: NodeId, label: &TextLabel, style: &LabelSty
                             "style",
                             &format!(
                                 "fill: {}; stroke: none;{opacity}",
-                                color.as_ref().or(style.color.as_ref()).map_or("currentColor", String::as_str)
+                                color.as_ref().or(text_color).map_or("currentColor", String::as_str)
                             ),
                         ),
                     ],
@@ -613,7 +622,7 @@ fn append_link(w: &mut Dom, parent: NodeId, link: &Link) -> NodeId {
 /// `baseline`, inside its link: an image stretched to its box (an `<img>`
 /// with both sizes), an icon as a nested `<svg>` (its `viewBox` fitted and
 /// centred, `overflow: visible` as `.label-icon` sets) in the text's
-/// colour.
+/// colour, a formula as its marks (no link: math labels have none).
 #[expect(clippy::too_many_arguments)]
 fn append_image(
     w: &mut Dom,
@@ -629,12 +638,18 @@ fn append_image(
     if image.source == ImageSource::Missing {
         return Ok(());
     }
+    if let ImageSource::Formula(marks) = &image.source {
+        let top = baseline + image.drop - image.height;
+        let marks: Vec<Mark> = marks.iter().map(|m| m.translated(x, top)).collect();
+        append_marks(w, parent, &marks, color, opacity);
+        return Ok(());
+    }
     let parent = match &paint.link {
         Some(link) => append_link(w, parent, link),
         None => parent,
     };
     let (href, alt) = match &image.source {
-        ImageSource::Missing => unreachable!("returned above"),
+        ImageSource::Missing | ImageSource::Formula(_) => unreachable!("returned above"),
         ImageSource::Link { href, alt } => (href, alt),
         ImageSource::Icon(icon) => {
             icon.charge()?;

@@ -253,6 +253,7 @@ impl Docks {
         // group's padding, or neighbours across the flow at a tight
         // `node_spacing` (a flat edge).
         meet_facing_stubs(&mut ends);
+        part_facing_stubs(&mut ends, c);
         Self { ends }
     }
     pub fn get(&self, segment: &ScopeSegment, source: bool) -> Option<&End> {
@@ -362,6 +363,60 @@ fn meet_facing_stubs(ends: &mut BTreeMap<(EdgeId, ScopeId, bool), End>) {
         };
         if heading(base, long) == Some(own) {
             ends.get_mut(&(edge, scope, short)).expect("both ends exist").dock.stub = long;
+        }
+    }
+}
+
+/// Ends of different connectors facing each other on one line in one
+/// scope, their stubs reaching each other (a group's own portal on a
+/// member's dock line across a thin padding, flat ends across a tight
+/// `node_spacing`): each stub keeps its arrowhead's room and a clearance
+/// plus half the room left beyond a clearance between them, so neither
+/// route runs along the other's. Nothing changes where that room is
+/// missing.
+fn part_facing_stubs(ends: &mut BTreeMap<(EdgeId, ScopeId, bool), End>, c: f64) {
+    // Every end with an axis-aligned stub by scope, axis, line and place.
+    let mut lines: Vec<_> = ends
+        .iter()
+        .filter_map(|(&key, end)| {
+            let (p, q) = (end.dock.point, end.dock.stub);
+            let (dx, dy) = ((q.x - p.x).abs() > EPSILON, (q.y - p.y).abs() > EPSILON);
+            match (dx, dy) {
+                (true, false) => Some((key.1, true, p.y, p.x, key)),
+                (false, true) => Some((key.1, false, p.x, p.y, key)),
+                _ => None,
+            }
+        })
+        .collect();
+    lines.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)).then(a.2.total_cmp(&b.2)).then(a.3.total_cmp(&b.3)));
+    for pair in lines.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        if (a.0, a.1) != (b.0, b.1) || (a.2 - b.2).abs() > EPSILON || a.4.0 == b.4.0 {
+            continue;
+        }
+        let along = |p: Point| if a.1 { p.x } else { p.y };
+        let (da, db) = (ends[&a.4].dock, ends[&b.4].dock);
+        // The first end's stub heads to the second, the second's back.
+        let (sa, sb) = (along(da.stub) - along(da.point), along(db.point) - along(db.stub));
+        let room = along(db.point) - along(da.point);
+        if sa <= EPSILON || sb <= EPSILON || sa + sb < room - EPSILON {
+            continue;
+        }
+        // A stub is its arrowhead and two clearances (or longer, from a
+        // curved outline): one clearance of each may go, and a clearance
+        // stays between them.
+        let spare = room + c - sa - sb;
+        if spare <= EPSILON {
+            continue;
+        }
+        for (key, dock, length, sign) in [(a.4, da, sa - c, 1.0), (b.4, db, sb - c, -1.0)] {
+            let reach = sign * (length + spare / 2.0);
+            let stub = if a.1 {
+                Point::new(dock.point.x + reach, dock.point.y)
+            } else {
+                Point::new(dock.point.x, dock.point.y + reach)
+            };
+            ends.get_mut(&key).expect("a listed end").dock.stub = stub;
         }
     }
 }

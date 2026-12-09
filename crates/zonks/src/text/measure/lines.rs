@@ -89,6 +89,7 @@ pub(crate) fn boxed_label(
         ascent,
         descent,
         align: Align::Center,
+        inset: 0.0,
         lines: out,
         fills: vec![],
         marks: vec![],
@@ -154,6 +155,34 @@ pub(super) fn text_line(book: &FontBook, fonts: &dyn Fn(TextStyle) -> Result<Fon
         });
     }
     Ok(TextLine { baseline, width, runs: out })
+}
+
+/// The text of a measured HTML label box (`measured`, its `lines` and
+/// `fills` laid out with `fonts`), centred, in `family`.
+pub(crate) fn html_text_label(
+    book: &FontBook,
+    fonts: &dyn Fn(TextStyle) -> Result<Font>,
+    (lines, fills): HtmlText,
+    measured: (f64, f64, HtmlLayout),
+    family: &str,
+) -> Result<TextLabel> {
+    let regular = fonts(TextStyle::default())?;
+    let (ascent, descent) = super::ascent_descent(book, regular)?;
+    Ok(TextLabel {
+        family: book.drawn_family(family, regular.weight, regular.italic)?,
+        size: regular.size,
+        weight: regular.weight,
+        italic: regular.italic,
+        width: measured.0,
+        height: measured.1,
+        ascent,
+        descent,
+        align: Align::Center,
+        inset: 0.0,
+        lines,
+        fills,
+        marks: vec![],
+    })
 }
 
 /// An HTML label's text lines and paragraph backgrounds.

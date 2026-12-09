@@ -102,7 +102,7 @@ pub(crate) mod parse;
 pub(crate) mod random;
 pub(crate) mod text;
 pub(crate) mod theme;
-pub use engine::{EdgeSite, EngineSession, ErrorCategory, Location, RenderError, Sites};
+pub use engine::{EdgeSite, EngineSession, ErrorCategory, Location, RenderError, Sites, Warning, WarningKind};
 pub use output::{InlineStylesError, inline_styles};
 pub(crate) use zonks_svg as svg;
 
@@ -220,18 +220,31 @@ impl Default for Options {
 }
 /// Renders one diagram to SVG with a fresh engine session.
 pub fn render_with(source: &str, options: &Options) -> Result<String, RenderError> {
-    render_with_packs(source, options, options.icon_packs.iter().cloned())
+    render_with_packs(source, options, options.icon_packs.iter().cloned(), None)
 }
 
 impl Options {
     /// Renders one diagram with a fresh session, transferring ownership of the icon packs.
     pub fn render(mut self, source: &str) -> Result<String, RenderError> {
         let packs = std::mem::take(&mut self.icon_packs);
-        render_with_packs(source, &self, packs)
+        render_with_packs(source, &self, packs, None)
+    }
+    /// [`Options::render`], also returning the render's warnings
+    /// ([`EngineSession::warnings`]; none when a setting failed before it).
+    pub fn render_with_warnings(mut self, source: &str) -> (Result<String, RenderError>, Vec<Warning>) {
+        let packs = std::mem::take(&mut self.icon_packs);
+        let mut warnings = Vec::new();
+        let result = render_with_packs(source, &self, packs, Some(&mut warnings));
+        (result, warnings)
     }
 }
 
-fn render_with_packs(source: &str, options: &Options, packs: impl IntoIterator<Item = engine::RegisteredIconPack>) -> Result<String, RenderError> {
+fn render_with_packs(
+    source: &str,
+    options: &Options,
+    packs: impl IntoIterator<Item = engine::RegisteredIconPack>,
+    warnings: Option<&mut Vec<Warning>>,
+) -> Result<String, RenderError> {
     let mut session = EngineSession::new(options.fonts.clone());
     session.set_clock(options.now_unix_ms)?;
     session.set_width(options.width)?;
@@ -242,7 +255,11 @@ fn render_with_packs(source: &str, options: &Options, packs: impl IntoIterator<I
         session.register_icon_pack(pack)?;
     }
     session.initialize(Some(&options.config));
-    session.render_svg(source, &options.id)
+    let result = session.render_svg(source, &options.id);
+    if let Some(warnings) = warnings {
+        *warnings = session.warnings().to_vec();
+    }
+    result
 }
 /// [`render_with`] with the default options and `render_id`.
 pub fn render(source: &str, render_id: &str) -> Result<String, RenderError> {

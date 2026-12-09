@@ -194,9 +194,12 @@ impl Measure<'_> {
                     after.append_with(glyph, "path", &[("class", "usecase-actor-stick"), ("d", STICK_FIGURE_PATH)]);
                 }
                 "icon" => {
-                    // `drawIconActor`: the frame and `getIconSVG`'s unknown
-                    // icon (42 × 42, centred on y = -2); the use-case
-                    // renderer rejects icons a registered pack has.
+                    // `drawIconActor`: the frame and `getIconSVG(icon,
+                    // {width: 42, height: 42, fallbackPrefix: 'fa'})`,
+                    // centred on y = -2; the unknown icon marks a fallback.
+                    let icon = fields.icon.as_deref().unwrap_or("");
+                    let (prefix, name) = icon.split_once(':').unwrap_or(("fa", icon));
+                    let registered = self.icons.registered(prefix, name, 42.0)?.map(|(svg, _)| svg);
                     after.append_with(
                         glyph,
                         "rect",
@@ -214,13 +217,20 @@ impl Measure<'_> {
                         glyph,
                         "g",
                         &[
-                            ("class", "usecase-actor-icon-symbol usecase-actor-icon-fallback"),
+                            (
+                                "class",
+                                if registered.is_some() {
+                                    "usecase-actor-icon-symbol"
+                                } else {
+                                    "usecase-actor-icon-symbol usecase-actor-icon-fallback"
+                                },
+                            ),
                             ("aria-hidden", "true"),
                             ("transform", "translate(-21,-23)"),
                         ],
                     );
                     let inner = after.append(symbol, "g");
-                    crate::diagrams::graph::measure::append_icon_svg(&mut after, inner, "42", None);
+                    crate::diagrams::graph::measure::append_icon_svg(&mut after, inner, "42", registered);
                 }
                 "hollow" => {
                     after.append_with(

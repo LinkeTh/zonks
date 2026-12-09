@@ -15,6 +15,14 @@ export interface ErrorDetail {
   configured: string[];
 }
 
+/** A fallback the engine took for input it accepted (`Renderer.lastRenderWarnings`). */
+export interface RenderWarning {
+  kind: string;
+  message: string;
+  line?: number;
+  column?: number;
+}
+
 export interface Detected {
   keyword: string;
   family: string;
@@ -60,7 +68,7 @@ export type ReadyInfo = { version: Version; fonts: Fonts; themes: string[]; look
 export type FromWorker =
   | ({ type: 'ready' } & ReadyInfo)
   | { type: 'initError'; message: string }
-  | { type: 'rendered'; reqId: number; ms: number; detected: Detected | null; svg: string }
+  | { type: 'rendered'; reqId: number; ms: number; detected: Detected | null; svg: string; warnings: RenderWarning[] }
   | { type: 'failed'; reqId: number; ms: number; detected: Detected | null; error: ErrorDetail }
   | { type: 'iconPackAdded'; reqId: number; name: string; icons: number }
   | { type: 'iconPackFailed'; reqId: number; name: string; error: ErrorDetail }

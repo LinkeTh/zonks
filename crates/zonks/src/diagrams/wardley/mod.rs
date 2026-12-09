@@ -230,6 +230,8 @@ struct Ctx<'a> {
     conf: Config,
     theme: Theme,
     native_canvas: Option<&'a str>,
+    /// `themeVariables.fontFamily`, which the stylesheet gives the text.
+    font_family: &'a str,
 }
 
 impl Ctx<'_> {
@@ -252,6 +254,7 @@ pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfi
         conf,
         theme,
         native_canvas: crate::theme::native_variables(cfg).and_then(|v| v["background"].as_str()),
+        font_family: cfg["themeVariables"]["fontFamily"].as_str().context("themeVariables.fontFamily")?,
     };
     let Config {
         width,
@@ -260,13 +263,9 @@ pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfi
         ..
     } = conf;
 
-    let mut dom = Dom::new("svg");
+    // Unlike Mermaid, whose `svg.selectAll('*').remove()` drops it, the stylesheet stays.
+    let mut dom = crate::diagrams::document::svg_root(id, &config.stylesheet(id)?)?;
     let svg = Dom::ROOT;
-    crate::svg::common::id_attributes(id)?;
-    dom.attr(svg, "id", id);
-    dom.attr(svg, "width", "100%");
-    dom.attr(svg, "xmlns", "http://www.w3.org/2000/svg");
-    // `svg.selectAll('*').remove()` drops the style and the empty group.
     crate::diagrams::document::configure_size(&mut dom, svg, use_max_width, width, height);
     dom.attr(svg, "viewBox", format!("0 0 {} {}", num(width), num(height)));
     let root = dom.append(svg, "g");

@@ -3,8 +3,9 @@
 //! boxes, popups and the static definitions, drawn into [`Dom`].
 use super::conf::{Conf, FontConf};
 use crate::output::dom::{Dom, NodeId, num};
+use crate::output::svg_text::TextLabel;
 use crate::text::fonts::FontBook;
-use crate::text::measure::split_line_breaks;
+use crate::text::measure::{LineHeight, TextStyle, normal_line_spacing, split_line_breaks};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Map, Value};
 use std::cell::RefCell;
@@ -123,6 +124,8 @@ pub(crate) struct Draw<'a> {
     pub(crate) book: &'a FontBook<'a>,
     /// This render's measurements, so each text is measured once per font.
     pub(crate) dims_memo: RefCell<HashMap<DimsKey, (f64, f64, f64)>>,
+    /// This render's KaTeX labels, by text.
+    pub(crate) math_memo: RefCell<HashMap<String, TextLabel>>,
     pub(crate) id: String,
     /// The lifelines drawn so far, less one (Mermaid's `actorCnt`).
     pub(crate) actor_cnt: i64,
@@ -178,6 +181,51 @@ impl Draw<'_> {
         let dims = crate::text::measure::calculate_text_dimensions(self.book, text, &family, size, weight)?;
         self.dims_memo.borrow_mut().insert(key, dims);
         Ok(dims)
+    }
+
+    /// The KaTeX label of `text` (`math::row`) as `drawKatex`'s `div` lays it
+    /// out in the diagram root's font (`line-height: normal`), or `None` for
+    /// text outside the native subset (drawn as its raw text).
+    pub(crate) fn math(&self, text: &str) -> Result<Option<TextLabel>> {
+        if !crate::math::row::supported(text) {
+            return Ok(None);
+        }
+        if let Some(label) = self.math_memo.borrow().get(text) {
+            return Ok(Some(label.clone()));
+        }
+        let vars = &self.conf.theme_variables;
+        let root = vars.get("fontFamily").and_then(Value::as_str).context("sequence text without a family")?;
+        let family = root.split(';').next().unwrap_or(root);
+        // The root's `font-size` (`themeVariables.fontSize`).
+        let size = match vars.get("fontSize") {
+            Some(Value::Number(n)) => n.as_f64(),
+            Some(Value::String(s)) => s.trim().trim_end_matches("px").parse().ok(),
+            _ => None,
+        }
+        .filter(|v: &f64| v.is_finite() && *v > 0.0)
+        .unwrap_or(16.0);
+        let fonts = |style: TextStyle| self.book.font(family, style.weight(), style.italic, size);
+        let line = LineHeight::Px(normal_line_spacing(self.book, fonts(TextStyle::default())?)?);
+        let (_, label) = crate::math::row::label(self.book, &fonts, family, text, TextStyle::default(), line, 0.0)?.context("a math label")?;
+        self.math_memo.borrow_mut().insert(text.to_owned(), label.clone());
+        Ok(Some(label))
+    }
+
+    /// `calculateMathMLDimensions` (the `div`'s whole-pixel client size) for
+    /// KaTeX text, else [`Self::dims`].
+    pub(crate) fn label_dims(&self, text: &str, font: &FontConf) -> Result<(f64, f64, f64)> {
+        Ok(match self.math(text)? {
+            Some(label) => (label.width.round(), label.height.round(), label.height.round()),
+            None => self.dims(text, font)?,
+        })
+    }
+
+    /// `drawKatex`'s `foreignObject`: `label` with its box's top left at
+    /// (`x`, `y`).
+    pub(crate) fn draw_math(&mut self, parent: NodeId, label: &TextLabel, x: f64, y: f64) -> Result<()> {
+        let g = self.dom.append(parent, "g");
+        self.dom.attr(g, "transform", format!("translate({}, {})", num(x), num(y)));
+        crate::output::svg_text::append_label(&mut self.dom, g, label, &crate::output::svg_text::Look::default())
     }
 
     /// The family `font`'s text is drawn in: a dropped declaration inherits
@@ -370,10 +418,21 @@ impl Draw<'_> {
         Ok(polygon)
     }
 
-    /// `_drawTextCandidateFunc(conf)` (`byTspan`): one text per line,
-    /// centred in the box.
+    /// `_drawTextCandidateFunc(conf, hasKatex(content))` for an actor's
+    /// description.
     #[expect(clippy::too_many_arguments)]
     fn text_candidate(&mut self, content: &str, g: NodeId, x: f64, y: f64, width: f64, height: f64, class: &str) -> Result<()> {
+        // `byKatex`: the formula centred in the box at its whole-pixel size.
+        if let Some(label) = self.math(content)? {
+            let (w, h) = (label.width.round(), label.height.round());
+            return self.draw_math(g, &label, x + width / 2.0 - w / 2.0, y + height / 2.0 - h / 2.0);
+        }
+        self.by_tspan(content, g, x, y, width, height, class)
+    }
+
+    /// `byTspan`: one text per line, centred in the box.
+    #[expect(clippy::too_many_arguments)]
+    fn by_tspan(&mut self, content: &str, g: NodeId, x: f64, y: f64, width: f64, height: f64, class: &str) -> Result<()> {
         let (size, px) = self.conf.actor_font.size()?;
         let weight = self.conf.actor_font.weight_css();
         let family = self.conf.actor_font.family.clone();

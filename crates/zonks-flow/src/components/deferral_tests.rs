@@ -31,14 +31,16 @@ fn run(
 const DEFERRED: Option<Validation> = Some(Validation::Deferred);
 const EACH: Option<Validation> = Some(Validation::Each);
 
-/// Fuzz seed 7076: a scene the deferred validation takes as valid is not,
-/// and the assembled scene built from it fails (`shared-track`; seed 443
-/// no longer fails since a search keeps off other ends' dock-to-stub runs).
+/// Fuzz seed 3562, shrunk (a group's edge to a diamond, its stacked
+/// arrowhead): a scene the deferred validation takes as valid is not, and
+/// the assembled scene built from it fails (`marker-node`; seeds 443 and
+/// 7076 no longer fail since searches keep off other ends' dock-to-stub
+/// runs, 6633 since the shelf row clears the labels beside docks).
 #[cfg(all(debug_assertions, not(feature = "attribution")))]
 fn failing() -> (MeasuredGraph, LayoutOptions, WorkBudget) {
     serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/tests/fixtures/deferral/fuzz-7076.json"
+        "/tests/fixtures/deferral/fuzz-3562.json"
     )))
     .unwrap()
 }

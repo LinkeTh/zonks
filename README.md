@@ -28,7 +28,7 @@ out by zonks' own layout engine, [zonks-flow](https://github.com/LinkeTh/zonks/b
 [IDE plugin](https://plugins.jetbrains.com/plugin/36656-zonks-mermaid) ·
 [Changelog](https://github.com/LinkeTh/zonks/blob/main/CHANGELOG.md)
 
-> **Alpha (0.2.1).** Expect bugs. Output, the library API and the command line may still change.
+> **Alpha (0.2.2).** Expect bugs. Output, the library API and the command line may still change.
 
 ## Install
 
@@ -43,7 +43,7 @@ The library:
 
 ```toml
 [dependencies]
-zonks = "0.2.1"
+zonks = "0.2.2"
 ```
 
 JavaScript hosts (browsers, Web Workers, Node): `npm install @zonks/wasm`.
@@ -126,7 +126,8 @@ variant; Mermaid's own themes work too.
 ## Design rules
 
 - **No silent fallback.** An input zonks does not implement fails with an explicit error, never a substitute
-  drawing.
+  drawing. Where a setting has a reasonable default (a mistyped number, `securityLevel: sandbox`), the render uses
+  it and reports a warning.
 - **Safe output.** Labels are checked against an allowlist and links against a scheme policy under every
   `securityLevel`; labels are SVG text, never `<foreignObject>` HTML.
 - **Self-contained.** Fonts are bundled or passed in; nothing is read from the host or the network. Fonts can be

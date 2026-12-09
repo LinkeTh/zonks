@@ -1,6 +1,6 @@
 //! Label measurement: `labelHelper`, `createText`, cluster titles, edge
 //! labels and C4 labels.
-use super::style::{label_align, label_bold, label_font_size, label_italic, label_nowrap, styles_to_strings};
+use super::style::{label_bold, label_font_size, label_italic, label_nowrap, label_text_align, styles_to_strings};
 use super::{C4Sections, LabelBox, Measure, Rect};
 use crate::diagrams::graph::data::{LayoutEdge, LayoutNode};
 use crate::output::dom::Fragment;
@@ -192,19 +192,52 @@ impl Measure<'_> {
         {
             markup.classes = "markdown-node-label";
         }
-        // A `text-align: left` label style lines the label's lines up at its
-        // start (Mermaid 12.2.0, probed: plain and markdown labels alike).
-        // A math label ignores it (no lines, its marks centred).
-        if label.html.as_ref().is_some_and(|h| !h.text.lines.is_empty())
-            && let Some(align) = label_align(node)
-            && let Some(markup) = &mut label.html
+        // A `text-align` label style lines the label's lines up in the
+        // label box (Mermaid 12.2.0, probed for `left`: plain and markdown
+        // labels alike). A math label ignores it: a formula alone has no
+        // lines, and a row of text and formulas is a flex line its
+        // `justify-content: center` centres.
+        if let Some(markup) = &mut label.html
+            && !markup.text.lines.is_empty()
+            && !markup.text.lines.iter().flat_map(|l| &l.runs).any(|r| {
+                r.paint
+                    .image
+                    .as_ref()
+                    .is_some_and(|i| matches!(i.source, crate::output::svg_text::ImageSource::Formula(_)))
+            })
+            && let Some(value) = label_text_align(node)
         {
-            // The icon's paragraph padding moves only centred lines.
-            ensure!(
-                !padded || align == crate::output::svg_text::Align::Center,
-                "left-aligned icon shape labels are not implemented"
-            );
-            markup.text.align = align;
+            use crate::output::svg_text::Align;
+            markup.text.align = match value.as_str() {
+                "left" | "start" => Align::Start,
+                "center" => Align::Center,
+                // Left to right text: `end` is `right`.
+                "right" | "end" => Align::End,
+                "justify" => {
+                    // One line (the last) is not stretched.
+                    if markup.text.lines.len() > 1 {
+                        crate::engine::warn(
+                            crate::engine::WarningKind::UnsupportedSetting,
+                            "text-align: justify is drawn left-aligned (lines are not stretched)",
+                        );
+                    }
+                    Align::Start
+                }
+                // A browser drops a declaration it cannot parse; the label
+                // keeps its centred lines.
+                other => {
+                    crate::engine::warn(
+                        crate::engine::WarningKind::UnsupportedSetting,
+                        format!("text-align: {other} is not supported; the label stays centred"),
+                    );
+                    Align::Center
+                }
+            };
+            // The icon's paragraph padding keeps start and end aligned lines
+            // off the label box's edge.
+            if padded {
+                markup.text.inset = ICON_PARAGRAPH_PADDING;
+            }
         }
         if padded {
             let paragraphs = label.html.as_ref().map_or(0, |h| icon_paragraphs(&h.inner));

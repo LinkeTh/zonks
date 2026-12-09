@@ -25,8 +25,22 @@ fn strict_parsing_follows_dayjs() {
     assert_eq!(lenient("0", "ss"), Some(NOW));
     assert_eq!(lenient("2019-09-1", "YYYY-MM-DD"), Some(1_567_296_000_000));
     assert_eq!(lenient("2019-09-01x", "YYYY-MM-DD"), None);
-    assert!(parse_strict("2014-01-06", "L", NOW).is_err());
-    assert!(parse_strict("Monday", "dddd", NOW).is_err());
+    // Format-only tokens skip their text; the round trip checks it (dayjs).
+    assert_eq!(p("Mon 2024-01-01", "ddd YYYY-MM-DD"), Some(1_704_067_200_000));
+    assert_eq!(p("Wed 05/01/24", "ddd MM/DD/YY"), Some(1_714_521_600_000));
+    assert_eq!(p("Mon 05/01/24", "ddd MM/DD/YY"), None);
+    assert_eq!(p("Tue 2024-01-01", "ddd YYYY-MM-DD"), None);
+    assert_eq!(p("2024-01-01 1", "YYYY-MM-DD d"), Some(1_704_067_200_000));
+    assert_eq!(p("2024-01-01 W1", "YYYY-MM-DD [W]W"), Some(1_704_067_200_000));
+    assert_eq!(p("2024-01-01 24", "YYYY-MM-DD kk"), Some(1_704_067_200_000));
+    assert_eq!(p("2024-01-01 1704067200", "YYYY-MM-DD X"), Some(1_704_067_200_000));
+    assert_eq!(p("Monday", "dddd"), None);
+    // Tokens dayjs's strict parse never accepts: Mermaid uses `new Date`.
+    for (input, format) in [("01/05/2024", "L"), ("2024", "Y"), ("2024-01-01 5", "YYYY-MM-DD S"), ("1 05", "SS MM")] {
+        assert_eq!(p(input, format), None, "{format}");
+        assert_eq!(lenient(input, format), None, "{format}");
+    }
+    assert!(parse_strict("2024-01-01 1", "YYYY-MM-DD w", NOW).is_err());
 }
 
 #[test]
@@ -42,6 +56,7 @@ fn formatting_follows_dayjs() {
     assert_eq!(f("[11th] D"), "11th 4");
     assert_eq!(ordinal(11), "11th");
     assert_eq!(ordinal(22), "22nd");
+    assert_eq!(f("Y S SS L LT l"), "Y S SS L LT l");
     assert!(format(t, "w").is_err());
     assert!(format(t, "YYY").is_err());
 }

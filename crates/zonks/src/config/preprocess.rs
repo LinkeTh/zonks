@@ -322,12 +322,14 @@ const DETECTORS: &[Detector] = &[
             .is_some_and(|r| !r.starts_with(is_word))
     }),
     ("treemap", |t| starts(t, "treemap")),
-    ("railroad", |t| starts_ci(t, "railroad-beta")),
-    ("railroadEbnf", |t| starts_ci(t, "railroad-ebnf-beta")),
-    ("railroadAbnf", |t| starts_ci(t, "railroad-abnf-beta")),
-    ("railroadPeg", |t| starts_ci(t, "railroad-peg-beta")),
+    // Mermaid's railroad and wardley detectors ignore case, their Langium
+    // grammars do not: an uppercase header is no diagram (render agrees).
+    ("railroad", |t| starts(t, "railroad-beta")),
+    ("railroadEbnf", |t| starts(t, "railroad-ebnf-beta")),
+    ("railroadAbnf", |t| starts(t, "railroad-abnf-beta")),
+    ("railroadPeg", |t| starts(t, "railroad-peg-beta")),
     ("venn", |t| starts(t, "venn-beta")),
-    ("wardley", |t| starts_ci(t, "wardley-beta")),
+    ("wardley", |t| starts(t, "wardley-beta")),
     ("cynefin", |t| {
         t.trim_start()
             .strip_prefix("cynefin-beta")
@@ -343,9 +345,6 @@ const DETECTORS: &[Detector] = &[
 
 fn starts(text: &str, prefix: &str) -> bool {
     text.trim_start().starts_with(prefix)
-}
-fn starts_ci(text: &str, prefix: &str) -> bool {
-    text.trim_start().to_ascii_lowercase().starts_with(prefix)
 }
 fn starts_word(text: &str, prefix: &str) -> bool {
     text.trim_start().strip_prefix(prefix).is_some_and(|r| !r.starts_with(is_word))

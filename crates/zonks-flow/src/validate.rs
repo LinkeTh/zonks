@@ -542,8 +542,17 @@ pub fn scene(graph: &MeasuredGraph, options: &LayoutOptions, scene: &LayoutScene
     let hierarchy = Hierarchy::build_checked(graph, options)?;
     // A scene lays out the sizes the layout grew the graph to (`grow`,
     // deterministic, and a grown graph does not grow again): checked
-    // against those, each outline equals its size exactly.
-    let grown = crate::grow::grown(graph, &hierarchy, options);
+    // against those, each outline equals its size exactly. Authored cells
+    // grow with the sides they face (`scope::grid::sided`); the checks keep
+    // the graph's own requests.
+    let sided = match options.placement {
+        Placement::Cells => crate::scope::grid::sided(graph, options, &hierarchy)?,
+        _ => None,
+    };
+    let grown = crate::grow::grown(sided.as_ref().unwrap_or(graph), &hierarchy, options).map(|mut grown| {
+        grown.semantic = graph.semantic.clone();
+        grown
+    });
     if let Some(grown) = &grown {
         input(grown, options)?;
     }

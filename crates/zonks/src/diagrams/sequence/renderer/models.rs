@@ -9,7 +9,7 @@ use std::collections::HashMap;
 
 impl Renderer<'_> {
     pub(super) fn font_dims(&self, text: &str, which: Font) -> Result<(f64, f64, f64)> {
-        self.draw.dims(text, self.font(which))
+        self.draw.label_dims(text, self.font(which))
     }
 
     pub(super) fn font(&self, which: Font) -> &FontConf {
@@ -144,7 +144,8 @@ impl Renderer<'_> {
             }
             let name = self.boxes[b].name.clone();
             let (w, h, _) = match &name {
-                Some(n) => self.font_dims(n, Font::Message)?,
+                // Box names draw as their raw text.
+                Some(n) => self.draw.dims(n, self.font(Font::Message))?,
                 None => (0.0, 0.0, 0.0),
             };
             max_box_height = get_max(&[h, max_box_height]);

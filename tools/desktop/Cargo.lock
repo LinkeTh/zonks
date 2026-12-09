@@ -4909,7 +4909,7 @@ checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
 
 [[package]]
 name = "zonks"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -4937,14 +4937,14 @@ dependencies = [
 
 [[package]]
 name = "zonks-css"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "zonks-num",
 ]
 
 [[package]]
 name = "zonks-desktop"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "block2",
  "embed-resource",
@@ -4972,7 +4972,7 @@ dependencies = [
 
 [[package]]
 name = "zonks-flow"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "libm",
  "rustc-hash",
@@ -4981,7 +4981,7 @@ dependencies = [
 
 [[package]]
 name = "zonks-html"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "cssparser 0.38.0",
  "html5ever 0.40.1",
@@ -4991,7 +4991,7 @@ dependencies = [
 
 [[package]]
 name = "zonks-katex"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "bon",
  "phf 0.14.0",
@@ -5006,7 +5006,7 @@ dependencies = [
 
 [[package]]
 name = "zonks-num"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "anyhow",
  "libm",
@@ -5015,7 +5015,7 @@ dependencies = [
 
 [[package]]
 name = "zonks-svg"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "anyhow",
  "svgtypes",
@@ -5024,7 +5024,7 @@ dependencies = [
 
 [[package]]
 name = "zonks-wasm"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "js-sys",
  "serde",

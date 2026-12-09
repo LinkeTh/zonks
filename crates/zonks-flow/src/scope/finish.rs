@@ -57,8 +57,9 @@ pub(super) fn labels(
             Some(place::physical(x[v], along[v], size, direction, cursor).translated(origin))
         })
         .collect();
-    // The shelf: below the items and the labels placed on label vertices.
-    let label_y = hosted.iter().map(|r| r.bottom()).fold(height.max(origin.y), f64::max) + rank_gap;
+    // The shelf: below the items, the labels placed on label vertices and
+    // the labels beside docks placed before its first label.
+    let mut label_y = None;
     for edge in &h.edges {
         if h.layout_owner(edge) != id {
             continue;
@@ -192,6 +193,19 @@ pub(super) fn labels(
                         .chain(hosted.iter().copied())
                         .filter(move |e| e.inflate(clearance * 2.0).overlaps(rect))
                 };
+                // An open owner's box grows over the label (`enclose_open`):
+                // it may not take in another label that lay outside it.
+                let owner_box = (h[edge.owner].group.filter(|_| h[edge.owner].open))
+                    .and_then(|g| groups.iter().find(|o| o.id == g))
+                    .map(|o| o.bounds);
+                let engulfs = |rect: Rect| {
+                    owner_box.is_some_and(|old| {
+                        let grown = old.union(rect.inflate(clearance * 2.0));
+                        (labels.iter().map(|l| l.envelope))
+                            .chain(hosted.iter().copied())
+                            .any(|e| !old.overlaps(e) && grown.overlaps(e))
+                    })
+                };
                 // Clear of the scope's items and of the boxes the label may
                 // not enter.
                 let free = |rect: Rect| {
@@ -200,6 +214,7 @@ pub(super) fn labels(
                         // A closed child is a box like the open ones.
                         Endpoint::Group(g) => hosts.excludes(g, c.bounds, rect, clearance),
                     }) && !groups.iter().any(|o| hosts.excludes(o.id, o.bounds, rect, clearance))
+                        && !engulfs(rect)
                 };
                 // A label in the way pushes this one out along `side` past
                 // its far edge, a few times at most, when its loop is the
@@ -305,7 +320,8 @@ pub(super) fn labels(
                     rect
                 }
                 None => gap_host.unwrap_or_else(|| {
-                    let rect = Rect::new(label_x, label_y, size.width, size.height);
+                    let y = *label_y.get_or_insert_with(|| hosted.iter().map(|r| r.bottom()).fold(height.max(origin.y), f64::max) + rank_gap);
+                    let rect = Rect::new(label_x, y, size.width, size.height);
                     label_x = rect.right() + gap;
                     rect
                 }),

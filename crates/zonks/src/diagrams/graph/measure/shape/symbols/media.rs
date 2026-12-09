@@ -28,12 +28,11 @@ impl Measure<'_> {
             h: size,
         };
         let mut svg = None;
-        if let Some((prefix, name)) = icon.split_once(':').filter(|(prefix, name)| self.icons.resolves(prefix, name)) {
-            let pack = &self.icons[prefix];
-            let data = &pack.icons[name];
-            let (w, h) = (data.width.unwrap_or(pack.width), data.height.unwrap_or(pack.height));
-            viewport = crate::icons::path::viewport(&data.body, w, h, size)?;
-            svg = Some((w, h, data.body.as_str()));
+        if let Some((prefix, name)) = icon.split_once(':')
+            && let Some((registered, bbox)) = self.icons.registered(prefix, name, size)?
+        {
+            viewport = bbox;
+            svg = Some(registered);
         }
         let color = style_map(node.css_compiled_styles.iter().chain(node.css_styles.iter().flatten()))
             .into_iter()

@@ -580,3 +580,43 @@ fn layout_refinement_off_changes_one_render_only() {
     assert_ne!(base, refined);
     assert_eq!(s.render_svg(source, "r").unwrap(), refined);
 }
+#[test]
+fn renders_report_their_fallbacks_as_warnings() {
+    let kinds = |engine: &EngineSession| engine.warnings().iter().map(|w| w.kind).collect::<Vec<_>>();
+    let mut engine = EngineSession::new(crate::fonts::default());
+    engine.initialize(Some(&json!({"securityLevel": "sandbox", "sequence": {"width": "wide"}})));
+    engine.render_svg("sequenceDiagram\n  A->>B: $$x^2$$<br>y\n", "s").unwrap();
+    assert_eq!(
+        kinds(&engine),
+        [
+            WarningKind::UnsupportedSetting,
+            WarningKind::InvalidSetting,
+            WarningKind::UnsupportedMarkup
+        ]
+    );
+    assert_eq!(engine.warnings()[1].message, "`sequence.width` is \"wide\", not a number; 150 is used");
+
+    engine.initialize(None);
+    // Formulas the native layout draws warn nothing.
+    engine.render_svg("sequenceDiagram\n  A->>B: send $$x^2$$\n", "s").unwrap();
+    assert!(engine.warnings().is_empty());
+    engine.render_svg("---\ntitle: T\n---\nmindmap\n  root\n", "m").unwrap();
+    assert_eq!(kinds(&engine), [WarningKind::IgnoredTitle]);
+    // The next render starts over.
+    engine.render_svg("pie\n  \"a\": 1\n", "p").unwrap();
+    assert!(engine.warnings().is_empty());
+
+    let placements = json!({"A": [{"row": 1}, {"row": 2}], "Z": {"row": 1, "span": 2}});
+    engine.initialize(Some(&json!({"layout": "grid", "grid": {"gap": 1, "placements": placements}})));
+    engine.render_svg("flowchart LR\n  A --> B\n", "g").unwrap();
+    let messages: Vec<String> = engine.warnings().iter().map(ToString::to_string).collect();
+    assert_eq!(
+        messages,
+        [
+            "`grid.gap` is not a grid setting; it is ignored [unknown-key]",
+            "`grid.placements.Z.span` is not a grid setting; it is ignored [unknown-key]",
+            "`grid.placements.A` has 2 entries for 1 occurrences; the rest are ignored [extra-entry]",
+            "`grid.placements.Z` places no node of the diagram; it is ignored [unknown-target]",
+        ]
+    );
+}

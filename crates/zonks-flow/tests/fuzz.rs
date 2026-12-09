@@ -684,13 +684,14 @@ fn outcome(g: &MeasuredGraph, o: &LayoutOptions, b: WorkBudget) -> String {
             let edited = edit(seed.parse().unwrap(), g);
             let mut request = LayoutRequest::new(&edited, o);
             request.budget = b;
-            return match layout(request) {
-                Ok(_) => "edit ok".to_string(),
+            return match layout(request).and_then(|r| validate::scene(&edited, o, &r.scene)) {
+                Ok(()) => "edit ok".to_string(),
                 Err(e) => format!("edit {}", code(&e)),
             };
         }
-        match first {
-            Ok(_) => "ok".to_string(),
+        // A release build returns the assembled scene unchecked: the probe checks it.
+        match first.and_then(|r| validate::scene(g, o, &r.scene)) {
+            Ok(()) => "ok".to_string(),
             Err(e) => code(&e),
         }
     });
@@ -1183,6 +1184,131 @@ fn seed_1168_lays_out() {
     validate::scene(&g, &o, &result.scene).expect("a success validates");
 }
 
+/// Shared-layer seed 5071 lays out without `shared-track`: a planned route
+/// keeps off another end's dock-to-stub run (an edge from its group to a
+/// member docks on the line another connector reaches that member on).
+#[test]
+fn planned_routes_keep_off_other_ends_stubs() {
+    let (g, mut o, budget) = generate(5071);
+    o.nested_groups = false;
+    let mut request = LayoutRequest::new(&g, &o);
+    request.budget = budget;
+    let r = layout(request).unwrap_or_else(|e| panic!("seed 5071: {}", code(&e)));
+    validate::scene(&g, &o, &r.scene).expect("a success validates");
+}
+
+/// Seeds with a loop on one of a same-rank pair linked by a flat edge lay
+/// out without `shared-track`: the loop keeps off the side the flat edge
+/// docks on, where the neighbour's stub comes in across one node gap
+/// (plain 2019, 4302, 4984, 5544, 6724, 7357; lane mode 1927, 2052).
+#[test]
+fn loops_keep_off_flat_edge_sides() {
+    let lanes = [1927, 2052];
+    for seed in [2019, 4302, 4984, 5544, 6724, 7357].into_iter().chain(lanes) {
+        let (mut g, mut o, budget) = generate(seed);
+        if lanes.contains(&seed) && !o.lanes {
+            add_lanes(seed, &mut g, &mut o);
+        }
+        let mut request = LayoutRequest::new(&g, &o);
+        request.budget = budget;
+        let r = layout(request).unwrap_or_else(|e| panic!("seed {seed}: {}", code(&e)));
+        validate::scene(&g, &o, &r.scene).unwrap_or_else(|e| panic!("seed {seed}: {}", code(&e)));
+    }
+}
+
+/// Seeds lay out without `shared-track` where a labeled connector's carrier
+/// starts on another end's stub (plain 7076; requested sides 2054, a loop's
+/// label): only the segment's own stubs are open to its search, not every
+/// stub its search ends meet.
+#[test]
+fn a_carrier_end_on_another_stub_keeps_that_stub_closed() {
+    for (seed, sides) in [(7076, false), (2054, true)] {
+        let (mut g, o, budget) = generate(seed);
+        if sides && std::env::var("FUZZ_SIDES").is_err() {
+            add_requested_sides(seed, &mut g);
+        }
+        let mut request = LayoutRequest::new(&g, &o);
+        request.budget = budget;
+        let r = layout(request).unwrap_or_else(|e| panic!("seed {seed}: {}", code(&e)));
+        validate::scene(&g, &o, &r.scene).unwrap_or_else(|e| panic!("seed {seed}: {}", code(&e)));
+    }
+}
+
+/// Seeds whose loop label beside a member of an open group would grow the
+/// group's box over another connector's label lay out without
+/// `label-group`: such a label goes to the shelf (lane mode 4685, 5060,
+/// 6201, 6258; shared layers 6198).
+#[test]
+fn a_loop_label_grows_no_open_box_over_another_label() {
+    for (seed, lanes) in [(4685, true), (5060, true), (6201, true), (6258, true), (6198, false)] {
+        let (mut g, mut o, budget) = generate(seed);
+        if lanes && !o.lanes {
+            add_lanes(seed, &mut g, &mut o);
+        }
+        o.nested_groups = lanes;
+        let mut request = LayoutRequest::new(&g, &o);
+        request.budget = budget;
+        let r = layout(request).unwrap_or_else(|e| panic!("seed {seed}: {}", code(&e)));
+        validate::scene(&g, &o, &r.scene).unwrap_or_else(|e| panic!("seed {seed}: {}", code(&e)));
+    }
+}
+
+/// Seeds with several labeled loops on one small node lay out without
+/// `label-overlap`: the shelf row clears the labels already placed beside
+/// the node's docks (plain and base layout 4444, 6633; lane mode and shared
+/// layers 671).
+#[test]
+fn the_shelf_clears_labels_beside_docks() {
+    for seed in [4444, 6633, 671] {
+        for (refinement, lanes, nested) in [(true, false, true), (false, false, true), (true, true, true), (true, false, false)] {
+            let (mut g, mut o, budget) = generate(seed);
+            if lanes && !o.lanes {
+                add_lanes(seed, &mut g, &mut o);
+            }
+            o.refinement = refinement;
+            o.nested_groups = nested;
+            let mut request = LayoutRequest::new(&g, &o);
+            request.budget = budget;
+            let r = layout(request).unwrap_or_else(|e| panic!("seed {seed}: {}", code(&e)));
+            validate::scene(&g, &o, &r.scene).unwrap_or_else(|e| panic!("seed {seed}: {}", code(&e)));
+        }
+    }
+}
+
+/// Seeds where another connector's stub ends where a segment's own stub
+/// does (facing it on one line) lay out without `shared-track`: only a
+/// merged port's run, from the same dock, is open to the segment's search
+/// (plain 2352, 6529; shared layers 5501).
+#[test]
+fn a_stub_meeting_another_stub_stays_closed() {
+    for (seed, nested) in [(2352, true), (6529, true), (5501, false)] {
+        let (g, mut o, budget) = generate(seed);
+        o.nested_groups = nested;
+        let mut request = LayoutRequest::new(&g, &o);
+        request.budget = budget;
+        let r = layout(request).unwrap_or_else(|e| panic!("seed {seed}: {}", code(&e)));
+        validate::scene(&g, &o, &r.scene).unwrap_or_else(|e| panic!("seed {seed}: {}", code(&e)));
+    }
+}
+
+/// Seeds with ends of two connectors facing each other on one line, their
+/// stubs overlapping, lay out without `shared-track`: the stubs part a
+/// clearance apart (plain 1558, a group's own portal on its member's dock
+/// line; requested sides 1740, flat ends across a node gap, and 6677, 7601).
+#[test]
+fn facing_stubs_of_two_connectors_lay_out() {
+    for (seed, sides) in [(1558, false), (1740, true), (6677, true), (7601, true)] {
+        let (mut g, o, budget) = generate(seed);
+        if sides && std::env::var("FUZZ_SIDES").is_err() {
+            add_requested_sides(seed, &mut g);
+        }
+        let mut request = LayoutRequest::new(&g, &o);
+        request.budget = budget;
+        let r = layout(request).unwrap_or_else(|e| panic!("seed {seed}: {}", code(&e)));
+        validate::scene(&g, &o, &r.scene).unwrap_or_else(|e| panic!("seed {seed}: {}", code(&e)));
+    }
+}
+
 /// Seeds of `generate` (0..2400) that end in `hard-rank-cycle`: each one's
 /// rank constraints alone form a cycle in one scope (contradictory input,
 /// not an engine failure). Keep in step with the fuzz.
@@ -1379,4 +1505,74 @@ fn a_label_beside_a_dock_clears_arrowheads_past_the_corner() {
     // A release build returns a label over the arrowhead; a debug build
     // validates the solve and discards it, routing one candidate more.
     assert_eq!(r.metrics.candidates, 3);
+}
+
+/// `FUZZ_CELLS` seeds 21, 101 and 203 (authored cells, thin nodes whose
+/// faced sides hold several hollow arrowheads) lay out: their nodes grow
+/// to the ends' demand as in layered placement (`grow`), so no line runs
+/// through a neighbouring arrowhead (`route-marker`).
+#[test]
+fn authored_cells_grow_crowded_nodes() {
+    for seed in [21, 101, 203] {
+        let (mut g, mut o, budget) = generate(seed);
+        if std::env::var("FUZZ_CELLS").is_err() {
+            add_cells(seed, &mut g, &mut o);
+        }
+        let mut request = LayoutRequest::new(&g, &o);
+        request.budget = budget;
+        let r = layout(request).unwrap_or_else(|e| panic!("seed {seed}: {e:?}"));
+        validate::scene(&g, &o, &r.scene).unwrap_or_else(|e| panic!("seed {seed}: {e:?}"));
+    }
+}
+
+/// `FUZZ_CELLS` seeds 35, 264 and 353 (authored cells, items stacked in
+/// one cell at a small `cell_gap`): a stub between two stacked items
+/// reached into its neighbour. The space repairs widen a stack's gaps as
+/// they widen the gaps between tracks, so a repair round gives it room.
+#[test]
+fn authored_cells_repairs_widen_stacked_gaps() {
+    for seed in [35, 264, 353] {
+        let (mut g, mut o, budget) = generate(seed);
+        if std::env::var("FUZZ_CELLS").is_err() {
+            add_cells(seed, &mut g, &mut o);
+        }
+        let mut request = LayoutRequest::new(&g, &o);
+        request.budget = budget;
+        let r = layout(request).unwrap_or_else(|e| panic!("seed {seed}: {e:?}"));
+        validate::scene(&g, &o, &r.scene).unwrap_or_else(|e| panic!("seed {seed}: {e:?}"));
+    }
+}
+
+/// Seed 2535 (default and base layout): a 6.6 x 4.6 node, point-like, takes
+/// four arrivals with unequal markers and two loops. A junction merges only
+/// equal ends, so the node grows to their ports (`grow`); kept at its size,
+/// an arrival spilled beside a loop on a 4.6 px side and the loop's route
+/// ran through its arrowhead (`route-marker`).
+#[test]
+fn a_point_like_node_with_unequal_ends_grows() {
+    let (g, mut o, budget) = generate(2535);
+    for refinement in [true, false] {
+        o.refinement = refinement;
+        let mut request = LayoutRequest::new(&g, &o);
+        request.budget = budget;
+        let r = layout(request).unwrap_or_else(|e| panic!("refinement {refinement}: {e:?}"));
+        validate::scene(&g, &o, &r.scene).unwrap_or_else(|e| panic!("refinement {refinement}: {e:?}"));
+    }
+}
+
+/// Shared-layer seed 3942 (default and base layout): an 8.9 px arrowhead
+/// on the 4.2 px tall side of a node overhung it into a 0.3 px node gap,
+/// where the stub of the node beside it ran through it (`route-marker`). A
+/// side narrower than its widest marker grows to it (`grow`).
+#[test]
+fn a_side_grows_to_its_widest_arrowhead() {
+    let (g, mut o, budget) = generate(3942);
+    o.nested_groups = false;
+    for refinement in [true, false] {
+        o.refinement = refinement;
+        let mut request = LayoutRequest::new(&g, &o);
+        request.budget = budget;
+        let r = layout(request).unwrap_or_else(|e| panic!("refinement {refinement}: {e:?}"));
+        validate::scene(&g, &o, &r.scene).unwrap_or_else(|e| panic!("refinement {refinement}: {e:?}"));
+    }
 }

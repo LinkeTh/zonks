@@ -83,23 +83,21 @@ fn layout_unmetered(request: LayoutRequest<'_>, validation: Validation) -> Resul
     validate::input(request.graph, request.options)?;
     let full_hierarchy = Hierarchy::build_checked(request.graph, request.options)?;
     // Authored cells: ends face their other end's cell.
-    if request.options.placement == Placement::Cells
-        && let Some(sided) = crate::scope::grid::sided(request.graph, request.options, &full_hierarchy)?
-    {
-        validate::input(&sided, request.options)?;
-        return layout_sized(LayoutRequest { graph: &sided, ..request }, full_hierarchy, validation);
-    }
+    let sided = match request.options.placement {
+        Placement::Cells => crate::scope::grid::sided(request.graph, request.options, &full_hierarchy)?,
+        _ => None,
+    };
+    let graph = sided.as_ref().unwrap_or(request.graph);
     // Crowded nodes grow to their port demand (`grow`), once, from the
-    // measured sizes; everything after sees only the grown copy (the
-    // hierarchy does not read sizes).
-    match crate::grow::grown(request.graph, &full_hierarchy, request.options) {
-        Some(grown) => {
-            // The grown sizes count toward the layout extent too.
-            validate::input(&grown, request.options)?;
-            layout_sized(LayoutRequest { graph: &grown, ..request }, full_hierarchy, validation)
-        }
-        None => layout_sized(request, full_hierarchy, validation),
+    // measured sizes (authored cells: with the sides they face); everything
+    // after sees only the grown copy (the hierarchy does not read sizes).
+    let grown = crate::grow::grown(graph, &full_hierarchy, request.options);
+    if sided.is_some() || grown.is_some() {
+        // The grown sizes count toward the layout extent too.
+        validate::input(grown.as_ref().unwrap_or(graph), request.options)?;
     }
+    let graph = grown.as_ref().unwrap_or(graph);
+    layout_sized(LayoutRequest { graph, ..request }, full_hierarchy, validation)
 }
 
 /// `layout_unmetered` on the sizes it settled.

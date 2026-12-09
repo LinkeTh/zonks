@@ -6,85 +6,21 @@ use super::markdown::{
     svg_markdown_lines,
 };
 use super::{HtmlMarkup, LabelBox, Measure, Rect};
-use crate::output::svg_text::{Align, TextLabel};
+use crate::output::svg_text::TextLabel;
 use crate::text::fonts::Font;
-use crate::text::measure::{HtmlLayout, HtmlText, TextStyle, ascent_descent, html_blocks_text};
+use crate::text::measure::{HtmlLayout, LineHeight, TextStyle, html_blocks_text, html_text_label};
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 
 impl Measure<'_> {
-    /// The text of a measured HTML label box (`measured`, its `lines` and
-    /// `fills` laid out with `fonts`), centred, in `family`.
-    pub(crate) fn text_label(
-        &self,
-        fonts: &dyn Fn(TextStyle) -> Result<Font>,
-        (lines, fills): HtmlText,
-        measured: (f64, f64, HtmlLayout),
-        family: &str,
-    ) -> Result<TextLabel> {
-        let regular = fonts(TextStyle::default())?;
-        let (ascent, descent) = ascent_descent(self.fonts, regular)?;
-        Ok(TextLabel {
-            family: self.fonts.drawn_family(family, regular.weight, regular.italic)?,
-            size: regular.size,
-            weight: regular.weight,
-            italic: regular.italic,
-            width: measured.0,
-            height: measured.1,
-            ascent,
-            descent,
-            align: Align::Center,
-            lines,
-            fills,
-            marks: vec![],
-        })
-    }
-
-    /// A label holding one `$$…$$` formula (Mermaid renders it with KaTeX
-    /// as MathML): the native MathML layout at the label's font size,
-    /// drawn as positioned glyphs and rules and centred in a box widened
-    /// to `min_width`. Math mixed with text fails explicitly.
-    fn math_label(&self, text: &str, size: f64, min_width: f64) -> Result<Option<LabelBox>> {
-        if !text.contains("$$") {
-            return Ok(None);
-        }
-        let tex = text
-            .trim_matches(|c: char| c.is_ascii_whitespace())
-            .strip_prefix("$$")
-            .and_then(|t| t.strip_suffix("$$"))
-            .filter(|t| !t.contains("$$"))
-            .context("math mixed with text in labels is not implemented (a label is one $$…$$ formula)")?;
-        let fonts = crate::math::metrics::MathFonts::new(self.fonts)?;
-        let drawing = crate::math::layout::draw(tex, &fonts, size)?;
-        let width = drawing.width.max(min_width);
-        let dx = (width - drawing.width) / 2.0;
-        let text = TextLabel {
-            size,
-            width,
-            height: drawing.height,
-            marks: drawing.marks.iter().map(|m| m.translated(dx, 0.0)).collect(),
-            ..TextLabel::empty()
-        };
-        let layout = if drawing.width < min_width {
-            HtmlLayout::MinWidth
-        } else {
-            HtmlLayout::Natural
-        };
-        Ok(Some(LabelBox {
-            width,
-            height: drawing.height,
-            svg: false,
-            svg_box: Rect::default(),
-            svg_start_x: 0.0,
-            svg_lines: vec![],
-            c4: None,
-            html: Some(HtmlMarkup {
-                layout,
-                inner: crate::svg::escape(tex),
-                classes: "",
-                text,
-            }),
-        }))
+    /// A label holding `$$…$$` formulas (`math::row::label`), centred in
+    /// a box widened to `min_width`.
+    fn math_label(&self, text: &str, base: TextStyle, fonts: &dyn Fn(TextStyle) -> Result<Font>, min_width: f64) -> Result<Option<LabelBox>> {
+        let family = self.config["themeVariables"]["fontFamily"]
+            .as_str()
+            .context("themeVariables.fontFamily")?;
+        let label = crate::math::row::label(self.fonts, fonts, family, text, base, LineHeight::Inherited, min_width)?;
+        Ok(label.map(|(layout, label)| html_box(label.width, label.height, layout, crate::svg::escape(text), label)))
     }
 
     /// `sanitizeText(decodeEntities(label), config)`: the label resolved
@@ -151,7 +87,7 @@ impl Measure<'_> {
             let weight = if base.bold { style.weight().max(700) } else { style.weight() };
             self.fonts.font_or_standard(family, weight, style.italic, font.size)
         };
-        if html && let Some(math) = self.math_label(text, font.size, min_width)? {
+        if html && let Some(math) = self.math_label(text, base, &fonts, min_width)? {
             return Ok(math);
         }
         if html {
@@ -166,22 +102,8 @@ impl Measure<'_> {
             let family = self.config["themeVariables"]["fontFamily"]
                 .as_str()
                 .context("themeVariables.fontFamily")?;
-            let text = self.text_label(&fonts, text, measured, family)?;
-            return Ok(LabelBox {
-                width: w,
-                height: h,
-                svg: false,
-                svg_box: Rect::default(),
-                svg_start_x: 0.0,
-                svg_lines: vec![],
-                c4: None,
-                html: Some(HtmlMarkup {
-                    layout,
-                    inner,
-                    classes: "",
-                    text,
-                }),
-            });
+            let text = html_text_label(self.fonts, &fonts, text, measured, family)?;
+            return Ok(html_box(w, h, layout, inner, text));
         }
         // `sanitizeBR` (`<br\s*/?>` to `<br/>`, then `decodeEntities`), then
         // `markdownToLines` or `nonMarkdownToLines`.
@@ -261,6 +183,25 @@ impl Measure<'_> {
             c4: None,
             html: None,
         })
+    }
+}
+
+/// An HTML label's measured box.
+fn html_box(width: f64, height: f64, layout: HtmlLayout, inner: String, text: TextLabel) -> LabelBox {
+    LabelBox {
+        width,
+        height,
+        svg: false,
+        svg_box: Rect::default(),
+        svg_start_x: 0.0,
+        svg_lines: vec![],
+        c4: None,
+        html: Some(HtmlMarkup {
+            layout,
+            inner,
+            classes: "",
+            text,
+        }),
     }
 }
 

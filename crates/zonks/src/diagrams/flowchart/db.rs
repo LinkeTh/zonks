@@ -94,6 +94,9 @@ pub(crate) struct FlowDb<'c> {
     vertices: Vec<Vertex>,
     vertex_index: HashMap<String, usize>,
     edges: Vec<Edge>,
+    /// The ids of `edges`, and how many edges join each start and end.
+    edge_ids: HashSet<String>,
+    edge_pairs: HashMap<(String, String), usize>,
     default_interpolate: Option<Value>,
     default_style: Option<Vec<String>>,
     classes: Vec<(String, Class)>,
@@ -267,6 +270,8 @@ impl<'c> FlowDb<'c> {
             vertices: vec![],
             vertex_index: HashMap::new(),
             edges: vec![],
+            edge_ids: HashSet::new(),
+            edge_pairs: HashMap::new(),
             default_interpolate: None,
             default_style: None,
             classes: vec![],
@@ -469,14 +474,19 @@ impl<'c> FlowDb<'c> {
         edge.stroke = Some(link.info.stroke.clone());
         edge.length = link.info.length.map(|n| if n > 10.0 { 10.0 } else { n });
         match id {
-            Some(id) if !id.is_empty() && !self.edges.iter().any(|e| e.id == id) => {
+            Some(id) if !id.is_empty() && !self.edge_ids.contains(id) => {
                 edge.id = id.to_owned();
                 edge.is_user_defined_id = true;
             }
             _ => {
-                let existing = self.edges.iter().filter(|e| e.start == edge.start && e.end == edge.end).count();
-                let counter = if existing == 0 { 0 } else { existing + 1 };
+                let existing = self.edge_pairs.get(&(edge.start.clone(), edge.end.clone())).copied().unwrap_or(0);
+                let mut counter = if existing == 0 { 0 } else { existing + 1 };
                 edge.id = edge_id(&edge.start, &edge.end, counter);
+                // Mermaid's ids collide for `A_B --> C` and `A --> B_C`; bump only then.
+                while self.edge_ids.contains(&edge.id) {
+                    counter += 1;
+                    edge.id = edge_id(&edge.start, &edge.end, counter);
+                }
             }
         }
         let max = self.config.get("maxEdges");
@@ -488,6 +498,8 @@ impl<'c> FlowDb<'c> {
             self.declared
                 .entry((crate::diagnostics::Element::Edge, edge.id.clone()))
                 .or_insert(self.offset);
+            self.edge_ids.insert(edge.id.clone());
+            *self.edge_pairs.entry((edge.start.clone(), edge.end.clone())).or_default() += 1;
             self.edges.push(edge);
             Ok(())
         } else {

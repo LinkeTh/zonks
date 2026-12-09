@@ -25,7 +25,7 @@ pub(crate) struct Node {
     pub(crate) css_compiled_styles: Vec<String>,
     pub(crate) actor_type: Option<String>,
     pub(crate) business: Option<bool>,
-    /// `icon` (the icon actor draws only the unknown icon).
+    /// `icon` (what the icon actor draws).
     pub(crate) icon: Option<String>,
     pub(crate) stereotype: Option<String>,
     pub(crate) parent_id: Option<String>,

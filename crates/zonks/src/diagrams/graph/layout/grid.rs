@@ -22,6 +22,29 @@ pub(super) struct Settings {
     placements: BTreeMap<String, Vec<Map<String, Value>>>,
 }
 
+/// The `grid` keys `readGridConfig` reads.
+const KEYS: [&str; 12] = [
+    "columns",
+    "rowGap",
+    "columnGap",
+    "cellGap",
+    "containerPadding",
+    "titleGap",
+    "curve",
+    "edgeCornerRadius",
+    "lineHops",
+    "horizontalAlign",
+    "verticalAlign",
+    "placements",
+];
+
+fn unknown_key(path: &str) {
+    crate::engine::warn(
+        crate::engine::WarningKind::UnknownKey,
+        format!("`{path}` is not a grid setting; it is ignored"),
+    );
+}
+
 /// `GRID_CURVES`: the shared edge renderer's named curves.
 const CURVES: [&str; 13] = [
     "basis",
@@ -61,6 +84,11 @@ fn vertical(value: Option<&Value>) -> Option<CellAlign> {
 /// stay as authored (their coordinates are checked, not coerced).
 pub(super) fn settings(config: &Value) -> Settings {
     let raw = config.get("grid").filter(|v| v.is_object());
+    for key in raw.and_then(Value::as_object).into_iter().flat_map(Map::keys) {
+        if !KEYS.contains(&key.as_str()) {
+            unknown_key(&format!("grid.{key}"));
+        }
+    }
     let get = |key: &str| raw.and_then(|g| g.get(key));
     let size = |key: &str, default: f64| get(key).and_then(Value::as_f64).filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(default);
     let defaults = CellSpacing::default();
@@ -69,8 +97,8 @@ pub(super) fn settings(config: &Value) -> Settings {
             .iter()
             .map(|(key, value)| {
                 let entries = match value {
-                    Value::Array(items) => items.iter().map(own_placement).collect(),
-                    other => vec![own_placement(other)],
+                    Value::Array(items) => items.iter().map(|v| own_placement(key, v)).collect(),
+                    other => vec![own_placement(key, other)],
                 };
                 (key.clone(), entries)
             })
@@ -105,10 +133,16 @@ pub(super) fn settings(config: &Value) -> Settings {
 
 /// `ownPlacementFrom`: the own `row` and `column` (any value) and the valid
 /// alignments of a placement object.
-fn own_placement(value: &Value) -> Map<String, Value> {
+fn own_placement(id: &str, value: &Value) -> Map<String, Value> {
     let Value::Object(map) = value else {
         return Map::new();
     };
+    for key in map
+        .keys()
+        .filter(|k| !["row", "column", "horizontalAlign", "verticalAlign"].contains(&k.as_str()))
+    {
+        unknown_key(&format!("grid.placements.{id}.{key}"));
+    }
     let mut own = Map::new();
     for key in ["row", "column"] {
         if let Some(v) = map.get(key) {
@@ -203,6 +237,22 @@ impl Settings {
                 ..CellPlacement::new(endpoint(items, i))
             };
             cells.push(cell);
+        }
+        for (id, entries) in &self.placements {
+            match occurrences.get(id.as_str()).copied().unwrap_or(0) {
+                0 => crate::engine::warn(
+                    crate::engine::WarningKind::UnknownTarget,
+                    format!("`grid.placements.{id}` places no node of the diagram; it is ignored"),
+                ),
+                used if entries.len() > used => crate::engine::warn(
+                    crate::engine::WarningKind::ExtraEntry,
+                    format!(
+                        "`grid.placements.{id}` has {} entries for {used} occurrences; the rest are ignored",
+                        entries.len()
+                    ),
+                ),
+                _ => {}
+            }
         }
         Ok(cells)
     }

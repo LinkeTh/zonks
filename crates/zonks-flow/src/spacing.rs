@@ -282,7 +282,9 @@ impl EndSides {
 /// a node's outline (between the diagonals toward its bounding box's
 /// corners); a loop alone on a side always has room, since a route never
 /// clears its own arrowheads. A labeled loop first takes a side across the
-/// flow with room and no other labeled loop's label. Loops are placed in
+/// flow with room and no other labeled loop's label, else (on an item with
+/// loops only) a flow side no loop uses yet, and every loop one
+/// without a flat edge's end (its neighbour's stub comes in there). Loops are placed in
 /// segment order; when no
 /// side has room, a loop takes the least crowded one. A loop on a group
 /// keeps its documented side, and so does every loop under
@@ -332,6 +334,7 @@ pub(crate) fn end_sides(
     let mut members = Members::new();
     let mut loops = Vec::new();
     let mut flat = BTreeMap::new();
+    let mut flat_sides = BTreeSet::new();
     let same_rank = crate::flat::SameRank::new(&graph.semantic);
     for segment in &s.segments {
         if !visible(segment.edge) {
@@ -361,6 +364,7 @@ pub(crate) fn end_sides(
                 }
                 let at = repairs.terminal_side(scope, segment.edge, at);
                 flat.insert((segment.edge, source), at);
+                flat_sides.insert((item, at));
                 // Like a connector end, it can spill off a side too short.
                 members.entry((item, at)).or_default().push((
                     segment.edge,
@@ -437,6 +441,9 @@ pub(crate) fn end_sides(
     for ((item, at), list) in members {
         ends.entry((item, at)).or_default().extend(list.into_iter().map(|(_, _, spec)| spec));
     }
+    // Items with a connector end: their flow sides face the neighbouring
+    // ranks, whose gap leaves no room for a loop's label.
+    let connected: BTreeSet<Endpoint> = ends.keys().map(|&(item, _)| item).collect();
     let mut result = BTreeMap::new();
     // The sides hosting a labeled loop's label, by item.
     let mut labels = std::collections::BTreeSet::new();
@@ -498,14 +505,23 @@ pub(crate) fn end_sides(
                     // A labeled loop's label sits beside its side, centered on
                     // its port: two there would overlap, so a labeled loop
                     // first looks across the flow for a side with room and
-                    // without one (never onto a flow side for it).
+                    // without one, then, on an item with loops only, at a
+                    // flow side no loop uses yet; sharing a side would leave
+                    // its label to the shelf.
                     let labeled = m.label.is_some();
-                    let free = |at: Side| !labeled || !labels.contains(&(item, rotated(at)));
+                    // A flat edge's end faces its neighbour's stub across one
+                    // node gap, which the loop's legs would share.
+                    let free = |at: Side| (!labeled || !labels.contains(&(item, rotated(at)))) && !flat_sides.contains(&(item, rotated(at)));
                     order
                         .iter()
                         .copied()
                         .take(2)
                         .find(|&at| free(at) && load(at, true) <= 1.0)
+                        .or_else(|| {
+                            (order[2..].iter().copied())
+                                .filter(|_| labeled && !connected.contains(&item))
+                                .find(|&at| count(at) == 0 && free(at) && load(at, true) <= 1.0)
+                        })
                         .or_else(|| order.iter().copied().find(|&at| load(at, true) <= 1.0))
                         .unwrap_or_else(|| order.iter().copied().min_by(|&x, &y| load(x, true).total_cmp(&load(y, true))).unwrap())
                 }

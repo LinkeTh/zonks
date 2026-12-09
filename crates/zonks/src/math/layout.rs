@@ -245,7 +245,7 @@ fn mo(el: ElementRef<'_>, tag: &str, cx: &Env<'_, '_>) -> Result<Box> {
     let flags = entry.map_or(0, |e| e.flags);
     let stretch = el.attr("stretchy").map_or(flags & 4 != 0, |v| v == "true");
     let special = stretch || flags & 32 != 0 && style.display;
-    ensure!(!stretch || "()[]{}|^⏞→".contains(ch), "inline/other math stretching is not implemented");
+    ensure!(!stretch || "()[]{}|^~⏞→".contains(ch), "inline/other math stretching is not implemented");
     let token = if special {
         fonts.operator(&text, style.size)?
     } else {
@@ -272,7 +272,7 @@ fn mo(el: ElementRef<'_>, tag: &str, cx: &Env<'_, '_>) -> Result<Box> {
         left: space("lspace", entry.map_or(5, |e| e.lspace))?,
         right: space("rspace", entry.map_or(5, |e| e.rspace))?,
         large: flags & 32 != 0,
-        horizontal: stretch && "^⏞→".contains(ch),
+        horizontal: stretch && "^~⏞→".contains(ch),
     });
     Ok(out)
 }

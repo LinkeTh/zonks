@@ -51,6 +51,14 @@ export function PreviewPane({ app, state }: { app: AppController; state: AppStat
           </button>
         </div>
       </div>
+      <div className="error-overlay warning-overlay" id="warnings" hidden={!!state.error || !state.warnings.length}>
+        <TriangleAlert aria-hidden="true" />
+        <div className="error-text">
+          <pre id="warning-message">
+            {state.warnings.map((w) => w.line === undefined ? w.message : `Line ${w.line}: ${w.message}`).join("\n")}
+          </pre>
+        </div>
+      </div>
     </div>
   </section>;
 }

@@ -220,16 +220,26 @@ fn other_icon_features_keep_their_fallbacks_unless_a_pack_has_the_icon() {
         "{svg}"
     );
     assert!(!svg.contains("ArialMT"), "{svg}");
-    // Elsewhere a pack that has the icon would change the drawing:
-    // explicit.
-    for source in [
-        "architecture-beta\n  service b(fa:bell)[B]\n",
-        "treeView-beta\n  b icon(fa:bell)\n",
-        "usecase-beta\n  actor I(\"I\")@{ icon: \"fa:user\" }\n  U(\"U\")\n  I --> U\n",
+    // The other families draw it too, `getIconSVG`'s size each.
+    let body = "viewBox=\"0 0 640 640\"><path fill=\"currentColor\" d=\"M64 64h512v512H64z\"/></svg>";
+    for (source, size) in [
+        ("architecture-beta\n  service b(fa:bell)[B]\n", 80),
+        ("architecture-beta\n  group g(fa:bell)[G]\n  service b(server)[B] in g\n", 30),
+        ("treeView-beta\n  b icon(fa:bell)\n", 14),
+        // A bare name takes the fallback prefix `fa`; the symbol is no fallback.
+        ("usecase-beta\n  actor I(\"I\")@{ icon: \"user\" }\n  U(\"U\")\n  I --> U\n", 42),
     ] {
-        let e = render(fa(), source).unwrap_err();
-        assert!(e.contains("registered icon packs"), "{source}: {e}");
+        let svg = render(fa(), source).unwrap();
+        let drawn = format!("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{size}\" height=\"{size}\" {body}");
+        assert!(svg.contains(&drawn), "{source}: {svg}");
+        assert!(!svg.contains("usecase-actor-icon-fallback"), "{source}: {svg}");
     }
+    // Architecture's built-in pack replaces a registered one of its name.
+    let source = "architecture-beta\n  service b(server)[B]\n";
+    assert_eq!(
+        render(vec![pack("mermaid-architecture", &["server"])], source).unwrap(),
+        render(vec![], source).unwrap()
+    );
 }
 
 #[test]

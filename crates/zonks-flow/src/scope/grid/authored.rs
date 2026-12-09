@@ -362,11 +362,14 @@ fn boxes(
         let mut heights = BTreeMap::<i64, f64>::new();
         let mut stacks = BTreeMap::new();
         let mut stack_gaps = BTreeMap::new();
+        // Repairs add room where routing found none (not Mermaid's), in a
+        // stack too.
+        let extra = repairs.extra(id) + repairs.rank_gaps(id);
         for (&(row, column), stack) in &cells {
             let sizes: Vec<_> = stack.items.iter().map(|&(e, _)| size(e)).collect();
             let width = sizes.iter().map(|s| s.width).fold(0.0, f64::max);
             let between: Vec<f64> = (stack.items.windows(2))
-                .map(|w| spacing.cell_gap.max(stacked.get(&pair(w[0].0, w[1].0)).copied().unwrap_or_default()))
+                .map(|w| spacing.cell_gap.max(stacked.get(&pair(w[0].0, w[1].0)).copied().unwrap_or_default()) + extra)
                 .collect();
             let height = sizes.iter().map(|s| s.height).sum::<f64>() + between.iter().sum::<f64>();
             stack_gaps.insert((row, column), between);
@@ -421,8 +424,6 @@ fn boxes(
                 }
             }
         }
-        // Repairs add room where routing found none (not Mermaid's).
-        let extra = repairs.extra(id) + repairs.rank_gaps(id);
         let row_gap = |r: i64| spacing.row_gap.max(row_gaps.get(&r).copied().unwrap_or(0.0)) + extra;
         let column_gap = |c: i64| spacing.column_gap.max(column_gaps.get(&c).copied().unwrap_or(0.0)) + extra;
         let gaps = |sizes: &BTreeMap<i64, f64>, gap: &dyn Fn(i64) -> f64| -> (BTreeMap<i64, f64>, f64) {

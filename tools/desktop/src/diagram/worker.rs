@@ -127,7 +127,7 @@ fn answer(renderer: &mut Renderer, request: Request) -> Value {
             let ms = start.elapsed().as_secs_f64() * 1000.;
             match result {
                 Ok(svg) => {
-                    json!({"type":"rendered","reqId":req_id,"svg":svg,"detected":detected,"ms":ms})
+                    json!({"type":"rendered","reqId":req_id,"svg":svg,"detected":detected,"ms":ms,"warnings":renderer.last_render_warnings()})
                 }
                 Err(error) => {
                     json!({"type":"failed","reqId":req_id,"error":error,"detected":detected,"ms":ms})
@@ -348,6 +348,8 @@ mod tests {
     #[test]
     fn an_undecodable_request_fails_explicitly_and_the_worker_keeps_serving() {
         let render = br#"{"type":"render","reqId":3,"source":"flowchart LR\nA-->B","options":{"id":"p","config":{},"embedFonts":false}}"#;
+        // A front-matter title mindmaps do not draw: rendered, with a warning.
+        let titled = br#"{"type":"render","reqId":5,"source":"---\ntitle: T\n---\nmindmap\n  root","options":{"id":"p","config":{},"embedFonts":false}}"#;
         let input = [
             frame(b"{not json"),
             frame(br#"{"type":"render","reqId":1,"source":7,"options":{}}"#),
@@ -355,6 +357,7 @@ mod tests {
             frame(br#"{"type":"iconPack","reqId":4,"name":"fa"}"#),
             frame(br#"{"type":"init"}"#),
             frame(render),
+            frame(titled),
         ]
         .concat();
         let mut out = Vec::new();
@@ -374,8 +377,11 @@ mod tests {
                 ("iconPackFailed", Some(4)),
                 ("initError", None),
                 ("rendered", Some(3)),
+                ("rendered", Some(5)),
             ]
         );
+        assert_eq!(replies[5]["warnings"], json!([]));
+        assert_eq!(replies[6]["warnings"][0]["kind"], "ignored-title");
         for reply in &replies[..4] {
             assert_eq!(reply["error"]["category"], "ConfigurationError", "{reply}");
         }

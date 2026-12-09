@@ -189,7 +189,7 @@ impl Router {
         let mut stubs = TrackLines::default();
         space.stubs_near(window, |p, q| {
             let bounds = segment_bounds(p, q);
-            if q.distance(start) <= EPSILON || q.distance(end) <= EPSILON || p.distance(q) <= EPSILON {
+            if self.own_stub(p, q, start, end) || p.distance(q) <= EPSILON {
                 return false;
             }
             if !space.tracks_near(bounds, |_, a, b| shared_length(p, q, a, b) > EPSILON) {

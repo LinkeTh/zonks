@@ -38,8 +38,16 @@ impl Renderer<'_> {
             tspan: true,
             ..TextData::default()
         };
-        let elems = self.draw.draw_text(g, &mut t)?;
-        let text_height = round(elems.iter().map(|(_, h)| *h).sum());
+        let text_height = if let Some(label) = self.draw.math(&t.text)? {
+            // `drawKatex`: centred in the note grown to the formula, its
+            // whole-pixel height the text's.
+            let x = (rect.x + rect.width / 2.0 - label.width / 2.0).round();
+            self.draw.draw_math(g, &label, x, (m.starty + c.note_margin).round())?;
+            label.height.round()
+        } else {
+            let elems = self.draw.draw_text(g, &mut t)?;
+            round(elems.iter().map(|(_, h)| *h).sum())
+        };
         self.draw.dom.attr_num(rect_elem, "height", text_height + 2.0 * c.note_margin);
         m.height += text_height + 2.0 * c.note_margin;
         self.bump_vertical_pos(text_height + 2.0 * c.note_margin);
@@ -55,9 +63,12 @@ impl Renderer<'_> {
         self.bump_vertical_pos(10.0);
         let lines = split_line_breaks(&m.message).len() as f64;
         let (text_width, text_height, _) = self.font_dims(&m.message, Font::Message)?;
-        let line_height = text_height / lines;
-        m.height += line_height;
-        self.bump_vertical_pos(line_height);
+        // KaTeX messages take no line of text height.
+        if self.draw.math(&m.message)?.is_none() {
+            let line_height = text_height / lines;
+            m.height += line_height;
+            self.bump_vertical_pos(line_height);
+        }
         let mut total = text_height - 10.0;
         let line_start_y;
         if m.startx == m.stopx {
@@ -174,7 +185,13 @@ impl Renderer<'_> {
             ..TextData::default()
         };
         let root = self.draw.root();
-        self.draw.draw_text(root, &mut t)?;
+        if let Some(label) = self.draw.math(&t.text)? {
+            // `drawKatex`: centred between the ends, its bottom on the line.
+            let x = (m.startx.min(m.stopx) + (m.stopx - m.startx).abs() / 2.0 - label.width / 2.0).round();
+            self.draw.draw_math(root, &label, x, (line_start_y - label.height).round())?;
+        } else {
+            self.draw.draw_text(root, &mut t)?;
+        }
         let reverse = REVERSE.contains(&m.kind);
         let bidirectional = m.kind.is_bidirectional();
         let central = CENTRAL.contains(&m.central);

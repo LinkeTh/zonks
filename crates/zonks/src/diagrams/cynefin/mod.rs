@@ -123,12 +123,6 @@ fn confusion(cx: f64, cy: f64, rx: f64, ry: f64) -> String {
     .join(" ")
 }
 
-/// `themeVariables.cynefin.<key>` as `String(value)` writes it (absent is
-/// empty).
-fn theme_string(t: &Value, key: &str) -> String {
-    t.get(key).map(crate::config::js::string).unwrap_or_default()
-}
-
 pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfig, fonts: &crate::fonts::RenderFonts) -> Result<String> {
     let cfg = &config.resolved.config;
     let db = parser::parse_db_with(&*config.code_for(source)?, cfg)?;
@@ -158,10 +152,14 @@ pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfi
         _ => hash_string(id),
     };
     let tv = &cfg["themeVariables"];
-    let theme = &tv["cynefin"];
-    ensure!(theme.is_object(), "themeVariables.cynefin is required");
-    let bg = |domain: &str| theme_string(theme, &format!("{domain}Bg"));
-    let item_size = crate::config::number_or(theme.get("itemFontSize"), 12.0);
+    // `themeVariables.cynefin.<key>` over the default theme's, as the
+    // stylesheet reads it: Neo and Redux define no `cynefin` block.
+    let default = crate::theme::variables("default", None)
+        .context("default theme")?
+        .map_err(anyhow::Error::msg)?;
+    let theme = |key: &str| tv["cynefin"].get(key).filter(|v| !v.is_null()).or_else(|| default["cynefin"].get(key));
+    let bg = |domain: &str| theme(&format!("{domain}Bg")).map(crate::config::js::string).unwrap_or_default();
+    let item_size = crate::config::number_or(theme("itemFontSize"), 12.0);
     let family = tv["fontFamily"].as_str().context("themeVariables.fontFamily")?;
     let book = fonts.book()?;
     let item_font = book.font_or_standard(family, 400, false, item_size)?;

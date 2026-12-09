@@ -360,6 +360,45 @@ fn facing_stubs_meet_instead_of_crossing() {
     assert_eq!(offset[&(edge, scope, true)].dock.stub, Point::new(248.0, 120.0));
 }
 
+/// Ends of two connectors facing each other on one line, their stubs
+/// overlapping (flat ends across a tight node gap): both stubs give up to a
+/// clearance each, so their tips stand a clearance apart; ends of one
+/// connector are left to `meet_facing_stubs`.
+#[test]
+fn facing_stubs_of_two_connectors_part() {
+    let end = |point: Point, stub: Point| End {
+        dock: Dock { point, stub },
+        side: Side::Right,
+        item: None,
+    };
+    let scope = ScopeId(0);
+    let (a, b) = ((EdgeId(1), scope, false), (EdgeId(2), scope, true));
+    // Docks 26 apart, stubs 16 each (two clearances of 8, no marker).
+    let mut ends = BTreeMap::from([
+        (a, end(Point::new(68.0, 39.0), Point::new(84.0, 39.0))),
+        (b, end(Point::new(94.0, 39.0), Point::new(78.0, 39.0))),
+    ]);
+    part_facing_stubs(&mut ends, 8.0);
+    assert_eq!(ends[&a].dock.stub, Point::new(77.0, 39.0));
+    assert_eq!(ends[&b].dock.stub, Point::new(85.0, 39.0));
+    // Without the room for a clearance between them, or as one
+    // connector's ends, they stay.
+    let tight = BTreeMap::from([
+        (a, end(Point::new(68.0, 39.0), Point::new(84.0, 39.0))),
+        (b, end(Point::new(90.0, 39.0), Point::new(74.0, 39.0))),
+    ]);
+    let mut parted = tight.clone();
+    part_facing_stubs(&mut parted, 8.0);
+    assert_eq!(parted[&a].dock.stub, tight[&a].dock.stub);
+    let own = (EdgeId(1), scope, true);
+    let mut one = BTreeMap::from([
+        (a, end(Point::new(68.0, 39.0), Point::new(84.0, 39.0))),
+        (own, end(Point::new(94.0, 39.0), Point::new(78.0, 39.0))),
+    ]);
+    part_facing_stubs(&mut one, 8.0);
+    assert_eq!(one[&a].dock.stub, Point::new(84.0, 39.0));
+}
+
 #[test]
 fn remembered_diagonals_are_the_searched_ones() {
     let memo = Diagonals::default();

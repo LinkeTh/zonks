@@ -211,6 +211,7 @@ fn writes_lines_runs_and_backgrounds() {
         ascent: 13.0,
         descent: 3.0,
         align: Align::Center,
+        inset: 0.0,
         lines: vec![TextLine {
             baseline: 15.5,
             width: 20.0,
@@ -353,7 +354,7 @@ fn math_labels_are_positioned_glyphs_and_rules() {
         "{svg}"
     );
     // Glyphs no supplied font has fail; the `noto` feature's Noto Sans Math
-    // covers them. Math mixed with text fails.
+    // covers them.
     let source = "flowchart LR\n  A[\"$$x \\in A$$\"]\n";
     if cfg!(feature = "noto") {
         let svg = render(source, serde_json::json!({}));
@@ -371,6 +372,42 @@ fn math_labels_are_positioned_glyphs_and_rules() {
         let e = render_err(source);
         assert!(e.contains("no supplied font has the math glyph"), "{e}");
     }
-    let e = render_err("flowchart LR\n  A[\"area $$x^2$$\"]\n");
-    assert!(e.contains("math mixed with text"), "{e}");
+}
+
+#[test]
+fn math_mixed_with_text_is_one_centred_row() {
+    let svg = render("flowchart LR\n  A[\"half $$\\frac{1}{2}$$ done\"]\n", serde_json::json!({}));
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let num = |n: &roxmltree::Node, a: &str| n.attribute(a).unwrap().parse::<f64>().unwrap();
+    // The text items as one line, trimmed (the flex row drops the spaces);
+    // the second placed after the formula.
+    let spans: Vec<_> = doc.descendants().filter(|n| n.has_tag_name("tspan")).collect();
+    assert_eq!(spans.len(), 2, "{svg}");
+    assert_eq!(spans[0].text(), Some("half"));
+    assert_eq!(spans[1].text(), Some("done"));
+    let glyph = |t: &str| doc.descendants().find(|n| n.has_tag_name("text") && n.text() == Some(t)).unwrap();
+    let bar = doc
+        .descendants()
+        .find(|n| n.has_tag_name("rect") && n.attribute("style").is_some_and(|s| s.starts_with("fill: currentColor")))
+        .unwrap();
+    // The formula between the two runs, its bar (its middle) about the
+    // text's middle, above the baseline.
+    let (x0, x1) = (num(&spans[0], "x"), num(&spans[1], "x"));
+    assert!(x0 < num(&glyph("1"), "x") && num(&glyph("1"), "x") < x1, "{svg}");
+    let baseline = num(&spans[0], "y");
+    let middle = num(&bar, "y");
+    assert!(middle < baseline && baseline - middle < 14.0, "{svg}");
+    // Each `$$…$$` pair is a formula of the row.
+    let svg = render("flowchart LR\n  A[\"from $$a$$ to $$b$$\"]\n", serde_json::json!({}));
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let texts: Vec<_> = doc
+        .descendants()
+        .filter_map(|n| n.has_tag_name("tspan").then(|| n.text()).flatten())
+        .collect();
+    assert_eq!(texts, ["from", "to"], "{svg}");
+    let glyph = |t: &str| doc.descendants().find(|n| n.has_tag_name("text") && n.text() == Some(t)).unwrap();
+    assert!(num(&glyph("a"), "x") < num(&glyph("b"), "x"), "{svg}");
+    // Markup beside a formula fails explicitly.
+    let e = render_err("flowchart LR\n  A[\"<b>area</b> $$x^2$$\"]\n");
+    assert!(e.contains("HTML markup or a lone `$$` beside math"), "{e}");
 }

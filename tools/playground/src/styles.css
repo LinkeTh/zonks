@@ -585,6 +585,16 @@ wa-dropdown-item {
   user-select: text;
 }
 
+/* As `--alert`, with the warning color instead of the danger color. */
+.warning-overlay {
+  background: color-mix(in srgb, var(--background) 82%, var(--warning));
+  border-color: var(--warning);
+}
+
+.warning-overlay > svg.lucide {
+  color: var(--warning);
+}
+
 /* The cause, then the sites and context it names, scrolling together. */
 .error-text {
   flex: 1;

@@ -65,3 +65,16 @@ fn short_table_rows_keep_the_table_width() {
     assert!((ragged.width - full.width).abs() < 1e-9, "{} vs {}", ragged.width, full.width);
     assert!(ragged.height() > full.height());
 }
+
+#[test]
+fn tilde_accents_sit_above_their_base_like_hats() {
+    let bytes = crate::math::fixture_fonts();
+    let faces = crate::text::fonts::FaceSet::new(&bytes).unwrap();
+    let book = crate::text::fonts::FontBook::new(&faces, None);
+    let fonts = MathFonts::new(&book).unwrap();
+    // The accent keeps its natural size, as `\hat` does.
+    let tilde = measure(r"\tilde{x}", &fonts).unwrap();
+    let hat = measure(r"\hat{x}", &fonts).unwrap();
+    let x = measure("x", &fonts).unwrap();
+    assert!(tilde.height() > x.height() && (tilde.width - hat.width).abs() < 2.0, "{tilde:?}");
+}

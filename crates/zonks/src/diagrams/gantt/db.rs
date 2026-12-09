@@ -316,11 +316,11 @@ impl Db {
             return Ok(Some(t));
         }
         // Mermaid's `new Date(text)`: the format's fields without the
-        // strict check, else an ISO date.
+        // strict check, else an ISO date, else V8's legacy forms.
         if let Some(t) = dateformat::parse_lenient(text, format, self.now)? {
             return Ok(Some(t));
         }
-        match calendar::parse_iso(text) {
+        match calendar::parse_iso(text).or_else(|| calendar::parse_legacy(text)) {
             Some(t) => Ok(Some(t)),
             None => bail!("Invalid date:{text}"),
         }

@@ -346,9 +346,8 @@ fn draw_annotations_box(dom: &mut Dom, group: NodeId, ctx: &Ctx, fonts: &crate::
         .collect();
     sorted.sort_by(|a, b| zonks_num::order::num(a.number, b.number));
     if !sorted.is_empty() {
-        // No stylesheet remains: the page's default (serif) face.
         let book = fonts.book()?;
-        let font = book.font_or_standard("serif", 400, false, 11.0)?;
+        let font = book.font_or_standard(ctx.font_family, 400, false, 11.0)?;
         let (mut max_w, mut max_h) = (0.0_f64, 0.0_f64);
         let lines: Vec<String> = sorted
             .iter()

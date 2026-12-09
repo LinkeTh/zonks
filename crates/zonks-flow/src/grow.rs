@@ -15,19 +15,25 @@
 //! A side holding a requested end grows to the uncrowded spacing
 //! instead (half the marker plus a clearance over 0.7 of the side): its ends
 //! cannot move to another side, and packed tightly they block each other's
-//! routes. On a slanted or curved outline a side also adjacent to an
+//! routes. A side also grows to its widest marker, so an arrowhead never
+//! overhangs its side into the node gap beside it, which placement does
+//! not keep. On a slanted or curved outline a side also adjacent to an
 //! occupied side keeps to its part of the outline beyond the corner's
 //! diagonal (`docks::sides::separate_corners`). A side grows only for a
-//! shortfall of at least one pitch, a circle grows in both axes, and a
-//! point-like node (a junction, at most a clearance across) or one measured
-//! with `NodeMeasurement::fixed_size` keeps its size and merges its ends.
+//! shortfall of at least one pitch, a circle grows in both axes, a
+//! point-like node (a junction, at most a clearance across) keeps its size
+//! where a side's ends are all equal (one role and marker: they merge), and
+//! one measured with `NodeMeasurement::fixed_size` keeps its size and merges
+//! its ends.
 //! Growing a grown graph again changes nothing.
 //!
 //! shortcut: sides are predicted before ranking (flow sides, feedback by a
 //! depth-first walk in model order, loops on their documented side, flat
 //! and requested sides as `spacing::end_sides` takes them), so a side the
-//! ranking or a spill contradicts stays ungrown and may still merge; grid
-//! placement keeps the measured sizes. A better prediction needs the ranks.
+//! ranking or a spill contradicts stays ungrown and may still merge;
+//! architecture grids (`Placement::Grid`) keep the measured sizes. A better
+//! prediction needs the ranks. Authored cells grow with every end on the
+//! side it faces (`scope::grid::sided`, requested, so it cannot spill).
 use crate::{geometry::EPSILON, geometry::Rect, hierarchy::*, model::*, spacing};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -50,13 +56,18 @@ struct Demand {
     loose: f64,
     /// Whether an end on the side is requested there.
     requested: bool,
+    /// The role and marker of the side's first end, and whether another
+    /// end differs (a loop's two ends always do): `docks::allocate` merges
+    /// only equal ends into one port.
+    first: Option<(bool, Marker)>,
+    mixed: bool,
 }
 
 /// A copy of `graph` whose nodes grow to their predicted port demand, or
 /// `None` where every node keeps its measured size. Only the outline grows;
 /// the margins stay around it.
 pub(crate) fn grown(graph: &MeasuredGraph, h: &Hierarchy, options: &LayoutOptions) -> Option<MeasuredGraph> {
-    if options.placement != Placement::Layered {
+    if options.placement == Placement::Grid {
         return None;
     }
     let c = options.edge_clearance;
@@ -67,8 +78,9 @@ pub(crate) fn grown(graph: &MeasuredGraph, h: &Hierarchy, options: &LayoutOption
     let diagonals = crate::docks::Diagonals::default();
     for (&(id, side), d) in &demand {
         let node = graph.node(id);
-        // A junction merges its ends by design, not for lack of room.
-        if d.ends < 2 || node.fixed_size || (node.size.width <= c && node.size.height <= c) {
+        // A junction merges its equal ends by design, not for lack of room;
+        // unequal ends get ports of their own there too (fuzz seed 2535).
+        if d.ends == 0 || node.fixed_size || (!d.mixed && node.size.width <= c && node.size.height <= c) {
             continue;
         }
         let shape = &node.shape;
@@ -110,7 +122,9 @@ pub(crate) fn grown(graph: &MeasuredGraph, h: &Hierarchy, options: &LayoutOption
         } else {
             ((d.ends - 1) as f64 * pitch / 0.9, pitch)
         };
-        let length = length / (hi - lo).max(EPSILON);
+        // An arrowhead wider than its side overhangs into the node gap,
+        // which placement does not keep (fuzz shared seed 3942).
+        let length = length.max(d.widest) / (hi - lo).max(EPSILON);
         // A shortfall below one pitch stays: crowding there costs less than
         // moving the layout by a fraction of a port.
         if length - if horizontal { node.size.width } else { node.size.height } < pitch {
@@ -150,10 +164,13 @@ fn demand(graph: &MeasuredGraph, h: &Hierarchy, c: f64) -> BTreeMap<(NodeId, Sid
     let mut demand = BTreeMap::<(NodeId, Side), Demand>::new();
     // A loop's ends keep the full marker pitch even where their markers
     // stack: nested loops route in that room (fuzz lane seed 268).
-    let mut add = |item: Endpoint, side: Side, marker: Marker, requested: bool, looped: bool| {
+    // `own`: the end's role (source) and its own marker, as docks compare ends.
+    let mut add = |item: Endpoint, side: Side, marker: Marker, own: (bool, Marker), requested: bool, looped: bool| {
         if let Endpoint::Node(id) = item {
             let d = demand.entry((id, side)).or_default();
             d.ends += 1;
+            d.mixed |= looped || d.first.is_some_and(|first| first != own);
+            d.first.get_or_insert(own);
             d.widest = d.widest.max(marker.width);
             d.unpacked |= !crate::docks::packs(&marker);
             if looped {
@@ -175,8 +192,8 @@ fn demand(graph: &MeasuredGraph, h: &Hierarchy, c: f64) -> BTreeMap<(NodeId, Sid
             let b = h.project(scope.id, segment.target);
             if let Some(item) = a.filter(|_| a == b) {
                 let side = spacing::side(direction, false, true, true);
-                add(item, side, m.source_marker, false, true);
-                add(item, side, m.target_marker, false, true);
+                add(item, side, m.source_marker, (true, m.source_marker), false, true);
+                add(item, side, m.target_marker, (false, m.target_marker), false, true);
                 continue;
             }
             let flat = a
@@ -197,20 +214,21 @@ fn demand(graph: &MeasuredGraph, h: &Hierarchy, c: f64) -> BTreeMap<(NodeId, Sid
                 let Some(item) = end else {
                     continue;
                 };
+                let own = (source, if source { m.source_marker } else { m.target_marker });
                 // Requested only where the segment ends at the edge's own end
                 // (not at a portal on the way).
                 let requested = (item == if source { edge.source } else { edge.target })
                     .then(|| edge.requested_side(source))
                     .flatten();
                 match requested {
-                    Some(side) => add(item, side, wide, true, false),
+                    Some(side) => add(item, side, wide, own, true, false),
                     None => {
                         let side = match flat {
                             Some((s, _)) if source => s,
                             Some((_, t)) => t,
                             None => spacing::side(direction, reversed, false, source),
                         };
-                        add(item, side, wide, false, false);
+                        add(item, side, wide, own, false, false);
                     }
                 }
             }

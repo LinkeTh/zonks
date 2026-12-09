@@ -65,3 +65,20 @@ fn a_symlinked_output_is_written_through() {
     let e = write(dangling.to_str().unwrap(), b"x").unwrap_err();
     assert!(e.to_string().contains("symbolic link's target"), "{e}");
 }
+
+#[cfg(unix)]
+#[test]
+fn a_fifo_output_is_written_in_place() {
+    use std::os::unix::fs::FileTypeExt;
+    let dir = tempfile::tempdir().unwrap();
+    let fifo = dir.path().join("out.svg");
+    // std has no mkfifo; the POSIX tool keeps the test free of new dependencies.
+    assert!(std::process::Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+    let reader = std::thread::spawn({
+        let fifo = fifo.clone();
+        move || std::fs::read(fifo).unwrap()
+    });
+    write(fifo.to_str().unwrap(), b"<svg/>").unwrap();
+    assert_eq!(reader.join().unwrap(), b"<svg/>");
+    assert!(std::fs::symlink_metadata(&fifo).unwrap().file_type().is_fifo());
+}

@@ -32,7 +32,7 @@ impl Router {
             }
             if path.windows(2).all(|p| {
                 !space.blocked(edge, p[0], p[1], &mut self.work.obstacle_tests)
-                    && !space.meets_stub(p[0], p[1], [start, end])
+                    && !space.stubs_near(segment_bounds(p[0], p[1]), |dock, stub| !self.own_stub(dock, stub, start, end))
                     && !space.meets_pending(edge, p[0], p[1])
                     && !space.tracks_near(segment_bounds(p[0], p[1]), |_, a, b| {
                         proper_crossing(p[0], p[1], a, b) || shared_length(p[0], p[1], a, b) > EPSILON

@@ -36,6 +36,12 @@ impl EngineSession {
         crate::config::sanitize_directive_config(&mut directive);
         crate::diagrams::graph::layout::check_placements(&directive).map_err(|e| failure(ErrorCategory::Preprocess, &e))?;
         let processed = preprocess::body(&code);
+        if code.title.as_deref().is_some_and(|t| !t.is_empty()) && !draws_title(preprocess::head(&processed)) {
+            super::warn(
+                super::WarningKind::IgnoredTitle,
+                format!("{} diagrams draw no front-matter title; it is ignored", preprocess::head(&processed)),
+            );
+        }
         if code.detected.is_none() {
             return Err(error(
                 ErrorCategory::UnknownDiagram,
@@ -55,6 +61,12 @@ impl EngineSession {
             return Err(error(ErrorCategory::Configuration, message));
         }
         // Every family: `sandbox` was rewritten to `strict` at initialize.
+        if self.configuration.get("securityLevel").and_then(serde_json::Value::as_str) == Some("sandbox") {
+            super::warn(
+                super::WarningKind::UnsupportedSetting,
+                "securityLevel `sandbox` (Mermaid's iframe) renders as `strict`",
+            );
+        }
         let security = config.resolved.config.get("securityLevel");
         let known = security.is_none_or(|v| matches!(v.as_str(), Some("strict" | "antiscript" | "loose")));
         if !known {
@@ -102,6 +114,14 @@ impl EngineSession {
     }
 }
 
+/// Whether the family of `head` draws a front-matter title.
+fn draws_title(head: &str) -> bool {
+    !matches!(
+        head,
+        "block" | "block-beta" | "kanban" | "ishikawa" | "ishikawa-beta" | "mindmap" | "treeView-beta" | "treemap" | "treemap-beta"
+    ) && diagrams::railroad::Dialect::of(head).is_none()
+}
+
 /// A preprocessed render on its way to the family's renderer.
 struct Render<'a> {
     session: &'a EngineSession,
@@ -133,6 +153,8 @@ fn unsupported(result: anyhow::Result<String>) -> Svg {
 /// renders.
 enum Heads {
     List(&'static [&'static str]),
+    /// Heads matched ASCII case-insensitively, as the family's grammar does.
+    IgnoreCase(&'static [&'static str]),
     /// The railroad dialects (`railroad::Dialect::of`).
     Railroad,
 }
@@ -149,6 +171,7 @@ impl Family {
     fn renders(&self, head: &str) -> bool {
         match self.heads {
             Heads::List(heads) => heads.contains(&head),
+            Heads::IgnoreCase(heads) => heads.iter().any(|h| h.eq_ignore_ascii_case(head)),
             Heads::Railroad => diagrams::railroad::Dialect::of(head).is_some(),
         }
     }
@@ -261,7 +284,7 @@ const FAMILIES: &[Family] = &[
         render: |r, _| unsupported(text(diagrams::info::svg(r.source, r.render_id, r.config))),
     },
     Family {
-        heads: Heads::List(&["ishikawa", "ishikawa-beta"]),
+        heads: Heads::IgnoreCase(&["ishikawa", "ishikawa-beta"]),
         render: |r, _| unsupported(diagrams::ishikawa::render(r.source, r.render_id, r.config, r.fonts)),
     },
     Family {

@@ -1,6 +1,6 @@
 // The source editor: CodeMirror 6 with Mermaid highlighting, search, undo
 // history, four-space indentation, switchable line wrapping and render errors
-// as diagnostics.
+// and warnings as diagnostics.
 
 import { defaultKeymap, history, historyKeymap, indentLess, indentMore, isolateHistory, redo, redoDepth, undo, undoDepth } from "@codemirror/commands";
 import { HighlightStyle, indentUnit, syntaxHighlighting } from "@codemirror/language";
@@ -51,6 +51,8 @@ const theme = EditorView.theme({
   ".cm-button": { background: "var(--editor-button, var(--buttons))", backgroundImage: "none", color: "var(--text)", border: "1px solid var(--border)", borderRadius: "6px" },
   ".cm-diagnostic-error": { borderLeftColor: "var(--danger)" },
   ".cm-lintRange-error": { backgroundImage: "none", textDecoration: "underline wavy var(--danger)", textUnderlineOffset: "3px" },
+  ".cm-diagnostic-warning": { borderLeftColor: "var(--warning)" },
+  ".cm-lintRange-warning": { backgroundImage: "none", textDecoration: "underline wavy var(--warning)", textUnderlineOffset: "3px" },
   ".cm-tooltip": { background: "var(--background)", color: "var(--text)", border: "1px solid var(--border)" },
   ".cm-tooltip.cm-tooltip-autocomplete > ul": { fontFamily: "var(--mono)", fontSize: "13px" },
   ".cm-tooltip-autocomplete ul li[aria-selected]": { background: "var(--accent-soft)", color: "var(--text)" },
@@ -196,14 +198,14 @@ export class SourceEditor {
     return text.from + offset;
   }
 
-  /** Shows a render error at its source position, or clears it. */
-  showError(error: { message: string; line: number; column: number } | null) {
+  /** Shows render errors and warnings at their source positions; an empty list clears them. */
+  showDiagnostics(items: { message: string; line: number; column: number; severity: "error" | "warning" }[]) {
     const diagnostics = [];
-    if (error) {
-      const from = this.offsetAt(error.line, error.column);
+    for (const item of items) {
+      const from = this.offsetAt(item.line, item.column);
       if (from !== null) {
         const end = this.view.state.doc.lineAt(from).to;
-        diagnostics.push({ from, to: Math.max(end, from), severity: "error" as const, message: error.message });
+        diagnostics.push({ from, to: Math.max(end, from), severity: item.severity, message: item.message });
       }
     }
     this.view.dispatch(setDiagnostics(this.view.state, diagnostics));

@@ -223,6 +223,20 @@ impl Renderer {
         self.session.last_render_work() as f64
     }
 
+    /// The last render's warnings as `{kind, message, line?, column?}`
+    /// objects (`kind`: [`zonks::WarningKind::as_str`]).
+    pub fn last_render_warnings(&self) -> Value {
+        let warnings = self.session.warnings().iter().map(|w| {
+            let mut object = json!({ "kind": w.kind.as_str(), "message": w.message });
+            if let Some(at) = w.location {
+                object["line"] = at.line.into();
+                object["column"] = at.column.into();
+            }
+            object
+        });
+        Value::Array(warnings.collect())
+    }
+
     /// Empties the caches (later renders are the same, only slower until
     /// the caches fill again).
     pub fn clear_caches(&mut self) {
@@ -469,6 +483,10 @@ mod tests {
         // The next render without the key has the default budget again.
         assert_eq!(renderer.render(pie, options(""), || NOW).unwrap(), svg);
         assert_eq!(renderer.last_render_work(), spent);
+        assert_eq!(renderer.last_render_warnings(), json!([]));
+        let titled = "---\ntitle: T\n---\nmindmap\n  root\n";
+        renderer.render(titled, options(""), || NOW).unwrap();
+        assert_eq!(renderer.last_render_warnings()[0]["kind"], "ignored-title");
     }
 
     #[test]

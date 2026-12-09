@@ -2,6 +2,7 @@
 pub(crate) mod labels;
 pub(crate) mod layout;
 pub(crate) mod metrics;
+pub(crate) mod row;
 
 /// The fonts the MathML fixtures were measured with, in their capture order
 /// (Liberation Serif is the bundled one; the others are test fixtures).

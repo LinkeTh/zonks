@@ -151,7 +151,11 @@ pub(crate) fn run(args: Render) -> Result<()> {
         work_budget: work_budget.unwrap_or_default(),
     };
     let source = io::read_source(&input)?;
-    let svg = options.render(&source)?;
+    let (svg, warnings) = options.render_with_warnings(&source);
+    for warning in warnings {
+        eprintln!("warning: {warning}");
+    }
+    let svg = svg?;
     match format {
         Format::Svg => io::write(&output, svg.as_bytes()),
         #[cfg(feature = "png")]

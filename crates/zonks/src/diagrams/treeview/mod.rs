@@ -113,10 +113,14 @@ impl Draw<'_> {
         let (body, size) = match (prefix, name) {
             (PREFIX, "folder") => (FOLDER.to_owned(), 24),
             (PREFIX, "file") => (FILE.to_owned(), 24),
-            _ if self.icons.resolves(prefix, name) => {
-                bail!("icons from registered icon packs in tree views are not implemented")
-            }
-            _ => (crate::icons::builtin::unknown_icon_small(), 80),
+            _ => match self.icons.registered(prefix, name, 14.0)? {
+                Some((svg, _)) => {
+                    let mut f = crate::output::dom::Fragment::new();
+                    crate::diagrams::graph::measure::append_icon_svg(&mut f, crate::output::dom::Fragment::ROOT, "14", Some(svg));
+                    return Ok(f.markup());
+                }
+                None => (crate::icons::builtin::unknown_icon_small(), 80),
+            },
         };
         Ok(format!(
             "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"14\" height=\"14\" viewBox=\"0 0 {size} {size}\">{body}</svg>"

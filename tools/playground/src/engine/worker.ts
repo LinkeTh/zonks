@@ -6,7 +6,7 @@
 import init, { Renderer, detect, looks, themes, version } from 'zonks-wasm/zonks_wasm.js';
 import wasmUrl from 'zonks-wasm/zonks_wasm_bg.wasm?url';
 import { FONTS, fontBytes } from '../fonts';
-import type { Detected, ErrorDetail, Fonts, FromWorker, ToWorker, Version } from './protocol';
+import type { Detected, ErrorDetail, Fonts, FromWorker, RenderWarning, ToWorker, Version } from './protocol';
 
 /** Passes the package's fonts (the Liberation set, and with `fallback` the
  * Noto fallbacks after it) to a module built without them. */
@@ -91,7 +91,8 @@ self.onmessage = (event: MessageEvent<ToWorker>) => {
       try {
         detected = detect(source) as Detected | null;
         const svg = renderer!.render(source, JSON.stringify(message.options));
-        post({ type: 'rendered', reqId, ms: performance.now() - t0, detected, svg });
+        const warnings = renderer!.lastRenderWarnings() as RenderWarning[];
+        post({ type: 'rendered', reqId, ms: performance.now() - t0, detected, svg, warnings });
       } catch (e) {
         if (isEngineError(e)) {
           post({ type: 'failed', reqId, ms: performance.now() - t0, detected, error: e.detail });

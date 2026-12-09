@@ -62,7 +62,7 @@ and edge clearances below `validate::MIN_CLEARANCE`: geometry is compared with a
 `SemanticGraph` owns nodes, groups, edges, optional source locations, and hard constraints. `MeasuredGraph` supplies shape sizes, physical margins,
 group titles and padding, edge label sizes, terminal label sizes (`EdgeMeasurement::source_label`/`target_label`, one per end, visible edges only),
 and marker envelopes. Styling remains with the caller, indexed by semantic identity. Node measurements include their already measured labels.
-In layered placement a node too small for its connector ends grows (its outline; the margins stay), unless it is measured with
+In layered placement and authored cells a node too small for its connector ends grows (its outline; the margins stay), unless it is measured with
 `NodeMeasurement::fixed_size`, and the caller paints the shape at the placed outline (see the ports below).
 Attachment outlines support rectangles, diamonds, ellipses, normalized polygons, and elliptic cylinders; unrelated routes avoid conservative
 rectangular layout bounds.
@@ -92,7 +92,8 @@ forward. A feedback edge is drawn as the reversed connector: it leaves its sourc
 through the same channels as forward edges. Returned paths always run from the original semantic source to the original target. A self-loop leaves and
 returns on one side across the flow (right in vertical flows, top in horizontal ones), or on the next side when that one is full (the other side
 across the flow, then the flow side with fewer ends; a side is full when its ends, packed as tightly as a crowded side allows, do not fit its part of
-the node's outline; a loop alone on a side always fits), through separate departure and arrival attachments; its positive minimum rank span is
+the node's outline; a loop alone on a side always fits; a labeled loop skips a side across the flow that already holds a label, and on a node
+with loops only it then takes a flow side no loop uses yet), through separate departure and arrival attachments; its positive minimum rank span is
 deliberately not applied to itself.
 
 A requested side overrides the side rule for that end (flow sides, flat edges, spilling) and is never rotated by repairs; layered ranking and ordering
@@ -192,8 +193,8 @@ scene's bounds and the groups), title bands and that no route enters a terminal 
 
 Ordinary connectors between adjacent layers are routed first, as a channel: each gets a vertical drop from its port, one horizontal track and a
 vertical entry, with overlapping pairs ordered by fewer crossings and label bands avoided. Before ranking, a node (layered placement, not a
-point-like junction at most a clearance across, nor `fixed_size`) grows along a side where the ends predicted there lack a pitch or more of the
-room the tight packing of distinct ports needs (a side with a requested end: the uncrowded spacing), within its part beyond a corner's diagonal
+point-like junction at most a clearance across whose side's ends are all equal, nor `fixed_size`) grows along a side where the ends predicted there lack a pitch or more of the
+room the tight packing of distinct ports needs (a side with a requested end: the uncrowded spacing) or than its widest marker, within its part beyond a corner's diagonal
 where the adjacent side is occupied too, and the layout runs on the grown sizes; a circle grows in both axes. Sides the prediction misses stay as
 measured. Ports on a side are ordered by their opposite end; where
 the ports of two adjacent sides would meet at their common corner (on a slanted or curved outline, or a small one), both sides keep to their own part

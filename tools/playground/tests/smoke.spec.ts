@@ -205,6 +205,19 @@ test('a parse error keeps the last diagram and jumps to its location', async ({ 
   await expect(page.locator('#render-metrics')).toHaveCount(0);
 });
 
+test('a render with a fallback shows its warning beside the diagram', async ({ page }) => {
+  await start(page);
+  // Mindmaps draw no front-matter title: rendered, with a warning.
+  await typeSource(page, '---\ntitle: Ignored\n---\nmindmap\n  root');
+  await expect(page.locator('#warnings')).toBeVisible();
+  await expect(page.locator('#warning-message')).toContainText('title');
+  await expect(page.locator('#error')).toBeHidden();
+  await expect(page.locator('#diagram-type')).toHaveText('Mindmap');
+  expect(await previewSvg(page)).toContain('<svg');
+  await typeSource(page, 'mindmap\n  root');
+  await expect(page.locator('#warnings')).toBeHidden();
+});
+
 test('zoom buttons and fit', async ({ page }) => {
   await start(page);
   const zoom = page.locator('#zoom');

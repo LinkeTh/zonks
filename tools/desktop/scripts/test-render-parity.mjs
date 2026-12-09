@@ -72,6 +72,7 @@ for (const fallbackFonts of [false, true]) {
     }
     assert.equal(reply.type, 'rendered');
     assert.equal(reply.svg, svg);
+    assert.deepEqual(reply.warnings, wasm.lastRenderWarnings());
   });
   wasm.free();
   console.log(`Matched ${results.length} native and WASM render results with ${fonts.length} font files.`);

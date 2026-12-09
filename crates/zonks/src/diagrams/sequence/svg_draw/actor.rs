@@ -9,7 +9,7 @@ impl Draw<'_> {
     pub(super) fn bands(&self, a: &RActor, footer: bool, actor_y: f64) -> Result<Option<Bands>> {
         let text_height = match a.actor_text_height {
             Some(h) => h,
-            None => self.dims(&a.description, &self.conf.actor_font)?.1,
+            None => self.label_dims(&a.description, &self.conf.actor_font)?.1,
         };
         Ok(Some(if footer {
             let glyph_top = actor_y + LABEL_LIFELINE_GAP;

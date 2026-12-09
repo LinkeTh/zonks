@@ -40,7 +40,7 @@ test('native save and close retain edits made during the write', async ({ page }
             case 'engine_message': {
               const msg = args.message as ToWorker;
               if (msg.type === 'init') return { type: 'ready', version: { zonks: '0', mermaidSyntax: '12' },
-                fonts: { source: 'bundled' }, native: true };
+                fonts: { source: 'bundled' }, themes: [], looks: [], native: true };
               if (msg.type === 'render') return { type: 'rendered', reqId: msg.reqId, detected: null, ms: 1,
                 svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle r="2"/></svg>' };
               break;
@@ -119,7 +119,7 @@ test('file dialogs and exports go through the native commands', async ({ page })
             case 'engine_message': {
               const msg = args.message as ToWorker;
               if (msg.type === 'init') return { type: 'ready', version: { zonks: '0', mermaidSyntax: '12' },
-                fonts: { source: 'bundled' }, native: true };
+                fonts: { source: 'bundled' }, themes: [], looks: [], native: true };
               if (msg.type === 'render') return { type: 'rendered', reqId: msg.reqId, detected: null, ms: 1,
                 svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle r="2"/></svg>' };
               break;
@@ -157,4 +157,53 @@ test('file dialogs and exports go through the native commands', async ({ page })
   // The webview's own file dialogs are not used.
   expect(await calls('plugin:dialog|open')).toEqual([]);
   expect(await calls('plugin:dialog|save')).toEqual([]);
+});
+
+test('native render warnings show with the diagram and as editor diagnostics', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.assign(window, {
+      __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener() {} },
+      __TAURI_INTERNALS__: {
+        metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } },
+        transformCallback: () => 1,
+        async invoke(command: string, args: Record<string, unknown>) {
+          switch (command) {
+            case 'load_session': {
+              const code = 'flowchart LR; A --> B';
+              return { session: { code, saved: code, path: null, ratio: 0.5, palette: 'Zonks', samples: true,
+                dark: null, source: true, wrap: true, settings: { config: '{}', width: '', background: '',
+                  pinnedAt: '', pinClock: false, embedFonts: false, fallbackFonts: false, fontAwesome: false },
+              } satisfies Session, notice: null };
+            }
+            case 'engine_message': {
+              const msg = args.message as ToWorker;
+              if (msg.type === 'init') return { type: 'ready', version: { zonks: '0', mermaidSyntax: '12' },
+                fonts: { source: 'bundled' }, themes: [], looks: [], native: true };
+              if (msg.type === 'render') return { type: 'rendered', reqId: msg.reqId, detected: null, ms: 1,
+                svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle r="2"/></svg>',
+                warnings: msg.source.includes('C') ? [{ kind: 'k', message: 'fell back', line: 1, column: 1 }] : [] };
+              break;
+            }
+            case 'plugin:event|listen': return 1;
+            case 'plugin:event|unlisten':
+            case 'plugin:window|set_title':
+            case 'save_session': return;
+          }
+          throw new Error(`Unexpected desktop command ${command}`);
+        },
+      },
+    });
+  });
+  await page.goto('/');
+  await expect(page.locator('#diagram svg')).toBeVisible();
+  await expect(page.locator('#warnings')).toBeHidden();
+  await page.locator('.cm-content').click();
+  await page.keyboard.press('End');
+  await page.keyboard.insertText(' --> C');
+  await expect(page.locator('#warning-message')).toHaveText('Line 1: fell back');
+  await expect(page.locator('.cm-lintRange-warning')).toHaveCount(1);
+  await expect(page.locator('#diagram svg')).toBeVisible();
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(page.locator('#warnings')).toBeHidden();
+  await expect(page.locator('.cm-lintRange-warning')).toHaveCount(0);
 });

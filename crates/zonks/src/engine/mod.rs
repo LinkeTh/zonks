@@ -10,6 +10,7 @@ mod error;
 mod preprocess;
 #[cfg(test)]
 mod tests;
+mod warning;
 
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -22,6 +23,8 @@ pub use crate::cache::DEFAULT_CACHE_BUDGET;
 pub(crate) use error::EngineError;
 pub use error::{EdgeSite, ErrorCategory, Location, RenderError, Sites};
 pub(crate) use preprocess::{diagram_head, preprocess};
+pub(crate) use warning::warn;
+pub use warning::{Warning, WarningKind};
 
 /// Resolved static Iconify data, registered instead of executable loaders.
 /// `name` is the prefix diagrams use (`name:icon`). Font Awesome references
@@ -130,6 +133,10 @@ pub(crate) type PackMap = std::collections::BTreeMap<String, IconPackData>;
 /// icon cannot be drawn).
 type LabelCache = std::collections::BTreeMap<(String, String), std::result::Result<std::sync::Arc<crate::icons::label::IconPaths>, String>>;
 
+/// A registered icon as `append_icon_svg` draws it: `viewBox` width,
+/// height and body.
+pub(crate) type RegisteredSvg<'a> = (u32, u32, &'a str);
+
 /// The registered packs as one render reads them, with the label icons it
 /// validated (`icons::label`: each icon parsed once per render, its paths
 /// shared) and the label icon output it has spent.
@@ -148,11 +155,17 @@ impl IconPacks {
         }
     }
 
-    /// Whether the pack `prefix` has the icon `name` (Mermaid's
-    /// `isIconAvailable`): only then does a registered pack change what
-    /// Mermaid draws instead of its built-in or unknown icon.
-    pub(crate) fn resolves(&self, prefix: &str, name: &str) -> bool {
-        self.packs.get(prefix).is_some_and(|p| p.icons.contains_key(name))
+    /// `getIconSVG`'s registered icon: the pack `prefix`'s icon `name` as
+    /// `append_icon_svg` draws it (`viewBox` width, height and body, checked
+    /// as path-only markup) and its content box `size` pixels square; `None`
+    /// when the pack lacks it (Mermaid's `isIconAvailable`; Mermaid draws
+    /// its built-in or unknown icon).
+    pub(crate) fn registered(&self, prefix: &str, name: &str, size: f64) -> Result<Option<(RegisteredSvg<'_>, crate::svg::Bounds)>> {
+        let Some(pack) = self.packs.get(prefix) else { return Ok(None) };
+        let Some(data) = pack.icons.get(name) else { return Ok(None) };
+        let (w, h) = (data.width.unwrap_or(pack.width), data.height.unwrap_or(pack.height));
+        let bbox = crate::icons::path::viewport(&data.body, w, h, size)?;
+        Ok(Some(((w, h, data.body.as_str()), bbox)))
     }
 }
 
@@ -337,6 +350,8 @@ pub struct EngineSession {
     work_budget: WorkBudget,
     /// The work units the last render spent.
     last_work: u64,
+    /// The last render's warnings.
+    warnings: Vec<Warning>,
     /// Whether layered layouts run their quality passes
     /// (`zonks_flow::LayoutOptions::refinement`).
     layout_refinement: bool,
@@ -374,6 +389,7 @@ impl EngineSession {
             caches: crate::cache::Caches::new(DEFAULT_CACHE_BUDGET),
             work_budget: WorkBudget::Default,
             last_work: 0,
+            warnings: Vec::new(),
             layout_refinement: true,
         }
     }
@@ -405,6 +421,13 @@ impl EngineSession {
     /// where it stopped: the same on every run and just over the budget.
     pub fn last_render_work(&self) -> u64 {
         self.last_work
+    }
+    /// The last [`render_svg`](Self::render_svg)'s warnings: input it
+    /// accepted with a fallback (a mistyped setting's default, markup drawn
+    /// as text, an ignored title), in the order met. A failed render keeps
+    /// those met before it stopped.
+    pub fn warnings(&self) -> &[Warning] {
+        &self.warnings
     }
     /// Replaces the session's fonts (anything `Into<FontSet>`) for every
     /// later render and empties its caches (shaped text is keyed on the
@@ -553,6 +576,8 @@ impl EngineSession {
     /// the bytes equal a fresh session's with the same settings.
     pub fn render_svg(&mut self, source: &str, render_id: &str) -> std::result::Result<String, RenderError> {
         let meter = std::sync::Arc::new(zonks_flow::meter::Meter::new(self.effective_work_budget()));
+        // A panic (caught by the caller) leaves none.
+        self.warnings.clear();
         let result = {
             // Restores the thread's flag even when the render panics (and the panic is caught).
             struct Restore(bool);
@@ -562,9 +587,13 @@ impl EngineSession {
                 }
             }
             let _restore = Restore(LAYOUT_REFINEMENT.with(|r| r.replace(self.layout_refinement)));
-            zonks_flow::meter::scope(Some(meter.clone()), || {
-                zonks_html::label::markup_memo(|| self.render_metered(source, render_id))
-            })
+            let (result, warnings) = warning::collect(|| {
+                zonks_flow::meter::scope(Some(meter.clone()), || {
+                    zonks_html::label::markup_memo(|| self.render_metered(source, render_id))
+                })
+            });
+            self.warnings = warnings;
+            result
         };
         self.last_work = meter.spent();
         // A crossed limit fails the render whatever its result: a charge

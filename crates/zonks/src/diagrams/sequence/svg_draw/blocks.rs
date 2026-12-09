@@ -2,6 +2,7 @@
 //! `drawLoop`).
 use super::{Draw, LoopModel, Rect, TextData, palette_color};
 use crate::output::dom::{Dom, NodeId};
+use crate::output::svg_text::TextLabel;
 use anyhow::{Result, bail, ensure};
 
 impl Draw<'_> {
@@ -24,7 +25,7 @@ impl Draw<'_> {
         let g = self.dom.append(root, "g");
         self.draw_background_rect(g, startx, starty, stopx, stopy, Some(fill.to_owned()), Some("rgb(0,0,0, 0.5)".into()));
         if let Some(name) = name.filter(|n| !n.is_empty()) {
-            self.text_candidate(name, g, x, y + self.conf.box_text_margin + text_max_height / 2.0, width, 0.0, "text")?;
+            self.by_tspan(name, g, x, y + self.conf.box_text_margin + text_max_height / 2.0, width, 0.0, "text")?;
         }
         self.dom.lower(g);
         Ok(())
@@ -125,7 +126,17 @@ impl Draw<'_> {
             ..TextData::default()
         };
         ensure!(l.title.is_some(), "loops without a title text are not implemented");
-        let text_elems = self.draw_text(g, &mut txt)?;
+        // `drawKatex` centres a formula on the frame (`loopText`: its top on
+        // the frame's).
+        let math_x = |label: &TextLabel| (sx + (ex - sx) / 2.0 - label.width / 2.0).round();
+        let text_elems = match self.math(&txt.text)? {
+            Some(label) => {
+                self.draw_math(g, &label, math_x(&label), sy.round())?;
+                vec![(g, label.height.round())]
+            }
+            None => self.draw_text(g, &mut txt)?,
+        };
+        let mut sy = sy;
         if let (Some(titles), Some(sections)) = (&l.section_titles, &mut l.sections) {
             for (idx, item) in titles.iter().enumerate() {
                 let Some(message) = item.as_ref().filter(|m| !m.is_empty()) else {
@@ -138,7 +149,14 @@ impl Draw<'_> {
                 txt.anchor = Some("middle".into());
                 txt.valign = Some("middle".into());
                 txt.tspan = false;
-                self.draw_text(g, &mut txt)?;
+                if let Some(label) = self.math(&txt.text)? {
+                    // Mermaid moves the loop's `starty` to the section's
+                    // line, and the formula's bottom onto it.
+                    sy = sections[idx].y;
+                    self.draw_math(g, &label, math_x(&label), (sy - label.height).round())?;
+                } else {
+                    self.draw_text(g, &mut txt)?;
+                }
                 // The loop title's text heights (`textElem`), as written.
                 let section_height: f64 = text_elems.iter().map(|(_, h)| *h).sum();
                 sections[idx].height += (section_height + 0.5).floor() - (c.box_margin + c.box_text_margin);

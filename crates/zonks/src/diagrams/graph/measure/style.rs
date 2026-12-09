@@ -164,20 +164,13 @@ pub(super) fn label_nowrap(node: &LayoutNode) -> bool {
     })
 }
 
-/// The alignment the node's own last `text-align` style gives its label's
-/// lines (`left`, as class diagram notes set it, or `start`, or `center`);
-/// `None` without one or for another value.
-pub(super) fn label_align(node: &LayoutNode) -> Option<crate::output::svg_text::Align> {
-    use crate::output::svg_text::Align;
-    let value = node.css_styles.iter().flatten().rev().find_map(|s| {
+/// The node's own last `text-align` style (lowercase, without
+/// `!important`): `styles2String` keeps only the last one per property.
+pub(super) fn label_text_align(node: &LayoutNode) -> Option<String> {
+    node.css_styles.iter().flatten().rev().find_map(|s| {
         let (key, value) = s.split_once(':')?;
         (key.trim() == "text-align").then(|| value.trim().trim_end_matches("!important").trim().to_ascii_lowercase())
-    });
-    match value.as_deref() {
-        Some("left" | "start") => Some(Align::Start),
-        Some("center") => Some(Align::Center),
-        _ => None,
-    }
+    })
 }
 
 /// Whether an inline `style` cannot change text metrics: custom

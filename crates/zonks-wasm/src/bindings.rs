@@ -370,6 +370,15 @@ impl Renderer {
         self.inner.last_render_work()
     }
 
+    /// The last render's warnings: input it accepted with a fallback.
+    #[wasm_bindgen(
+        js_name = lastRenderWarnings,
+        unchecked_return_type = "{ kind: string; message: string; line?: number; column?: number }[]"
+    )]
+    pub fn last_render_warnings(&self) -> JsValue {
+        to_js(&self.inner.last_render_warnings())
+    }
+
     /// Renders Mermaid `source` to SVG: `options` as for the free `render`,
     /// without `iconPacks` (they throw: register packs once instead).
     pub fn render(

@@ -1,6 +1,7 @@
 // Document operations and async work, independent of the rendered UI. React
 // subscribes to immutable snapshots; CodeMirror and Preview own their DOM.
 import { backend, parseConfig, type Failure, type SampleFamily, type Session, type Settings } from "./backend";
+import type { RenderWarning } from "./engine/protocol";
 import { host } from "./host";
 import type { SourceEditor } from "./editor";
 import { formatMermaid, whitespaceChanges } from "./format";
@@ -17,6 +18,8 @@ export interface AppState {
   previewCurrent: boolean;
   hasDiagram: boolean;
   error: Failure | null;
+  /** The fallbacks the engine took for the diagram shown (none after a failure). */
+  warnings: RenderWarning[];
   /** The diagram type of the source last rendered, as Mermaid detects it. */
   diagram: string | null;
   exporting: "running" | null;
@@ -52,7 +55,7 @@ export class AppController {
     this.idleStatus = idleStatus(mermaidVersion);
     this.state = {
       session, rendering: false, previewCurrent: false, hasDiagram: false,
-      error: null, diagram: null, exporting: null, formatting: false, status: notice ?? this.idleStatus,
+      error: null, warnings: [], diagram: null, exporting: null, formatting: false, status: notice ?? this.idleStatus,
       canUndo: false, canRedo: false, searchOpen: false, cursor: { line: 1, column: 1 },
       settingsOpen: false, metrics: null,
     };
@@ -118,8 +121,8 @@ export class AppController {
     const source = this.state.session.code;
     if (!source.trim()) {
       this.preview?.clear();
-      this.editor?.showError(null);
-      this.update({ error: null, diagram: null, hasDiagram: false, previewCurrent: true, rendering: false, metrics: null });
+      this.editor?.showDiagnostics([]);
+      this.update({ error: null, warnings: [], diagram: null, hasDiagram: false, previewCurrent: true, rendering: false, metrics: null });
       return;
     }
     this.update({ rendering: true });
@@ -133,16 +136,18 @@ export class AppController {
     if (result.svg !== null) {
       this.preview?.show(result.svg, this.fitNext);
       this.fitNext = false;
-      this.editor?.showError(null);
+      const warnings = result.warnings ?? [];
+      this.editor?.showDiagnostics(warnings.flatMap(({ message, line, column }) =>
+        line === undefined ? [] : [{ message, line, column: column ?? 1, severity: "warning" as const }]));
       this.update({
-        rendering: false, previewCurrent: true, hasDiagram: this.preview?.hasDiagram ?? false, error: null, diagram: result.diagram,
+        rendering: false, previewCurrent: true, hasDiagram: this.preview?.hasDiagram ?? false, error: null, warnings, diagram: result.diagram,
         metrics: result.ms === undefined ? null : { ms: result.ms, bytes: new Blob([result.svg]).size },
       });
     } else {
       const error = result.error;
-      this.editor?.showError(error?.location ? { message: error.message, ...error.location } : null);
+      this.editor?.showDiagnostics(error?.location ? [{ message: error.message, ...error.location, severity: "error" }] : []);
       this.update({
-        rendering: false, previewCurrent: false, error, diagram: result.diagram,
+        rendering: false, previewCurrent: false, error, warnings: [], diagram: result.diagram,
         metrics: result.ms === undefined ? null : { ms: result.ms, bytes: null },
       });
     }
@@ -152,7 +157,7 @@ export class AppController {
     this.documentId++;
     this.updateSession({ path, code, saved: code });
     this.editor?.load(code);
-    this.update({ cursor: { line: 1, column: 1 }, canUndo: false, canRedo: false, searchOpen: false, error: null });
+    this.update({ cursor: { line: 1, column: 1 }, canUndo: false, canRedo: false, searchOpen: false, error: null, warnings: [] });
     this.fitNext = true;
     this.refresh();
   }

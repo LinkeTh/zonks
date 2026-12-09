@@ -185,10 +185,11 @@ fn a_loop_label_clears_a_connector_arrowhead_of_its_side() {
     assert_eq!(get(r.terminals[0], Side::Bottom), 12.0 + 20.0 + 5.0 * 8.0);
 }
 #[test]
-fn labeled_loops_share_no_side_across_the_flow_with_room_left() {
+fn a_third_labeled_loop_takes_an_unused_flow_side() {
     // Fuzz seed 58, shrunk: three labeled loops on a 60x30 rectangle.
     // Each side across the flow takes one label; the third has no
-    // free side there and keeps the documented one.
+    // free side there and takes a flow side no end uses (sharing one
+    // would leave its label to the shelf).
     let mut g = MeasuredGraph::default();
     g.add_node(Node::new(0), NodeMeasurement::new(0, 60.0, 30.0));
     let n = Endpoint::Node(NodeId(0));
@@ -203,7 +204,7 @@ fn labeled_loops_share_no_side_across_the_flow_with_room_left() {
     let at = |e: u32| sides.side(EdgeId(e));
     assert_eq!(at(0), Some(Side::Right));
     assert_eq!(at(1), Some(Side::Left));
-    assert_eq!(at(2), Some(Side::Right));
+    assert_eq!(at(2), Some(Side::Bottom));
 }
 #[test]
 fn a_rotated_loop_judges_the_side_it_rotates_to() {

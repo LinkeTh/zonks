@@ -76,23 +76,35 @@ pub(super) struct Service {
 }
 
 impl Painter<'_> {
-    /// `getIconSVG(name, {fallbackPrefix: 'mermaid-architecture'})`: the
-    /// built-in icons (zonks' own drawings), else the unknown icon, `size`
-    /// pixels square. An icon a registered pack has is not implemented.
+    /// `getIconSVG(name, {fallbackPrefix: 'mermaid-architecture'})`, `size`
+    /// pixels square: the built-in icons (zonks' own drawings; registering
+    /// them replaces a pack of their name), a registered pack's icon, else
+    /// the unknown icon.
     fn icon(&self, name: &str, size: f64) -> Result<String> {
-        ensure!(
-            icon_name(name).is_none_or(|(prefix, local)| !self.icons.resolves(prefix, local)),
-            "architecture icons from registered icon packs are not implemented"
-        );
-        let local = match icon_name(name) {
-            Some(("mermaid-architecture", local)) => local,
-            _ => "",
-        };
-        Ok(format!(
-            "<g><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{size}\" height=\"{size}\" viewBox=\"0 0 80 80\">{}</svg></g>",
-            crate::icons::builtin::builtin_icon(local),
-            size = size as u32
-        ))
+        let mut f = crate::output::dom::Fragment::new();
+        let g = f.append(crate::output::dom::Fragment::ROOT, "g");
+        let size_attr = (size as u32).to_string();
+        match icon_name(name) {
+            Some(("mermaid-architecture", local)) => {
+                let svg = f.append_with(
+                    g,
+                    "svg",
+                    &[
+                        ("xmlns", "http://www.w3.org/2000/svg"),
+                        ("width", &size_attr),
+                        ("height", &size_attr),
+                        ("viewBox", "0 0 80 80"),
+                    ],
+                );
+                f.append_raw(svg, crate::icons::builtin::builtin_icon(local));
+            }
+            Some((prefix, local)) => {
+                let registered = self.icons.registered(prefix, local, size)?.map(|(svg, _)| svg);
+                crate::diagrams::graph::measure::append_icon_svg(&mut f, g, &size_attr, registered);
+            }
+            None => crate::diagrams::graph::measure::append_icon_svg(&mut f, g, &size_attr, None),
+        }
+        Ok(f.markup())
     }
 
     /// `drawServices`, before the layout: each service's markup and boxes.

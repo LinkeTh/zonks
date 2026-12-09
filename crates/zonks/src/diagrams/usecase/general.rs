@@ -75,6 +75,7 @@ fn layout_node(node: &Node, conf: &Value) -> Result<LayoutNode> {
         wrapping_width: Some(node.wrapping_width.clone()),
         usecase: Some(Box::new(UsecaseFields {
             actor_type: node.actor_type.clone(),
+            icon: node.icon.clone(),
             business: node.business == Some(true),
             stereotype: node.stereotype.clone(),
             note_target: node.note_target.clone(),
@@ -250,17 +251,6 @@ pub(crate) fn render(
         }
     };
     let data = super::db::data(&model, cfg).map_err(anyhow::Error::msg)?;
-    // `drawIconActor` draws the unknown icon unless a registered pack has
-    // the actor's icon (`isIconAvailable`, a bare name in `fa`); drawing
-    // registered icons is not implemented.
-    for node in data.nodes.iter().filter(|n| n.shape == "usecaseActorIcon") {
-        let icon = node.icon.as_deref().unwrap_or("");
-        let (prefix, name) = icon.split_once(':').unwrap_or(("fa", icon));
-        ensure!(
-            !icons.resolves(prefix, name),
-            "use-case icon actors with icons from registered icon packs are not implemented"
-        );
-    }
     let conf = &data.config;
     let layout = LayoutData {
         nodes: data.nodes.iter().map(|n| layout_node(n, conf)).collect::<Result<_>>()?,
