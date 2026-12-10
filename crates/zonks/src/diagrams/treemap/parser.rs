@@ -340,10 +340,9 @@ pub(crate) fn db(ast: Ast, frontmatter_title: Option<&str>, config: &Value) -> R
 
 /// The database of a treemap source.
 pub(crate) fn parse_db_with(code: &crate::config::Preprocessed, config: &Value) -> Result<Db> {
-    let (ast, title) = crate::parse::langium_input_with(code, config, parse)?;
-    // A front matter title is not drawn: ignored.
-    let _ = title;
-    db(ast, None, config)
+    let ast = crate::parse::langium_input_with(code, config, parse)?.0;
+    // `setDiagramTitle(frontmatter.title)` before the parse: a `title` statement wins.
+    db(ast, code.title.as_deref(), config)
 }
 
 #[cfg(test)]

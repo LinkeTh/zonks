@@ -182,3 +182,37 @@ pub(super) fn inert_style(style: &str) -> bool {
             .all(|d| d.name.starts_with("--") || d.value.is_empty() || matches!(d.name.as_str(), "color" | "background" | "background-color"))
     })
 }
+
+/// Warns once per property for label styles that change the text's
+/// metrics but are not measured (`letter-spacing`, a `font-family`); the
+/// label is laid out without them. Node labels (`edge: false`) measure
+/// `font-size`, `font-weight` (bold or normal), `font-style: italic` and
+/// `white-space: nowrap`; edge labels none of them.
+pub(super) fn warn_unmeasured_label_styles<'a>(styles: impl Iterator<Item = &'a String>, edge: bool) {
+    for (key, value) in style_map(styles) {
+        let value = value.unwrap_or_default();
+        let value = value.trim_end_matches("!important").trim();
+        let measured = match key.as_str() {
+            // Paint only.
+            "color" | "text-decoration" | "text-shadow" | "text-overflow" | "text-align" => true,
+            _ if matches!(value, "" | "normal" | "none" | "initial" | "inherit" | "unset") => true,
+            _ if edge => false,
+            "font-size" => true,
+            "font-weight" => matches!(value, "bold" | "700" | "400"),
+            "font-style" => value == "italic",
+            "white-space" => value == "nowrap",
+            _ => false,
+        };
+        if !measured && is_label_style(&key) {
+            ignored_style(&key);
+        }
+    }
+}
+
+/// The `unsupported-style` warning for a label style property.
+pub(super) fn ignored_style(name: &str) {
+    crate::engine::warn(
+        crate::engine::WarningKind::UnsupportedStyle,
+        format!("label style `{name}` is not measured; the label is laid out without it"),
+    );
+}

@@ -122,6 +122,26 @@ fn anchors(graph: &MeasuredGraph, h: &Hierarchy) -> BTreeMap<PortalId, Endpoint>
     result
 }
 
+/// Each side of `group` that portals face: the length it needs for them
+/// (`count + 2` pitches of two clearances and its widest marker, at 70 %
+/// use) and that marker's width.
+fn port_room(graph: &MeasuredGraph, h: &Hierarchy, faces: &BTreeMap<PortalId, Side>, group: GroupId, clear: f64) -> BTreeMap<Side, (f64, f64)> {
+    let mut sides = BTreeMap::<Side, (usize, f64)>::new();
+    for p in h
+        .portals
+        .iter()
+        .filter(|p| p.group == group && graph.semantic_edge(p.edge).is_some_and(|e| e.visible))
+    {
+        let entry = sides.entry(faces[&p.id]).or_default();
+        entry.0 += 1;
+        let m = graph.edge(p.edge);
+        entry.1 = entry.1.max(m.source_marker.width.max(m.target_marker.width));
+    }
+    (sides.into_iter())
+        .map(|(side, (count, marker))| (side, ((count + 2) as f64 * (2.0 * clear + marker) / 0.7, marker)))
+        .collect()
+}
+
 fn on_border(frame: Rect, side: Side, anchor: Point) -> Point {
     let part = if matches!(side, Side::Top | Side::Bottom) {
         (anchor.x - frame.x) / frame.width
@@ -151,13 +171,32 @@ pub(crate) fn place(
     // portal faces.
     let mut placed = None;
     let cells = if req.options.placement == Placement::Cells {
-        let (cells, tracks) = authored::place(req, h, repairs, &BTreeSet::new())?;
+        let (cells, tracks) = authored::place(req, h, repairs, &BTreeSet::new(), None)?;
         placed = Some(tracks);
         cells
     } else {
         cells::derive(req.graph, h, req.budget.grid_vertices)?
     };
     let faces = faces(req.graph, h, &cells, repairs);
+    // Placed again with the faces where a group side is shorter than its
+    // portals need (`port_room`): the side grows to hold them.
+    let clear = req.options.edge_clearance;
+    let short = |tracks: &tracks::Tracks| {
+        req.graph.semantic.groups.iter().any(|g| {
+            let frame = tracks.item(Endpoint::Group(g.id));
+            let title = req.graph.group(g.id).title.map_or(0.0, |t| t.width);
+            port_room(req.graph, h, &faces, g.id, clear)
+                .into_iter()
+                .any(|(side, (cap, _))| match side {
+                    Side::Top => frame.width < cap + title,
+                    Side::Bottom => frame.width < cap,
+                    Side::Left | Side::Right => frame.height < cap,
+                })
+        })
+    };
+    if placed.as_ref().is_some_and(short) {
+        placed = None;
+    }
     let mut portals = BTreeMap::<_, Vec<_>>::new();
     for p in &h.portals {
         if req.graph.semantic_edge(p.edge).is_some_and(|e| e.visible) {
@@ -188,7 +227,7 @@ pub(crate) fn place(
         let tracks = match placed.take() {
             Some(tracks) => tracks,
             None if req.options.placement == Placement::Cells => {
-                let (cells, tracks) = authored::place(req, h, repairs, &shelves)?;
+                let (cells, tracks) = authored::place(req, h, repairs, &shelves, Some(&faces))?;
                 grid.cells = cells;
                 tracks
             }
@@ -347,15 +386,23 @@ impl Grid<'_> {
             let title = scope.group.and_then(|g| {
                 let m = self.req.graph.group(g);
                 let size = m.title?;
+                // Mermaid's architecture title sits in the group's top-left
+                // corner (`drawGroups`); authored cells centre theirs.
+                let corner = self.req.options.placement == Placement::Grid;
+                let (left, centre, y) = if corner {
+                    (0.0, size.width / 2.0, 0.0)
+                } else {
+                    (m.padding.left, frame.width / 2.0, m.padding.top)
+                };
                 let x = position::floated_title(
-                    frame.width / 2.0,
-                    (m.padding.left, frame.width - m.padding.right),
+                    centre,
+                    (left, frame.width - m.padding.right),
                     size.width,
                     title_margin(clear, Some(top_marker)),
                     &top,
                 )
-                .unwrap_or(frame.width / 2.0);
-                Some(Rect::new(x - size.width / 2.0, m.padding.top, size.width, size.height))
+                .unwrap_or(centre);
+                Some(Rect::new(x - size.width / 2.0, y, size.width, size.height))
             });
             let labels = labels::place(
                 self,

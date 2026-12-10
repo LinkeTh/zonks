@@ -78,3 +78,21 @@ fn a_transit_beside_a_label_splits_its_connector() {
 fn a_lane_keeps_its_side_of_a_label_in_its_exit_gap() {
     assert_eq!(metrics("fuzz-elk-random-894", false), (2, 58, 0));
 }
+
+/// `nclamvn__Viet-ERP__2` under `layout: grid` (20 nodes, 56 labeled
+/// connectors, most at four nodes): labels on the legs walled routes in,
+/// whatever room the space repairs gave, until the relaxed retry's last pass
+/// shelved them (`Repairs::shelved_labels`, 23 solves). Carriers now keep
+/// room off the stub tips of crowded sides (`grid::labels::place`): the
+/// first round lays every label out on its connector.
+#[test]
+fn a_grid_whose_labels_walled_routes_in_lays_them_out_at_once() {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/captures");
+    let read = |ext: &str| std::fs::read_to_string(format!("{dir}/viet-erp-2-grid.{ext}.json")).unwrap();
+    let g: MeasuredGraph = serde_json::from_str(&read("graph")).unwrap();
+    let options: LayoutOptions = serde_json::from_str(&read("options")).unwrap();
+    let r = layout(LayoutRequest::new(&g, &options)).unwrap_or_else(|e| panic!("{e}"));
+    validate::scene(&g, &options, &r.scene).unwrap();
+    assert!(r.diagnostics.is_empty(), "{:?}", r.diagnostics);
+    assert_eq!((r.metrics.candidates, r.scene.labels.len()), (1, 56));
+}

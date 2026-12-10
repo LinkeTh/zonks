@@ -727,7 +727,8 @@ pub(crate) struct Reservations {
     pub arrowheads: Vec<Insets>,
     /// Every visible end docking on a terminal item: its index, edge,
     /// source flag, side and marker width (an arrowhead wider than a short
-    /// side reaches past the corner, beside the side across).
+    /// side reaches past the corner, beside the side across). A portal's
+    /// end is listed on each candidate side, with width zero.
     pub ends: Vec<(usize, EdgeId, bool, Side, f64)>,
     pub perimeter: Insets,
     /// The side of every loop here and the spilled connector ends
@@ -826,6 +827,8 @@ pub(crate) fn plan(
                         set_max(&mut result.terminals[index], side, length);
                         set_max(&mut result.arrowheads[index], side, length);
                         set_max(&mut result.perimeter, side, clearance * 3.0 + length);
+                        // Its side counts; no marker overhang is claimed for it.
+                        result.ends.push((index, segment.edge, source, side, 0.0));
                     }
                     (face.sides().next().unwrap(), length)
                 }

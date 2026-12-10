@@ -373,7 +373,7 @@ impl Renderer {
     /// The last render's warnings: input it accepted with a fallback.
     #[wasm_bindgen(
         js_name = lastRenderWarnings,
-        unchecked_return_type = "{ kind: string; message: string; line?: number; column?: number }[]"
+        unchecked_return_type = "{ kind: string; message: string; location: { line: number; column: number } | null }[]"
     )]
     pub fn last_render_warnings(&self) -> JsValue {
         to_js(&self.inner.last_render_warnings())

@@ -27,6 +27,6 @@ fn breaks_follow_uax_14() {
     assert_eq!(segments("a\u{a0}b c"), ["a\u{a0}b ", "c"]);
     // Thai has no dictionary here: no break inside the word.
     assert_eq!(segments("สวัสดี"), ["สวัสดี"]);
-    assert!(opportunities(&['a', '\u{ad}', 'b']).is_err());
+    assert_eq!(segments("a\u{ad}b"), ["a\u{ad}", "b"]);
     assert!(opportunities(&[]).unwrap().is_empty());
 }

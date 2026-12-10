@@ -62,6 +62,16 @@ fn missing_hhea_ascent_keeps_the_hhea_descent() {
 }
 
 #[test]
+fn normal_line_spacing_rounds_each_metric_like_blink() {
+    // Headless Chromium with the bundled Liberation Sans: 18 px at 16 px, 16 px at 14 px.
+    let book = &book();
+    for (size, line) in [(16.0, 18.0), (14.0, 16.0)] {
+        let font = book.font("sans-serif", 400, false, size).unwrap();
+        assert_eq!(normal_line_spacing(book, font).unwrap(), line);
+    }
+}
+
+#[test]
 fn character_positions_include_each_runs_byte_offset() {
     let book = &book();
     let font = book.font("sans-serif", 400, false, 16.0).unwrap();
@@ -91,6 +101,23 @@ fn wrapping_breaks_greedily_and_hangs_spaces() {
     assert_eq!(text(&two), ["lined-rectangle", "shape"]);
     let (three, _) = wrap(book, &fonts, &runs, 10.0).unwrap();
     assert_eq!(text(&three), ["lined-", "rectangle", "shape"]);
+}
+
+#[test]
+fn soft_hyphens_are_invisible_unless_a_line_breaks_there() {
+    let book = &book();
+    let font = book.font("sans-serif", 400, false, 16.0).unwrap();
+    let fonts = |_: TextStyle| Ok(font);
+    let runs = vec![("ab\u{ad}cd".to_owned(), TextStyle::default(), Paint::default())];
+    let text: fn(&[Vec<html::PaintedRun>]) -> Vec<String> = |lines| lines.iter().map(|l| l.iter().map(|r| r.0.as_str()).collect()).collect();
+    assert_eq!(advance(book, font, "ab\u{ad}cd").unwrap(), advance(book, font, "abcd").unwrap());
+    let (one, _) = wrap(book, &fonts, &runs, 1000.0).unwrap();
+    assert_eq!(text(&one), ["ab\u{ad}cd"]);
+    // The broken line draws a hyphen, and its width counts it.
+    let (two, widest) = wrap(book, &fonts, &runs, 1.0).unwrap();
+    assert_eq!(text(&two), ["ab-", "cd"]);
+    let hyphenated = advance(book, font, "ab").unwrap() + advance(book, font, "-").unwrap();
+    assert!((widest - hyphenated.max(advance(book, font, "cd").unwrap())).abs() < 1e-9);
 }
 
 #[test]

@@ -329,8 +329,10 @@ pub(crate) fn parse_int(text: &str, radix: Option<u32>) -> f64 {
     if any { sign * value } else { f64::NAN }
 }
 
-/// Read a diagram's YAML frontmatter or metadata using the same scalar and mapping rules.
-pub(crate) fn yaml_value(text: &str) -> Result<serde_json::Value, serde_saphyr::Error> {
+/// Read a diagram's YAML frontmatter or metadata using the same scalar and
+/// mapping rules; a duplicate key's message names the key and its position,
+/// counted from `first_line` (serde-saphyr's own suggests a library option).
+pub(crate) fn yaml_value(text: &str, first_line: u64) -> Result<serde_json::Value, String> {
     let options = serde_saphyr::options! {
         strict_booleans: true,
         leading_zero_numbers_as_strings: true,
@@ -338,19 +340,29 @@ pub(crate) fn yaml_value(text: &str) -> Result<serde_json::Value, serde_saphyr::
         null_as_string: true,
         ignore_binary_tag_for_string: true,
         non_finite_float_policy: serde_saphyr::NonFiniteFloatPolicy::PassThrough,
-        duplicate_keys: serde_saphyr::DuplicateKeyPolicy::PassThrough,
+        duplicate_keys: serde_saphyr::DuplicateKeyPolicy::Error,
         merge_keys: serde_saphyr::MergeKeyPolicy::AsOrdinary,
         reject_unsupported_tags: true,
         with_snippet: false,
     };
-    serde_saphyr::from_str_with_options(text, options)
+    serde_saphyr::from_str_with_options(text, options).map_err(|e| match e.without_snippet() {
+        serde_saphyr::Error::DuplicateMappingKey { key, location } => {
+            let key = key.as_deref().map(|k| format!(" `{k}`")).unwrap_or_default();
+            format!(
+                "duplicate key{key} at line {}, column {}",
+                location.line() + first_line - 1,
+                location.column()
+            )
+        }
+        _ => e.to_string(),
+    })
 }
 
 /// `yaml.load(text, {schema: yaml.JSON_SCHEMA})`: the YAML of `@{ ... }`
 /// shape data (flowchart, agentflow, kanban) and of sequence participant
 /// metadata.
 pub(crate) fn load_yaml(text: &str) -> Result<serde_json::Value, String> {
-    yaml_value(text).map_err(|e| format!("invalid shape data: {e}"))
+    yaml_value(text, 1).map_err(|e| format!("invalid shape data: {e}"))
 }
 
 /// The parser input of a Langium family's preprocessed `code` (front matter and

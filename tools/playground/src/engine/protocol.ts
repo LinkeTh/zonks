@@ -19,8 +19,7 @@ export interface ErrorDetail {
 export interface RenderWarning {
   kind: string;
   message: string;
-  line?: number;
-  column?: number;
+  location: { line: number; column: number } | null;
 }
 
 export interface Detected {

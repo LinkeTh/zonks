@@ -15,6 +15,40 @@ mod dictionary;
 use crate::text::html_tree::{ElementRef, Tree};
 use dictionary::DICTIONARY;
 
+/// Characters with an inline intrinsic stretch axis (MathML Core, Figure 28: the sorted list of operators with inline
+/// stretch axis); every other character stretches along the block axis.
+#[rustfmt::skip]
+const INLINE_AXIS: [char; 246] = [
+    '\u{3D}', '\u{5E}', '\u{5F}', '\u{7E}', '\u{AF}', '\u{2C6}', '\u{2C7}', '\u{2C9}', '\u{2CD}', '\u{2DC}', '\u{2F7}',
+    '\u{302}', '\u{332}', '\u{203E}', '\u{20D0}', '\u{20D1}', '\u{20D6}', '\u{20D7}', '\u{20E1}', '\u{2190}',
+    '\u{2192}', '\u{2194}', '\u{2198}', '\u{2199}', '\u{219A}', '\u{219B}', '\u{219C}', '\u{219D}', '\u{219E}',
+    '\u{21A0}', '\u{21A2}', '\u{21A3}', '\u{21A4}', '\u{21A6}', '\u{21A9}', '\u{21AA}', '\u{21AB}', '\u{21AC}',
+    '\u{21AD}', '\u{21AE}', '\u{21B4}', '\u{21B9}', '\u{21BC}', '\u{21BD}', '\u{21C0}', '\u{21C1}', '\u{21C4}',
+    '\u{21C6}', '\u{21C7}', '\u{21C9}', '\u{21CB}', '\u{21CC}', '\u{21CD}', '\u{21CE}', '\u{21CF}', '\u{21D0}',
+    '\u{21D2}', '\u{21D4}', '\u{21DA}', '\u{21DB}', '\u{21DC}', '\u{21DD}', '\u{21E0}', '\u{21E2}', '\u{21E4}',
+    '\u{21E5}', '\u{21E6}', '\u{21E8}', '\u{21F0}', '\u{21F4}', '\u{21F6}', '\u{21F7}', '\u{21F8}', '\u{21F9}',
+    '\u{21FA}', '\u{21FB}', '\u{21FC}', '\u{21FD}', '\u{21FE}', '\u{21FF}', '\u{2322}', '\u{2323}', '\u{23B4}',
+    '\u{23B5}', '\u{23DC}', '\u{23DD}', '\u{23DE}', '\u{23DF}', '\u{23E0}', '\u{23E1}', '\u{2500}', '\u{2794}',
+    '\u{2799}', '\u{279B}', '\u{279C}', '\u{279D}', '\u{279E}', '\u{279F}', '\u{27A0}', '\u{27A1}', '\u{27A5}',
+    '\u{27A6}', '\u{27A8}', '\u{27A9}', '\u{27AA}', '\u{27AB}', '\u{27AC}', '\u{27AD}', '\u{27AE}', '\u{27AF}',
+    '\u{27B1}', '\u{27B3}', '\u{27B5}', '\u{27B8}', '\u{27BA}', '\u{27BB}', '\u{27BC}', '\u{27BD}', '\u{27BE}',
+    '\u{27F4}', '\u{27F5}', '\u{27F6}', '\u{27F7}', '\u{27F8}', '\u{27F9}', '\u{27FA}', '\u{27FB}', '\u{27FC}',
+    '\u{27FD}', '\u{27FE}', '\u{27FF}', '\u{2900}', '\u{2901}', '\u{2902}', '\u{2903}', '\u{2904}', '\u{2905}',
+    '\u{2906}', '\u{2907}', '\u{290C}', '\u{290D}', '\u{290E}', '\u{290F}', '\u{2910}', '\u{2911}', '\u{2914}',
+    '\u{2915}', '\u{2916}', '\u{2917}', '\u{2918}', '\u{2919}', '\u{291A}', '\u{291B}', '\u{291C}', '\u{291D}',
+    '\u{291E}', '\u{291F}', '\u{2920}', '\u{2942}', '\u{2943}', '\u{2944}', '\u{2945}', '\u{2946}', '\u{2947}',
+    '\u{2948}', '\u{294A}', '\u{294B}', '\u{294E}', '\u{2950}', '\u{2952}', '\u{2953}', '\u{2956}', '\u{2957}',
+    '\u{295A}', '\u{295B}', '\u{295E}', '\u{295F}', '\u{2962}', '\u{2964}', '\u{2966}', '\u{2967}', '\u{2968}',
+    '\u{2969}', '\u{296A}', '\u{296B}', '\u{296C}', '\u{296D}', '\u{2970}', '\u{2971}', '\u{2972}', '\u{2973}',
+    '\u{2974}', '\u{2975}', '\u{297C}', '\u{297D}', '\u{2B04}', '\u{2B05}', '\u{2B0C}', '\u{2B30}', '\u{2B31}',
+    '\u{2B32}', '\u{2B33}', '\u{2B34}', '\u{2B35}', '\u{2B36}', '\u{2B37}', '\u{2B38}', '\u{2B39}', '\u{2B3A}',
+    '\u{2B3B}', '\u{2B3C}', '\u{2B3D}', '\u{2B3E}', '\u{2B40}', '\u{2B41}', '\u{2B42}', '\u{2B43}', '\u{2B44}',
+    '\u{2B45}', '\u{2B46}', '\u{2B47}', '\u{2B48}', '\u{2B49}', '\u{2B4A}', '\u{2B4B}', '\u{2B4C}', '\u{2B60}',
+    '\u{2B62}', '\u{2B64}', '\u{2B6A}', '\u{2B6C}', '\u{2B70}', '\u{2B72}', '\u{2B7A}', '\u{2B7C}', '\u{2B80}',
+    '\u{2B82}', '\u{2B84}', '\u{2B86}', '\u{2B95}', '\u{FE35}', '\u{FE36}', '\u{FE37}', '\u{FE38}', '\u{1EEF0}',
+    '\u{1EEF1}',
+];
+
 fn half(x: f64) -> f64 {
     x / 2.0
 }
@@ -156,6 +190,7 @@ fn layout(el: ElementRef<'_>, mut style: Style, inherited_form: Form, fonts: &Ma
         "mi" | "mn" | "mtext" => mtoken(el, tag, &cx),
         "mo" => mo(el, tag, &cx),
         "mspace" => mspace(el, tag, &cx),
+        "mpadded" => mpadded(el, tag, &cx),
         "mfrac" => mfrac(el, tag, &cx),
         "mover" | "munder" | "munderover" => munderover(el, tag, &cx),
         "msqrt" => msqrt(el, tag, &cx),
@@ -206,7 +241,7 @@ fn glyphs(fonts: &MathFonts<'_>, token: &Token, size: f64, y: f64, scale: f64) -
             Ok(Mark::Glyphs {
                 x: run.x,
                 y,
-                scale,
+                scale: (1.0, scale),
                 family,
                 weight,
                 italic,
@@ -228,8 +263,13 @@ fn mo(el: ElementRef<'_>, tag: &str, cx: &Env<'_, '_>) -> Result<Box> {
         ..
     } = *cx;
     let text = el.text();
-    ensure!(text.chars().count() == 1, "bounded single-scalar operator required");
-    let ch = text.chars().next().unwrap();
+    // MathML Core looks up and stretches single characters only; other text (none too) is set as a run with the
+    // default spacing. `'\0'` is in no table.
+    let ch = if text.chars().count() == 1 {
+        text.chars().next().unwrap_or_default()
+    } else {
+        '\0'
+    };
     let form = el
         .attr("form")
         .map(str::parse::<Form>)
@@ -243,11 +283,20 @@ fn mo(el: ElementRef<'_>, tag: &str, cx: &Env<'_, '_>) -> Result<Box> {
         .or_else(|| DICTIONARY.iter().find(|e| e.character == ch && e.form == Form::Prefix))
         .or_else(|| DICTIONARY.iter().find(|e| e.character == ch && e.form == Form::Postfix));
     let flags = entry.map_or(0, |e| e.flags);
-    let stretch = el.attr("stretchy").map_or(flags & 4 != 0, |v| v == "true");
+    let stretch = ch != '\0' && el.attr("stretchy").map_or(flags & 4 != 0, |v| v == "true");
     let special = stretch || flags & 32 != 0 && style.display;
-    ensure!(!stretch || "()[]{}|^~⏞→".contains(ch), "inline/other math stretching is not implemented");
+    let horizontal = stretch && INLINE_AXIS.binary_search(&ch).is_ok();
+    // Inline-axis operators stretch only as a part of an under/over script (`munderover`); elsewhere they keep their
+    // glyph. Block-axis ones keep their glyph too: Mermaid's Chromium has no MATH font, so it stretches nothing.
     let token = if special {
         fonts.operator(&text, style.size)?
+    } else if text.is_empty() {
+        Token {
+            width: 0.0,
+            ascent: 0.0,
+            descent: 0.0,
+            runs: vec![],
+        }
     } else {
         fonts.token("mtext", &text, true, style.size)?
     };
@@ -268,11 +317,21 @@ fn mo(el: ElementRef<'_>, tag: &str, cx: &Env<'_, '_>) -> Result<Box> {
     let mut out = Box::new(tag, token.width, ascent, descent);
     // The glyph's ink top on the box top.
     out.marks = glyphs(fonts, &token, style.size, token.ascent, 1.0)?;
+    // A stretchy bar is a rule over its ink, so it stays a line when stretched.
+    if horizontal && "_\u{AF}\u{2C9}\u{2CD}\u{332}\u{203E}".contains(ch) {
+        out.marks = vec![Mark::Rule {
+            x: 0.0,
+            y: 0.0,
+            width: token.width,
+            height: out.height(),
+            color: None,
+        }];
+    }
     out.operator = Some(Operator {
         left: space("lspace", entry.map_or(5, |e| e.lspace))?,
         right: space("rspace", entry.map_or(5, |e| e.rspace))?,
         large: flags & 32 != 0,
-        horizontal: stretch && "^~⏞→".contains(ch),
+        horizontal,
     });
     Ok(out)
 }
@@ -287,6 +346,64 @@ fn mspace(el: ElementRef<'_>, tag: &str, cx: &Env<'_, '_>) -> Result<Box> {
         0.0,
         0.0,
     ))
+}
+
+/// A CSS length in `em` or `px` (an `mpadded` attribute) at font `size`;
+/// `None` for a percentage or an invalid value, which the attribute ignores.
+fn length(value: &str, size: f64) -> Result<Option<f64>> {
+    let value = value.trim();
+    let (number, unit) = value.split_at(value.trim_end_matches(|c: char| c.is_ascii_alphabetic() || c == '%').len());
+    let Ok(number) = number.parse::<f64>() else {
+        return Ok(None);
+    };
+    Ok(match unit {
+        "em" => Some(number * size),
+        "px" => Some(number),
+        "" if number == 0.0 => Some(0.0),
+        "" | "%" => None,
+        _ => anyhow::bail!("math length unit {unit:?} needs its own adapter"),
+    })
+}
+
+/// `mpadded` (MathML Core): the row of its children in a box of the
+/// requested width, height and depth, moved right by `lspace` and up by
+/// `voffset`.
+fn mpadded(el: ElementRef<'_>, tag: &str, cx: &Env<'_, '_>) -> Result<Box> {
+    let attr = |name: &str| el.attr(name).map_or(Ok(None), |v| length(v, cx.style.size));
+    let inner = mrow(el, tag, cx)?;
+    // A negative CSS width is invalid; the other sizes clamp to 0.
+    let width = attr("width")?.filter(|w| *w >= 0.0).unwrap_or(inner.width);
+    let ascent = attr("height")?.map_or(inner.ascent, |h| h.max(0.0));
+    let descent = attr("depth")?.map_or(inner.descent, |d| d.max(0.0));
+    let lspace = attr("lspace")?.map_or(0.0, |l| l.max(0.0));
+    let voffset = attr("voffset")?.unwrap_or(0.0);
+    let mut out = Box::new(tag, width, ascent, descent);
+    out.operator = inner.operator;
+    for (x, y, child) in inner.children {
+        out.children.push((x + lspace, y + ascent - voffset - inner.ascent, child));
+    }
+    Ok(out)
+}
+
+/// Draws `node` `factor` times wider, moved by `dx`: glyphs scaled, rules
+/// widened. Its box keeps its size, as Chromium's does without a MATH font.
+fn stretch_x(node: &mut Box, factor: f64, dx: f64) {
+    for mark in &mut node.marks {
+        match mark {
+            Mark::Glyphs { x, scale, .. } => {
+                *x = *x * factor + dx;
+                scale.0 *= factor;
+            }
+            Mark::Rule { x, width, .. } => {
+                *x = *x * factor + dx;
+                *width *= factor;
+            }
+        }
+    }
+    for (x, _, child) in &mut node.children {
+        *x = *x * factor + dx;
+        stretch_x(child, factor, 0.0);
+    }
 }
 
 /// A fraction (`mfrac`) with the default bar.
@@ -336,7 +453,7 @@ fn munderover(el: ElementRef<'_>, tag: &str, cx: &Env<'_, '_>) -> Result<Box> {
     let children = elements(el);
     let both = tag == "munderover";
     ensure!(children.len() == if both { 3 } else { 2 }, "under/over child count is invalid");
-    let base = cx.layout(children[0], style, inherited_form)?;
+    let mut base = cx.layout(children[0], style, inherited_form)?;
     let fallback = base.operator.as_ref().is_none_or(|op| !op.large && !op.horizontal);
     let extra = if fallback { thickness } else { 0.0 };
     let gap = if fallback { 3.0 * thickness } else { 0.0 };
@@ -346,12 +463,12 @@ fn munderover(el: ElementRef<'_>, tag: &str, cx: &Env<'_, '_>) -> Result<Box> {
         size: if accent { style.size } else { style.size * 0.71 },
         display: false,
     };
-    let under = if tag != "mover" {
+    let mut under = if tag != "mover" {
         Some(cx.layout(children[1], child_style(accent_under), Form::Postfix)?)
     } else {
         None
     };
-    let over = if tag != "munder" {
+    let mut over = if tag != "munder" {
         Some(cx.layout(children[if both { 2 } else { 1 }], child_style(accent), Form::Postfix)?)
     } else {
         None
@@ -360,6 +477,14 @@ fn munderover(el: ElementRef<'_>, tag: &str, cx: &Env<'_, '_>) -> Result<Box> {
         .width
         .max(under.as_ref().map_or(0.0, |n| n.width))
         .max(over.as_ref().map_or(0.0, |n| n.width));
+    // Inline-axis stretchy operators are drawn across the widest part (MathML Core). shortcut: their glyph is scaled
+    // horizontally (as the vertical delimiters are scaled), not assembled from the font's parts; upgrade with a math
+    // font's MATH table.
+    for part in [Some(&mut base), under.as_mut(), over.as_mut()].into_iter().flatten() {
+        if part.operator.as_ref().is_some_and(|op| op.horizontal) && part.width > 0.0 && part.width < width {
+            stretch_x(part, width / part.width, -half(width - part.width));
+        }
+    }
     let top = over.as_ref().map_or(0.0, |n| {
         extra + n.height() + if fallback && accent { (axis - base.ascent).max(0.0) } else { gap }
     });

@@ -80,7 +80,8 @@ pub static DICTIONARY: [_Entry<u8>; 1155] = [
     _Entry { character: '\u{2D}', form: Form::Prefix, lspace: 0, rspace: 0, flags: 0 },
     _Entry { character: '\u{2D}', form: Form::Infix, lspace: 4, rspace: 4, flags: 0 },
     _Entry { character: '\u{2E}', form: Form::Infix, lspace: 3, rspace: 3, flags: 0 },
-    _Entry { character: '\u{2F}', form: Form::Infix, lspace: 0, rspace: 0, flags: 0 },
+    // zonks: 4/18 em as Chromium spaces `/` (the generated table says 0/0; see README).
+    _Entry { character: '\u{2F}', form: Form::Infix, lspace: 4, rspace: 4, flags: 0 },
     _Entry { character: '\u{3A}', form: Form::Infix, lspace: 0, rspace: 3, flags: 0 },
     _Entry { character: '\u{3B}', form: Form::Infix, lspace: 0, rspace: 3, flags: SEPARATOR },
     _Entry { character: '\u{3C}', form: Form::Infix, lspace: 5, rspace: 5, flags: 0 },

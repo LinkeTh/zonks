@@ -152,8 +152,9 @@ const svg = renderer.render(source, JSON.stringify({ id: 'd1', config: { theme: 
     - `lastRenderWork()`: the work units the last render spent (see
       `workBudget`).
     - `lastRenderWarnings()`: the last render's warnings, an array of
-      `{kind, message, line?, column?}` (`kind` a stable code such as
-      `invalid-setting`); a render with a fallback still returns its SVG.
+      `{kind, message, location}` (`kind` a stable code such as
+      `invalid-setting`; `location` `{line, column}` as errors carry it, or
+      `null`); a render with a fallback still returns its SVG.
     - `free()` releases it. One renderer belongs to one thread (a Worker).
 - `render(source, options)`: SVG from a fresh session with the instance's
   fonts (the free `setFonts`). `options` is a JSON string (or empty) with

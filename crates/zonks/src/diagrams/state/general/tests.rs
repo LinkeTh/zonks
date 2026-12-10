@@ -19,8 +19,8 @@ fn click_links_wrap_their_state() {
 }
 
 #[test]
-fn links_on_composite_states_fail() {
+fn links_on_composite_states_are_dropped() {
     let source = "stateDiagram-v2\nstate A {\n  B\n}\nclick A \"https://a.test\" \"\"\n";
-    let e = render(json!({}), source).unwrap_err();
-    assert!(format!("{e:#}").contains("composite states"), "{e:#}");
+    let svg = render(json!({}), source).unwrap();
+    assert!(!svg.contains("a.test"), "{svg}");
 }

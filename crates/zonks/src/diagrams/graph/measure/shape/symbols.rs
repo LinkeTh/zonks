@@ -35,7 +35,7 @@ fn place_label(input: &ShapeInput<'_>, state: &mut ShapeState, symbol: Symbol, w
     position_label(input, state, cx, cy);
 }
 
-fn position_label(input: &ShapeInput<'_>, state: &mut ShapeState, cx: f64, cy: f64) {
+pub(super) fn position_label(input: &ShapeInput<'_>, state: &mut ShapeState, cx: f64, cy: f64) {
     let (ox, oy) = label_origin(input.label);
     let at = (cx - input.bw / 2.0 - ox, cy - input.bh / 2.0 - oy);
     state.bounds.label_at(input.label, at.0, at.1);

@@ -341,6 +341,11 @@ pub(crate) struct Router {
     pub clearance: f64,
     /// What a crossing costs a search, in clearances (`CROSSING_COST`).
     pub crossing_cost: f64,
+    /// Whether a search with an inflated estimate (large grids) expands a
+    /// state again when a cheaper way reaches it after its expansion. The
+    /// grid placement does not (its searches spent most of their work on
+    /// it); the layered layout keeps it until measured over the suite.
+    pub reopen: bool,
     /// Search tables reused across searches.
     scratch: Scratch,
     /// What routing reports to the attribution (feature `attribution`).
@@ -357,6 +362,7 @@ impl Router {
             grid_limit: budget.grid_vertices,
             clearance,
             crossing_cost: CROSSING_COST,
+            reopen: true,
             scratch: Scratch::default(),
             probe: Default::default(),
         }

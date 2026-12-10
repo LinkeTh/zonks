@@ -7,6 +7,7 @@ pub(crate) mod class;
 pub(crate) mod cynefin;
 pub(crate) mod document;
 pub(crate) mod er;
+pub(crate) mod error;
 pub(crate) mod eventmodeling;
 pub(crate) mod flowchart;
 pub(crate) mod gantt;

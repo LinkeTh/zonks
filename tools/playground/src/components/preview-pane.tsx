@@ -55,7 +55,7 @@ export function PreviewPane({ app, state }: { app: AppController; state: AppStat
         <TriangleAlert aria-hidden="true" />
         <div className="error-text">
           <pre id="warning-message">
-            {state.warnings.map((w) => w.line === undefined ? w.message : `Line ${w.line}: ${w.message}`).join("\n")}
+            {state.warnings.map((w) => w.location ? `Line ${w.location.line}: ${w.message}` : w.message).join("\n")}
           </pre>
         </div>
       </div>

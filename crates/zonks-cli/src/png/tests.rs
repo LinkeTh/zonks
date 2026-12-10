@@ -117,6 +117,18 @@ fn a_linked_image_fails() {
 }
 
 #[test]
+fn an_embedded_image_is_drawn() {
+    // A 1×1 red PNG.
+    let data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVQI12P4z8AAAAMBAQAY3Y2wAAAAAElFTkSuQmCC";
+    let svg = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><image href="data:image/png;base64,{data}" width="4" height="4"/></svg>"#
+    );
+    let png = rasterize(&svg, &zonks::fonts::default(), 1.0).unwrap();
+    let p = tiny_skia::Pixmap::decode_png(&png).unwrap().pixel(2, 2).unwrap();
+    assert_eq!([p.red(), p.green(), p.blue(), p.alpha()], [255, 0, 0, 255]);
+}
+
+#[test]
 fn rules_with_selectors_resvg_lacks_still_style_the_raster() {
     // A `:not()` rule colours the rect; resvg alone would leave it black.
     let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><style>.c:not(.x) rect{fill:#00ff00}</style><g class="c"><rect width="4" height="4"/></g></svg>"#;

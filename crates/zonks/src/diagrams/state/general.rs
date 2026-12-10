@@ -3,7 +3,7 @@
 //! graph renderer ([`crate::diagrams::graph`]) lays out and paints.
 use crate::config::RenderConfig;
 use crate::diagrams::graph::general::{self, Front, render_front};
-use anyhow::{Result, ensure};
+use anyhow::Result;
 
 /// The SVG for `source` rendered as `id`.
 pub(crate) fn render(
@@ -19,13 +19,13 @@ pub(crate) fn render(
     let site = |_: crate::diagnostics::Element, _: &str| None;
     let mut data = db.data().map_err(anyhow::Error::msg)?;
     // `click` links, painted like flowchart links (a later link on a state
-    // replaces an earlier one); links to unknown states are ignored.
+    // replaces an earlier one); links to unknown states are ignored, as are
+    // links on composite states (Mermaid's clusters draw no link).
     let strip = |v: &str| v.trim_start_matches('"').trim_end_matches('"').to_owned();
     for link in &db.links {
-        let Some(node) = data.nodes.iter_mut().find(|n| n.id == link.state) else {
+        let Some(node) = data.nodes.iter_mut().find(|n| n.id == link.state && !n.is_group) else {
             continue;
         };
-        ensure!(!node.is_group, "links on composite states are not implemented");
         node.link = Some(strip(&link.url));
         node.link_target = Some("_blank".into());
         let tooltip = strip(&link.tooltip);

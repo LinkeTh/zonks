@@ -285,3 +285,86 @@ fn an_hourglass_docks_a_requested_side_at_its_waist() {
     let result = layout(LayoutRequest::new(&graph, &options)).unwrap_or_else(|e| panic!("{e}"));
     validate::scene(&graph, &options, &result.scene).unwrap_or_else(|e| panic!("{e:?}"));
 }
+
+/// `border-port-overshoots`: `regressions/flowchart/border-port-overshoots.mmd`
+/// under a forced `layout: grid` (captured with `FLOW_CAPTURE`). `Reco --> Lake`
+/// enters `Data` and docks on Lake's top, whose stub ends between the
+/// arrowheads of `Checkout ==> OrderDB` and `Inv --> OrderDB` on the bottom of
+/// OrderDB above: the target probe proved the stub enclosed, and the space
+/// repair widened `Data`'s border at the source portal instead, in every round.
+#[test]
+fn an_enclosed_target_stub_asks_for_space_at_the_target() {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/cells");
+    let read = |ext: &str| std::fs::read_to_string(format!("{dir}/border-port-overshoots.{ext}.json")).unwrap();
+    let graph: MeasuredGraph = serde_json::from_str(&read("graph")).unwrap();
+    let options: LayoutOptions = serde_json::from_str(&read("options")).unwrap();
+    let result = layout(LayoutRequest::new(&graph, &options)).unwrap_or_else(|e| panic!("{e}"));
+    validate::scene(&graph, &options, &result.scene).unwrap_or_else(|e| panic!("{e:?}"));
+}
+
+/// `Lex-au__Vocalis__1` in small: connectors between the descendants of two
+/// neighbouring groups dock at different heights, so each turns on a track
+/// of its own in the gap between the groups. The gap holds the widest
+/// connector's straight need and a dock pitch for every other one.
+#[test]
+fn descendants_connectors_get_turning_room_between_their_groups() {
+    let mut g = Graph::new();
+    g.group(10, None, None, at(1, 1)).group(11, None, None, at(1, 2));
+    for i in 0..5 {
+        g.node(i, (60.0, 30.0), Some(10), at(i64::from(i) + 1, 1));
+        g.node(5 + i, (60.0, 30.0), Some(11), at(i64::from(i) + 1, 1));
+    }
+    for i in 0..5 {
+        g.edge(i, i, 9 - i, Some((40.0, 20.0)));
+    }
+    let scene = g.layout(CellSpacing::default());
+    let (a, b) = (rect(&scene, Endpoint::Group(GroupId(10))), rect(&scene, Endpoint::Group(GroupId(11))));
+    let clear = LayoutOptions::default().edge_clearance;
+    // The widest: both stubs and the label's carrier; four more pitches.
+    assert!(b.x - a.right() >= 4.0 * clear + 40.0 + 2.0 * clear + 4.0 * 2.0 * clear - 1e-6);
+}
+
+/// A side with more than two ends facing a gap: each of its connectors turns
+/// on a track of its own there (`dev-performance-flowcharts-medium3`).
+#[test]
+fn a_crowded_side_gets_turning_room_in_its_gap() {
+    let mut g = Graph::new();
+    g.node(0, (60.0, 120.0), None, at(1, 1));
+    for i in 1..5 {
+        g.node(i, (60.0, 30.0), None, at(i64::from(i), 2));
+        g.edge(i, 0, i, None);
+        g.0.semantic.edges.last_mut().unwrap().source_side = Some(Side::Right);
+    }
+    let scene = g.layout(CellSpacing::default());
+    let (a, b) = (rect(&scene, n(0)), rect(&scene, n(1)));
+    let clear = LayoutOptions::default().edge_clearance;
+    // Both stubs and three more pitches.
+    assert!(b.x - a.right() >= 4.0 * clear + 3.0 * 2.0 * clear - 1e-6);
+}
+
+/// `dev-performance-flowcharts-medium3` in small: blockers wall the middle of
+/// a labelled connector's legs, so its label falls back to the end of the
+/// last leg, at the stub tip predicted at the target side's centre. The
+/// side's peers dock the connector off that centre, and a carrier level with
+/// the stub tips left the route no room to turn in (three repair rounds).
+#[test]
+fn a_label_at_a_crowded_targets_stub_tip_leaves_its_route_room() {
+    let mut g = Graph::new();
+    g.node(0, (60.0, 30.0), None, at(1, 1));
+    // Blockers in the source's row and above the target.
+    g.node(1, (120.0, 30.0), None, at(1, 2));
+    g.node(2, (120.0, 30.0), None, at(2, 2));
+    g.node(3, (200.0, 30.0), None, at(3, 2));
+    g.edge(0, 0, 3, Some((120.0, 20.0)));
+    g.0.semantic.edges[0].source_side = Some(Side::Right);
+    g.0.semantic.edges[0].target_side = Some(Side::Top);
+    for i in 0..3 {
+        g.node(10 + i, (40.0, 30.0), None, at(2, 3 + i64::from(i)));
+        g.edge(10 + i, 10 + i, 3, None);
+        g.0.semantic.edges.last_mut().unwrap().target_side = Some(Side::Top);
+    }
+    let options = options(CellSpacing::default());
+    let result = layout(LayoutRequest::new(&g.0, &options)).expect("a cell layout");
+    validate::scene(&g.0, &options, &result.scene).expect("a valid scene");
+    assert_eq!(result.feedback, Vec::new(), "the first round lays it out");
+}

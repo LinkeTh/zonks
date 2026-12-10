@@ -1,6 +1,6 @@
 //! HTML labels: the sanitized markup as lines and blocks with their styles.
 use super::markdown::replace_icons;
-use super::style::inert_style;
+use super::style::{ignored_style, inert_style};
 use crate::output::svg_text::{Image, ImageSource, Link, Paint, css_paint};
 use crate::text::measure::{HtmlBlock, HtmlLine, LineHeight, OBJECT, ObjectSize, Script, TextStyle};
 use anyhow::{Context, Result, bail, ensure};
@@ -405,6 +405,12 @@ impl LineWalk<'_> {
                 "id" => self.stylesheet.is_some_and(|css| !selector_mentions(css, '#', value)),
                 _ => false,
             };
+            if !ok && name != "style" {
+                crate::engine::warn(
+                    crate::engine::WarningKind::UnsupportedMarkup,
+                    format!("label attribute `{name}` on <{}> is ignored by the layout", e.name),
+                );
+            }
             all &= ok;
         }
         Ok(all)
@@ -461,6 +467,10 @@ impl LineWalk<'_> {
         let mut paint = Paint::default();
         let inert = self.check_attributes(e, &mut |value| {
             if !inert_style(value) {
+                // A paragraph reads its block styles itself.
+                if name != "p" {
+                    warn_inline_styles(value);
+                }
                 return Ok(false);
             }
             paint = inline_paint(value)?;
@@ -534,6 +544,16 @@ fn inline_paint(style: &str) -> Result<Paint> {
         background,
         ..Paint::default()
     })
+}
+
+/// Warns for the declarations of an inline `style` the label layout
+/// ignores (all but custom properties, empty values and colours).
+fn warn_inline_styles(style: &str) {
+    for d in crate::text::style_attribute::declarations(style).unwrap_or_default() {
+        if !(d.name.starts_with("--") || d.value.is_empty() || matches!(d.name.as_str(), "color" | "background" | "background-color")) {
+            ignored_style(&d.name);
+        }
+    }
 }
 
 /// Whether `css` has a selector part `{sigil}{name}` (a class or id

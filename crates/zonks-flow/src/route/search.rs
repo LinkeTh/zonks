@@ -298,6 +298,12 @@ impl Router {
         // Large grids (long connectors across dense layouts) search greedily:
         // an inflated estimate trades optimality for far fewer expansions.
         let greed = if nx * ny > GREEDY_CELLS { GREED } else { 1.0 };
+        // The inflated estimate overrates far states, so a cheaper way often
+        // reaches a state after its expansion: reopening it each time
+        // expanded each state about eight times on `medium1` forced to a
+        // grid. Without reopening (`Router::reopen`) a state keeps the way
+        // it was first expanded from: the route may cost a little more.
+        let close = greed > 1.0 && !self.reopen;
         let initial = source * 5 + NONE;
         let directed = space.directed(edge);
         let Scratch {
@@ -318,7 +324,7 @@ impl Router {
         best.reset(nx * ny * 5);
         moves_seen.reset(nx * ny * if directed { 4 } else { 2 });
         queue.clear();
-        best.update(initial, (0.0, usize::MAX, Trunk::No), |_| true);
+        best.update(initial, (0.0, usize::MAX, Trunk::No, false), |_| true);
         queue.push(Queue::new(estimate(start, NONE), 0.0, initial));
         // The move from vertex `v` to its neighbour `next` along `travel`: a
         // grid edge is reached from up to four headings, so its obstacles and
@@ -401,8 +407,8 @@ impl Router {
             };
             // The trunk of the move that reached this state (its heading
             // names the move; a stored state's move was not blocked).
-            let (cost, _, incoming) = best.get(entry.state).expect("a queued state is stored");
-            if entry.cost > cost + EPSILON {
+            let (cost, from, incoming, closed) = best.get(entry.state).expect("a queued state is stored");
+            if entry.cost > cost + EPSILON || closed {
                 continue;
             }
             if self.remaining == 0 {
@@ -458,6 +464,9 @@ impl Router {
                         "The target is enclosed in the search window",
                     )));
                 }
+            }
+            if close {
+                best.update(entry.state, (cost, from, incoming, true), |_| true);
             }
             self.remaining -= 1;
             self.expanded += 1;
@@ -518,7 +527,9 @@ impl Router {
                 let bend = if current != NONE && current / 2 != travel / 2 { bend_cost } else { 0.0 };
                 let cost = entry.cost + a.distance(b) + bend + congestion;
                 let state = next * 5 + travel;
-                if best.update(state, (cost, entry.state, trunk), |&(old, ..)| cost + EPSILON < old) {
+                if best.update(state, (cost, entry.state, trunk, false), |&(old, .., closed)| {
+                    !closed && cost + EPSILON < old
+                }) {
                     // A search that outgrows its state cap failed, like one
                     // without a path; the repair loop can still revise space.
                     if best.len() > self.grid_limit {
@@ -593,9 +604,10 @@ impl Trunks {
 /// A search's tables, kept across searches to reuse their allocations.
 #[derive(Default)]
 pub(crate) struct Scratch {
-    /// Per state: its best cost, the state it was reached from and the
-    /// trunk of the move that reached it.
-    best: Table<(f64, usize, Trunk)>,
+    /// Per state: its best cost, the state it was reached from, the trunk
+    /// of the move that reached it and whether it was expanded for good
+    /// (`Router::reopen`).
+    best: Table<(f64, usize, Trunk, bool)>,
     /// Per grid edge (and heading, for directed edges): the move's
     /// congestion and trunk, `None` when it is blocked.
     moves_seen: Table<Option<(f64, Trunk)>>,

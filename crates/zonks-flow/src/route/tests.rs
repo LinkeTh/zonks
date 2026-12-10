@@ -604,3 +604,45 @@ fn a_hidden_route_stays_hidden_in_the_index_and_after_a_second_hide() {
     space.unhide(&old);
     assert_eq!(space.crossings(&probe), 2);
 }
+
+/// A greedy search (a grid of more than `GREEDY_CELLS`) that may not
+/// reopen states (`Router::reopen`, the grid placement's) expands fewer of
+/// them than one that does, and still finds a clear route: cells on a
+/// lattice with routes along its gaps, which the route must cross.
+#[test]
+fn a_greedy_search_without_reopening_expands_less() {
+    let mut obstacles = vec![];
+    for i in 0..5 {
+        for j in 0..5 {
+            obstacles.push((Rect::new(40.0 + 200.0 * f64::from(i), 40.0 + 200.0 * f64::from(j), 120.0, 120.0), None));
+        }
+    }
+    let mut space = RoutingSpace::new(Rect::new(0.0, 0.0, 1040.0, 1040.0), obstacles);
+    // A fixed pseudo-random sequence of runs in the gaps.
+    let mut s = 7_u64;
+    let mut next = |m: f64| {
+        s = s.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        (s >> 11) as f64 / (1_u64 << 53) as f64 * m
+    };
+    for _ in 0..80 {
+        let off = 170.0 + 200.0 * f64::from(next(5.0) as u8) + next(60.0) - 200.0;
+        let off = if off < 0.0 { off + 200.0 } else { off };
+        let (a, len) = (next(1040.0), 200.0 + next(600.0));
+        if next(1.0) < 0.5 {
+            space.commit(&[Point::new(off, a), Point::new(off, (a + len).min(1039.0))]);
+        } else {
+            space.commit(&[Point::new(a, off), Point::new((a + len).min(1039.0), off)]);
+        }
+    }
+    let (start, end) = (Point::new(100.0, 165.0), Point::new(900.0, 835.0));
+    let run = |reopen| {
+        let mut router = Router::new(WorkBudget::default(), 8.0);
+        router.reopen = reopen;
+        let path = router.search(&space, Some(EdgeId(0)), space.region, start, end, None, None).unwrap();
+        assert!(space.clear(EdgeId(0), space.committed_len(), &path), "{path:?}");
+        (router.expanded, router.work.peak_grid_vertices)
+    };
+    let (open, closed) = (run(true), run(false));
+    assert!(open.1 > 10_000, "a greedy search: {open:?}");
+    assert!(closed.0 < open.0, "{closed:?} against {open:?}");
+}

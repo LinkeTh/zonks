@@ -1491,6 +1491,98 @@ fn a_layering_over_the_vertex_budget_falls_back_to_the_dense_one() {
     let error = layout(request).expect_err("no layout within the budget");
     assert_eq!(code(&error), "SearchExhausted/search-state-cap");
 }
+/// Lane-mode seed 1010 (labeled loops, two on one side): a loop label
+/// left to the shelf stays in its lane, past the lane's end along the
+/// flow, so the loop never leaves its lane (`blocked-terminal` otherwise).
+#[test]
+fn a_shelved_loop_label_stays_in_its_lane() {
+    let (mut g, mut o, budget) = generate(1010);
+    if std::env::var("FUZZ_LANES").is_err() {
+        add_lanes(1010, &mut g, &mut o);
+    }
+    let mut request = LayoutRequest::new(&g, &o);
+    request.budget = budget;
+    request.budget.retry_relaxed = false;
+    let r = layout(request).expect("a layout on the first attempt");
+    validate::scene(&g, &o, &r.scene).unwrap();
+}
+/// Lays out lane-mode `seed` (lanes added outside `FUZZ_LANES`) and
+/// validates the scene.
+fn lane_seed_lays_out(seed: u64) {
+    let (mut g, mut o, budget) = generate(seed);
+    if std::env::var("FUZZ_LANES").is_err() {
+        add_lanes(seed, &mut g, &mut o);
+    }
+    let mut request = LayoutRequest::new(&g, &o);
+    request.budget = budget;
+    let r = layout(request).unwrap_or_else(|e| panic!("seed {seed}: {e}"));
+    validate::scene(&g, &o, &r.scene).unwrap();
+}
+/// Lane-mode seeds 3569 and 4238 (five labeled loops on one node): a loop
+/// label on the lane's shelf keeps room around it inside the lane for its
+/// loop's carrier and return (`blocked-terminal` otherwise).
+#[test]
+fn a_lane_shelf_keeps_room_for_its_loop() {
+    lane_seed_lays_out(3569);
+    lane_seed_lays_out(4238);
+}
+/// Lane-mode seed 658: a repair turns a closed group's portals onto its
+/// sides; the lane keeps their stubs and a track beside them inside, as
+/// it does a loop's (`no-visibility-path` otherwise: the stubs lay
+/// outside the lane, past its padding).
+#[test]
+fn a_side_portal_keeps_its_stub_in_the_lane() {
+    lane_seed_lays_out(658);
+}
+/// Shared-layer seeds 2403 and 3823, lane-mode seeds 3823 and 5629: a loop
+/// label beside a member goes to the shelf when the open owner's box,
+/// grown over it (past its title band), or a box around that would take
+/// in an item or another box (`node-overlap`, `label-group` otherwise;
+/// lane seed 5629 then lays out in the relaxed retry, as in plain mode).
+#[test]
+fn a_box_grows_over_a_loop_label_only_where_it_covers_nothing() {
+    for seed in [2403, 3823] {
+        let (g, mut o, budget) = generate(seed);
+        o.nested_groups = false;
+        let mut request = LayoutRequest::new(&g, &o);
+        request.budget = budget;
+        request.budget.retry_relaxed = false;
+        let r = layout(request).unwrap_or_else(|e| panic!("seed {seed}: {e}"));
+        validate::scene(&g, &o, &r.scene).unwrap();
+    }
+    lane_seed_lays_out(3823);
+    lane_seed_lays_out(5629);
+}
+/// Lane-mode seed 1092 (lanes padded below a clearance): a member keeps a
+/// clearance inside a border its lane shares, so a stub docking at its
+/// corner keeps one from the member across the border (`route-node`
+/// otherwise).
+#[test]
+fn a_member_keeps_a_clearance_from_a_shared_lane_border() {
+    lane_seed_lays_out(1092);
+}
+/// Lane-mode seed 7567: a labeled connector inside a group in a lane,
+/// owned by that group's scope, keeps its label outside the groups of that
+/// scope (`label-group` otherwise: only the layout's own scope has lanes
+/// to put such a label in).
+#[test]
+fn a_label_in_a_lanes_group_stays_outside_its_groups() {
+    lane_seed_lays_out(7567);
+}
+/// Lane-mode seed 3223: a loop label beside a member grows its open
+/// owner's box; the box around it grows over it with its title at the top
+/// (`title-overlap` otherwise).
+#[test]
+fn a_box_around_a_grown_box_keeps_its_title_clear() {
+    lane_seed_lays_out(3223);
+}
+/// Lane-mode seed 4034: a loop label beside a member grows its open
+/// owner's box and the boxes around it; none of those may take in a label
+/// placed outside it either (`label-group` otherwise).
+#[test]
+fn a_grown_box_takes_in_no_outside_label() {
+    lane_seed_lays_out(4034);
+}
 /// Seed 1044: a short side's wide arrowhead (9.7 px across a 2.3 px tall
 /// node) reaches past the node's corner; the loop label beside the side
 /// across clears it too (`marker-label` otherwise).
@@ -1532,6 +1624,25 @@ fn authored_cells_grow_crowded_nodes() {
 #[test]
 fn authored_cells_repairs_widen_stacked_gaps() {
     for seed in [35, 264, 353] {
+        let (mut g, mut o, budget) = generate(seed);
+        if std::env::var("FUZZ_CELLS").is_err() {
+            add_cells(seed, &mut g, &mut o);
+        }
+        let mut request = LayoutRequest::new(&g, &o);
+        request.budget = budget;
+        let r = layout(request).unwrap_or_else(|e| panic!("seed {seed}: {e:?}"));
+        validate::scene(&g, &o, &r.scene).unwrap_or_else(|e| panic!("seed {seed}: {e:?}"));
+    }
+}
+
+/// `FUZZ_CELLS` seeds 58, 125, 545, 564, 818, 928, 1432 and 1645 (authored
+/// cells, several portals on one group side): a group as wide as its title
+/// left its top side a few pixels beside the title, so its portals docked on
+/// one point, through each other's arrowheads or tracks. Authored groups
+/// grow each portal side as derived tracks do (`grid::port_room`).
+#[test]
+fn authored_cells_grow_group_sides_for_their_portals() {
+    for seed in [58, 125, 545, 564, 818, 928, 1432, 1645] {
         let (mut g, mut o, budget) = generate(seed);
         if std::env::var("FUZZ_CELLS").is_err() {
             add_cells(seed, &mut g, &mut o);

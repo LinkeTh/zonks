@@ -3,9 +3,9 @@
 //! boxes, popups and the static definitions, drawn into [`Dom`].
 use super::conf::{Conf, FontConf};
 use crate::output::dom::{Dom, NodeId, num};
-use crate::output::svg_text::TextLabel;
+use crate::output::svg_text::{Paint, TextLabel};
 use crate::text::fonts::FontBook;
-use crate::text::measure::{LineHeight, TextStyle, normal_line_spacing, split_line_breaks};
+use crate::text::measure::{HtmlBlock, HtmlLine, LineHeight, TextStyle, html_blocks_text, html_text_label, normal_line_spacing, split_line_breaks};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Map, Value};
 use std::cell::RefCell;
@@ -26,6 +26,18 @@ pub(crate) const GLYPH_BAND_HEIGHT: f64 = 44.0;
 const GLYPH_LABEL_GAP: f64 = 6.0;
 const LABEL_LIFELINE_GAP: f64 = 6.0;
 const ZERO_WIDTH_SPACE: &str = "\u{200b}";
+/// A browser's default `body` `font-size`, where `calculateMathMLDimensions`
+/// measures formulas.
+const BODY_FONT_SIZE: f64 = 16.0;
+
+/// Whether [`Draw::math`] lays `text` out: a formula, each line between
+/// line breaks a `math::row` or text without markup or `$$`.
+pub(crate) fn math_supported(text: &str) -> bool {
+    text.contains("$$")
+        && split_line_breaks(text)
+            .iter()
+            .all(|row| crate::math::row::supported(row) || !row.contains(['<', '&']) && !row.contains("$$"))
+}
 
 /// `actorStackHeight(textHeight)`.
 pub(crate) fn actor_stack_height(text_height: f64) -> f64 {
@@ -124,8 +136,9 @@ pub(crate) struct Draw<'a> {
     pub(crate) book: &'a FontBook<'a>,
     /// This render's measurements, so each text is measured once per font.
     pub(crate) dims_memo: RefCell<HashMap<DimsKey, (f64, f64, f64)>>,
-    /// This render's KaTeX labels, by text.
-    pub(crate) math_memo: RefCell<HashMap<String, TextLabel>>,
+    /// This render's KaTeX labels, by text, font size (its bits) and
+    /// whether text lines wrap.
+    pub(crate) math_memo: RefCell<HashMap<(String, u64, bool), TextLabel>>,
     pub(crate) id: String,
     /// The lifelines drawn so far, less one (Mermaid's `actorCnt`).
     pub(crate) actor_cnt: i64,
@@ -187,34 +200,116 @@ impl Draw<'_> {
     /// out in the diagram root's font (`line-height: normal`), or `None` for
     /// text outside the native subset (drawn as its raw text).
     pub(crate) fn math(&self, text: &str) -> Result<Option<TextLabel>> {
-        if !crate::math::row::supported(text) {
-            return Ok(None);
-        }
-        if let Some(label) = self.math_memo.borrow().get(text) {
-            return Ok(Some(label.clone()));
-        }
-        let vars = &self.conf.theme_variables;
-        let root = vars.get("fontFamily").and_then(Value::as_str).context("sequence text without a family")?;
-        let family = root.split(';').next().unwrap_or(root);
         // The root's `font-size` (`themeVariables.fontSize`).
-        let size = match vars.get("fontSize") {
+        let size = match self.conf.theme_variables.get("fontSize") {
             Some(Value::Number(n)) => n.as_f64(),
             Some(Value::String(s)) => s.trim().trim_end_matches("px").parse().ok(),
             _ => None,
         }
         .filter(|v: &f64| v.is_finite() && *v > 0.0)
-        .unwrap_or(16.0);
+        .unwrap_or(BODY_FONT_SIZE);
+        // The `foreignObject` starts 0 wide: its `fit-content` box takes the
+        // min-content width, text lines wrapping at every word that fits no more.
+        self.math_at(text, size, true)
+    }
+
+    /// [`Self::math`] at `size` px, text lines wrapped to the min-content
+    /// width when `wrap`. `renderKatexSanitized` makes each line (between
+    /// line breaks) a `div`: a centred flex row with a formula, else left
+    /// aligned text; the lines stack.
+    fn math_at(&self, text: &str, size: f64, wrap: bool) -> Result<Option<TextLabel>> {
+        if !math_supported(text) {
+            return Ok(None);
+        }
+        let key = (text.to_owned(), size.to_bits(), wrap);
+        if let Some(label) = self.math_memo.borrow().get(&key) {
+            return Ok(Some(label.clone()));
+        }
+        let root = self
+            .conf
+            .theme_variables
+            .get("fontFamily")
+            .and_then(Value::as_str)
+            .context("sequence text without a family")?;
+        let family = root.split(';').next().unwrap_or(root);
         let fonts = |style: TextStyle| self.book.font(family, style.weight(), style.italic, size);
         let line = LineHeight::Px(normal_line_spacing(self.book, fonts(TextStyle::default())?)?);
-        let (_, label) = crate::math::row::label(self.book, &fonts, family, text, TextStyle::default(), line, 0.0)?.context("a math label")?;
-        self.math_memo.borrow_mut().insert(text.to_owned(), label.clone());
+        let text_label = |row: &str, max_width: f64| -> Result<TextLabel> {
+            let row = row.split_ascii_whitespace().collect::<Vec<_>>().join(" ");
+            let runs: Vec<_> = (!row.is_empty()).then(|| (row, TextStyle::default())).into_iter().collect();
+            let block = HtmlBlock {
+                lines: vec![HtmlLine {
+                    paints: vec![Paint::default(); runs.len()],
+                    runs,
+                }],
+                line_height: line,
+                margin_top: 0.0,
+                margin_bottom: 0.0,
+                paint: Paint::default(),
+            };
+            let (measured, lines) = html_blocks_text(self.book, &fonts, &[block], max_width, 0.0)?;
+            html_text_label(self.book, &fonts, lines, measured, family)
+        };
+        let rows = split_line_breaks(text);
+        let mut parts = vec![];
+        for row in &rows {
+            parts.push(if row.contains("$$") {
+                let label = crate::math::row::label(self.book, &fonts, family, row, TextStyle::default(), line, 0.0)?;
+                Some(label.context("a math label")?.1)
+            } else {
+                None
+            });
+        }
+        // The widest formula row or word.
+        let mut min_content: f64 = 0.0;
+        for (row, part) in rows.iter().zip(&parts) {
+            min_content = min_content.max(match part {
+                Some(label) => label.width,
+                None => text_label(row, 0.0)?.width,
+            });
+        }
+        let max_width = if wrap { min_content } else { f64::INFINITY };
+        let parts = rows
+            .iter()
+            .zip(parts)
+            .map(|(row, part)| Ok((part.is_none(), part.map_or_else(|| text_label(row, max_width), Ok)?)))
+            .collect::<Result<Vec<_>>>()?;
+        let width = parts.iter().map(|(_, p)| p.width).fold(0.0, f64::max);
+        let base = parts
+            .iter()
+            .find(|(_, p)| !p.lines.is_empty())
+            .map_or_else(|| parts[0].1.clone(), |(_, p)| p.clone());
+        let mut label = TextLabel {
+            width,
+            height: 0.0,
+            lines: vec![],
+            marks: vec![],
+            fills: vec![],
+            ..base
+        };
+        for (is_text, part) in parts {
+            let y = label.height;
+            label.lines.extend(part.lines.into_iter().map(|mut l| {
+                l.baseline += y;
+                // A centred line as wide as the box starts at its left edge.
+                if is_text {
+                    l.width = width;
+                }
+                l
+            }));
+            let dx = (width - part.width) / 2.0;
+            label.marks.extend(part.marks.iter().map(|m| m.translated(dx, y)));
+            label.height += part.height;
+        }
+        self.math_memo.borrow_mut().insert(key, label.clone());
         Ok(Some(label))
     }
 
     /// `calculateMathMLDimensions` (the `div`'s whole-pixel client size) for
-    /// KaTeX text, else [`Self::dims`].
+    /// KaTeX text, else [`Self::dims`]. That `div` sits in the page's `body`,
+    /// not the diagram, so the formula takes the browser's default size.
     pub(crate) fn label_dims(&self, text: &str, font: &FontConf) -> Result<(f64, f64, f64)> {
-        Ok(match self.math(text)? {
+        Ok(match self.math_at(text, BODY_FONT_SIZE, false)? {
             Some(label) => (label.width.round(), label.height.round(), label.height.round()),
             None => self.dims(text, font)?,
         })
@@ -422,10 +517,11 @@ impl Draw<'_> {
     /// description.
     #[expect(clippy::too_many_arguments)]
     fn text_candidate(&mut self, content: &str, g: NodeId, x: f64, y: f64, width: f64, height: f64, class: &str) -> Result<()> {
-        // `byKatex`: the formula centred in the box at its whole-pixel size.
+        // `byKatex`: a `foreignObject` of the formula's `body` size centred
+        // in the box, the formula at the diagram's size centred across its top.
         if let Some(label) = self.math(content)? {
-            let (w, h) = (label.width.round(), label.height.round());
-            return self.draw_math(g, &label, x + width / 2.0 - w / 2.0, y + height / 2.0 - h / 2.0);
+            let (_, h, _) = self.label_dims(content, &self.conf.actor_font)?;
+            return self.draw_math(g, &label, x + width / 2.0 - label.width / 2.0, y + height / 2.0 - h / 2.0);
         }
         self.by_tspan(content, g, x, y, width, height, class)
     }

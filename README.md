@@ -28,7 +28,7 @@ out by zonks' own layout engine, [zonks-flow](https://github.com/LinkeTh/zonks/b
 [IDE plugin](https://plugins.jetbrains.com/plugin/36656-zonks-mermaid) ·
 [Changelog](https://github.com/LinkeTh/zonks/blob/main/CHANGELOG.md)
 
-> **Alpha (0.2.2).** Expect bugs. Output, the library API and the command line may still change.
+> **Alpha (0.2.3).** Expect bugs. Output, the library API and the command line may still change.
 
 ## Install
 
@@ -43,7 +43,7 @@ The library:
 
 ```toml
 [dependencies]
-zonks = "0.2.2"
+zonks = "0.2.3"
 ```
 
 JavaScript hosts (browsers, Web Workers, Node): `npm install @zonks/wasm`.
@@ -117,7 +117,7 @@ It works offline: the WebAssembly engine and its fonts are bundled. Install it f
 Flowchart (`graph`, `flowchart`, `flowchart-elk`), sequence, class, state, entity relationship, requirement, gantt,
 pie, git graph, user journey, timeline, mindmap, kanban, quadrant chart, XY chart, sankey, packet, block, C4,
 architecture, radar, treemap, tree view, railroad (plain, EBNF, ABNF, PEG), Venn, Wardley map, Cynefin, use case,
-agent flow, swimlane, event modeling, Ishikawa, ZenUML and `info`.
+agent flow, swimlane, event modeling, Ishikawa, ZenUML, `info` and `error`.
 
 Mermaid's layout names (`dagre`, `elk`, …) are accepted as aliases: graph families always use zonks-flow, mindmaps a
 tidy tree. Native themes are `zonks`, `yeti`, `nord`, `dracula`, `tokyo-night` and `catppuccin`, each with a `-dark`

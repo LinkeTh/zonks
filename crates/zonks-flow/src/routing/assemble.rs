@@ -406,6 +406,18 @@ pub(super) fn routes(
                         (false, true) => Some(false),
                         _ => None,
                     },
+                    // A grid's target probe proved an item's stub enclosed:
+                    // room around the items, not at a border of the source
+                    // (a labeled route's searches also end at its carrier).
+                    // The layered layout keeps its repairs.
+                    LayoutError::SearchExhausted(d)
+                        if d.code == crate::route::PROBE_UNREACHABLE
+                            && label.is_none()
+                            && matches!(segment.target, Terminal::Item(_))
+                            && cx.request.options.placement != Placement::Layered =>
+                    {
+                        Some(false)
+                    }
                     _ => None,
                 };
                 with_edge(error, edge.edge, segment.scope, super::failure_target(cx, segment, end))

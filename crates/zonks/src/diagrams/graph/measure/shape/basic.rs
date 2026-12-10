@@ -186,12 +186,13 @@ impl Measure<'_> {
 
     /// `circle | doublecircle`.
     pub(super) fn circle(&self, input: &ShapeInput<'_>, state: &mut ShapeState) -> Result<(Outline, Painted)> {
-        let ShapeInput { handler, bw, bh, .. } = *input;
+        let ShapeInput { handler, bw, bh, pw, .. } = *input;
         let ShapeState { bounds, .. } = state;
         let label_radius = (bw * bw + bh * bh).sqrt() / 2.0;
-        // doublecircle: innerRadius = labelRadius + labelPadding,
-        // outerRadius = innerRadius + gap (in that order).
-        let inner = label_radius + 16.0;
+        // doublecircle: innerRadius = (node.width ? node.width / 2 :
+        // labelRadius) + labelPadding, outerRadius = innerRadius + gap
+        // (in that order); circle ignores a set size.
+        let inner = if number_truthy(pw) { pw / 2.0 } else { label_radius } + 16.0;
         let radius = if handler == "circle" { label_radius + 16.0 } else { inner + 12.0 };
         bounds.rect(-radius, -radius, 2.0 * radius, 2.0 * radius);
         let painted = if handler == "circle" {

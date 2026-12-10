@@ -7,6 +7,7 @@ mod layout;
 mod parser;
 
 use crate::config::js::number_truthy;
+use crate::output::dom::bbox::{grow, rect};
 use crate::svg::Bounds as Rect;
 use crate::svg::{common::number as n, escape as e};
 use crate::text::d3_format::Format;
@@ -15,6 +16,7 @@ use db::{class_defs, items};
 use draw::Draw;
 use layout::{hierarchy, layout};
 use serde_json::Value;
+use std::fmt::Write;
 
 const DEFAULT_INNER_PADDING: f64 = 10.0;
 const SECTION_INNER_PADDING: f64 = 10.0;
@@ -56,13 +58,7 @@ struct HNode {
 pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfig, fonts: &crate::fonts::RenderFonts) -> Result<String> {
     let cfg = &config.resolved.config;
     let db = parser::parse_db_with(&*config.code_for(source)?, cfg)?;
-    for (field, text) in [
-        ("title statements", &db.common.title),
-        ("accTitle statements", &db.common.acc_title),
-        ("accDescr statements", &db.common.acc_description),
-    ] {
-        ensure!(text.is_empty(), "treemap {field} are not implemented");
-    }
+    let common = db.common.clone();
     let classes = class_defs(&db)?;
     let (items, roots) = items(db.root)?;
     let mut h = hierarchy(&items, &roots);
@@ -141,7 +137,6 @@ pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfi
             walk.extend(h[i].children.iter().rev());
         }
     }
-    ensure!(!leaves.contains(&0), "treemaps without items are not implemented");
     let mut bounds: Option<Rect> = None;
     // Section attributes, each evaluated over all sections in turn.
     let fills: Vec<String> = branches.iter().map(|&i| fill_scale.get(name(i))).collect();
@@ -150,13 +145,43 @@ pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfi
         .iter()
         .map(|&i| if h[i].depth == 0 { String::new() } else { label_scale.get(name(i)) })
         .collect();
-    let mut body = String::from("<g transform=\"translate(0, 0)\" class=\"treemapContainer\">");
-    body.push_str(&draw.sections(&branches, &fills, &peers, &section_labels, &mut bounds)?);
+    // The title above a container moved down by its 30px.
+    let title_height = if common.title.is_empty() { 0.0 } else { 30.0 };
+    let mut body = String::new();
+    if title_height > 0.0 {
+        let size = match theme.pointer("/treemap/titleFontSize") {
+            None => 14.0,
+            Some(v) => v
+                .as_str()
+                .filter(|s| s.ends_with("px"))
+                .and_then(|_| super::px_size(Some(v)))
+                .context("treemap title font sizes other than px are not implemented")?,
+        };
+        let font = book.font_or_standard(&family, 400, false, size)?;
+        let shift = crate::text::measure::dominant_baseline_shift(book, font, "middle")?;
+        let b = crate::text::measure::svg_text_box_at(book, &[(font, common.title.clone())], title_height / 2.0 + shift)?;
+        if b.width > 0.0 {
+            grow(&mut bounds, rect(width / 2.0 + b.x, b.y, b.width, b.height));
+        }
+        write!(
+            body,
+            "<text x=\"{}\" y=\"{}\" class=\"treemapTitle\" text-anchor=\"middle\" dominant-baseline=\"middle\">{}</text>",
+            n(width / 2.0),
+            n(title_height / 2.0),
+            e(&common.title)
+        )?;
+    }
+    write!(body, "<g transform=\"translate(0, {})\" class=\"treemapContainer\">", n(title_height))?;
+    let mut drawn: Option<Rect> = None;
+    body.push_str(&draw.sections(&branches, &fills, &peers, &section_labels, &mut drawn)?);
     let complex = leaves.len() > 20;
     let leaf_fills: Vec<String> = leaves.iter().map(|&i| fill_scale.get(name(h[i].parent.unwrap_or(i)))).collect();
     let leaf_labels: Vec<String> = leaves.iter().map(|&i| label_scale.get(name(i))).collect();
-    draw.leaves(&mut body, &leaves, &leaf_fills, &leaf_labels, complex, &mut bounds)?;
+    draw.leaves(&mut body, &leaves, &leaf_fills, &leaf_labels, complex, &mut drawn)?;
     body.push_str("</g>");
+    if let Some(d) = drawn {
+        grow(&mut bounds, rect(d.x, d.y + title_height, d.w, d.h));
+    }
     // `setupViewPortForSVG(svg, diagramPadding, 'flowchart', useMaxWidth)`.
     let b = bounds.context("treemaps without visible boxes are not implemented")?;
     let (vw, vh) = (b.w + diagram_padding * 2.0, b.h + diagram_padding * 2.0);
@@ -175,8 +200,19 @@ pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfi
         .collect();
     let stylesheet = config.resolved.stylesheet_with(id, &class_defs)?;
     let attrs = crate::svg::common::id_attributes(id)?;
+    // `addSVGa11yTitleDescription`.
+    let mut a11y_attrs = String::new();
+    let mut a11y = String::new();
+    if !common.acc_title.is_empty() {
+        write!(a11y_attrs, " aria-labelledby=\"chart-title-{id}\"")?;
+        write!(a11y, "<title id=\"chart-title-{id}\">{}</title>", e(&common.acc_title))?;
+    }
+    if !common.acc_description.is_empty() {
+        write!(a11y_attrs, " aria-describedby=\"chart-desc-{id}\"")?;
+        write!(a11y, "<desc id=\"chart-desc-{id}\">{}</desc>", e(&common.acc_description))?;
+    }
     Ok(format!(
-        "<svg{attrs} {sizing} xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"{} {} {} {}\" class=\"flowchart\" role=\"graphics-document document\" aria-roledescription=\"treemap\"><style>{}</style><g></g>{body}</svg>",
+        "<svg{attrs} {sizing} xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"{} {} {} {}\" class=\"flowchart\" role=\"graphics-document document\" aria-roledescription=\"treemap\"{a11y_attrs}>{a11y}<style>{}</style><g></g>{body}</svg>",
         n(b.x - diagram_padding),
         n(b.y - diagram_padding),
         n(vw),

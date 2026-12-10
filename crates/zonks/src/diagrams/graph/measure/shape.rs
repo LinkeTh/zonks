@@ -13,6 +13,7 @@ use serde_json::Value;
 mod basic;
 mod block;
 mod bpmn;
+mod device;
 mod icon;
 pub(crate) use icon::append_icon_svg;
 mod mindmap;
@@ -183,6 +184,8 @@ impl Measure<'_> {
             // These handlers do not call `styles2String`: the label takes
             // `node.labelStyle` and the rect `node.style`.
             ("composite", Some(p)) => (p.label_style.clone(), p.style.clone()),
+            // Flowchart vertices carry neither (their styles are `cssStyles`).
+            ("composite", None) => (String::new(), String::new()),
             ("block_arrow", Some(p)) => (p.label_style.clone(), String::new()),
             _ => styles_to_strings(node),
         };
@@ -322,6 +325,10 @@ impl Measure<'_> {
             "bpmnActivity" => self.bpmn_activity(input, state)?,
             "bpmnDataObject" | "bpmnDataStore" => self.bpmn_data(input, state)?,
             "bpmnAnnotation" => self.bpmn_annotation(input, state)?,
+            "consoleWindow" | "browser" => self.device_window(input, state)?,
+            "bucket" => self.bucket(input, state)?,
+            // `drawRect` without `labelPaddingX`/`labelPaddingY`.
+            "state" => bail!("the state shape outside state diagrams (where Mermaid writes NaN sizes) is not implemented"),
             shape => bail!("shape {shape} is not implemented"),
         })
     }
@@ -357,6 +364,7 @@ fn check_preset(handler: &str, preset: Option<&Preset>, (pw, ph): (f64, f64)) ->
                     | "inv_trapezoid"
                     | "rect_left_inv_arrow"
                     | "circle"
+                    | "doublecircle"
                     | "stadium"
                     | "subroutine"
                     | "composite"

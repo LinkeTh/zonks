@@ -64,6 +64,35 @@ impl Text<'_> {
     }
 }
 
+/// `drawEdges`' turn of an edge label: none between horizontal sides, -90°
+/// between vertical ones, `-x * y * 45`° between a horizontal and a vertical
+/// side (`getArchitectureDirectionXYFactors`: x is 1 with an `L` side, y is 1
+/// with a `T` side, else -1).
+pub(in crate::diagrams::architecture) struct Turn {
+    pub(super) degrees: i32,
+    pub(super) cos: f64,
+    pub(super) sin: f64,
+}
+
+impl Turn {
+    pub(super) fn of(edge: &crate::diagrams::architecture::db::Edge) -> Self {
+        use std::f64::consts::FRAC_1_SQRT_2 as H;
+        let (degrees, cos, sin) = match (edge.lhs_dir.x(), edge.rhs_dir.x()) {
+            (true, true) => (0, 1.0, 0.0),
+            (false, false) => (-90, 0.0, -1.0),
+            _ => {
+                let has = |d| edge.lhs_dir == d || edge.rhs_dir == d;
+                if has(Dir::L) == has(Dir::T) { (-45, H, -H) } else { (45, H, H) }
+            }
+        };
+        Self { degrees, cos, sin }
+    }
+    /// A diagonal label sits on its alphabetic baseline (`dominant-baseline: auto`).
+    pub(super) fn baseline(&self) -> &'static str {
+        if self.degrees % 90 == 0 { "middle" } else { "auto" }
+    }
+}
+
 /// The side the segment leaves the dock towards. A connector to a child
 /// reaches its ancestor's border from inside, so its arrow points out of the
 /// group even though one coming from outside at the same dock points in.

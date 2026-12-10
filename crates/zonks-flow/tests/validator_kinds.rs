@@ -4,13 +4,10 @@
 use zonks_flow::*;
 
 /// Two sibling groups without padding, each with a 40x40 node; a loop on
-/// the first node with a 20x200 label and an edge to the second node: the
-/// first group grows around the label (`node-overlap`).
-fn crowded_siblings() -> MeasuredGraph {
-    crowded_siblings_with(200.0, 0.0)
-}
-
-/// [`crowded_siblings`] with a `label`-high loop label and `padding`.
+/// the first node with a 20 wide label and an edge to the second node: with
+/// shared layers the first group would grow around the label over its
+/// sibling (`node-overlap`), so the label goes to the shelf. Here with a
+/// `label`-high loop label and `padding`.
 fn crowded_siblings_with(label: f64, padding: f64) -> MeasuredGraph {
     let mut g = MeasuredGraph::default();
     for i in 0..2 {
@@ -85,7 +82,8 @@ fn outcome(g: &MeasuredGraph, nested_groups: bool) -> String {
         component_spacing: 48.0,
         ..Default::default()
     };
-    match layout(LayoutRequest::new(g, &options)) {
+    // A release build returns the assembled scene unchecked: check it here.
+    match layout(LayoutRequest::new(g, &options)).and_then(|r| validate::scene(g, &options, &r.scene).map(|()| r)) {
         Ok(r) => {
             let relaxed = r.diagnostics.iter().any(|d| d.code == "budget-relaxed");
             format!("ok{}", if relaxed { "(relaxed)" } else { "" })
@@ -116,12 +114,10 @@ fn kind(e: &LayoutError) -> &'static str {
 }
 
 /// The scenes' first failures in both modes, as explicit geometry failures
-/// (also in debug builds, without an engine invariant panic); nested, the
-/// crowded siblings are closed groups and lay out.
+/// (also in debug builds, without an engine invariant panic).
 #[test]
 fn valid_inputs_fail_as_input_limits() {
     for (name, g, shared, nested) in [
-        ("crowded_siblings", crowded_siblings(), "InvalidGeometry/node-overlap", "ok"),
         (
             "hair_thin_label",
             hair_thin_label(),
@@ -129,16 +125,20 @@ fn valid_inputs_fail_as_input_limits() {
             "InvalidGeometry/label-carrier",
         ),
         ("dust_nodes", dust_nodes(), "InvalidGeometry/docking", "InvalidGeometry/docking"),
-        // A 228 high loop label also lands a transit portal on a group end
-        // (`transit-endpoint`).
-        (
-            "crowded_siblings 228",
-            crowded_siblings_with(228.0, 0.0),
-            "InvalidGeometry/node-overlap",
-            "ok",
-        ),
     ] {
         assert_eq!(outcome(&g, false), shared, "{name} shared");
         assert_eq!(outcome(&g, true), nested, "{name} nested");
+    }
+}
+
+/// The crowded siblings, once an input limit with shared layers, lay out
+/// in both modes (a 228 high loop label once also landed a transit portal
+/// on a group end, `transit-endpoint`).
+#[test]
+fn crowded_siblings_lay_out() {
+    for label in [200.0, 228.0] {
+        let g = crowded_siblings_with(label, 0.0);
+        assert_eq!(outcome(&g, false), "ok", "{label} shared");
+        assert_eq!(outcome(&g, true), "ok", "{label} nested");
     }
 }

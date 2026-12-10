@@ -16,8 +16,15 @@ pub enum WarningKind {
     /// A setting value zonks does not reproduce; a stand-in is used
     /// (`securityLevel: sandbox` renders as `strict`).
     UnsupportedSetting,
-    /// Label markup drawn as its raw text (KaTeX in sequence diagrams).
+    /// Label markup drawn as its raw text (KaTeX in sequence diagrams) or a
+    /// label attribute the layout ignores (`dir="rtl"`, `lang`).
     UnsupportedMarkup,
+    /// A label style property the layout does not measure (`letter-spacing`);
+    /// the label is laid out without it.
+    UnsupportedStyle,
+    /// Text white space a family collapses or draws as spaces where
+    /// Mermaid keeps it (git graph, pie, Ishikawa, timeline, tree view).
+    CollapsedWhiteSpace,
     /// A front-matter title the diagram family does not draw.
     IgnoredTitle,
     /// A configuration key the layout does not read (`grid.*`).
@@ -30,13 +37,16 @@ pub enum WarningKind {
 
 impl WarningKind {
     /// The kind's stable code (`invalid-setting`, `unsupported-setting`,
-    /// `unsupported-markup`, `ignored-title`, `unknown-key`,
+    /// `unsupported-markup`, `unsupported-style`, `collapsed-white-space`,
+    /// `ignored-title`, `unknown-key`,
     /// `unknown-target`, `extra-entry`).
     pub fn as_str(self) -> &'static str {
         match self {
             WarningKind::InvalidSetting => "invalid-setting",
             WarningKind::UnsupportedSetting => "unsupported-setting",
             WarningKind::UnsupportedMarkup => "unsupported-markup",
+            WarningKind::UnsupportedStyle => "unsupported-style",
+            WarningKind::CollapsedWhiteSpace => "collapsed-white-space",
             WarningKind::IgnoredTitle => "ignored-title",
             WarningKind::UnknownKey => "unknown-key",
             WarningKind::UnknownTarget => "unknown-target",
@@ -80,18 +90,42 @@ std::thread_local! {
 /// Records a warning for the render on this thread (once per kind and
 /// message); outside a render it is dropped.
 pub(crate) fn warn(kind: WarningKind, message: impl Into<String>) {
+    warn_at(kind, message, None);
+}
+
+/// [`warn`] at a source position.
+pub(crate) fn warn_at(kind: WarningKind, message: impl Into<String>, location: Option<Location>) {
     SINK.with_borrow_mut(|sink| {
         if let Some(list) = sink {
             let warning = Warning {
                 kind,
                 message: message.into(),
-                location: None,
+                location,
             };
             if !list.contains(&warning) {
                 list.push(warning);
             }
         }
     });
+}
+
+/// Warns `collapsed-white-space` when `family`'s text holds tabs or line
+/// breaks it draws as spaces where Mermaid keeps them (`white-space: pre`).
+/// Elsewhere SVG text collapses white space in Mermaid as well.
+pub(crate) fn warn_collapsed(family: &str, text: &str) {
+    if text.contains(['\t', '\n', '\r']) {
+        warn(
+            WarningKind::CollapsedWhiteSpace,
+            format!("{family} text draws tabs and line breaks as spaces"),
+        );
+    }
+}
+
+/// The position of offset `at` of the normalized source (whose lines are
+/// the source's).
+pub(crate) fn position(normalized: &str, at: usize) -> Location {
+    let (line, column) = crate::diagnostics::line_column(normalized, at);
+    Location { line, column }
 }
 
 /// Runs `f` collecting its warnings; the thread's previous collection is

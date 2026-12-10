@@ -223,16 +223,13 @@ impl Renderer {
         self.session.last_render_work() as f64
     }
 
-    /// The last render's warnings as `{kind, message, line?, column?}`
-    /// objects (`kind`: [`zonks::WarningKind::as_str`]).
+    /// The last render's warnings as `{kind, message, location}` objects
+    /// (`kind`: [`zonks::WarningKind::as_str`]; `location` as errors', or
+    /// `null`).
     pub fn last_render_warnings(&self) -> Value {
         let warnings = self.session.warnings().iter().map(|w| {
-            let mut object = json!({ "kind": w.kind.as_str(), "message": w.message });
-            if let Some(at) = w.location {
-                object["line"] = at.line.into();
-                object["column"] = at.column.into();
-            }
-            object
+            let location = w.location.map(|l| json!({ "line": l.line, "column": l.column }));
+            json!({ "kind": w.kind.as_str(), "message": w.message, "location": location })
         });
         Value::Array(warnings.collect())
     }
@@ -487,6 +484,7 @@ mod tests {
         let titled = "---\ntitle: T\n---\nmindmap\n  root\n";
         renderer.render(titled, options(""), || NOW).unwrap();
         assert_eq!(renderer.last_render_warnings()[0]["kind"], "ignored-title");
+        assert_eq!(renderer.last_render_warnings()[0]["location"], json!({ "line": 2, "column": 1 }));
     }
 
     #[test]

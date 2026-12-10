@@ -57,17 +57,16 @@ pub(super) fn layout(db: &Db, conf: &Conf, painter: &Painter<'_>, services: &[Se
     let service = indexed(services, db.nodes.len(), |s| s.index);
     let parent = |i: usize| db.nodes[i].parent.as_deref().and_then(group_of);
     let mut graph = flow::MeasuredGraph::default();
-    // Groups: their icon and title as the title.
-    let mut title_offsets = vec![];
+    // Groups: their icon and title, measured from the group's corner (where
+    // `drawGroups` draws them), as the title.
     for (gi, g) in db.groups.iter().enumerate() {
         let mut group = flow::Group::new(gi as u32);
         group.parent = g.parent.as_deref().and_then(group_of).map(|p| flow::GroupId(p as u32));
         group.label = g.title.clone().unwrap_or_default();
         let (_, title) = painter.group_title(g, (0.0, 0.0), LABEL_WIDTH)?;
         let mut m = flow::GroupMeasurement::new(gi as u32);
-        m.title = title.map(|b| flow::Size::new(b.w, b.h));
+        m.title = title.map(|b| flow::Size::new(b.x + b.w, b.y + b.h));
         m.padding = flow::Insets::uniform(conf.padding / 2.0);
-        title_offsets.push(title.map_or((0.0, 0.0), |b| (b.x, b.y)));
         graph.add_group(group, m);
     }
     // Top and bottom docks clear the caption; the side docks meet the icon.
@@ -113,8 +112,14 @@ pub(super) fn layout(db: &Db, conf: &Conf, painter: &Painter<'_>, services: &[Se
             flow::Marker::default()
         }
     };
+    // Each edge's ends; loops stay out of the layout (`self_loop`).
+    let mut ends = vec![];
     for (k, e) in db.edges.iter().enumerate() {
         let mut edge = flow::Edge::new(k as u32, endpoint(node_of(&e.lhs)?, e.lhs_group), endpoint(node_of(&e.rhs)?, e.rhs_group));
+        ends.push((edge.source, edge.target));
+        if e.lhs == e.rhs {
+            continue;
+        }
         edge.source_side = Some(side(e.lhs_dir));
         edge.target_side = Some(side(e.rhs_dir));
         edge.label = e.title.clone();
@@ -123,7 +128,7 @@ pub(super) fn layout(db: &Db, conf: &Conf, painter: &Painter<'_>, services: &[Se
         m.target_marker = marker(e.rhs_into);
         m.label = match e.title.as_deref().filter(|t| !t.is_empty()) {
             Some(t) => {
-                let (_, b) = painter.upright_label_box(t)?;
+                let (_, b, _) = painter.label_box(e, t)?;
                 Some(flow::Size::new(b.w, b.h))
             }
             None => None,
@@ -166,24 +171,28 @@ pub(super) fn layout(db: &Db, conf: &Conf, painter: &Painter<'_>, services: &[Se
         .collect::<Result<Vec<_>>>()?;
     let groups = group_rects
         .iter()
-        .zip(&title_offsets)
-        .map(|(g, &(ox, oy))| {
+        .map(|g| {
             let rect = bounds(g.bounds);
             GroupBox {
                 rect,
-                title: g.title.map_or((rect.x, rect.y), |t| (t.x - ox, t.y - oy)),
+                title: g.title.map_or((rect.x, rect.y), |t| (t.x, t.y)),
                 title_width: LABEL_WIDTH,
             }
         })
         .collect();
     let mut edges = vec![];
     for (k, e) in db.edges.iter().enumerate() {
+        if e.lhs == e.rhs {
+            let i = node_of(&e.lhs)?;
+            edges.push(self_loop(e, nodes[i], service(i).map(|s| s.bounds), conf.icon_size));
+            continue;
+        }
         let route = route(k).with_context(|| format!("no route for the edge {}--{}", e.lhs, e.rhs))?;
         let mut points: Vec<(f64, f64)> = route.points.iter().map(|p| (p.x, p.y)).collect();
         ensure!(points.len() >= 2, "a degenerate route for {}--{}", e.lhs, e.rhs);
         // The invisible 1px junction is drawn as lines meeting at its center.
-        let edge = &graph.semantic.edges[k];
-        for (first, endpoint, side) in [(true, edge.source, e.lhs_dir), (false, edge.target, e.rhs_dir)] {
+        let (source, target) = ends[k];
+        for (first, endpoint, side) in [(true, source, e.lhs_dir), (false, target, e.rhs_dir)] {
             if let flow::Endpoint::Node(id) = endpoint
                 && db.nodes[id.0 as usize].kind == Kind::Junction
             {
@@ -193,12 +202,42 @@ pub(super) fn layout(db: &Db, conf: &Conf, painter: &Painter<'_>, services: &[Se
         let label = label(k).map(|l| l.bounds.center()).map_or(points[points.len() / 2], |c| (c.x, c.y));
         edges.push(EdgePath { points, label });
     }
-    record(db, &nodes, &group_rects, &edges, &graph.semantic.edges, scene);
+    record(db, &nodes, &group_rects, &edges, &ends, scene);
     Ok(Placement { nodes, groups, edges })
 }
 
+/// An edge from a node to itself as cytoscape leaves it to `drawEdges`:
+/// from the declared side's port to its loop's midpoint, up and left of the
+/// node, and back to the other port. A junction's ports are its center
+/// (Mermaid moves junction ends half an icon inwards).
+fn self_loop(e: &super::db::Edge, placed: Bounds, service: Option<Bounds>, size: f64) -> EdgePath {
+    let (cx, cy, half) = match service {
+        Some(b) => (placed.x - b.x + size / 2.0, placed.y - b.y + size / 2.0, size / 2.0),
+        None => (placed.x + placed.w / 2.0, placed.y + placed.h / 2.0, 0.0),
+    };
+    let port = |d: Dir| match d {
+        Dir::L => (cx - half, cy),
+        Dir::R => (cx + half, cy),
+        Dir::T => (cx, cy - half),
+        Dir::B => (cx, cy + half),
+    };
+    // cytoscape's loop midpoint: 0.7 of its 40px control-point step beyond the node's corner.
+    let mid = (cx - size / 2.0 - 28.0, cy - size / 2.0 - 28.0);
+    EdgePath {
+        points: vec![port(e.lhs_dir), mid, port(e.rhs_dir)],
+        label: mid,
+    }
+}
+
 /// Tooling: the drawn services and the laid-out boxes and routes.
-fn record(db: &Db, nodes: &[Bounds], groups: &[&flow::GroupPlacement], edges: &[EdgePath], endpoints: &[flow::Edge], scene: &flow::LayoutScene) {
+fn record(
+    db: &Db,
+    nodes: &[Bounds],
+    groups: &[&flow::GroupPlacement],
+    edges: &[EdgePath],
+    endpoints: &[(flow::Endpoint, flow::Endpoint)],
+    scene: &flow::LayoutScene,
+) {
     crate::inspect::record_graph(|| {
         let name = |end| match end {
             flow::Endpoint::Node(n) => &db.nodes[n.0 as usize].id,
@@ -236,8 +275,8 @@ fn record(db: &Db, nodes: &[Bounds], groups: &[&flow::GroupPlacement], edges: &[
                 .zip(endpoints)
                 .map(|(e, ends)| crate::inspect::Edge {
                     id: e.dom_id.clone(),
-                    start: name(ends.source).clone(),
-                    end: name(ends.target).clone(),
+                    start: name(ends.0).clone(),
+                    end: name(ends.1).clone(),
                     invisible: false,
                     has_label: e.title.as_ref().is_some_and(|t| !t.is_empty()),
                     minlen: None,
@@ -284,8 +323,8 @@ fn record(db: &Db, nodes: &[Bounds], groups: &[&flow::GroupPlacement], edges: &[
                 .zip(edges)
                 .map(|((k, e), path)| PlacedEdge {
                     points: path.points.clone(),
-                    from: Some(index(e.source)),
-                    to: Some(index(e.target)),
+                    from: Some(index(e.0)),
+                    to: Some(index(e.1)),
                     label: scene.labels.iter().find(|l| l.edge.0 == k as u32).map(|l| {
                         let c = l.bounds.center();
                         (c.x, c.y, l.bounds.width, l.bounds.height)

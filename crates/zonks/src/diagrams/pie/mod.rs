@@ -5,7 +5,7 @@ pub(crate) mod parser;
 
 use crate::output::dom::{Dom, num};
 use crate::text::fonts::FontBook;
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 use serde_json::Value;
 use std::f64::consts::{PI, TAU};
 use zonks_num::math as jsmath;
@@ -206,16 +206,19 @@ pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfi
         "bottom" => chart_height += total_legend_height,
         "left" => {
             chart_width += LEGEND_RECT_SIZE + LEGEND_SPACING + longest;
-            dom.attr(
-                pie,
-                "transform",
-                format!("translate({}, 0)", num(longest + LEGEND_RECT_SIZE + LEGEND_SPACING)),
-            );
+            // Without sections Mermaid writes `translate(-Infinity, 0)`, which browsers ignore.
+            if longest.is_finite() {
+                dom.attr(
+                    pie,
+                    "transform",
+                    format!("translate({}, 0)", num(longest + LEGEND_RECT_SIZE + LEGEND_SPACING)),
+                );
+            }
         }
         "center" => {}
         _ => chart_width += LEGEND_RECT_SIZE + LEGEND_SPACING + longest,
     }
-    ensure!(chart_width.is_finite(), "pie charts without sections are not implemented");
+    // Without sections `Math.max()` is -Infinity: the title alone sizes the view box.
     // The title, centred by its `text-anchor: middle` class.
     let title_size = super::theme_px(theme, "pieTitleTextSize", 25.0);
     let title_width = client_width(book, &family, title_size, &title)?;

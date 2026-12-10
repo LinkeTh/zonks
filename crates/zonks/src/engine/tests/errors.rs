@@ -84,7 +84,7 @@ fn errors_name_the_cause_and_where_it_happened() {
     assert_eq!(e.category, ErrorCategory::Unsupported);
     assert_eq!(e.sites.diagram.as_deref(), Some("flowchart"));
     assert_eq!(e.sites.configured, ["maxTextSize", "theme"]);
-    let e = render(json!({"maxTextSize": 5}), "%%{init: {\"theme\": \"dark\"}}%%\npie\n");
+    let e = render(json!({"maxTextSize": 20}), "%%{init: {\"theme\": \"dark\"}}%%\npie\n\"A\": -1\n");
     assert_eq!(e.sites.diagram.as_deref(), Some("pie"), "{e:?}");
     assert_eq!(e.sites.configured, ["maxTextSize", "theme"]);
     // Once configured, errors report the processed diagram and all user settings.
@@ -332,20 +332,6 @@ fn negative_spacing_and_ignored_settings_render() {
     let sequence = json!({"sequence": {"mirrorActors": false, "height": 40, "actorMargin": 80}});
     let zenuml = "zenuml\n Client.checkout() { Cart.validate() { verify() { return Ok } } }";
     assert!(render(sequence, zenuml).is_ok());
-}
-
-#[test]
-fn architecture_settings_off_the_default_name_themselves() {
-    let source = "architecture-beta\n  service a(server)[A]\n";
-    for (config, setting) in [
-        (json!({"architecture": {"padding": 10}}), "architecture.padding = 10 is not implemented"),
-        (json!({"architecture": {"iconSize": 60}}), "architecture.iconSize = 60 is not implemented"),
-    ] {
-        let mut session = EngineSession::new(crate::fonts::default());
-        session.initialize(Some(&config));
-        let e = session.render_svg(source, "a").unwrap_err();
-        assert!(e.message.starts_with(setting), "{e}");
-    }
 }
 
 #[test]

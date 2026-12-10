@@ -195,3 +195,126 @@ fn labelled_parallel_routes_have_distinct_paths_and_label_ids() {
         }
     }
 }
+
+#[test]
+fn icon_size_and_padding_follow_the_configuration() {
+    let mut session = crate::EngineSession::new(crate::fonts::default());
+    session.initialize(Some(&serde_json::json!({"architecture": {"iconSize": 50.5, "padding": 25}})));
+    let svg = session.render_svg("architecture-beta\n  service a(server)\n", "a").unwrap();
+    assert!(svg.contains("width=\"50.5\" height=\"50.5\" viewBox=\"0 0 80 80\""), "{svg}");
+    // `setupGraphViewbox`: the painted box plus the padding on each side.
+    assert!(svg.contains(" 100.5 100.5\" role="), "{svg}");
+}
+
+#[test]
+fn edge_labels_wrap_at_the_ideal_edge_length() {
+    let lines = |config: serde_json::Value, sides: &str| {
+        let mut session = crate::EngineSession::new(crate::fonts::default());
+        session.initialize(Some(&config));
+        let source = format!("architecture-beta\n  service a\n  service b\n  a:{sides}\n");
+        session.render_svg(&source, "a").unwrap().matches("text-outer-tspan").count()
+    };
+    let label = "-[a fairly long label that should wrap somewhere]-";
+    let default = serde_json::json!({});
+    let x = lines(default.clone(), &format!("R {label} L:b"));
+    // Between vertical sides Mermaid divides the length by 1.5.
+    assert!(lines(default.clone(), &format!("B {label} T:b")) > x);
+    // The length is `idealEdgeLengthMultiplier * iconSize`.
+    assert!(lines(serde_json::json!({"architecture": {"iconSize": 40}}), &format!("R {label} L:b")) > x);
+    let long = serde_json::json!({"architecture": {"idealEdgeLengthMultiplier": 10}});
+    assert_eq!(lines(long, &format!("R {label} L:b")), 1);
+}
+
+#[test]
+fn icon_text_is_clamped_to_the_icon_box_with_an_ellipsis() {
+    let svg = crate::render(
+        "architecture-beta\n  service a\"Some <b>bold</b> text that is rather long and goes on and on\"\n",
+        "arch",
+    )
+    .unwrap();
+    let xml = roxmltree::Document::parse(&svg).unwrap();
+    let text = xml.descendants().find(|e| e.attribute("class") == Some("node-icon-text")).unwrap();
+    let lines: Vec<String> = text
+        .children()
+        .map(|l| l.descendants().filter(|t| t.is_text()).filter_map(|t| t.text()).collect())
+        .collect();
+    // `floor((80 - 2) / 16)` lines, the last cut to fit its ellipsis.
+    assert_eq!(lines.len(), 4, "{lines:?}");
+    assert_eq!(lines[0], "Some");
+    assert!(lines[3].ends_with('…') && lines[3].len() < "rather long…".len(), "{lines:?}");
+}
+
+#[test]
+fn a_loop_runs_from_its_ports_to_cytoscapes_loop_midpoint() {
+    let svg = crate::render("architecture-beta\n  service a\n  service b\n  a:R --> T:a\n  a:B -- T:b\n", "arch").unwrap();
+    let xml = roxmltree::Document::parse(&svg).unwrap();
+    let service = xml.descendants().find(|e| e.attribute("id") == Some("arch-service-a")).unwrap();
+    let (x, y) = service.attribute("transform").unwrap()["translate(".len()..]
+        .trim_end_matches(')')
+        .split_once(',')
+        .unwrap();
+    let (x, y): (f64, f64) = (x.parse().unwrap(), y.parse().unwrap());
+    let path = xml.descendants().find(|e| e.attribute("id") == Some("arch-L_a_a_0")).unwrap();
+    let n = super::n;
+    let expected = format!(
+        "M {},{} L {},{} L{},{}",
+        n(x + 80.0),
+        n(y + 40.0),
+        n(x - 28.0),
+        n(y - 28.0),
+        n(x + 40.0),
+        n(y)
+    );
+    assert_eq!(path.attribute("d").unwrap(), expected);
+    // The arrow keeps the declared top side: it points down into the icon.
+    let arrow = path.next_sibling_element().unwrap();
+    assert_eq!(
+        arrow.attribute("points").unwrap(),
+        super::geometry::arrow_points(super::super::db::Dir::T, 80.0 / 6.0)
+    );
+}
+
+#[test]
+fn group_titles_start_at_the_group_corner_beside_the_icon() {
+    let svg = crate::render("architecture-beta\n  group g(cloud)[Group G]\n  service a in g\n", "arch").unwrap();
+    let xml = roxmltree::Document::parse(&svg).unwrap();
+    let rect = xml.descendants().find(|e| e.attribute("id") == Some("arch-group-g")).unwrap();
+    let at = |k| rect.attribute(k).unwrap().parse::<f64>().unwrap();
+    let title = xml.descendants().find(|e| e.attribute("text-anchor") == Some("start")).unwrap();
+    // `drawGroups`: the corner plus the group icon (0.75 padding) and 4; down by fontSize / 2 - 3 + 2.
+    let n = super::n;
+    let expected = format!("translate({}, {})", n(at("x") + 30.0 + 4.0), n(at("y") + 5.0 + 2.0));
+    assert_eq!(title.attribute("transform").unwrap(), expected);
+}
+
+#[test]
+fn edge_labels_turn_as_draw_edges_turns_them() {
+    let turn = |sides: &str| {
+        let svg = crate::render(&format!("architecture-beta\n  service a\n  service b\n  a:{sides}\n"), "arch").unwrap();
+        let xml = roxmltree::Document::parse(&svg).unwrap();
+        let g = xml.descendants().find(|e| e.attribute("data-id").is_some()).unwrap();
+        let tf = g.attribute("transform").unwrap();
+        (
+            tf[tf.find(')').unwrap() + 1..].to_owned(),
+            g.attribute("dominant-baseline").unwrap().to_owned(),
+        )
+    };
+    let pair = |r: &str, b: &str| (r.to_owned(), b.to_owned());
+    assert_eq!(turn("R -[x]- L:b"), pair("", "middle"));
+    assert_eq!(turn("B -[x]- T:b"), pair(" rotate(-90)", "middle"));
+    // `-x * y * 45` with x = 1 for an L side, y = 1 for a T side, else -1.
+    assert_eq!(turn("B -[x]- L:b"), pair(" rotate(45)", "auto"));
+    assert_eq!(turn("L -[x]- T:b"), pair(" rotate(-45)", "auto"));
+    assert_eq!(turn("R -[x]- B:b"), pair(" rotate(-45)", "auto"));
+}
+
+#[test]
+fn a_turned_label_wider_than_its_column_keeps_its_edge_straight() {
+    let label = "a fairly long label that should wrap somewhere";
+    let source = format!("architecture-beta\n  service a\n  service b\n  service c\n  a:R -[{label}]- L:b\n  a:B -[{label}]- T:c\n");
+    let svg = crate::render(&source, "arch").unwrap();
+    let xml = roxmltree::Document::parse(&svg).unwrap();
+    let path = xml.descendants().find(|e| e.attribute("id") == Some("arch-L_a_c_0")).unwrap();
+    // Six lines turned are wider than the column: the frame makes room beside it.
+    assert_eq!(path.attribute("d").unwrap().matches('L').count(), 1, "{svg}");
+}

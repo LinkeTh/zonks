@@ -585,7 +585,7 @@ fn renders_report_their_fallbacks_as_warnings() {
     let kinds = |engine: &EngineSession| engine.warnings().iter().map(|w| w.kind).collect::<Vec<_>>();
     let mut engine = EngineSession::new(crate::fonts::default());
     engine.initialize(Some(&json!({"securityLevel": "sandbox", "sequence": {"width": "wide"}})));
-    engine.render_svg("sequenceDiagram\n  A->>B: $$x^2$$<br>y\n", "s").unwrap();
+    engine.render_svg("sequenceDiagram\n  A->>B: $$x^2$$<b>y</b>\n", "s").unwrap();
     assert_eq!(
         kinds(&engine),
         [
@@ -595,6 +595,9 @@ fn renders_report_their_fallbacks_as_warnings() {
         ]
     );
     assert_eq!(engine.warnings()[1].message, "`sequence.width` is \"wide\", not a number; 150 is used");
+    let at = |engine: &EngineSession| engine.warnings().iter().map(|w| w.location).collect::<Vec<_>>();
+    // The KaTeX message's line and column; settings have no source place.
+    assert_eq!(at(&engine), [None, None, Some(Location { line: 2, column: 10 })]);
 
     engine.initialize(None);
     // Formulas the native layout draws warn nothing.
@@ -602,6 +605,11 @@ fn renders_report_their_fallbacks_as_warnings() {
     assert!(engine.warnings().is_empty());
     engine.render_svg("---\ntitle: T\n---\nmindmap\n  root\n", "m").unwrap();
     assert_eq!(kinds(&engine), [WarningKind::IgnoredTitle]);
+    assert_eq!(at(&engine), [Some(Location { line: 2, column: 1 })]);
+    assert_eq!(
+        engine.warnings()[0].to_string(),
+        "mindmap diagrams draw no front-matter title; it is ignored (line 2, column 1) [ignored-title]"
+    );
     // The next render starts over.
     engine.render_svg("pie\n  \"a\": 1\n", "p").unwrap();
     assert!(engine.warnings().is_empty());
@@ -618,5 +626,41 @@ fn renders_report_their_fallbacks_as_warnings() {
             "`grid.placements.A` has 2 entries for 1 occurrences; the rest are ignored [extra-entry]",
             "`grid.placements.Z` places no node of the diagram; it is ignored [unknown-target]",
         ]
+    );
+}
+#[test]
+fn unmeasured_label_styles_and_markup_warn_once_per_property() {
+    let mut engine = EngineSession::new(crate::fonts::default());
+    let source = "flowchart LR\n  A[\"<span lang='ja'>a</span> <span style='line-height:2'>b</span>\"] -->|c| B[d]\n  \
+                  style A letter-spacing:1px,font-weight:bold,color:red\n  style B font-family:serif\n  linkStyle 0 font-size:20px\n";
+    engine.render_svg(source, "f").unwrap();
+    let messages: Vec<String> = engine.warnings().iter().map(ToString::to_string).collect();
+    assert_eq!(
+        messages,
+        [
+            "label style `letter-spacing` is not measured; the label is laid out without it [unsupported-style]",
+            "label attribute `lang` on <span> is ignored by the layout [unsupported-markup]",
+            "label style `line-height` is not measured; the label is laid out without it [unsupported-style]",
+            "label style `font-family` is not measured; the label is laid out without it [unsupported-style]",
+            "label style `font-size` is not measured; the label is laid out without it [unsupported-style]",
+        ]
+    );
+    // Measured and paint-only styles warn nothing.
+    engine
+        .render_svg("flowchart LR\n  A[a] --> B\n  style A font-size:20px,font-style:italic,color:red\n", "f")
+        .unwrap();
+    assert!(engine.warnings().is_empty());
+}
+#[test]
+fn collapsed_white_space_warns_once_per_family() {
+    let mut engine = EngineSession::new(crate::fonts::default());
+    let messages = |engine: &EngineSession| engine.warnings().iter().map(ToString::to_string).collect::<Vec<_>>();
+    // Pie text collapses white space in Mermaid's SVG text as well.
+    engine.render_svg("pie\n  \"a  b\": 1\n  \"c  d\": 2\n", "p").unwrap();
+    assert!(engine.warnings().is_empty());
+    engine.render_svg("treeView-beta\nroot/\n    a\tb\n", "t").unwrap();
+    assert_eq!(
+        messages(&engine),
+        ["tree view text draws tabs and line breaks as spaces [collapsed-white-space]"]
     );
 }

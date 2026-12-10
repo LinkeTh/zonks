@@ -181,7 +181,7 @@ test('native render warnings show with the diagram and as editor diagnostics', a
                 fonts: { source: 'bundled' }, themes: [], looks: [], native: true };
               if (msg.type === 'render') return { type: 'rendered', reqId: msg.reqId, detected: null, ms: 1,
                 svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle r="2"/></svg>',
-                warnings: msg.source.includes('C') ? [{ kind: 'k', message: 'fell back', line: 1, column: 1 }] : [] };
+                warnings: msg.source.includes('C') ? [{ kind: 'k', message: 'fell back', location: { line: 1, column: 1 } }] : [] };
               break;
             }
             case 'plugin:event|listen': return 1;

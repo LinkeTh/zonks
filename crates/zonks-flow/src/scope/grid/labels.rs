@@ -2,8 +2,9 @@
 //! orthogonal legs. A crowded scope can grow a separate row for a carrier.
 use super::*;
 
-/// The distance, in clearances, a repair keeps label carriers off the stub
-/// tips on a connector's first and last legs (`Repairs::carrier_room`).
+/// The distance, in clearances, label carriers keep off the stub tips on a
+/// connector's first and last legs where the end shares its side, and off
+/// every one in a repair round (`Repairs::carrier_room`).
 const STUB_ROOM: f64 = 2.0;
 
 fn horizontal(side: Side) -> bool {
@@ -117,6 +118,8 @@ pub(super) fn place(
     // group titles and outside partners). Keep all such stub strips clear.
     let mut stubs = BTreeMap::new();
     let mut border = Insets::default();
+    // Visible ends per side (a child's, or the scope's own border: `None`).
+    let mut ends = BTreeMap::<(Option<Endpoint>, Side), usize>::new();
     for s in &grid.h[id].segments {
         let edge = grid.req.graph.semantic_edge(s.edge).expect("validated edge");
         if !edge.visible {
@@ -125,6 +128,7 @@ pub(super) fn place(
         for source in [true, false] {
             let terminal = s.terminal(source);
             let (side, reach) = stub(grid, s, source);
+            *ends.entry((grid.h.project(id, terminal), side)).or_default() += 1;
             let strip = if let Some(e) = grid.h.project(id, terminal) {
                 stubs.entry(e).or_insert(Insets::uniform(clear))
             } else {
@@ -168,24 +172,41 @@ pub(super) fn place(
     for &seg in segments {
         let size = grid.req.graph.edge(seg.edge).label.expect("measured label");
         let mut approaches = legs(end(grid, tracks, seg, true), end(grid, tracks, seg, false));
-        if grid.repairs.carrier_room {
-            // The ends dock anywhere along their sides (peers, parallel
-            // connectors), not where `end` predicts them: a carrier that
-            // starts level with a stub tip leaves its route no room to turn in.
-            let room = STUB_ROOM * clear;
-            let toward = |p: Point, q: Point| {
-                let d = p.distance(q);
-                if d <= room {
-                    q
-                } else {
-                    Point::new(p.x + (q.x - p.x) * room / d, p.y + (q.y - p.y) * room / d)
-                }
-            };
-            approaches[0].a = toward(approaches[0].a, approaches[0].b);
-            approaches[2].b = toward(approaches[2].b, approaches[2].a);
+        // The ends dock anywhere along their sides (peers, parallel
+        // connectors), not where `end` predicts them: a carrier that starts
+        // level with a stub tip leaves its route no room to turn in. An end
+        // alone on its side docks where predicted (in a repair round, every end
+        // keeps the room).
+        let crowded = |source: bool| {
+            let side = (grid.h.project(id, seg.terminal(source)), stub(grid, seg, source).0);
+            grid.repairs.carrier_room || ends.get(&side).is_some_and(|&n| n > 1)
+        };
+        let room = STUB_ROOM * clear;
+        let toward = |p: Point, q: Point| {
+            let d = p.distance(q);
+            if d <= room {
+                q
+            } else {
+                Point::new(p.x + (q.x - p.x) * room / d, p.y + (q.y - p.y) * room / d)
+            }
+        };
+        // Level or aligned ends leave degenerate legs (`legs`): the room
+        // goes to the first and last legs with a length.
+        let proper = |l: &Leg| l.a != l.b;
+        if crowded(true)
+            && let Some(first) = approaches.iter().position(proper)
+        {
+            approaches[first].a = toward(approaches[first].a, approaches[first].b);
         }
-        // Each candidate tests at most every child, title and earlier label.
-        crate::meter::charge((children.len() + labels.len() + 1) as u64, crate::meter::Stage::Placement)?;
+        if crowded(false)
+            && let Some(last) = approaches.iter().rposition(proper)
+        {
+            approaches[last].b = toward(approaches[last].b, approaches[last].a);
+        }
+        // Each candidate tests at most every child, title and earlier label:
+        // rectangle tests, charged at placement's rate for checks.
+        let checks = (children.len() + labels.len() + 1) as u64;
+        crate::meter::charge(checks.div_ceil(crate::meter::CHECKS_PER_UNIT), crate::meter::Stage::Placement)?;
         let mut found = None;
         if let Some(space) = &space
             && let Some(item) = grid.h.project(id, seg.source).filter(|&a| Some(a) == grid.h.project(id, seg.target))
@@ -237,7 +258,7 @@ pub(super) fn place(
             }
         }
         for fraction in [0.5, 0.0, 1.0, 0.25, 0.75] {
-            if found.is_some() {
+            if found.is_some() || grid.repairs.shelved_labels {
                 break;
             }
             for leg in &approaches {

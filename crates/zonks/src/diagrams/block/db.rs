@@ -308,9 +308,13 @@ impl BlockDb {
                     let base = id()?;
                     let count = self.edge_count.get(&base).copied().unwrap_or(0) + 1;
                     self.edge_count.insert(base.clone(), count);
+                    // A chained edge starts at `undefined`: never drawn.
+                    let Some(start) = raw.start.clone() else {
+                        continue;
+                    };
                     self.edges.push(Edge {
                         id: format!("{count}-{base}"),
-                        start: raw.start.clone().context("edge start")?,
+                        start,
                         end: raw.end.clone().context("edge end")?,
                         label: raw.label.clone().unwrap_or_default(),
                         thickness: raw.thickness.clone().unwrap_or_default(),
@@ -322,9 +326,14 @@ impl BlockDb {
                 }
                 _ => {}
             }
-            let id = id()?;
+            // `undefined`: the head of a chained edge or an edge header.
+            let id = raw.id.clone().unwrap_or_else(|| "undefined".into());
             if raw.label.as_deref().is_none_or(str::is_empty) {
-                raw.label = Some(if raw.kind == "composite" { String::new() } else { id.clone() });
+                raw.label = Some(if raw.kind == "composite" || raw.id.is_none() {
+                    String::new()
+                } else {
+                    id.clone()
+                });
             }
             let existing = self.by_id.get(&id).copied();
             let index = match existing {

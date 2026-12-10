@@ -9,6 +9,9 @@ pub(crate) struct Repairs {
     /// second space repair on): label carriers on a connector's first or last
     /// leg keep room for a jog off its stub.
     pub carrier_room: bool,
+    /// A grid's last pass: every label waits on its scope's shelf
+    /// (`grid::labels::place`), off the legs.
+    pub shelved_labels: bool,
     pub dirty: BTreeSet<ScopeId>,
     gaps: BTreeMap<(ScopeId, i64), f64>,
     boundaries: BTreeMap<(ScopeId, Side), f64>,

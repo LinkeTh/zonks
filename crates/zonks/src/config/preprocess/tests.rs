@@ -9,6 +9,8 @@ fn front_matter_matches_the_upstream_regex() {
     assert_eq!(&text[front.length..], "graph TD\n");
     assert!(match_front_matter("---graph").is_none());
     assert!(match_front_matter("---\na: 1\n----\nx").is_none());
+    let duplicate = extract_front_matter("---\ntitle: A\ntitle: B\n---\ngraph TD\n").err().unwrap();
+    assert_eq!(duplicate, "invalid YAML frontmatter: duplicate key `title` at line 3, column 1");
 }
 
 #[test]

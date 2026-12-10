@@ -9,7 +9,7 @@ use crate::svg::Bounds;
 use crate::svg::common::{self as engine_svg};
 use crate::svg::escape as e;
 use anyhow::{Context, Result, bail, ensure};
-use geometry::{Painted, Text, arrow_corners, arrow_dir, arrow_points, arrow_shift, icon_bounds};
+use geometry::{Painted, Text, Turn, arrow_corners, arrow_dir, arrow_points, arrow_shift, icon_bounds};
 use std::fmt::Write;
 
 mod geometry;
@@ -83,7 +83,7 @@ impl Painter<'_> {
     fn icon(&self, name: &str, size: f64) -> Result<String> {
         let mut f = crate::output::dom::Fragment::new();
         let g = f.append(crate::output::dom::Fragment::ROOT, "g");
-        let size_attr = (size as u32).to_string();
+        let size_attr = n(size);
         match icon_name(name) {
             Some(("mermaid-architecture", local)) => {
                 let svg = f.append_with(
@@ -107,6 +107,42 @@ impl Painter<'_> {
         Ok(f.markup())
     }
 
+    /// A service's `iconText`: its sanitized HTML in the `size` square
+    /// `.node-icon-text` flex box, as SVG text. The flex item (1px margins)
+    /// is as wide as its widest unwrapped line, at most the box, centred
+    /// upright and clamped to `(size - 2) / fontSize` lines.
+    // shortcut: a word wider than the box overflows instead of being clipped
+    // at its edge (`overflow: hidden`); clip it when SVG text gets clip paths.
+    fn icon_text(&self, html: &str, size: f64) -> Result<String> {
+        use crate::text::measure::{TextStyle, boxed_label, clamped_boxed_label, inline_html_lines};
+        let html = crate::text::sanitize::sanitize_text(html, self.measure.config).map_err(anyhow::Error::msg)?;
+        let lines = inline_html_lines(&html)?;
+        let family = self.measure.config["themeVariables"]["fontFamily"]
+            .as_str()
+            .context("themeVariables.fontFamily")?;
+        let (book, font_size) = (self.tb.book, self.tb.font.size);
+        let fonts = |s: TextStyle| book.font_or_standard(family, s.weight(), s.italic, font_size);
+        let unwrapped = boxed_label(book, &fonts, family, &lines, (f64::INFINITY, size))?;
+        let width = unwrapped.lines.iter().map(|l| l.width).fold(0.0, f64::max).min(size - 2.0);
+        // `parseInt` of the computed font size with its non-digits removed;
+        // a clamp below one line is not a valid `-webkit-line-clamp`.
+        let digits: String = n(font_size).chars().filter(char::is_ascii_digit).collect();
+        let clamp = digits
+            .parse::<f64>()
+            .map(|fs| ((size - 2.0) / fs).floor())
+            .ok()
+            .filter(|c| *c >= 1.0)
+            .map_or(usize::MAX, |c| c as usize);
+        let label = clamped_boxed_label(book, &fonts, family, &lines, (width, size), clamp)?;
+        let look = crate::output::svg_text::Look {
+            class: "node-icon-text",
+            style: "color: #fff",
+            ..Default::default()
+        };
+        let text = crate::output::svg_text::label_fragment(&label, &look)?;
+        Ok(format!("<g transform=\"translate(1, 0)\">{}</g>", text.markup()))
+    }
+
     /// `drawServices`, before the layout: each service's markup and boxes.
     pub(super) fn draw_services(&self) -> Result<Vec<Service>> {
         let (id, size) = (self.id, self.conf.icon_size);
@@ -126,8 +162,8 @@ impl Painter<'_> {
             }
             if let Some(name) = &s.icon {
                 write!(inner, "<g>{}</g>", self.icon(name, size)?)?;
-            } else if s.icon_text.is_some() {
-                bail!("architecture service icon texts (HTML in a foreignObject) are not implemented");
+            } else if let Some(html) = &s.icon_text {
+                write!(inner, "<g>{}{}</g>", self.icon("blank", size)?, self.icon_text(html, size)?)?;
             } else {
                 write!(
                     inner,
@@ -189,7 +225,12 @@ impl Painter<'_> {
             if !into {
                 continue;
             }
-            let dir = arrow_dir(&path.points, first).context("architecture arrow has no segment")?;
+            // A loop's segments run diagonally: its arrows keep the declared sides.
+            let dir = match (edge.lhs == edge.rhs, first) {
+                (true, true) => edge.lhs_dir,
+                (true, false) => edge.rhs_dir,
+                (false, _) => arrow_dir(&path.points, first).context("architecture arrow has no segment")?,
+            };
             let xs = if dir.x() { arrow_shift(dir, x, arrow) } else { x - half_arrow };
             let ys = if dir.y() { arrow_shift(dir, y, arrow) } else { y - half_arrow };
             let points = arrow_points(dir, arrow);
@@ -202,28 +243,41 @@ impl Painter<'_> {
             )?;
         }
         if let Some(label) = edge.title.as_deref().filter(|t| !t.is_empty()) {
-            self.upright_label(edges_svg, &mut painted, &edge.dom_id, label, path.label)?;
+            self.edge_label(edges_svg, &mut painted, edge, label, path.label)?;
         }
         edges_svg.push_str("</g>");
         Ok(painted)
     }
 
-    /// An edge label's markup and box around the origin, upright, wrapped
-    /// at [`super::LABEL_WIDTH`].
-    pub(super) fn upright_label_box(&self, label: &str) -> Result<(String, Bounds)> {
-        let (markup, b) = text(&self.measure, label, super::LABEL_WIDTH)?;
-        Ok((markup, self.tb.bbox(&b, true, "middle")?))
+    /// An edge label's markup, its box around the origin as turned and its
+    /// turn, wrapped at [`Conf::label_width`].
+    pub(super) fn label_box(&self, edge: &Edge, label: &str) -> Result<(String, Bounds, Turn)> {
+        let (markup, b) = text(&self.measure, label, self.conf.label_width(edge))?;
+        let turn = Turn::of(edge);
+        let local = self.tb.bbox(&b, true, turn.baseline())?;
+        let (c, s) = (turn.cos, turn.sin);
+        let (x1, y1) = (local.x + local.w, local.y + local.h);
+        let corners = [(local.x, local.y), (x1, local.y), (x1, y1), (local.x, y1)];
+        let turned = crate::output::dom::bbox::bounds_of_points(corners.map(|(x, y)| (x * c - y * s, x * s + y * c)));
+        Ok((markup, turned, turn))
     }
 
-    /// An upright edge label centered on `center` (its laid-out box).
-    fn upright_label(&self, edges_svg: &mut String, painted: &mut Painted, edge_id: &str, label: &str, (cx, cy): (f64, f64)) -> Result<()> {
-        let (markup, local) = self.upright_label_box(label)?;
-        let (tx, ty) = (cx - local.x - local.w / 2.0, cy - local.y - local.h / 2.0);
-        painted.add(local.translated(tx, ty));
+    /// An edge label centered on `center` (its laid-out box), turned as
+    /// `drawEdges` turns it.
+    fn edge_label(&self, edges_svg: &mut String, painted: &mut Painted, edge: &Edge, label: &str, (cx, cy): (f64, f64)) -> Result<()> {
+        let (markup, turned, turn) = self.label_box(edge, label)?;
+        let (tx, ty) = (cx - turned.x - turned.w / 2.0, cy - turned.y - turned.h / 2.0);
+        painted.add(turned.translated(tx, ty));
+        let rotate = if turn.degrees == 0 {
+            String::new()
+        } else {
+            format!(" rotate({})", turn.degrees)
+        };
         write!(
             edges_svg,
-            "<g data-id=\"{}\" dy=\"1em\" alignment-baseline=\"middle\" dominant-baseline=\"middle\" text-anchor=\"middle\" transform=\"translate({}, {})\">{markup}</g>",
-            e(edge_id),
+            "<g data-id=\"{}\" dy=\"1em\" alignment-baseline=\"middle\" dominant-baseline=\"{}\" text-anchor=\"middle\" transform=\"translate({}, {}){rotate}\">{markup}</g>",
+            e(&edge.dom_id),
+            turn.baseline(),
             n(tx),
             n(ty)
         )?;
@@ -352,14 +406,6 @@ pub(crate) fn svg(
     // The labels' font, as `createText` measures it.
     let root_font = measure.label_font()?;
     let tb = Text { book, font: root_font };
-    // The drawing is laid out for Mermaid's defaults only; each setting
-    // names itself when it differs.
-    if conf.icon_size != 80.0 {
-        return Err(crate::diagnostics::unsupported_setting("architecture.iconSize", conf.icon_size));
-    }
-    if conf.padding != 40.0 {
-        return Err(crate::diagnostics::unsupported_setting("architecture.padding", conf.padding));
-    }
     let painter = Painter {
         id,
         db: &db,

@@ -49,7 +49,7 @@ by default; without it `--format png` fails). The text is drawn with the render'
 fonts lack draws as a missing glyph, where a browser showing the SVG would fall back to a system font. Before
 rasterizing, the stylesheet is resolved into each element's `style` attribute (`zonks::inline_styles`; resvg
 matches only part of CSS's selectors), and a filter that references no `<filter>` element is dropped, as browsers
-ignore it. Images are not loaded: a diagram with any image (an `<img>` in a label, an image shape, a `data:` URI too) fails for PNG output. The root's
+ignore it. Images embedded as `data:` URIs (PNG, JPEG, GIF, WebP) are drawn; linked images are not loaded: a diagram with one (an `<img>` in a label or an image shape with a URL) fails for PNG output. The root's
 background colour (`--background`, or the native palette's canvas) fills the image; without one it is
 transparent. Images above 67,108,864 pixels (256 MiB in memory) fail: lower `--scale`.
 

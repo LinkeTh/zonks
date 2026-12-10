@@ -534,12 +534,14 @@ impl<'a> Parser<'a> {
             ..Raw::default()
         });
         while matches!(self.peek()?.kind, K::Link | K::StartLink) {
-            let at = self.peek()?.at;
             let link = self.link()?;
             let end = self.node()?;
-            let Item::One(first) = item else {
-                // `$1.id` of an array is `undefined` in JavaScript.
-                return Err(failure_at(at, "chained block edges are not implemented"));
+            // A chain's `$1` is the previous edge's array, whose `id`,
+            // `label` and `type` are `undefined`: Mermaid keeps only an
+            // unnamed block, an edge it does not draw and the end block.
+            let first = match item {
+                Item::One(first) => first,
+                Item::Many(_) => Raw::default(),
             };
             item = Item::Many(edge(first, link, end));
         }
@@ -581,14 +583,16 @@ impl<'a> Parser<'a> {
     fn close(&mut self, open: Open, children: Vec<Item>) -> Result<Item, ParseFailure> {
         let children = Some(Children::new(children));
         Ok(Item::One(match open {
-            Open::Named { at, header } => {
-                let Item::One(mut raw) = *header else {
-                    return Err(failure_at(at, "block statements with edges in the header are not implemented"));
-                };
-                raw.kind = "composite".into();
-                raw.children = children;
-                raw
-            }
+            // `{ ...$2, type: 'composite' }`: an edge header's array spreads
+            // no `id` or `label`.
+            Open::Named { header } => Raw {
+                kind: "composite".into(),
+                children,
+                ..match *header {
+                    Item::One(raw) => raw,
+                    Item::Many(_) => Raw::default(),
+                }
+            },
             // Its id is generated after its statements'.
             Open::Anonymous => Raw {
                 id: Some(self.generate_id()),
@@ -639,10 +643,7 @@ impl<'a> Parser<'a> {
             K::IdBlock => {
                 self.bump()?;
                 let header = self.node_statement()?;
-                return Ok(Line::Open(Open::Named {
-                    at: t.at,
-                    header: Box::new(header),
-                }));
+                return Ok(Line::Open(Open::Named { header: Box::new(header) }));
             }
             K::BlockKey => {
                 self.bump()?;
@@ -687,9 +688,9 @@ impl<'a> Parser<'a> {
 }
 
 /// A composite block whose statements are being read: `id-block` with its
-/// header (checked at its end, after its statements), or `block`.
+/// header, or `block`.
 enum Open {
-    Named { at: usize, header: Box<Item> },
+    Named { header: Box<Item> },
     Anonymous,
 }
 
@@ -703,7 +704,6 @@ enum Line {
 
 /// `nodeStatement link node`: the start node, the edge and the end node.
 fn edge(first: Raw, link: Link, end: Node) -> Vec<Raw> {
-    let start = first.id.clone().unwrap_or_default();
     let edge_type = link.edge_type;
     vec![
         Raw {
@@ -714,8 +714,8 @@ fn edge(first: Raw, link: Link, end: Node) -> Vec<Raw> {
             ..Raw::default()
         },
         Raw {
-            id: Some(format!("{start}-{}", end.id)),
-            start: Some(start),
+            id: Some(format!("{}-{}", first.id.as_deref().unwrap_or("undefined"), end.id)),
+            start: first.id.clone(),
             end: Some(end.id.clone()),
             label: Some(link.label),
             kind: "edge".into(),

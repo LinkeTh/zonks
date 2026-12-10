@@ -40,3 +40,18 @@ fn errors_have_positions() {
         assert_eq!(failure.position, Some((line, column)), "{source:?}: {e}");
     }
 }
+
+#[test]
+fn chains_and_edge_headers_keep_mermaids_undefined_block() {
+    // `$1.id` of the previous edge's array is `undefined`: `a`, `b` and
+    // both edges drop out, as do `x`, `y` and the header's edge.
+    let ids = |d: &BlockDb| d.blocks[0].children.iter().map(|&i| d.blocks[i].id.clone()).collect::<Vec<_>>();
+    let d = db("block-beta\n  a --> b --> c\n").unwrap();
+    assert_eq!(ids(&d), ["undefined", "c"]);
+    assert_eq!(d.get("undefined").unwrap().label.as_deref(), Some(""));
+    assert!(d.edges.is_empty());
+    let d = db("block-beta\n  block:x --> y\n    z\n  end\n").unwrap();
+    assert_eq!(ids(&d), ["undefined"]);
+    assert_eq!(d.get("undefined").unwrap().kind, "composite");
+    assert!(d.edges.is_empty());
+}

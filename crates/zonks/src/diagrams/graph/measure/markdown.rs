@@ -29,7 +29,7 @@ impl SvgWord {
 }
 
 /// `decodeHTMLEntities`: `&amp;`, `&lt;` and `&gt;` in one pass.
-pub(super) fn decode_html_entities(text: &str) -> String {
+pub(crate) fn decode_html_entities(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(i) = rest.find('&') {

@@ -193,18 +193,40 @@ pub(super) fn labels(
                         .chain(hosted.iter().copied())
                         .filter(move |e| e.inflate(clearance * 2.0).overlaps(rect))
                 };
-                // An open owner's box grows over the label (`enclose_open`):
-                // it may not take in another label that lay outside it.
-                let owner_box = (h[edge.owner].group.filter(|_| h[edge.owner].open))
-                    .and_then(|g| groups.iter().find(|o| o.id == g))
-                    .map(|o| o.bounds);
+                // An open owner's box grows over the label (`enclose_open`),
+                // past its title band, and each open box around it over the
+                // grown one: no grown box may take in another label, an item
+                // or another box that lay outside it.
+                let owner = h[edge.owner].group.filter(|_| h[edge.owner].open);
                 let engulfs = |rect: Rect| {
-                    owner_box.is_some_and(|old| {
-                        let grown = old.union(rect.inflate(clearance * 2.0));
-                        (labels.iter().map(|l| l.envelope))
-                            .chain(hosted.iter().copied())
-                            .any(|e| !old.overlaps(e) && grown.overlaps(e))
-                    })
+                    let Some(owner) = owner else {
+                        return false;
+                    };
+                    let mut inner: Option<Rect> = None;
+                    for id in groups_around(h).up_from(owner) {
+                        let Some(open) = groups.iter().find(|o| o.id == id) else {
+                            break;
+                        };
+                        let room = inner.map_or_else(
+                            || title_room(groups, owner, rect, rect.inflate(clearance * 2.0), direction, h, clearance),
+                            |r| outset(r, around(h, graph, id, direction.horizontal())),
+                        );
+                        let old = open.bounds;
+                        let grown = old.union(room);
+                        if grown.approx_eq(old) {
+                            break;
+                        }
+                        let taken = |e: Rect| !old.overlaps(e) && grown.overlaps(e);
+                        let labels = (labels.iter().map(|l| l.envelope)).chain(hosted.iter().copied());
+                        if labels.into_iter().any(taken)
+                            || children.iter().any(|c| taken(c.bounds))
+                            || groups.iter().any(|o| o.id != id && taken(o.bounds))
+                        {
+                            return true;
+                        }
+                        inner = Some(grown);
+                    }
+                    false
                 };
                 // Clear of the scope's items and of the boxes the label may
                 // not enter.
@@ -294,20 +316,7 @@ pub(super) fn labels(
                     if scope.open
                         && let Some(owner) = scope.group
                     {
-                        // Its title band (at the top) stays clear of the
-                        // label too: the box grows up past it. A horizontal
-                        // flow's lane title is a strip at the lane's left.
-                        let left_title = direction.horizontal() && h.lane(owner).is_some();
-                        let mut room = room;
-                        if !left_title
-                            && let Some(open) = groups.iter().find(|o| o.id == owner)
-                            && let Some(title) = open.title
-                            && crate::model::title_band(open.bounds, title, clearance).overlaps(rect)
-                        {
-                            let top = rect.y - (title.bottom() - open.bounds.y) - clearance * 2.0;
-                            room.height += (room.y - top).max(0.0);
-                            room.y = room.y.min(top);
-                        }
+                        let room = title_room(groups, owner, rect, room, direction, h, clearance);
                         enclose_open(h, graph, groups, endpoints, owner, room, direction);
                         if direction.horizontal() {
                             clear_lane_title(h, graph, groups, endpoints, owner, rect, cx);
@@ -320,6 +329,26 @@ pub(super) fn labels(
                     rect
                 }
                 None => gap_host.unwrap_or_else(|| {
+                    // A loop in a lane never leaves it: its shelf is past the
+                    // lane's end along the flow, and the lanes grow over it.
+                    if let Some(lane) = h[edge.owner].group.filter(|&g| h[edge.owner].open && h.lane(g).is_some())
+                        && let Some(b) = groups.iter().find(|o| o.id == lane).map(|o| o.bounds)
+                    {
+                        let pad = graph.group(lane).padding;
+                        // Room around the label for its loop to come back.
+                        let c2 = clearance * 2.0;
+                        let rect = if direction.horizontal() {
+                            Rect::new(b.right() + c2, b.y + pad.top + c2, size.width, size.height)
+                        } else {
+                            Rect::new(b.x + pad.left + c2, b.bottom() + c2, size.width, size.height)
+                        };
+                        enclose_open(h, graph, groups, endpoints, lane, outset(rect.inflate(c2), pad), direction);
+                        for open in groups.iter() {
+                            *height = height.max(open.bounds.bottom());
+                            *width = width.max(open.bounds.right());
+                        }
+                        return rect;
+                    }
                     let y = *label_y.get_or_insert_with(|| hosted.iter().map(|r| r.bottom()).fold(height.max(origin.y), f64::max) + rank_gap);
                     let rect = Rect::new(label_x, y, size.width, size.height);
                     label_x = rect.right() + gap;
@@ -385,10 +414,11 @@ fn enclose_open(
     direction: Direction,
 ) {
     let horizontal = direction.horizontal();
-    // Each box around grows over the box inside it plus its own padding.
+    // Each box around grows over the box inside it plus its padding (and
+    // its title on top).
     let mut inner: Option<Rect> = None;
     for id in groups_around(h).up_from(group) {
-        let rect = inner.map_or(rect, |r| outset(r, graph.group(id).padding));
+        let rect = inner.map_or(rect, |r| outset(r, around(h, graph, id, horizontal)));
         let Some(open) = groups.iter_mut().find(|o| o.id == id) else {
             break;
         };
@@ -446,6 +476,35 @@ fn enclose_open(
             open.title = crate::clusters::title_rect(grown, graph.group(open.id), horizontal);
         }
     }
+}
+
+/// What open box `id` keeps around a box inside it: its padding, and on
+/// top its title (`enclose_open` keeps the title at the top).
+fn around(h: &Hierarchy, graph: &MeasuredGraph, id: GroupId, horizontal: bool) -> Insets {
+    let measured = graph.group(id);
+    let mut pad = measured.padding;
+    if let Some(t) = measured.title.filter(|_| !(horizontal && h.lane(id).is_some())) {
+        pad.top += t.height;
+    }
+    pad
+}
+
+/// `room` for label `rect` beside a member of open box `owner`, grown so
+/// that the box's title band (at the top) stays clear of the label: the box
+/// grows up past it. A horizontal flow's lane title is a strip at the
+/// lane's left.
+fn title_room(groups: &[OpenGroup], owner: GroupId, rect: Rect, mut room: Rect, direction: Direction, h: &Hierarchy, clearance: f64) -> Rect {
+    let left_title = direction.horizontal() && h.lane(owner).is_some();
+    if !left_title
+        && let Some(open) = groups.iter().find(|o| o.id == owner)
+        && let Some(title) = open.title
+        && crate::model::title_band(open.bounds, title, clearance).overlaps(rect)
+    {
+        let top = rect.y - (title.bottom() - open.bounds.y) - clearance * 2.0;
+        room.height += (room.y - top).max(0.0);
+        room.y = room.y.min(top);
+    }
+    room
 }
 
 fn outset(r: Rect, by: Insets) -> Rect {

@@ -135,9 +135,10 @@ pub(super) fn place(
     h: &Hierarchy,
     repairs: &Repairs,
     shelves: &BTreeSet<ScopeId>,
+    faces: Option<&BTreeMap<PortalId, Side>>,
 ) -> Result<(Cells, tracks::Tracks), LayoutError> {
     let graph = req.graph;
-    let placed = boxes(graph, req.options, h, repairs, shelves)?;
+    let placed = boxes(graph, req.options, h, repairs, shelves, faces)?;
     let centred = placed
         .items
         .iter()
@@ -171,7 +172,7 @@ pub(super) fn place(
 /// or along and then across where only that bend lies outside every node.
 /// `None` when no end changes.
 pub(crate) fn sided(graph: &MeasuredGraph, options: &LayoutOptions, h: &Hierarchy) -> Result<Option<MeasuredGraph>, LayoutError> {
-    let placed = boxes(graph, options, h, &Repairs::new(Placement::Cells), &BTreeSet::new())?;
+    let placed = boxes(graph, options, h, &Repairs::new(Placement::Cells), &BTreeSet::new(), None)?;
     let nodes: Vec<Rect> = (placed.items.iter())
         .filter(|(e, _)| matches!(e, Endpoint::Node(_)))
         .map(|(_, &r)| r)
@@ -224,6 +225,7 @@ fn boxes(
     h: &Hierarchy,
     repairs: &Repairs,
     shelves: &BTreeSet<ScopeId>,
+    faces: Option<&BTreeMap<PortalId, Side>>,
 ) -> Result<Placed, LayoutError> {
     let spacing = options.cells;
     let clear = options.edge_clearance;
@@ -251,6 +253,26 @@ fn boxes(
         {
             links.entry(a).or_default().push((e.source, e.target, label, straight));
         }
+    }
+    // Connectors between descendants of two children of their owning scope:
+    // the children they leave and enter, the room the widest of them needs
+    // and a dock pitch for each, as they cross at different heights.
+    let mut crossings = BTreeMap::<ScopeId, Vec<(Endpoint, Endpoint, Option<Size>, f64, f64)>>::new();
+    for (plan, e) in h.edges.iter().zip(&graph.semantic.edges) {
+        let Some(s) = plan.segments.iter().find(|s| s.scope == plan.owner) else {
+            continue;
+        };
+        if !e.visible || matches!((s.source, s.target), (Terminal::Item(_), Terminal::Item(_))) {
+            continue;
+        }
+        let (Some(a), Some(b)) = (h.project(s.scope, s.source), h.project(s.scope, s.target)) else {
+            continue;
+        };
+        let m = graph.edge(e.id);
+        let label = m.label.filter(|s| s.width > 0.0 && s.height > 0.0);
+        let straight = 4.0 * clear + m.source_marker.length + m.target_marker.length;
+        let pitch = 2.0 * clear + m.source_marker.width.max(m.target_marker.width);
+        crossings.entry(s.scope).or_default().push((a, b, label, straight, pitch));
     }
     // A labeled loop's label sits beside its node on the loop's side
     // (`labels::place`): the gap (or padding) on that side keeps its room,
@@ -403,6 +425,47 @@ fn boxes(
                 }
             }
         }
+        // Connectors that turn in a gap each need a track of their own:
+        // descendants' connectors between two neighbouring children and the
+        // ends on a crowded side facing a gap. Per gap (across, track): the
+        // widest straight need and a pitch for every connector past the
+        // first (whose room the widest holds).
+        let mut turns = BTreeMap::<(bool, i64), (f64, f64)>::new();
+        let mut turn = |gap: (bool, i64), need: f64, pitch: f64| {
+            let (widest, pitches) = turns.entry(gap).or_insert((0.0, -pitch));
+            *widest = widest.max(need);
+            *pitches += pitch;
+        };
+        for &(a, b, label, straight, pitch) in crossings.get(&id).map_or(&[][..], Vec::as_slice) {
+            let ((ra, ca), (rb, cb)) = (cell_of[&a], cell_of[&b]);
+            if ra == rb && consecutive(ca, cb, &widths) {
+                turn((true, ca.min(cb)), need(straight, label, false), pitch);
+            } else if ca == cb && consecutive(ra, rb, &heights) {
+                turn((false, ra.min(rb)), need(straight, label, true), pitch);
+            }
+        }
+        // A side with one or two ends leaves them the gap's own room
+        // (measured: counting those too adds `FUZZ_CELLS` rejections).
+        for (&(e, side), specs) in ends.iter().filter(|(_, specs)| specs.len() > 2) {
+            let Some(&(row, column)) = cell_of.get(&e) else {
+                continue;
+            };
+            let gap = match side {
+                Side::Left => widths.range(..column).next_back().map(|(&t, _)| (true, t)),
+                Side::Right => widths.range(column + 1..).next().map(|_| (true, column)),
+                Side::Top => heights.range(..row).next_back().map(|(&t, _)| (false, t)),
+                Side::Bottom => heights.range(row + 1..).next().map(|_| (false, row)),
+            };
+            let Some(gap) = gap else {
+                continue;
+            };
+            for p in specs {
+                turn(gap, 4.0 * clear + 2.0 * p.marker.length, 2.0 * clear + p.marker.width);
+            }
+        }
+        for ((across, t), (widest, pitches)) in turns {
+            widen(if across { &mut column_gaps } else { &mut row_gaps }, t, widest + pitches);
+        }
         // A loop label's room widens the gap before or after its node's
         // tracks, or the padding beyond the outermost ones.
         let mut outer = Insets::default();
@@ -484,11 +547,23 @@ fn boxes(
         if let Some((_, widest)) = shelf {
             width = width.max(widest + 8.0 * clear + pad.left + pad.right);
         }
+        // Room for the portals on each side, beside the title on the top
+        // one (as derived tracks give it, `tracks::build`).
+        let title = group.and_then(|m| m.title);
+        let mut least_height = 0.0f64;
+        let room = h[id].group.zip(faces).map(|(g, faces)| port_room(graph, h, faces, g, clear));
+        for (side, (cap, marker)) in room.unwrap_or_default() {
+            match side {
+                Side::Bottom => width = width.max(cap),
+                Side::Top => width = width.max(cap + title.map_or(0.0, |t| t.width + 2.0 * title_margin(clear, Some(marker)))),
+                Side::Left | Side::Right => least_height = least_height.max(cap + pad.top + title_band + pad.bottom),
+            }
+        }
         // The grid is centred across, as Mermaid centres it under a wider
         // title.
         let left = pad.left + gutter + (width - content_width - pad.left - pad.right - 2.0 * gutter) / 2.0;
         let top = pad.top + title_band + gutter;
-        let mut height = top + grid_height + pad.bottom + gutter;
+        let mut height = (top + grid_height + pad.bottom + gutter).max(least_height);
         if let Some((shelf, _)) = shelf {
             height += shelf;
             shelf_heights.insert(id, shelf + pad.bottom + gutter);

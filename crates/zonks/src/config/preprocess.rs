@@ -143,7 +143,9 @@ pub(crate) fn extract_front_matter(text: &str) -> Result<(&str, Metadata), Strin
     let parsed: Value = if body.trim().is_empty() {
         Value::Null
     } else {
-        crate::parse::yaml_value(&body).map_err(|e| format!("invalid YAML frontmatter: {e}"))?
+        // The body's first line in the source.
+        let first_line = 1 + text[..front.body.as_ptr().addr() - text.as_ptr().addr()].matches('\n').count() as u64;
+        crate::parse::yaml_value(&body, first_line).map_err(|e| format!("invalid YAML frontmatter: {e}"))?
     };
     let mut metadata = empty;
     if let Value::Object(object) = parsed {

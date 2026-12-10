@@ -20,7 +20,7 @@ pub(crate) fn render(source: &str, id: &str, config: &RenderConfig, fonts: &crat
         "diagram type {diagram_type} is not rendered by the sequence renderer"
     );
     let db = parse_db_with(&code, cfg)?;
-    draw(db, id, config, fonts)
+    draw(db, id, config, fonts, &code.normalized)
 }
 
 /// `source` preprocessed and parsed into a sequence database (`config`:
@@ -32,7 +32,8 @@ pub(crate) fn parse_db_with(code: &crate::config::Preprocessed, cfg: &std::sync:
     SequenceDb::from_input(&input, code.title.as_deref(), cfg.clone()).map_err(|e| crate::parse::located(e, &map))
 }
 
-fn draw(mut db: SequenceDb, id: &str, config: &RenderConfig, fonts: &crate::fonts::RenderFonts) -> Result<String> {
+/// `source`: the normalized source, to place warnings.
+fn draw(mut db: SequenceDb, id: &str, config: &RenderConfig, fonts: &crate::fonts::RenderFonts, source: &str) -> Result<String> {
     let cfg = &config.resolved.config;
     let conf = Conf::new(cfg)?;
     let book = fonts.book()?;
@@ -67,10 +68,15 @@ fn draw(mut db: SequenceDb, id: &str, config: &RenderConfig, fonts: &crate::font
         }));
     // Formulas outside `math::row`'s subset draw as their raw text (the
     // title is raw text in Mermaid as well).
-    if texts.into_iter().any(|t| has_katex(t) && !crate::math::row::supported(t)) {
-        crate::engine::warn(
+    if let Some(text) = texts.into_iter().find(|t| has_katex(t) && !super::svg_draw::math_supported(t)) {
+        // The first source line holding the text's first formula line; none
+        // when the parser rewrote it (entities).
+        let formula = text.lines().find(|l| l.contains("$$")).unwrap_or_default().trim();
+        let at = source.find(formula).map(|at| crate::engine::position(source, at));
+        crate::engine::warn_at(
             crate::engine::WarningKind::UnsupportedMarkup,
-            "sequence diagrams draw KaTeX (`$$…$$`) with line breaks or markup beside it as its raw text",
+            "sequence diagrams draw KaTeX (`$$…$$`) with markup beside it as its raw text",
+            at,
         );
     }
     let acc_title = std::mem::take(&mut db.acc_title);

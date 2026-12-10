@@ -236,6 +236,9 @@ fn opportunities(chars: &[char]) -> Result<Vec<usize>> {
     crate::text::linebreak::opportunities(chars)
 }
 
+/// U+00AD: a break opportunity, invisible unless a line breaks there.
+const SOFT_HYPHEN: char = '\u{ad}';
+
 /// Whether `c` hangs at a line end (collapsed white space).
 fn hangs(c: char) -> bool {
     c == ' '
@@ -261,7 +264,15 @@ pub(crate) fn wrap(
         }
         at
     };
-    let span = |from: usize, to: usize| pos[visible(from, to)] - pos[from];
+    // A line ending at a soft hyphen draws a hyphen there (it is invisible elsewhere).
+    let mut hyphen = vec![0.0; chars.len() + 1];
+    let styles = runs.iter().flat_map(|(t, s, _)| t.chars().map(move |_| *s));
+    for (k, (c, style)) in chars.iter().zip(styles).enumerate().take(chars.len().saturating_sub(1)) {
+        if *c == SOFT_HYPHEN {
+            hyphen[k + 1] = advance(book, style_font(fonts, style)?, "-")?;
+        }
+    }
+    let span = |from: usize, to: usize| pos[visible(from, to)] - pos[from] + hyphen[to];
     let mut bounds = opportunities(&chars)?;
     bounds.push(chars.len());
     let mut starts = vec![0];
@@ -276,10 +287,15 @@ pub(crate) fn wrap(
         prev = end;
     }
     let mut lines = split_at(runs, &starts);
-    for line in &mut lines {
+    let broken = lines.len() - 1;
+    for (i, line) in lines.iter_mut().enumerate() {
         if let Some(last) = line.iter_mut().rev().find(|r| !r.0.is_empty()) {
             let kept = last.0.trim_end_matches(hangs).len();
             last.0.truncate(kept);
+            if i < broken && last.0.ends_with(SOFT_HYPHEN) {
+                last.0.pop();
+                last.0.push('-');
+            }
         }
         line.retain(|r| !r.0.is_empty());
     }

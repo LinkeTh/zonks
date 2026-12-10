@@ -4,7 +4,8 @@
 //! resolved into `style` attributes ([`zonks::inline_styles`]: resvg
 //! matches only part of CSS's selectors), and a filter that references no
 //! `<filter>` element is dropped, as browsers ignore it (resvg would skip
-//! the element). Linked images are not loaded: an `<image>` fails.
+//! the element). Images embedded as `data:` URIs are drawn; linked images
+//! are not loaded: such an `<image>` fails.
 use anyhow::{Context, Result, bail, ensure};
 use resvg::usvg::roxmltree::{Document, Node};
 use resvg::{tiny_skia, usvg};
@@ -21,12 +22,14 @@ pub(crate) const PIXEL_LIMIT: u64 = 64 * 1024 * 1024;
 pub(crate) fn rasterize(svg: &str, fonts: &FontSet, scale: f32) -> Result<Vec<u8>> {
     let inlined = zonks::inline_styles(svg)?;
     let doc = Document::parse(&inlined).context("the SVG is not well-formed XML")?;
-    if let Some(image) = doc.descendants().find(|n| n.tag_name().name() == "image") {
-        let href = image.attributes().find(|a| a.name() == "href");
-        bail!(
-            "PNG output does not load linked images ({:?}); render to SVG instead",
-            href.map_or("", |a| a.value())
-        );
+    fn href<'a>(n: Node<'a, '_>) -> &'a str {
+        n.attributes().find(|a| a.name() == "href").map_or("", |a| a.value())
+    }
+    if let Some(image) = doc
+        .descendants()
+        .find(|&n| n.tag_name().name() == "image" && !href(n).starts_with("data:"))
+    {
+        bail!("PNG output does not load linked images ({:?}); render to SVG instead", href(image));
     }
     let background = doc.root_element().attribute("style").map(background).transpose()?.flatten();
     let svg = &for_usvg(&inlined, &doc);

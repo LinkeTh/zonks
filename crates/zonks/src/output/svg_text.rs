@@ -125,12 +125,12 @@ pub(crate) struct TextLine {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Mark {
     /// Glyphs of one face with their baseline start at (`x`, `y`),
-    /// stretched vertically by `scale` around that point (1: not
-    /// stretched).
+    /// stretched horizontally and vertically by `scale` around that point
+    /// ((1, 1): not stretched).
     Glyphs {
         x: f64,
         y: f64,
-        scale: f64,
+        scale: (f64, f64),
         family: String,
         weight: u16,
         italic: bool,
@@ -527,7 +527,6 @@ pub(crate) fn append_label(w: &mut Dom, parent: NodeId, label: &TextLabel, look:
 }
 
 /// A [`Fragment`] holding [`append_label`]'s output.
-#[cfg(test)]
 pub(crate) fn label_fragment(label: &TextLabel, look: &Look) -> Result<crate::output::dom::Fragment> {
     let mut fragment = crate::output::dom::Fragment::new();
     append_label(&mut fragment, crate::output::dom::Fragment::ROOT, label, look)?;
@@ -573,10 +572,14 @@ fn append_marks(w: &mut Dom, parent: NodeId, marks: &[Mark], text_color: Option<
                 color,
             } => {
                 let glyphs = w.append(parent, "text");
-                if *scale == 1.0 {
+                if *scale == (1.0, 1.0) {
                     w.attrs(glyphs, &[("x", &n(*x)), ("y", &n(*y))]);
                 } else {
-                    w.attr(glyphs, "transform", format!("translate({}, {}) scale(1, {})", n(*x), n(*y), n(*scale)));
+                    w.attr(
+                        glyphs,
+                        "transform",
+                        format!("translate({}, {}) scale({}, {})", n(*x), n(*y), n(scale.0), n(scale.1)),
+                    );
                 }
                 w.attrs(
                     glyphs,

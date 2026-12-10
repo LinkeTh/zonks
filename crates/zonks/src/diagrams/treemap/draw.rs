@@ -24,6 +24,23 @@ fn text_length(book: &FontBook, family: &str, bold: bool, size: f64, text: &str)
     crate::text::measure::advance(book, font, &collapsed)
 }
 
+/// The box of a section header's `dominant-baseline: middle` text at
+/// (`x`, 12.5), ending at `x` when `end` (`text-anchor: end`); `None` when
+/// empty.
+fn header_text_box(book: &FontBook, family: &str, bold: bool, size: f64, text: &str, x: f64, end: bool) -> Result<Option<Rect>> {
+    use crate::text::measure::{dominant_baseline_shift, svg_text_box_at};
+    let font = book.font_or_standard(family, if bold { 700 } else { 400 }, false, size)?;
+    let b = svg_text_box_at(book, &[(font, text.to_owned())], 12.5 + dominant_baseline_shift(book, font, "middle")?)?;
+    Ok((b.width > 0.0).then(|| rect(if end { x - b.width } else { x }, b.y, b.width, b.height)))
+}
+
+/// `getBBox`'s union of a drawn box: Chrome skips empty ones.
+fn grow_drawn(bounds: &mut Option<Rect>, b: Rect) {
+    if b.w > 0.0 && b.h > 0.0 {
+        grow(bounds, b);
+    }
+}
+
 /// An inline `style` that CSSOM edits re-serialize: the original text
 /// until `font-size` changes or `display: none` is set.
 struct InlineStyle {
@@ -153,10 +170,12 @@ impl Draw<'_> {
                         }
                     }
                 }
-                ensure!(
-                    6.0 + measure(&label)? <= w && hh >= SECTION_HEADER_HEIGHT,
-                    "treemap section labels outside their section are not implemented"
-                );
+                // `getBBox` ignores the clip: the label and the header (25 px
+                // even over a lower section) count in full.
+                grow_drawn(bounds, rect(node.x0, node.y0, w, SECTION_HEADER_HEIGHT));
+                if let Some(b) = header_text_box(self.book, self.family, true, 12.0, &label, 6.0, false)? {
+                    grow_drawn(bounds, rect(node.x0 + b.x, node.y0 + b.y, b.w, b.h));
+                }
             }
             let value_text = if number_truthy(node.value) {
                 self.format.format(node.value)?
@@ -183,12 +202,11 @@ impl Draw<'_> {
                 let style = if root {
                     hidden.to_owned()
                 } else {
-                    // The value text is not measured; it must stay inside.
-                    let width = text_length(self.book, self.family, false, 10.0, &value_text)?;
-                    ensure!(
-                        w - 10.0 - width >= 0.0,
-                        "treemap section values outside their section are not implemented"
-                    );
+                    // Anchored at its end, `w - 10`; it may reach out of the
+                    // section to the left.
+                    if let Some(b) = header_text_box(self.book, self.family, false, 10.0, &value_text, w - 10.0, true)? {
+                        grow_drawn(bounds, rect(node.x0 + b.x, node.y0 + b.y, b.w, b.h));
+                    }
                     format!(
                         "text-anchor: end; dominant-baseline: middle; font-size: 10px; fill:{}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;{}",
                         section_labels[k],
@@ -205,7 +223,7 @@ impl Draw<'_> {
             }
             sections_svg.push_str("</g>");
             if !root {
-                grow(bounds, rect(node.x0, node.y0, w, hh));
+                grow_drawn(bounds, rect(node.x0, node.y0, w, hh));
             }
         }
         Ok(sections_svg)
@@ -338,7 +356,7 @@ impl Draw<'_> {
                 )?;
             }
             body.push_str("</g>");
-            grow(bounds, rect(node.x0, node.y0, w, hh));
+            grow_drawn(bounds, rect(node.x0, node.y0, w, hh));
             if let Some(len) = overflow {
                 grow(bounds, rect(node.x0 + w / 2.0 - len / 2.0, node.y0, len, hh));
             }

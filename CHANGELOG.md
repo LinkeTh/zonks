@@ -4,6 +4,43 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.3] - 2026-12-10
+
+### Added
+
+- zonks's own `info` and `error` drawings: the zonks dragon with the zonks version and the Mermaid syntax version (12.4.1;
+  was v12.2.0), and for `error` a warning badge and "Syntax error in text" (Mermaid draws a bomb).
+- PNG output draws images embedded as `data:` URIs (linked images still fail).
+- Flowchart shapes `console`, `browser` and `bucket`, and `composite` outside block diagrams.
+- Math: stretchy arrows, bars and braces (`\mapsto`, `\implies`, `\xrightarrow`, `\overline`, `\underbrace`, …),
+  vertical delimiters (‖, ⟨⟩, ⌊⌋, ⌈⌉), `mpadded`, operators of any length and Chromium's spacing of the `<mo>` solidus.
+- Sequence diagrams: formulas measured at the body's 16 px as Mermaid does, and labels mixing formulas with `<br/>`
+  lines.
+- Architecture: `iconSize` and `padding` settings, service `iconText`, self-loops, edge labels wrapped at Mermaid's
+  edge length and turned as Mermaid turns them, group titles beside the group icon.
+- Block diagrams: chained edges and edges in a block header (Mermaid's `undefined` block), double circles, and font
+  styles in `classDef default`.
+- Treemaps draw their title (also from front matter), accessibility statements and empty treemaps.
+- Warnings: `unsupported-style` (label styles the layout does not measure), `unsupported-markup` (ignored label
+  attributes) and `collapsed-white-space` (tree views). Warnings carry a source location where known; the WebAssembly
+  `lastRenderWarnings()` returns `{kind, message, location}`.
+
+### Changed
+
+- Duplicate YAML keys (front matter and `@{…}` metadata) are rejected, as js-yaml does, with the key and its line.
+- Fixed-box text lines (architecture `iconText`, journey, Venn, event modeling, sequence formulas) use Blink's rounded
+  `line-height: normal` (18 px at 16 px, was 18.4).
+- Use-case diagrams with colliding DOM ids (`A` and `_A`) fail explicitly.
+
+### Fixed
+
+- XY chart text containing `&`; Kanban ticket links with `$` patterns; empty pies; soft hyphens in HTML labels; wide
+  treemap labels; click links on composite states are dropped as in Mermaid; the pixel look's small rings.
+- Layered layouts: loop labels in lanes and open groups no longer cover nodes, labels or group titles; lane members keep
+  clear of a shared lane border (lane and shared-layer fuzz seeds now lay out, except contradictory constraints).
+- `layout: grid`: gaps keep room for every connector, groups grow their portal sides, labels keep clear of crowded
+  stub tips, and a last pass shelves labels, so more large diagrams lay out within the work budget.
+
 ## [0.2.2] - 2026-12-09
 
 ### Added

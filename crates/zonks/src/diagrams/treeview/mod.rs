@@ -100,6 +100,7 @@ impl Draw<'_> {
     /// `getBBox()` `(width, height)` of a `dominant-baseline: middle` text.
     fn bbox(&self, font: Font, shift: f64, text: &str) -> Result<(f64, f64)> {
         // Tabs and line breaks draw as spaces.
+        crate::engine::warn_collapsed("tree view", text);
         let text = text.replace(['\t', '\n', '\r'], " ");
         Ok(match crate::text::measure::svg_line_edges_pre(self.book, font, &text, shift)? {
             Some(e) => (e.width, e.bottom - e.top),

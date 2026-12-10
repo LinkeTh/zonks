@@ -63,11 +63,12 @@ pub(crate) fn ascent_descent(book: &FontBook, font: Font) -> Result<(f64, f64)> 
     })
 }
 
-/// `line-height: normal` for `font`: ascent, descent and line gap.
+/// `line-height: normal` for `font`: ascent, descent and line gap, each
+/// rounded to whole pixels as Blink's `SimpleFontData` does.
 pub(crate) fn normal_line_spacing(book: &FontBook, font: Font) -> Result<f64> {
     with_face(book, font, |face, scale| {
         let (ascent, descent, gap) = line_metrics(face)?;
-        Ok(f64::from(ascent - descent + gap) * scale)
+        Ok([ascent, -descent, gap].iter().map(|&v| (f64::from(v) * scale).round()).sum())
     })
 }
 

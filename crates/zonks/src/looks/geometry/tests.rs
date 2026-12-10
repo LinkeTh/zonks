@@ -37,6 +37,10 @@ fn pixel_traces_the_enclosed_cells() {
     // Open strokes step between snapped vertices.
     let open = flatten("M1 1L9 6").unwrap();
     assert_eq!(pixel(&open, 5.0), "M0 0H10V5");
+    // Rings under two cells across keep their snapped box: a dot is one
+    // cell, a thin bar a row of cells.
+    assert_eq!(pixel(&[ellipse(12.0, 12.0, 2.5, 2.5)], 5.0), "M10 10H15V15H10Z");
+    assert_eq!(pixel(&flatten("M2 1H60V9H2Z").unwrap(), 5.0), "M0 0H60V10H0Z");
 }
 
 #[test]

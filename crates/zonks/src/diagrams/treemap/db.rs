@@ -83,6 +83,5 @@ pub(super) fn items(root: parser::Root) -> Result<(Vec<Item>, Vec<usize>)> {
     }
     let mut items = vec![];
     let roots: Vec<usize> = root.children.into_iter().map(|n| add(&mut items, n)).collect();
-    ensure!(!roots.is_empty(), "empty treemaps are not implemented");
     Ok((items, roots))
 }

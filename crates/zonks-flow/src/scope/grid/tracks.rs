@@ -272,16 +272,7 @@ pub(super) fn build(grid: &Grid<'_>, repairs: &Repairs, shelves: &BTreeSet<Scope
             f.y.before += t.height + clear;
             f.x.minimum(&min_x, t.width + pad.left + pad.right);
         }
-        let mut sides = BTreeMap::<Side, (usize, f64)>::new();
-        for &p in grid.ports(s.group) {
-            let side = grid.faces[&p];
-            let entry = sides.entry(side).or_default();
-            entry.0 += 1;
-            let m = graph.edge(h.portals[p.0 as usize].edge);
-            entry.1 = entry.1.max(m.source_marker.width.max(m.target_marker.width));
-        }
-        for (side, (count, marker)) in sides {
-            let cap = (count + 2) as f64 * (2.0 * clear + marker) / 0.7;
+        for (side, (cap, marker)) in s.group.map(|g| port_room(graph, h, grid.faces, g, clear)).unwrap_or_default() {
             match side {
                 Side::Bottom => f.x.minimum(&min_x, cap),
                 Side::Top => {
@@ -306,6 +297,15 @@ pub(super) fn build(grid: &Grid<'_>, repairs: &Repairs, shelves: &BTreeSet<Scope
                 let b = grid.cells[&edge.target];
                 cols.label_gap(a.0, b.0, size.width + 6.0 * clear, gap_x);
                 rows.label_gap(a.1, b.1, size.height + 6.0 * clear, gap_y);
+                // A label centred on a leg along its ends' column (row)
+                // overhangs it by half its width (height) and its halo: the
+                // frame holds it there (a turned label is wider than long).
+                if a.0 == b.0 {
+                    f.x = f.x.union(Band::cell(a.0, size.width / 2.0 + 3.0 * clear));
+                }
+                if a.1 == b.1 {
+                    f.y = f.y.union(Band::cell(a.1, size.height / 2.0 + 3.0 * clear));
+                }
                 if shelves.contains(&id) {
                     shelf_height += size.height + 6.0 * clear;
                     f.x.minimum(&min_x, size.width + 8.0 * clear + pad.left + pad.right);

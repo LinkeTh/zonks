@@ -122,6 +122,21 @@ fn sequence_titles_paint_and_notes_fit_their_text() {
     assert!(notes.iter().all(|&w| w >= text), "{notes:?} narrower than {text}");
 }
 
+/// A KaTeX actor's box follows `calculateMathMLDimensions`, which measures
+/// in the page's `body` (16px), not at the diagram's font size.
+#[test]
+fn sequence_math_actor_height_is_measured_at_the_body_size() {
+    let height = |size: &str| {
+        let mut s = EngineSession::new(crate::fonts::default());
+        s.initialize(Some(&json!({"themeVariables": {"fontSize": size}})));
+        let svg = s.render_svg("sequenceDiagram\nparticipant A as $$\\sqrt{\\beta}$$\n", "a").unwrap();
+        let doc = roxmltree::Document::parse(&svg).unwrap();
+        let rect = doc.descendants().find(|n| n.attribute("class") == Some("actor actor-top")).unwrap();
+        rect.attribute("height").unwrap().parse::<f64>().unwrap()
+    };
+    assert_eq!(height("10px"), height("16px"));
+}
+
 #[test]
 fn c4_settings_follow_mermaid() {
     let render = |config: Value, source: &str| {
@@ -257,8 +272,8 @@ fn collapsible_white_space_lays_out_collapsed() {
 }
 
 /// KaTeX in sequence labels draws as formulas (`drawKatex`, `byKatex`):
-/// actor descriptions, messages, notes and loop titles; text with line
-/// breaks or markup beside a formula stays raw.
+/// actor descriptions, messages, notes and loop titles; text with markup
+/// beside a formula stays raw.
 #[test]
 fn sequence_katex_draws_formulas() {
     let mut s = EngineSession::new(crate::fonts::default());
@@ -309,8 +324,22 @@ fn sequence_katex_draws_formulas() {
         .parse()
         .unwrap();
     assert!(dy + sup < line_y, "{svg}");
-    let raw = s.render_svg("sequenceDiagram\nA->>B: $$x$$<br>y\n", "b").unwrap();
+    let raw = s.render_svg("sequenceDiagram\nA->>B: $$x$$<b>y</b>\n", "b").unwrap();
     assert!(raw.contains("$$x$$"), "{raw}");
+    // Line breaks stack text and formula lines, the text left aligned.
+    let svg = s.render_svg("sequenceDiagram\nA->>B: wide words<br/>$$x$$<BR>w\n", "c").unwrap();
+    assert!(!svg.contains("$$") && svg.contains(">x</text>"), "{svg}");
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let ys: Vec<f64> = ["wide", "words", "w"]
+        .iter()
+        .map(|t| {
+            let span = doc.descendants().find(|n| n.has_tag_name("tspan") && n.text().map(str::trim) == Some(*t));
+            let span = span.unwrap_or_else(|| panic!("{t}: {svg}"));
+            assert_eq!(span.attribute("x"), Some("0"), "{svg}");
+            span.attribute("y").unwrap().parse().unwrap()
+        })
+        .collect();
+    assert!(ys[0] < ys[1] && ys[1] < ys[2], "{ys:?}");
 }
 
 /// A front matter title of a family that draws none is ignored.
@@ -322,7 +351,6 @@ fn front_matter_titles_are_ignored_where_not_drawn() {
         "ishikawa-beta\n  Effect\n    Cause\n",
         "mindmap\n  root\n    a\n",
         "treeView-beta\n file\n",
-        "treemap-beta\n\"A\": 1\n",
     ] {
         let mut s = EngineSession::new(crate::fonts::default());
         s.initialize(Some(&json!({"fontFamily": "courier"})));
@@ -392,7 +420,6 @@ fn xychart_edge_cases_follow_mermaid() {
             "xychart\n  bar [1, 2]\n",
             "without a positive size",
         ),
-        (courier.clone(), "xychart\n  x-axis [\"a &amp; b\"]\n  bar [1]\n", "entities"),
         (
             courier.clone(),
             &format!("xychart\n  y-axis 0.{0}1 --> 0.{0}2\n  line [1, 2]\n", "0".repeat(307)),
@@ -489,6 +516,12 @@ fn pie_settings_follow_mermaid() {
     let nbsp = render(json!({"fontFamily": "courier"}), "pie\n  \"\u{a0}\": 1\n").unwrap();
     let plain = render(json!({"fontFamily": "courier"}), "pie\n  \"\": 1\n").unwrap();
     assert_ne!(nbsp.split("viewBox").nth(1), plain.split("viewBox").nth(1));
+    // An empty pie: the legend width is `Math.max()`, -Infinity, so the
+    // title alone sizes the view box.
+    for position in ["right", "left"] {
+        let svg = render(json!({"fontFamily": "courier", "pie": {"legendPosition": position}}), "pie\n").unwrap();
+        assert!(svg.contains("viewBox=\"0 0 225 450\"") && !svg.contains("Infinity"), "{svg}");
+    }
 }
 
 #[test]
@@ -770,8 +803,6 @@ fn treemap_edge_cases_fail_explicitly() {
     };
     let courier = json!({"fontFamily": "courier"});
     for (source, reason) in [
-        ("treemap-beta\ntitle Budget\n\"A\": 1\n", "title statements"),
-        ("treemap-beta\n", "empty treemaps"),
         (
             "treemap-beta\n\"A\": 1:::big\nclassDef big font-size:30px\n",
             "label styles other than color",
@@ -786,6 +817,31 @@ fn treemap_edge_cases_fail_explicitly() {
         let e = render(courier.clone(), source).unwrap_err();
         assert!(e.contains(reason), "{source}: {e}");
     }
+    // Section texts wider than their section count in the bounds as
+    // `getBBox` counts them, the clip ignored: the ellipsis at 990 + 6
+    // (Mermaid 12.4.1: `viewBox="2 27 1012.015625 371"`).
+    let svg = render(
+        json!({}),
+        "treemap-beta\n\"Big\"\n  \"x\": 100000\n\"Tiny Section With Long Name\"\n  \"y\": 1000\n",
+    )
+    .unwrap();
+    assert!(svg.contains(">...</text>") && svg.contains("viewBox=\"2 27 1012.0"), "{svg}");
+    // A title moves the container down by 30px; accessibility statements
+    // label the SVG; an empty treemap draws its root as one leaf.
+    let svg = render(courier.clone(), "treemap-beta\ntitle Budget\naccTitle: T\naccDescr: D\n\"A\": 1\n").unwrap();
+    assert!(svg.contains(">Budget</text><g transform=\"translate(0, 30)\""), "{svg}");
+    assert!(
+        svg.contains("<title id=\"chart-title-a\">T</title><desc id=\"chart-desc-a\">D</desc>"),
+        "{svg}"
+    );
+    // A front matter title is drawn too; a `title` statement wins over it.
+    let svg = render(courier.clone(), "---\ntitle: Front\n---\ntreemap-beta\n\"A\": 1\n").unwrap();
+    assert!(svg.contains(">Front</text>"), "{svg}");
+    let svg = render(courier.clone(), "---\ntitle: Front\n---\ntreemap-beta\ntitle Budget\n\"A\": 1\n").unwrap();
+    assert!(svg.contains(">Budget</text>") && !svg.contains("Front"), "{svg}");
+    let svg = render(courier.clone(), "treemap-beta\n").unwrap();
+    assert!(svg.contains("viewBox=\"-8 -8 1016 416\""), "{svg}");
+    assert!(svg.contains("class=\"treemapLeaf\" fill=\"transparent\""), "{svg}");
     // White space collapses as SVG text collapses it.
     let spaced = render(courier.clone(), "treemap-beta\n\"A  B\": 1\n").unwrap();
     let single = render(courier.clone(), "treemap-beta\n\"A B\": 1\n").unwrap();
@@ -842,13 +898,15 @@ fn kanban_follows_mermaid() {
     // Priorities: unknown ones draw the bar without a colour.
     let svg = api(courier.clone(), "kanban\n  a[A]\n    b[B]@{ priority: Urgent }\n").unwrap();
     assert!(svg.contains("stroke-width=\"4\"></line>"), "{svg}");
-    // Ticket links: `$` replacement patterns and SVG labels fail.
-    let e = api(
-        json!({"fontFamily": "courier", "kanban": {"ticketBaseUrl": "https://x/#TICKET#"}}),
-        "kanban\n  a[A]\n    b[B]@{ ticket: 'a$1' }\n",
-    )
-    .unwrap_err();
-    assert!(e.contains("tickets with `$`"), "{e}");
+    // Ticket links: `String.replace` expands `$` patterns of the ticket.
+    for (ticket, href) in [("a$&b$`c$'d$1$", "https://x/a#TICKET#bhttps://x/c/zd$1$/z"), ("$$1$$", "https://x/$1$/z")] {
+        let svg = api(
+            json!({"fontFamily": "courier", "kanban": {"ticketBaseUrl": "https://x/#TICKET#/z"}}),
+            &format!("kanban\n  a[A]\n    b[B]@{{ ticket: \"{ticket}\" }}\n"),
+        )
+        .unwrap();
+        assert!(svg.contains(&format!("href=\"{href}\"")), "{svg}");
+    }
     // The final DOMPurify pass drops a disallowed href.
     let svg = api(
         json!({"fontFamily": "courier", "kanban": {"ticketBaseUrl": "javascript:alert(1)//#TICKET#"}}),
@@ -909,7 +967,6 @@ fn block_edge_cases_fail_explicitly() {
     };
     for (source, reason) in [
         ("block-beta\na:9223372036854775807 b\n", "block number"),
-        ("block-beta\na[\"Hello\"]\nclassDef default font-size:40px\n", "default block class"),
         ("block-beta\na<[\"Hello\"]>(right ) b\na --> b\n", "without a known direction"),
     ] {
         let e = render(source).unwrap_err();
@@ -923,6 +980,45 @@ fn block_edge_cases_fail_explicitly() {
     ] {
         render(source).unwrap();
     }
+}
+
+#[test]
+fn block_default_class_fonts_follow_mermaid() {
+    let render = |source: &str| EngineSession::new(crate::fonts::default()).render_svg(source, "a").unwrap();
+    let height = |svg: &str| -> f64 {
+        let rest = &svg[svg.find("id=\"a-a\"").unwrap()..];
+        let rest = &rest[rest.find(" height=\"").unwrap() + 9..];
+        rest[..rest.find('"').unwrap()].parse().unwrap()
+    };
+    // `classDef default` font styles measure the classless blocks' labels
+    // (Mermaid's `.default span` rule), not the classed ones.
+    let plain = render("block-beta\na b\nclassDef foo fill:#f00\nclass b foo\n");
+    let styled = render("block-beta\na b\nclassDef foo fill:#f00\nclass b foo\nclassDef default font-size:24px\n");
+    assert!(height(&styled) > height(&plain), "{styled}");
+    assert_eq!(styled.matches("font-size: 24px").count(), 1, "{styled}");
+}
+
+#[test]
+fn block_double_circles_follow_mermaid() {
+    let render = |source: &str| EngineSession::new(crate::fonts::default()).render_svg(source, "a").unwrap();
+    let attr = |svg: &str, from: &str, name: &str| -> f64 {
+        let rest = &svg[svg.find(from).unwrap()..];
+        let rest = &rest[rest.find(&format!(" {name}=\"")).unwrap() + name.len() + 3..];
+        rest[..rest.find('"').unwrap()].parse().unwrap()
+    };
+    // A double circle redrawn at its laid-out width: the inner radius is
+    // half that width plus the label padding (16), the outer 12 more.
+    let svg = render("block-beta\na(((\"dbl\")))\n");
+    let outer = attr(&svg, "outer-circle", "r");
+    let inner = attr(&svg, "inner-circle", "r");
+    assert!((outer - inner - 12.0).abs() < 1e-9, "{svg}");
+    let centre: f64 = {
+        let rest = &svg[svg.find("id=\"a-a\"").unwrap()..];
+        let rest = &rest[rest.find("translate(").unwrap() + 10..];
+        rest[..rest.find(',').unwrap()].parse().unwrap()
+    };
+    // The first pass's outer radius is half the laid-out width.
+    assert!((inner - (centre + 16.0)).abs() < 1e-9, "{svg}");
 }
 
 #[test]
@@ -1120,12 +1216,6 @@ fn architecture_edge_cases_follow_mermaid() {
             c.clone(),
             "architecture-beta\n  group g\n  service a[A]\n  service b[B]\n  align row a g\n",
             "not a service or junction",
-        ),
-        (c.clone(), "architecture-beta\n  service a[A]\n  a:R -- L:a\n", "itself"),
-        (
-            json!({"fontFamily": "courier", "architecture": {"iconSize": 60}}),
-            "architecture-beta\n  service a[A]\n",
-            "architecture.iconSize = 60",
         ),
     ] {
         let e = render(config, source).unwrap_err();
@@ -1663,4 +1753,23 @@ fn containment_cycles_drop_the_closing_nesting() {
         ),
         ["A<A-namespace", "B<A-namespace", "C.D<C-namespace", "C<C.D"]
     );
+}
+
+/// Only a source that is `error` draws the error diagram; anything after it
+/// is no diagram.
+#[test]
+fn the_error_diagram_draws_the_dragon_and_the_versions() {
+    let mut session = EngineSession::new(crate::fonts::default());
+    session.initialize(None);
+    for source in ["      error\n", "ERROR", " error \n%% c\n"] {
+        let svg = session.render_svg(source, "e").unwrap();
+        assert!(svg.contains("href=\"data:image/png;base64,iVBOR"), "{svg}");
+        assert!(svg.contains(">Syntax error in text</text>"), "{svg}");
+        assert!(
+            svg.contains(&format!(">zonks {} · Mermaid syntax 12.4.1</text>", env!("CARGO_PKG_VERSION"))),
+            "{svg}"
+        );
+    }
+    let error = session.render_svg("error\nfoo", "e").unwrap_err();
+    assert_eq!(error.category, ErrorCategory::UnknownDiagram, "{error:?}");
 }

@@ -23,8 +23,8 @@ pub use crate::cache::DEFAULT_CACHE_BUDGET;
 pub(crate) use error::EngineError;
 pub use error::{EdgeSite, ErrorCategory, Location, RenderError, Sites};
 pub(crate) use preprocess::{diagram_head, preprocess};
-pub(crate) use warning::warn;
 pub use warning::{Warning, WarningKind};
+pub(crate) use warning::{position, warn, warn_at, warn_collapsed};
 
 /// Resolved static Iconify data, registered instead of executable loaders.
 /// `name` is the prefix diagrams use (`name:icon`). Font Awesome references

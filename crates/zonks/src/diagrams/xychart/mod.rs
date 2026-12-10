@@ -37,9 +37,9 @@ impl Measure<'_> {
         let font = self.book.font_or_standard(&self.family, 400, false, size)?;
         let mut d = Dimension::default();
         for t in texts {
-            ensure!(!t.contains('&'), "XY chart texts with entities are not implemented");
-            // Measured as shown: the entities decoded.
-            let t = &crate::text::sanitize::text_value(t);
+            // `updateTextContentAndStyles`: `decodeHTMLEntities` (`&amp;`,
+            // `&lt;`, `&gt;`), then the placeholders decoded as shown.
+            let t = &crate::text::sanitize::text_value(&crate::diagrams::graph::measure::decode_html_entities(t));
             // An empty tspan has an empty box.
             if t.chars().all(crate::parse::js_space) {
                 continue;
@@ -191,4 +191,21 @@ pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfi
     // `setA11yDiagramInfo`, `addSVGa11yTitleDescription`.
     crate::diagrams::document::a11y(&mut dom, root, id, "xychart", &db.acc_title, &db.acc_description);
     Ok(crate::diagrams::document::finish(&dom, root))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn measured_text_decodes_html_entities_like_update_text_content() {
+        let set = crate::fonts::default();
+        let book = set.book().unwrap();
+        let m = super::Measure {
+            book: &book,
+            family: "sans-serif".into(),
+        };
+        let width = |t: &str| m.max_dimension(&[t.to_owned()], 16.0).unwrap().width;
+        // `&amp;` measures as `&` (Mermaid draws it as written); `&nbsp;` stays text.
+        assert_eq!(width("R&amp;D"), width("R&D"));
+        assert!(width("&nbsp;") > width("\u{a0}"));
+    }
 }

@@ -1,6 +1,6 @@
 //! Label measurement: `labelHelper`, `createText`, cluster titles, edge
 //! labels and C4 labels.
-use super::style::{label_bold, label_font_size, label_italic, label_nowrap, label_text_align, styles_to_strings};
+use super::style::{label_bold, label_font_size, label_italic, label_nowrap, label_text_align, styles_to_strings, warn_unmeasured_label_styles};
 use super::{C4Sections, LabelBox, Measure, Rect};
 use crate::diagrams::graph::data::{LayoutEdge, LayoutNode};
 use crate::output::dom::Fragment;
@@ -165,6 +165,9 @@ impl Measure<'_> {
             ..TextStyle::default()
         };
         let size = label_font_size(node)?;
+        if !text.is_empty() {
+            warn_unmeasured_label_styles(node.css_compiled_styles.iter().chain(node.css_styles.iter().flatten()), false);
+        }
         let markdown = node.label_type == "markdown";
         // `.icon-shape p { padding: 2px }` (labels of icon shapes): the
         // paragraph's text wraps 4px narrower than the `div`.
@@ -286,6 +289,7 @@ impl Measure<'_> {
         if edge.label.is_empty() {
             return Ok(None);
         }
+        warn_unmeasured_label_styles(edge.css_compiled_styles.iter().chain(&edge.style), true);
         let mut b = self.create_styled_text(
             &super::markdown::decode_entities(&edge.label),
             edge.label_type == "markdown",

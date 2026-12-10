@@ -428,12 +428,14 @@ fn label_vertices(
         // The label belongs to its edge's owner: inside an open owner's box.
         // In lane mode an edge between lanes is owned by the layout itself,
         // whose every vertex lies in a lane: its label stays in the lane its
-        // long-edge dummy would take there (not in a group inside it).
+        // long-edge dummy would take there (not in a group inside it). A
+        // group's own scope has no lanes: its label stays outside its groups.
         let owner = match clusters.of_scope(plan.owner) {
             None if !h.lanes.is_empty() => clusters
                 .chain(clusters.dummy(layered.cluster[source], layered.cluster[target], rank))
                 .last()
-                .copied(),
+                .copied()
+                .filter(|c| clusters.lanes[c.index()].is_some()),
             owner => owner,
         };
         label_vertex[k] = Some(push_label(layered, size, direction, rank, owner));
@@ -676,7 +678,9 @@ fn build_layers(
         }
     }
     // A loop across the flow from a member of an open group turns beyond
-    // its stubs: the member's innermost border keeps that reach inside.
+    // its stubs: the member's innermost border keeps that reach inside. In
+    // lane mode, so does any other end across the flow (a lane cannot grow:
+    // its neighbour shares its border).
     let (before, after) = if direction.horizontal() {
         (Side::Top, Side::Bottom)
     } else {
@@ -687,15 +691,49 @@ fn build_layers(
             let (Some(c), None) = (layered.cluster[v], layered.border[v]) else {
                 continue;
             };
-            let Some(&Terminal::Item(item)) = layered.nodes[v].original.and_then(|i| terms.get(i)) else {
+            let Some((i, &Terminal::Item(item))) = layered.nodes[v].original.and_then(|i| Some((i, terms.get(i)?))) else {
                 continue;
             };
             let border = |start: bool| *layer.iter().find(|&&u| layered.border[u] == Some(Border { cluster: c, start })).unwrap();
             let loops = &reservations.loops;
             for (side, start) in [(before, true), (after, false)] {
-                let reach = loops.loop_reach(graph, item, side, cx.clearance);
+                let ends = !h.lanes.is_empty() && reservations.ends.iter().any(|&(at, _, _, s, _)| at == i && s == side);
+                let end = if ends {
+                    spacing::get(reservations.arrowheads[i], side) + 3.0 * cx.clearance
+                } else {
+                    0.0
+                };
+                let reach = loops.loop_reach(graph, item, side, cx.clearance).max(end);
                 if reach > 0.0 {
                     let b = border(start);
+                    let distance = (layered.nodes[v].size.width + layered.nodes[b].size.width) / 2.0 + reach;
+                    let (before, after) = if start { (b, v) } else { (v, b) };
+                    layered.separation.push(Separation { before, after, distance });
+                }
+            }
+        }
+    }
+    // A member keeps a clearance inside a border its lane shares with the
+    // next lane (lanes touch, so only their paddings part neighbouring
+    // members): else a stub at its corner runs within a clearance of the
+    // neighbour across the border.
+    let last_lane = layered.clusters.indices().filter_map(|c| layered.lane(c)).max();
+    for layer in &layered.layers {
+        for &v in layer {
+            if layered.border[v].is_some() || !matches!(layered.nodes[v].original.and_then(|i| terms.get(i)), Some(Terminal::Item(_))) {
+                continue;
+            }
+            let Some(lane) = std::iter::successors(layered.cluster[v], |&c| layered.parent(c)).find(|&c| layered.lane(c).is_some()) else {
+                continue;
+            };
+            let index = layered.lane(lane);
+            for start in [true, false] {
+                let shared = if start { index > Some(0) } else { index != last_lane };
+                let Some(&b) = layer.iter().find(|&&u| layered.border[u] == Some(Border { cluster: lane, start })) else {
+                    continue;
+                };
+                let reach = cx.clearance - layered.nodes[b].size.width;
+                if shared && reach > 0.0 {
                     let distance = (layered.nodes[v].size.width + layered.nodes[b].size.width) / 2.0 + reach;
                     let (before, after) = if start { (b, v) } else { (v, b) };
                     layered.separation.push(Separation { before, after, distance });

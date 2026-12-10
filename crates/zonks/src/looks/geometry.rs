@@ -162,9 +162,32 @@ pub(crate) fn pixel(subpaths: &[Subpath], grid: f64) -> String {
             zonks_num::number::push_finite(&mut out, y);
         }
     }
+    // A ring under two cells across would lose its shape to the cell test
+    // (browser dots, address bars): it becomes its box snapped to whole cells.
+    let bounds = |ring: &[(f64, f64)]| {
+        ring.iter().fold(
+            (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY),
+            |(a, b, c, d), &(x, y)| (a.min(x), b.min(y), c.max(x), d.max(y)),
+        )
+    };
+    let small = |ring: &[(f64, f64)]| {
+        let (x0, y0, x1, y1) = bounds(ring);
+        x1 - x0 < 2.0 * grid || y1 - y0 < 2.0 * grid
+    };
+    for ring in subpaths.iter().filter(|s| s.closed && s.points.len() > 2 && small(&s.points)) {
+        let (x0, y0, x1, y1) = bounds(&ring.points);
+        let (x0, y0) = (snap(x0), snap(y0));
+        let (x1, y1) = (snap(x1).max(x0 + grid), snap(y1).max(y0 + grid));
+        push_point(&mut out, 'M', (x0, y0));
+        for (cmd, v) in [('H', x1), ('V', y1), ('H', x0)] {
+            out.push(cmd);
+            zonks_num::number::push_finite(&mut out, v);
+        }
+        out.push('Z');
+    }
     let rings: Vec<&[(f64, f64)]> = subpaths
         .iter()
-        .filter(|s| s.closed && s.points.len() > 2)
+        .filter(|s| s.closed && s.points.len() > 2 && !small(&s.points))
         .map(|s| s.points.as_slice())
         .collect();
     if rings.is_empty() {

@@ -193,13 +193,42 @@ fn ticket_link(cfg: &Value, node: &DataNode) -> Result<Option<String>> {
     Ok(match (&node.ticket, base_url) {
         (Some(ticket), Some(url)) => {
             let url = url.as_str().context("string kanban.ticketBaseUrl")?;
-            // `String.replace` expands `$` patterns in the replacement.
-            ensure!(!ticket.contains('$'), "kanban tickets with `$` are not implemented");
             // The final DOMPurify pass trims attribute values.
-            Some(url.replacen("#TICKET#", ticket, 1).trim_matches(crate::parse::js_space).to_owned())
+            Some(js_replace(url, "#TICKET#", ticket).trim_matches(crate::parse::js_space).to_owned())
         }
         _ => None,
     })
+}
+
+/// `haystack.replace(pattern, replacement)` with a string pattern: the
+/// first match only, and the replacement's `$$`, `$&`, `` $` `` and `$'`
+/// expanded (`GetSubstitution`; a string pattern has no captures).
+fn js_replace(haystack: &str, pattern: &str, replacement: &str) -> String {
+    let Some(at) = haystack.find(pattern) else {
+        return haystack.to_owned();
+    };
+    let (before, after) = (&haystack[..at], &haystack[at + pattern.len()..]);
+    let mut out = before.to_owned();
+    let mut rest = replacement;
+    while let Some(i) = rest.find('$') {
+        out.push_str(&rest[..i]);
+        rest = &rest[i + 1..];
+        let expansion = match rest.chars().next() {
+            Some('$') => "$",
+            Some('&') => pattern,
+            Some('`') => before,
+            Some('\'') => after,
+            _ => {
+                out.push('$');
+                continue;
+            }
+        };
+        out.push_str(expansion);
+        rest = &rest[1..];
+    }
+    out.push_str(rest);
+    out.push_str(after);
+    out
 }
 
 /// The ticket link's `xlink:href` on `a` (no `target`).

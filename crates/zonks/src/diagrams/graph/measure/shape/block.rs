@@ -71,10 +71,11 @@ impl Measure<'_> {
             ..
         } = *input;
         let ShapeState { bounds, group_class, .. } = state;
-        let p = preset.context("composite blocks need the block renderer")?;
+        // Flowchart composites are never `positioned`.
+        let positioned = preset.is_some_and(|p| p.positioned);
         let half = padding / 2.0;
-        let (w, h) = if p.positioned { (pw, ph) } else { (bw + padding, bh + padding) };
-        let (x, y) = if p.positioned {
+        let (w, h) = if positioned { (pw, ph) } else { (bw + padding, bh + padding) };
+        let (x, y) = if positioned {
             (-w / 2.0, -h / 2.0)
         } else {
             (-bw / 2.0 - half, -bh / 2.0 - half)
@@ -82,14 +83,14 @@ impl Measure<'_> {
         bounds.rect(x, y, w, h);
         ensure!(x == -w / 2.0 && y == -h / 2.0, "composite blocks off their centre are not implemented");
         // `['node', cssClasses, class].filter(Boolean)`: the block
-        // renderer gives both the same classes.
-        *group_class = Some(
+        // renderer gives both the same classes, flowcharts no `class`.
+        *group_class = preset.map(|_| {
             ["node", node.css_classes.as_str(), node.css_classes.as_str()]
                 .into_iter()
                 .filter(|c| !c.is_empty())
                 .collect::<Vec<_>>()
-                .join(" "),
-        );
+                .join(" ")
+        });
         let painted = Painted::Rect {
             w,
             h,

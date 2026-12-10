@@ -54,7 +54,21 @@ pub(crate) fn boxed_label(
     fonts: &dyn Fn(TextStyle) -> Result<Font>,
     family: &str,
     lines: &[Vec<(String, TextStyle)>],
+    size: (f64, f64),
+) -> Result<TextLabel> {
+    clamped_boxed_label(book, fonts, family, lines, size, usize::MAX)
+}
+
+/// [`boxed_label`] under `-webkit-line-clamp: clamp`: the lines after the
+/// `clamp`th go, which then ends in an ellipsis, its last characters
+/// dropped until both fit the width.
+pub(crate) fn clamped_boxed_label(
+    book: &FontBook,
+    fonts: &dyn Fn(TextStyle) -> Result<Font>,
+    family: &str,
+    lines: &[Vec<(String, TextStyle)>],
     (width, height): (f64, f64),
+    clamp: usize,
 ) -> Result<TextLabel> {
     let regular = fonts(TextStyle::default())?;
     let (ascent, descent) = super::ascent_descent(book, regular)?;
@@ -73,10 +87,17 @@ pub(crate) fn boxed_label(
     if laid.last().is_some_and(Vec::is_empty) {
         laid.pop();
     }
+    if laid.len() > clamp {
+        laid.truncate(clamp);
+        if let Some(last) = laid.last_mut() {
+            ellipsize(book, fonts, last, width)?;
+        }
+    }
     let top = (height - laid.len() as f64 * line_box) / 2.0;
     let mut out = vec![];
     for (i, runs) in laid.iter().enumerate() {
-        let baseline = top + i as f64 * line_box + (line_box - (ascent + descent)) / 2.0 + ascent;
+        // Blink: the rounded ascent plus the half-leading floored.
+        let baseline = top + i as f64 * line_box + ((line_box - (ascent.round() + descent.round())) / 2.0).floor() + ascent.round();
         out.push(text_line(book, fonts, runs, baseline)?);
     }
     Ok(TextLabel {
@@ -94,6 +115,29 @@ pub(crate) fn boxed_label(
         fills: vec![],
         marks: vec![],
     })
+}
+
+/// A clamped line's ellipsis: `…` after the line's text, whose last
+/// characters go until the line fits `width`.
+fn ellipsize(book: &FontBook, fonts: &dyn Fn(TextStyle) -> Result<Font>, line: &mut Vec<PaintedRun>, width: f64) -> Result<()> {
+    loop {
+        let mut with = line.clone();
+        match with.last_mut() {
+            Some(run) => run.0.push('…'),
+            None => with.push(("…".into(), TextStyle::default(), Paint::default())),
+        }
+        let borrowed: Vec<(&str, TextStyle)> = with.iter().map(|(t, s, _)| (t.as_str(), *s)).collect();
+        let fits = *positions(book, fonts, &borrowed)?.last().unwrap_or(&0.0) <= width;
+        if fits || line.is_empty() {
+            *line = with;
+            return Ok(());
+        }
+        let run = line.last_mut().expect("a run");
+        run.0.pop();
+        if run.0.is_empty() {
+            line.pop();
+        }
+    }
 }
 
 /// `white-space: normal` on one line: white space runs collapse to one

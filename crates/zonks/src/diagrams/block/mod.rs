@@ -30,15 +30,33 @@ fn styles_from_array(arr: &[String]) -> (String, String) {
     (style, label)
 }
 
+/// Whether the style `s` changes the label's text metrics.
+fn font_metric(s: &str) -> bool {
+    let key = s.split(':').next().unwrap_or("").trim().to_ascii_lowercase();
+    key.starts_with("font")
+        || matches!(
+            key.as_str(),
+            "letter-spacing" | "word-spacing" | "line-height" | "white-space" | "text-transform"
+        )
+}
+
 /// `getNodeFromBlock(block, db, positioned)`.
 fn node_from_block(block: &Block, db: &BlockDb, positioned: bool, padding: f64, look: &Value) -> Result<LayoutNode> {
     let classes = block.classes.clone().unwrap_or_default();
     let class = if classes.is_empty() { "default".to_owned() } else { classes.join(" ") };
     let class = format!("{class} flowchart-label");
-    let compiled: Vec<String> = classes
+    let mut compiled: Vec<String> = classes
         .iter()
         .flat_map(|c| db.class(c).map(|d| d.styles.clone()).unwrap_or_default())
         .collect();
+    // `classDef default` styles a classless block through the stylesheet's
+    // `.default>*` and `.default span` rules, which the label's
+    // measurement sees: its font styles measure as compiled ones.
+    if classes.is_empty()
+        && let Some(default) = db.class("default")
+    {
+        compiled.extend(default.styles.iter().filter(|s| font_metric(s)).cloned());
+    }
     let (mut radius, mut shape, mut node_padding) = (0.0, "rect", None);
     match block.kind.as_str() {
         "round" => radius = 5.0,
@@ -46,7 +64,8 @@ fn node_from_block(block: &Block, db: &BlockDb, positioned: bool, padding: f64, 
             shape = "composite";
             node_padding = Some(0.0);
         }
-        "square" | "group" | "na" | "space" => {}
+        // `""`: an `undefined` type (a chained edge's head).
+        "square" | "group" | "na" | "space" | "" => {}
         "diamond" => shape = "question",
         "hexagon" => shape = "hexagon",
         "block_arrow" => shape = "block_arrow",
@@ -227,22 +246,6 @@ fn parse(code: &crate::config::Preprocessed, cfg: &Value) -> Result<BlockDb> {
         "diagram type {diagram_type} is not rendered by the block renderer"
     );
     let db = parse_db_with(code, cfg)?;
-    // `classDef default` styles every block through the stylesheet's
-    // `.default` rule, which the measurement does not see.
-    if let Some(default) = db.class("default") {
-        let metric = |s: &String| {
-            let key = s.split(':').next().unwrap_or("").trim().to_ascii_lowercase();
-            key.starts_with("font")
-                || matches!(
-                    key.as_str(),
-                    "letter-spacing" | "word-spacing" | "line-height" | "white-space" | "text-transform"
-                )
-        };
-        ensure!(
-            !default.styles.iter().chain(&default.text_styles).any(metric),
-            "font styles in the default block class are not implemented"
-        );
-    }
     Ok(db)
 }
 

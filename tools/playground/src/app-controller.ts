@@ -137,8 +137,8 @@ export class AppController {
       this.preview?.show(result.svg, this.fitNext);
       this.fitNext = false;
       const warnings = result.warnings ?? [];
-      this.editor?.showDiagnostics(warnings.flatMap(({ message, line, column }) =>
-        line === undefined ? [] : [{ message, line, column: column ?? 1, severity: "warning" as const }]));
+      this.editor?.showDiagnostics(warnings.flatMap(({ message, location }) =>
+        location ? [{ message, ...location, severity: "warning" as const }] : []));
       this.update({
         rendering: false, previewCurrent: true, hasDiagram: this.preview?.hasDiagram ?? false, error: null, warnings, diagram: result.diagram,
         metrics: result.ms === undefined ? null : { ms: result.ms, bytes: new Blob([result.svg]).size },

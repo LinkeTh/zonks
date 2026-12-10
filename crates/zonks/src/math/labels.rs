@@ -5,6 +5,8 @@ use anyhow::{Context, Result, ensure};
 use std::fmt::Write;
 use std::sync::LazyLock;
 
+const MATHML: &str = "http://www.w3.org/1998/Math/MathML";
+
 /// Writes `el` as XML; an element without written children self-closes.
 fn element(el: ElementRef<'_>, parent_ns: &str, xml: &mut String, depth: usize) -> Result<()> {
     if depth > 64 {
@@ -18,10 +20,7 @@ fn element(el: ElementRef<'_>, parent_ns: &str, xml: &mut String, depth: usize) 
     }
     let value = el.value();
     let ns = value.namespace.as_str();
-    ensure!(
-        ns == "http://www.w3.org/1999/xhtml" || ns == "http://www.w3.org/1998/Math/MathML",
-        "unexpected math namespace"
-    );
+    ensure!(ns == "http://www.w3.org/1999/xhtml" || ns == MATHML, "unexpected math namespace");
     let escape = crate::svg::escape;
     write!(xml, "<{}", el.name())?;
     if ns != parent_ns {
@@ -36,6 +35,12 @@ fn element(el: ElementRef<'_>, parent_ns: &str, xml: &mut String, depth: usize) 
     let mut open = false;
     for child in el.children() {
         let child_el = child.element();
+        // DOMPurify (Mermaid's sanitizer) removes an HTML element named like a MathML one inside MathML with its
+        // content: KaTeX's `\overset`/`\underset`/`\stackrel` wrap `<mover>` in `<mo>`, which HTML parses as HTML.
+        // shortcut: every HTML child of MathML is dropped (KaTeX nests only MathML names there).
+        if ns == MATHML && child_el.is_some_and(|c| c.value().namespace.as_str() != MATHML) {
+            continue;
+        }
         if !open && child_el.is_none_or(|c| c.name() != "annotation") {
             xml.push('>');
             open = true;

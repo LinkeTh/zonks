@@ -63,12 +63,22 @@ pub(crate) fn svg(source: &str, id: &str, config: &crate::config::RenderConfig) 
     parse_db_with(&*config.code_for(source)?, &config.resolved.config)?;
     let id_attr = crate::svg::common::id_attributes(id)?;
     let css = config.stylesheet(id)?;
-    // Mermaid sizes the diagram 400 x 100 (`configureSvgSize`) without a
-    // viewBox; zonks adds that box so the SVG scales.
+    // zonks's own drawing (no Mermaid parity): the dragon, the zonks
+    // version and the pinned Mermaid syntax version.
     Ok(format!(
-        "<svg{id_attr} width=\"100%\" xmlns=\"http://www.w3.org/2000/svg\" style=\"max-width: 400px;\" viewBox=\"0 0 400 100\" role=\"graphics-document document\" aria-roledescription=\"info\"><style>{}</style><g></g><g><text x=\"100\" y=\"40\" class=\"version\" font-size=\"32\" style=\"text-anchor: middle;\">v12.2.0</text></g></svg>",
-        escape(&css)
+        "<svg{id_attr} width=\"100%\" xmlns=\"http://www.w3.org/2000/svg\" style=\"max-width: 540px;\" viewBox=\"0 0 540 200\" role=\"graphics-document document\" aria-roledescription=\"info\"><style>{}</style><g>{}<text x=\"212\" y=\"96\" class=\"version\" font-size=\"44\" font-weight=\"bold\">zonks {}</text><text x=\"212\" y=\"138\" font-size=\"22\">Mermaid syntax {}</text></g></svg>",
+        escape(&css),
+        dragon(),
+        env!("CARGO_PKG_VERSION"),
+        crate::MERMAID_SYNTAX_VERSION
     ))
+}
+
+/// The zonks dragon (`assets/zonks/dragon.png`, 192 px) at 8,8, 184 px wide.
+pub(crate) fn dragon() -> String {
+    use base64::Engine;
+    let png = base64::engine::general_purpose::STANDARD.encode(include_bytes!("../../assets/zonks/dragon.png"));
+    format!("<image x=\"8\" y=\"8\" width=\"184\" height=\"184\" href=\"data:image/png;base64,{png}\"/>")
 }
 
 #[cfg(test)]

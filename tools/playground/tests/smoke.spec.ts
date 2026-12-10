@@ -210,7 +210,7 @@ test('a render with a fallback shows its warning beside the diagram', async ({ p
   // Mindmaps draw no front-matter title: rendered, with a warning.
   await typeSource(page, '---\ntitle: Ignored\n---\nmindmap\n  root');
   await expect(page.locator('#warnings')).toBeVisible();
-  await expect(page.locator('#warning-message')).toContainText('title');
+  await expect(page.locator('#warning-message')).toContainText('Line 2: mindmap diagrams draw no front-matter title');
   await expect(page.locator('#error')).toBeHidden();
   await expect(page.locator('#diagram-type')).toHaveText('Mindmap');
   expect(await previewSvg(page)).toContain('<svg');

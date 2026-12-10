@@ -4,16 +4,17 @@ use super::*;
 fn yaml_values_in_frontmatter_and_metadata() {
     let yaml = "null: [null, ~, TRUE, off, 0123, 1_000, '12', !!str 12, !!binary YQ==, .nan, -.inf]
 defaults: &defaults {count: 1}
-item: {<<: *defaults, count: 2, count: 3}";
+item: {<<: *defaults, count: 3}";
     assert_eq!(
-        yaml_value(yaml).unwrap(),
+        yaml_value(yaml, 1).unwrap(),
         serde_json::json!({
             "null": [null, null, true, "off", "0123", "1_000", "12", "12", "YQ==", null, null],
             "defaults": {"count": 1},
             "item": {"<<": {"count": 1}, "count": 3},
         })
     );
-    for invalid in ["label: !unknown text", "one\n---\ntwo", "label: ["] {
+    // js-yaml rejects a duplicated mapping key
+    for invalid in ["label: !unknown text", "one\n---\ntwo", "label: [", "a: 1\na: 2", "m: {a: 1, a: 2}"] {
         assert!(load_yaml(invalid).unwrap_err().starts_with("invalid shape data: "), "{invalid}");
     }
 }

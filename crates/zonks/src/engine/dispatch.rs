@@ -37,9 +37,14 @@ impl EngineSession {
         crate::diagrams::graph::layout::check_placements(&directive).map_err(|e| failure(ErrorCategory::Preprocess, &e))?;
         let processed = preprocess::body(&code);
         if code.title.as_deref().is_some_and(|t| !t.is_empty()) && !draws_title(preprocess::head(&processed)) {
-            super::warn(
+            // The front matter's top-level `title:` line.
+            let at = code.normalized[..code.front_matter]
+                .find("\ntitle:")
+                .map(|at| super::position(&code.normalized, at + 1));
+            super::warn_at(
                 super::WarningKind::IgnoredTitle,
                 format!("{} diagrams draw no front-matter title; it is ignored", preprocess::head(&processed)),
+                at,
             );
         }
         if code.detected.is_none() {
@@ -118,7 +123,7 @@ impl EngineSession {
 fn draws_title(head: &str) -> bool {
     !matches!(
         head,
-        "block" | "block-beta" | "kanban" | "ishikawa" | "ishikawa-beta" | "mindmap" | "treeView-beta" | "treemap" | "treemap-beta"
+        "block" | "block-beta" | "kanban" | "ishikawa" | "ishikawa-beta" | "mindmap" | "treeView-beta"
     ) && diagrams::railroad::Dialect::of(head).is_none()
 }
 
@@ -278,6 +283,11 @@ const FAMILIES: &[Family] = &[
                 r.session.width.unwrap_or(C4_WIDTH),
             ))
         },
+    },
+    Family {
+        // Mermaid's detector: the whole text is `error`, in any case.
+        heads: Heads::IgnoreCase(&["error"]),
+        render: |r, _| unsupported(text(diagrams::error::svg(r.render_id, r.config))),
     },
     Family {
         heads: Heads::List(&["info"]),

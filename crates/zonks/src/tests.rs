@@ -563,3 +563,33 @@ fn use_case_stereotypes_are_markdown_without_the_label_classes() {
     assert!(stereotype.contains("font-style: italic;") && !stereotype.contains('*'), "{stereotype}");
     assert!(!stereotype.contains("markdown-node-label"), "{stereotype}");
 }
+
+#[test]
+fn device_shapes_and_composites_render_in_flowcharts() {
+    // Mermaid 12.4.1 (probed, padding 15, a 120 × 21 label).
+    let svg = render(
+        "flowchart LR\n a@{ shape: console, label: \"Run import\" }\n b@{ shape: browser, label: \"Run import\" }\n c@{ shape: bucket, label: \"Run import\" }\n d@{ shape: composite, label: \"Run import\" }\n style d fill:#f00",
+        "dev",
+    )
+    .unwrap();
+    assert!(
+        svg.contains(r#"<rect x="-75" y="-35.5" width="150" height="71" rx="12" ry="12""#),
+        "{svg}"
+    );
+    assert!(svg.contains(r#"class="console-glyph""#) && svg.contains("&gt;_</text>"), "{svg}");
+    assert!(
+        svg.contains(r#"class="browser-address-bar" x="-31" y="-30.5" width="94" height="10""#),
+        "{svg}"
+    );
+    assert!(
+        svg.contains(r#"d="M-75,-19.5 L-54,31.5 A54,12 0 0 0 54,31.5 L75,-19.5 A75,12 0 0 0 -75,-19.5 Z""#),
+        "{svg}"
+    );
+    // Composites ignore flowchart styles.
+    assert!(
+        svg.contains(r#"<rect class="basic cluster composite label-container" style="" x="-67.5" y="-18" width="135" height="36""#),
+        "{svg}"
+    );
+    let e = render("flowchart LR\n a@{ shape: state }", "st").unwrap_err();
+    assert!(format!("{e:#}").contains("NaN"), "{e:#}");
+}
