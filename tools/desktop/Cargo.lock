@@ -4133,6 +4133,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "357cc3acc6a036009fd6c973ed009037c732d60d0b4f6c673e9041497482a28f"
 
 [[package]]
+name = "unicode-bidi"
+version = "0.3.18"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5c1cb5db39152898a79168971543b1cb5020dff7fe43c8dc468b0885f5e29df5"
+
+[[package]]
 name = "unicode-ident"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4909,7 +4915,7 @@ checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
 
 [[package]]
 name = "zonks"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -4926,6 +4932,7 @@ dependencies = [
  "serde_json",
  "svgtypes",
  "time",
+ "unicode-bidi",
  "unicode-linebreak",
  "zonks-css",
  "zonks-flow",
@@ -4937,14 +4944,14 @@ dependencies = [
 
 [[package]]
 name = "zonks-css"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "zonks-num",
 ]
 
 [[package]]
 name = "zonks-desktop"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "block2",
  "embed-resource",
@@ -4972,7 +4979,7 @@ dependencies = [
 
 [[package]]
 name = "zonks-flow"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "libm",
  "rustc-hash",
@@ -4981,7 +4988,7 @@ dependencies = [
 
 [[package]]
 name = "zonks-html"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "cssparser 0.38.0",
  "html5ever 0.40.1",
@@ -4991,7 +4998,7 @@ dependencies = [
 
 [[package]]
 name = "zonks-katex"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "bon",
  "phf 0.14.0",
@@ -5006,7 +5013,7 @@ dependencies = [
 
 [[package]]
 name = "zonks-num"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "anyhow",
  "libm",
@@ -5015,7 +5022,7 @@ dependencies = [
 
 [[package]]
 name = "zonks-svg"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "anyhow",
  "svgtypes",
@@ -5024,7 +5031,7 @@ dependencies = [
 
 [[package]]
 name = "zonks-wasm"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "js-sys",
  "serde",
