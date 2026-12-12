@@ -244,8 +244,8 @@ placed, as the finish routes its first alignment (bending track floor, aligned
 attachments; the spanning floor where a scope reads its children's placed sizes or ports: a wrapping scope with a child group, shared layers or lanes
 (`LayoutOptions::nested_groups` off or `lanes` on: no hierarchy sweep), where a closed child group has a portal, and a hierarchy a repair-turned
 transit takes out of the sweep); the finish (`engine/finish.rs`) routes the chosen placement as placed
-in its first alignment (replaying the order where it was placed with the spanning floor), replays the order in the second only where the first has no
-valid solve or more routed crossings than its layer orders, and in the others of the first `candidates` (at most four) only where neither is valid;
+in its first alignment (replaying the order where it was placed with the spanning floor) and replays the order in the other alignments of the first
+`candidates` (at most four) only where no alignment so far gave a valid solve (`finish::escalates`);
 the round's winner is its first valid solve in the selection order: the fewest route pairs that cross more than once, then crossings, bends, area
 (`Selection::initial_round`; candidate order on a tie). A round whose order fails in every alignment goes to its repair. There
 are no runner-up orders and no routed refinement.

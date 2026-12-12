@@ -61,9 +61,10 @@ Rebuild the package after library changes, then reload the page.
   and the new source render the same SVG; otherwise the status says why.
 - Mermaider's parts (`src/app-controller.ts`, `editor.ts`, `preview.ts`,
   `theme.ts`, `dropdown.ts`, `components/`, `samples/`) keep their structure;
-  `src/backend.ts` stands in for the Tauri commands: the session in
-  localStorage (each field checked), files through the file input and
-  downloads, PNG export through a canvas.
+  `src/host.ts` stands in for the Tauri commands (`src/host.desktop.ts`):
+  the session in localStorage (each field checked), files through the
+  file input and downloads, PNG export through a canvas; `src/backend.ts`
+  holds the render client, settings and the Font Awesome packs.
 - Settings (gear button): the theme writes into the configuration JSON,
   and so does "Lift Mermaid's size limits" (`maxTextSize` 100,000,000 and
   `maxEdges` 1,000,000; Mermaid takes them from the

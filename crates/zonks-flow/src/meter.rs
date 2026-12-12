@@ -19,7 +19,9 @@
 //! and fallbacks stop at their first charge.
 //!
 //! A meter changes a layout only by skipping an optional pass ([`optional`]:
-//! the shared-node exchanges) that runs out of the budget left for it; otherwise
+//! the shared-node exchanges, the label-order trial of
+//! `channel::coordinate_labels`, the second layout after
+//! `grow::regrown`) that runs out of the budget left for it; otherwise
 //! [`crate::layout`] either completes as without it or fails with
 //! [`LayoutError::WorkLimit`], also where a failing charge was caught inside
 //! as an ordinary failure. One exception: a layout first runs with deferred
