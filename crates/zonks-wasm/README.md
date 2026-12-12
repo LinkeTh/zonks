@@ -62,8 +62,10 @@ fonts the same way from `@zonks/wasm/fonts/`.
 
 The installed-tarball smoke test packs the package, installs it into a new
 directory and renders in Node (`import '@zonks/wasm'`) and in headless
-Chromium (the web entry, served over local HTTP); it uses the playground's
-Playwright and TypeScript and installs nothing else:
+Chromium (the web entry, served over local HTTP), and recovers from a real
+trap through `createInstance()`; it uses the playground's Playwright and
+TypeScript and installs nothing else. The Pages workflow runs it after the
+package build:
 
 ```sh
 cargo xtask wasm build

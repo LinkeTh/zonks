@@ -169,6 +169,8 @@ pub(crate) fn assign_portals(attach: &Attach<'_>, placement: &mut Placement, ali
         sides.entry((portal.group, *side, facts.visible(portal.edge))).or_default().push(i);
     }
     let mut positions = vec![Point::default(); assignments.len()];
+    let mut placed = vec![false; assignments.len()];
+    let slot_of: BTreeMap<PortalId, usize> = (assignments.iter().enumerate()).map(|(j, (p, _))| (p.id, j)).collect();
     // Sides whose border ports kept their places, with their peers'
     // assignments and their evenly spread places.
     let mut spreads = Vec::<(GroupId, Side, f64, Vec<(usize, Point)>)>::new();
@@ -251,7 +253,16 @@ pub(crate) fn assign_portals(attach: &Attach<'_>, placement: &mut Placement, ali
                 m.source_marker.width.max(m.target_marker.width)
             })
             .fold(0.0, f64::max);
-        let (usable, axis) = PortAxis::group_side(side, group.bounds, group.title, c, marker_width);
+        // An edge from outside to the group itself ends on the border, above
+        // the title band: only a side a connector crosses (a transit, or an
+        // edge from the group to a member) keeps the title's hole
+        // (`ordering::port_offsets` places it alike).
+        let crosses = |p: &&Portal| {
+            let at = Terminal::Boundary(p.id);
+            p.kind == PortalKind::Transit || !h[h.outer(p.group)].segments.iter().any(|s| s.source == at || s.target == at)
+        };
+        let title = group.title.filter(|_| side != Side::Top || peers.iter().any(crosses));
+        let (usable, axis) = PortAxis::group_side(side, group.bounds, title, c, marker_width);
         let virtual_length = axis.virtual_length();
         let to_virtual = |fraction: f64| axis.to_virtual(fraction);
         let to_real = |fraction: f64| axis.to_real(fraction);
@@ -316,7 +327,22 @@ pub(crate) fn assign_portals(attach: &Attach<'_>, placement: &mut Placement, ali
                 .any(|p| border_port(p).is_some())
                 .then(|| {
                     let scale = if horizontal { usable.width } else { usable.height } / virtual_length;
-                    let keep = |places: &[(Option<f64>, f64)]| keep_border_places(places, separation, spacing, scale, to_real);
+                    // A grid places each border port alone (`scope::grid`'s
+                    // `portal_point`): kept places there also clear the
+                    // markers of edges ending on the group itself (fuzz
+                    // derived-grid seed 737).
+                    let border_marker = (peers.iter())
+                        .filter(|p| request.options.placement == crate::model::Placement::Grid && p.kind == PortalKind::GroupEndpoint)
+                        .map(|p| {
+                            let (e, m) = (request.graph.semantic_edge(p.edge).expect("validated edge"), facts.measured(p.edge));
+                            let at = Endpoint::Group(p.group);
+                            let source = if e.source == at { m.source_marker.width } else { 0.0 };
+                            let target = if e.target == at { m.target_marker.width } else { 0.0 };
+                            source.max(target)
+                        })
+                        .fold(0.0, f64::max);
+                    let kept_apart = separation + border_marker / virtual_length;
+                    let keep = |places: &[(Option<f64>, f64)]| keep_border_places(places, kept_apart, spacing, scale, to_real);
                     keep(&docked)
                         .or_else(|| keep(&places))
                         .or_else(|| nearest_border_places(&docked, spacing))
@@ -335,9 +361,65 @@ pub(crate) fn assign_portals(attach: &Attach<'_>, placement: &mut Placement, ali
         } else {
             None
         };
+        let mut fractions: Vec<f64> = (0..peers.len())
+            .map(|slot| aligned.as_ref().map_or(crate::docks::port_fraction(slot, peers.len()), |f| f[slot]))
+            .collect();
+        if align {
+            // An edge to the group itself from a sibling box on the next
+            // layer (no corridor, no label between them) docks on the line
+            // of its other portal where that one is placed already and the
+            // line keeps the side's order and spacing: placement aligned
+            // the two boxes by predicted slots, which their places rarely
+            // match, and the connector would jog.
+            let spacing = separation + marker_width / virtual_length;
+            for slot in 0..peers.len() {
+                let p = peers[slot];
+                let parent = h.outer(p.group);
+                // Only an end on the group itself: a transit's inner piece runs to its place.
+                if p.kind != PortalKind::GroupEndpoint || boundary_segment(h, h.scope(Some(p.group)), p.id).is_some() {
+                    continue;
+                }
+                let Some(segment) = boundary_segment(h, parent, p.id) else {
+                    continue;
+                };
+                let other = if segment.source == Terminal::Boundary(p.id) {
+                    segment.target
+                } else {
+                    segment.source
+                };
+                let Terminal::Boundary(q) = other else {
+                    continue;
+                };
+                let Some(&j) = slot_of.get(&q) else {
+                    continue;
+                };
+                if !placed[j]
+                    || assignments[j].1 != side.opposite()
+                    || facts.measured(p.edge).label.is_some()
+                    || corridors.get(&(parent, p.edge)).is_some_and(|c| !c.is_empty())
+                {
+                    continue;
+                }
+                let at = if horizontal { positions[j].x } else { positions[j].y };
+                let real = if horizontal {
+                    (at - usable.x) / usable.width
+                } else {
+                    (at - usable.y) / usable.height
+                };
+                if !(0.0..=1.0).contains(&real) {
+                    continue;
+                }
+                let f = to_virtual(real);
+                let low = if slot == 0 { spacing } else { fractions[slot - 1] + spacing };
+                let high = fractions.get(slot + 1).map_or(1.0 - spacing, |&next| next - spacing);
+                if (low - EPSILON..=high + EPSILON).contains(&f) && (to_real(f) - real).abs() <= EPSILON {
+                    fractions[slot] = f;
+                }
+            }
+        }
         for (slot, &(_, i)) in keyed.iter().enumerate() {
-            let fraction = to_real(aligned.as_ref().map_or(crate::docks::port_fraction(slot, peers.len()), |f| f[slot]));
-            positions[i] = side.point(usable, fraction);
+            positions[i] = side.point(usable, to_real(fractions[slot]));
+            placed[i] = true;
         }
     }
     // The parent sized the gap beyond a side for the places its ordering
@@ -347,7 +429,6 @@ pub(crate) fn assign_portals(attach: &Attach<'_>, placement: &mut Placement, ali
     // line): where the kept places need more tracks than that gap
     // holds, and the even spread needs fewer, take the spread.
     // Only connectors to the next layer's items cross that one gap.
-    let slot_of: BTreeMap<PortalId, usize> = (assignments.iter().enumerate()).map(|(j, (p, _))| (p.id, j)).collect();
     for (id, side, marker, even) in spreads {
         let c = request.options.edge_clearance;
         let horizontal = matches!(side, Side::Top | Side::Bottom);

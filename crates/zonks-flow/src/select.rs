@@ -124,16 +124,31 @@ pub(crate) fn compare(
 /// (`recorder::RECORDING`) validates every solve where it is built, so a
 /// failed candidate's record keeps its outcome. A layout that defers the
 /// validation to its assembled scene (`components::Validation::Deferred`)
-/// takes every solve as valid: it chooses as validating each when each
-/// is.
+/// takes every solve as valid but a grid's with a shared track
+/// (`validate::tracks`: its retry, `Repairs::protect_stubs`, runs in every
+/// build): it chooses as validating each when each is.
 pub(crate) struct Unchecked {
     candidate: Candidate,
     /// Already validated (or taken as valid).
     checked: bool,
+    /// Taken as valid once its tracks pass (`Validation::Deferred`).
+    deferred: bool,
 }
 impl Unchecked {
     pub fn new(candidate: Candidate, checked: bool) -> Self {
-        Self { candidate, checked }
+        Self {
+            candidate,
+            checked,
+            deferred: false,
+        }
+    }
+    /// A solve of a deferred layout, checked only for shared tracks.
+    pub fn deferred(candidate: Candidate) -> Self {
+        Self {
+            candidate,
+            checked: false,
+            deferred: true,
+        }
     }
     /// The solve, for judging it before it is validated.
     pub fn get(&self) -> &Candidate {
@@ -143,7 +158,12 @@ impl Unchecked {
     /// a later `check` returns it at once.
     pub fn validate(&mut self, request: &LayoutRequest<'_>) -> Result<(), LayoutError> {
         if !self.checked {
-            crate::validate::built(request.graph, request.options, &self.candidate.scene)?;
+            let (graph, options, scene) = (request.graph, request.options, &self.candidate.scene);
+            if !self.deferred {
+                crate::validate::built(graph, options, scene)?;
+            } else if options.placement.is_grid() {
+                crate::validate::tracks(graph, options, scene)?;
+            }
             self.checked = true;
         }
         Ok(())

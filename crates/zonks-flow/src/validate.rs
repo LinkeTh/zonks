@@ -17,7 +17,7 @@
 //! builds fail); one of the assembled multi-component scene is returned
 //! from `layout` as is.
 use crate::{diagnostics::*, model::*};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 mod boxes;
 mod grid;
@@ -105,6 +105,82 @@ pub(crate) fn built(graph: &MeasuredGraph, options: &LayoutOptions, built: &Layo
         },
         other => other,
     })
+}
+
+/// [`built`]'s `shared-track` check alone: a scene taken as valid
+/// (`components::Validation::Deferred`) still fails on a shared track as
+/// [`built`] would, so the grid's retry (`Repairs::protect_stubs`) runs in
+/// every build, not only where every check runs.
+pub(crate) fn tracks(graph: &MeasuredGraph, options: &LayoutOptions, scene: &LayoutScene) -> Result<(), LayoutError> {
+    let pairs = shared_tracks(graph, &scene.edges);
+    if pairs.is_empty() {
+        return Ok(());
+    }
+    // The owning scopes (the repair's) only for a failure.
+    let hierarchy = crate::hierarchy::Hierarchy::build_checked(graph, options)?;
+    let owners = first(hierarchy.edges.iter().map(|e| (e.edge, e.owner)));
+    let failures = pairs.into_iter().map(|(a, b)| {
+        let (a, b) = (&scene.edges[a], &scene.edges[b]);
+        let mut d = Diagnostic::new("shared-track", shared_track(a, b));
+        d.edge = Some(a.id);
+        d.scope = owners.get(&a.id).copied();
+        d
+    });
+    Err(LayoutError::InvalidGeometry(failures.collect()))
+}
+fn shared_track(a: &EdgeRoute, b: &EdgeRoute) -> String {
+    format!("Edges {:?} and {:?} share a routing track", a.id, b.id)
+}
+
+/// The pairs of routes `(a, b)`, `a < b` in `edges`' order, that share a
+/// routing track beyond a merged port's common trunk (`shared-track`).
+fn shared_tracks(graph: &MeasuredGraph, edges: &[EdgeRoute]) -> Vec<(usize, usize)> {
+    use crate::geometry::EPSILON;
+    // Every segment, found by the line it runs on.
+    let segments: Vec<_> = edges
+        .iter()
+        .enumerate()
+        .flat_map(|(j, e)| e.points.windows(2).enumerate().map(move |(q, w)| (j, q, w[0], w[1])))
+        .collect();
+    let lines = Lines::new(segments.iter().map(|s| (s.2, s.3)));
+    let mut pairs = vec![];
+    for (i, a) in edges.iter().enumerate() {
+        // The nonzero shared lengths with later routes, summed per route in
+        // segment order as a sum over all segment pairs would add them.
+        let mut terms = vec![];
+        for (p, w) in a.points.windows(2).enumerate() {
+            for s in lines.near(w[0], w[1]) {
+                let (j, q, c, d) = segments[s];
+                let length = crate::route::shared_length(w[0], w[1], c, d);
+                if j > i && length > 0.0 {
+                    terms.push((j, p, q, length));
+                }
+            }
+        }
+        terms.sort_by_key(|t| (t.0, t.1, t.2));
+        for run in terms.chunk_by(|x, y| x.0 == y.0) {
+            let b = &edges[run[0].0];
+            let shared = run.iter().fold(0.0, |sum, t| sum + t.3);
+            if shared <= EPSILON {
+                continue;
+            }
+            // Only a merged port's common trunk may be shared: the prefix
+            // from a shared source dock or the suffix into a shared target dock.
+            let mut allowed = 0.0;
+            if shares_terminal(graph, a, b, true) {
+                allowed += common_run(&a.points, &b.points);
+            }
+            if shares_terminal(graph, a, b, false) {
+                let ra: Vec<_> = a.points.iter().rev().copied().collect();
+                let rb: Vec<_> = b.points.iter().rev().copied().collect();
+                allowed += common_run(&ra, &rb);
+            }
+            if shared > allowed + EPSILON * 10.0 {
+                pairs.push((i, run[0].0));
+            }
+        }
+    }
+    pairs
 }
 
 pub fn input(graph: &MeasuredGraph, options: &LayoutOptions) -> Result<(), LayoutError> {
@@ -540,17 +616,25 @@ pub fn scene(graph: &MeasuredGraph, options: &LayoutOptions, scene: &LayoutScene
         )]));
     }
     let hierarchy = Hierarchy::build_checked(graph, options)?;
-    // A scene lays out the sizes the layout grew the graph to (`grow`,
-    // deterministic, and a grown graph does not grow again): checked
-    // against those, each outline equals its size exactly. Authored cells
-    // grow with the sides they face (`scope::grid::sided`); the checks keep
-    // the graph's own requests.
-    let sided = match options.placement {
-        Placement::Cells => crate::scope::grid::sided(graph, options, &hierarchy)?,
-        _ => None,
+    // A scene lays out the sizes the layout grew its nodes to (`grow`, also
+    // regrown where a side merged ports): checked against those, each
+    // outline is its node's size, never below the measured one; a node that
+    // does not grow (`NodeMeasurement::fixed_size`, architecture grids)
+    // keeps its measured size exactly.
+    let outlines: BTreeMap<NodeId, Size> = scene.nodes.iter().map(|n| (n.id, n.outline.size())).collect();
+    let grown_size = |n: &NodeMeasurement| {
+        outlines
+            .get(&n.id)
+            .copied()
+            .filter(|s| !n.fixed_size && *s != n.size && s.width >= n.size.width - EPSILON && s.height >= n.size.height - EPSILON)
     };
-    let grown = crate::grow::grown(sided.as_ref().unwrap_or(graph), &hierarchy, options).map(|mut grown| {
-        grown.semantic = graph.semantic.clone();
+    let grown = graph.nodes.iter().any(|n| grown_size(n).is_some()).then(|| {
+        let mut grown = graph.clone();
+        for n in &mut grown.nodes {
+            if let Some(size) = grown_size(n) {
+                n.size = size;
+            }
+        }
         grown
     });
     if let Some(grown) = &grown {
@@ -699,51 +783,11 @@ pub fn scene(graph: &MeasuredGraph, options: &LayoutOptions, scene: &LayoutScene
             &mut issue,
         );
     }
-    // Every segment, found by the line it runs on.
-    let segments: Vec<_> = scene
-        .edges
-        .iter()
-        .enumerate()
-        .flat_map(|(j, e)| e.points.windows(2).enumerate().map(move |(q, w)| (j, q, w[0], w[1])))
-        .collect();
-    let lines = Lines::new(segments.iter().map(|s| (s.2, s.3)));
-    for (i, a) in scene.edges.iter().enumerate() {
+    for (a, b) in shared_tracks(graph, &scene.edges) {
+        let (a, b) = (&scene.edges[a], &scene.edges[b]);
         context_edge.set(Some(a.id));
         context_scope.set(hierarchy_edges.get(&a.id).map(|e| e.owner));
-        // The nonzero shared lengths with later routes, summed per route in
-        // segment order as a sum over all segment pairs would add them.
-        let mut terms = vec![];
-        for (p, w) in a.points.windows(2).enumerate() {
-            for s in lines.near(w[0], w[1]) {
-                let (j, q, c, d) = segments[s];
-                let length = crate::route::shared_length(w[0], w[1], c, d);
-                if j > i && length > 0.0 {
-                    terms.push((j, p, q, length));
-                }
-            }
-        }
-        terms.sort_by_key(|t| (t.0, t.1, t.2));
-        for run in terms.chunk_by(|x, y| x.0 == y.0) {
-            let b = &scene.edges[run[0].0];
-            let shared = run.iter().fold(0.0, |sum, t| sum + t.3);
-            if shared <= EPSILON {
-                continue;
-            }
-            // Only a merged port's common trunk may be shared: the prefix
-            // from a shared source dock or the suffix into a shared target dock.
-            let mut allowed = 0.0;
-            if shares_terminal(graph, a, b, true) {
-                allowed += common_run(&a.points, &b.points);
-            }
-            if shares_terminal(graph, a, b, false) {
-                let ra: Vec<_> = a.points.iter().rev().copied().collect();
-                let rb: Vec<_> = b.points.iter().rev().copied().collect();
-                allowed += common_run(&ra, &rb);
-            }
-            if shared > allowed + EPSILON * 10.0 {
-                issue("shared-track", format!("Edges {:?} and {:?} share a routing track", a.id, b.id));
-            }
-        }
+        issue("shared-track", shared_track(a, b));
     }
     let scopes = first(hierarchy.scopes.iter().map(|s| (s.group, s.id)));
     let placements = first(scene.portals.iter().map(|x| ((x.id, x.edge, x.group), x)));

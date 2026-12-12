@@ -134,7 +134,7 @@ pub(crate) fn render_front_dom(
         super::lanes::prepare(&mut front.data, cfg).at(Site::Stage("flowchart layout (zonks-flow)"))?;
     }
     let data = &front.data;
-    let (mut inputs, measured, group_labels) = measure_nodes(&measure, data, &front)?;
+    let (mut inputs, mut measured, group_labels) = measure_nodes(&measure, data, &front)?;
     // A lane's title as the lane painter draws it (unwrapped): its box.
     let lane_titles = if lanes { super::lanes::titles(&measure, data)? } else { vec![] };
     for ((input, node), title) in inputs.iter_mut().zip(&data.nodes).zip(&lane_titles) {
@@ -192,7 +192,19 @@ pub(crate) fn render_front_dom(
     if let Some(metrics) = &placed.metrics {
         crate::inspect::record_metrics(|| metrics.clone());
     }
-    let (nodes, edges, order) = (placed.nodes, placed.edges, placed.order);
+    let (mut nodes, edges, order) = (placed.nodes, placed.edges, placed.order);
+    // Boxes with text of their own are laid out again at the size the
+    // layout grew them to; the painter then has nothing to scale.
+    for ((placed, slot), node) in nodes.iter_mut().zip(&mut measured).zip(&data.nodes) {
+        if let Some(shape) = slot
+            && super::measure::relaid(&node.shape)
+            && matches!(shape.painted, super::measure::Painted::Split { .. })
+            && super::paint::grown_scale(shape, placed).is_some()
+        {
+            *shape = measure.text_box(node, placed.grown).at_with(|| Site::Node { id: node.id.clone() })?;
+            placed.grown = (0.0, 0.0);
+        }
+    }
     let horizontal = matches!(front.direction.as_deref(), Some("LR" | "RL"));
     let extras = lanes.then(|| super::lanes::extras(data, &nodes, &lane_titles, horizontal));
     let painted = super::paint::paint(&super::paint::Painting {
@@ -264,11 +276,13 @@ fn measure_nodes(measure: &Measure, data: &super::data::LayoutData, front: &Fron
                 outline: Some(shape.outline.clone()),
                 size: (shape.width, shape.height),
                 // The painter scales a grown shape, which suits neither a
-                // fragment with text of its own (class, entity, requirement
-                // and use-case boxes) nor the small symbols drawn without a
+                // fragment with text of its own (icon shapes; class, entity,
+                // requirement and use-case shapes are laid out again at the
+                // grown size) nor the small symbols drawn without a
                 // label (pseudo states, fork and join bars, choices), whose
                 // ends keep sharing ports.
-                fixed_size: matches!(shape.painted, super::measure::Painted::Split { .. }) || !shape.labelled,
+                fixed_size: !super::measure::relaid(&node.shape)
+                    && (matches!(shape.painted, super::measure::Painted::Split { .. }) || !shape.labelled),
             });
             measured.push(Some(shape));
             group_labels.push(None);

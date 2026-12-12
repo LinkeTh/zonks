@@ -168,6 +168,77 @@ pub fn segments_cross(a: Point, b: Point, c: Point, d: Point) -> bool {
 pub fn route_crossings(a: &[Point], b: &[Point]) -> usize {
     simplified_crossings(&crossing_points(a), &crossing_points(b))
 }
+/// Crossings of a route with itself, simplified first: each pair of its
+/// segments that are not neighbours and cross (a loop turning back across
+/// its own first leg).
+pub fn self_crossings(route: &[Point]) -> usize {
+    let points = crossing_points(route);
+    let segments: Vec<&[Point]> = points.windows(2).collect();
+    (0..segments.len())
+        .map(|i| {
+            let (a, b) = (segments[i][0], segments[i][1]);
+            (segments.iter().skip(i + 2)).filter(|q| segments_cross(a, b, q[0], q[1])).count()
+        })
+        .sum()
+}
+/// The track length two or more distinct routes run along together: the
+/// overlap of their horizontal and vertical segments on one line (within
+/// `tolerance` of it), each physical interval counted once, however many
+/// routes share it, departures and arrivals at a shared dock included.
+pub fn shared_track_length<'a>(routes: impl IntoIterator<Item = &'a [Point]>, tolerance: f64) -> f64 {
+    // (vertical, the line's coordinate, from, to, route)
+    let mut runs: Vec<(bool, f64, f64, f64, usize)> = vec![];
+    for (owner, route) in routes.into_iter().enumerate() {
+        for w in route.windows(2) {
+            let (a, b) = (w[0], w[1]);
+            if (a.y - b.y).abs() <= tolerance && (a.x - b.x).abs() > tolerance {
+                runs.push((false, (a.y + b.y) / 2.0, a.x.min(b.x), a.x.max(b.x), owner));
+            } else if (a.x - b.x).abs() <= tolerance && (a.y - b.y).abs() > tolerance {
+                runs.push((true, (a.x + b.x) / 2.0, a.y.min(b.y), a.y.max(b.y), owner));
+            }
+        }
+    }
+    runs.sort_by(|p, q| p.0.cmp(&q.0).then(p.1.total_cmp(&q.1)));
+    let mut total = 0.0;
+    let mut start = 0;
+    while start < runs.len() {
+        // One line: runs whose coordinates chain within the tolerance.
+        let mut end = start + 1;
+        while end < runs.len() && runs[end].0 == runs[start].0 && runs[end].1 - runs[end - 1].1 <= tolerance {
+            end += 1;
+        }
+        total += shared_on_line(&runs[start..end]);
+        start = end;
+    }
+    total
+}
+/// The length of a line's runs `(_, _, from, to, route)` covered by at least
+/// two distinct routes.
+fn shared_on_line(runs: &[(bool, f64, f64, f64, usize)]) -> f64 {
+    if runs.len() < 2 {
+        return 0.0;
+    }
+    // Sweep the ends; a route's own overlapping runs count once.
+    let mut ends: Vec<(f64, bool, usize)> = runs.iter().flat_map(|r| [(r.2, true, r.4), (r.3, false, r.4)]).collect();
+    ends.sort_by(|p, q| p.0.total_cmp(&q.0).then(q.1.cmp(&p.1)));
+    let mut open: std::collections::BTreeMap<usize, usize> = std::collections::BTreeMap::new();
+    let (mut shared, mut last) = (0.0, f64::NEG_INFINITY);
+    for (at, opens, route) in ends {
+        if open.len() >= 2 {
+            shared += at - last;
+        }
+        last = at;
+        if opens {
+            *open.entry(route).or_default() += 1;
+        } else if let Some(n) = open.get_mut(&route) {
+            *n -= 1;
+            if *n == 0 {
+                open.remove(&route);
+            }
+        }
+    }
+    shared
+}
 /// `route_crossings` of two already simplified routes.
 fn simplified_crossings(a: &[Point], b: &[Point]) -> usize {
     a.windows(2)

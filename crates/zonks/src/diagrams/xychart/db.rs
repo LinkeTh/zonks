@@ -204,12 +204,9 @@ impl XyDb {
             self.set_y_axis_range_from_plot_data(&data);
         }
         Ok(match &self.x_axis {
-            Axis::Band { categories, .. } => {
-                if data.len() < categories.len() {
-                    return Err("XY chart plots with fewer values than categories are not implemented".into());
-                }
-                categories.iter().cloned().zip(data.iter().copied()).collect()
-            }
+            // `categories.map((c, i) => [c, data[i]])`: a category without a value scales to NaN, which the browser does
+            // not draw (an invalid bar, a path cut at its first NaN), so a short plot keeps only its given values.
+            Axis::Band { categories, .. } => categories.iter().cloned().zip(data.iter().copied()).collect(),
             &Axis::Linear { min, max, .. } => {
                 if data.len() == 1 {
                     vec![(crate::output::dom::num(min), data[0])]

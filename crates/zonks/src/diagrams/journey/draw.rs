@@ -4,7 +4,7 @@
 use super::{Draw, Task};
 use crate::output::dom::{Dom, NodeId, num};
 use crate::text::measure::split_line_breaks;
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 use std::f64::consts::PI;
 
 impl Draw<'_> {
@@ -156,12 +156,12 @@ fn legend_lines(d: &Draw, person: &str) -> Result<Vec<String>> {
                         broken.push(c);
                         if d.client_width(&format!("{broken}-"))? > d.conf.max_label_width {
                             let mut head = broken.clone();
-                            // `brokenWord.slice(0, -1)`: one UTF-16 unit.
-                            ensure!(
-                                (head.chars().last().map_or(1, char::len_utf16)) == 1,
-                                "journey actor names with astral characters are not implemented"
-                            );
-                            head.pop();
+                            // `brokenWord.slice(0, -1)` drops one UTF-16 unit: of
+                            // an astral character, a lone surrogate stays, which
+                            // the SVG output writes as U+FFFD.
+                            if head.pop().is_some_and(|c| c.len_utf16() == 2) {
+                                head.push('\u{fffd}');
+                            }
                             lines.push(format!("{head}-"));
                             broken = c.to_string();
                         }
@@ -181,10 +181,11 @@ fn legend_lines(d: &Draw, person: &str) -> Result<Vec<String>> {
 
 /// `drawActorLegend`: the actors' circles and names; returns the widest
 /// name that widens the left margin.
-pub(super) fn actor_legend(d: &mut Draw, names: &[String], colours: &[String]) -> Result<f64> {
+pub(super) fn actor_legend(d: &mut Draw, names: &[String], legend: &[usize], colours: &[String]) -> Result<f64> {
     let mut max_width = 0.0_f64;
     let mut y_pos = 60.0;
-    for (pos, person) in names.iter().enumerate() {
+    for &pos in legend {
+        let person = &names[pos];
         d.circle(Dom::ROOT, 20.0, y_pos, &colours[pos], pos, None);
         let lines = legend_lines(d, person)?;
         for (index, line) in lines.iter().enumerate() {

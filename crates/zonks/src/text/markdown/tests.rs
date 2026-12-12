@@ -61,3 +61,30 @@ fn other_blocks_keep_their_source() {
     );
     assert!(parse("").is_empty());
 }
+
+#[test]
+fn bare_urls_and_emails_are_links() {
+    let other = |s: &str| Inline::Other(s.into());
+    let para = |s: &str| match &parse(s)[..] {
+        [Block::Paragraph(inlines)] => inlines.clone(),
+        blocks => panic!("{blocks:?}"),
+    };
+    assert_eq!(
+        para("see https://example.com now"),
+        [text("see "), other("https://example.com"), text(" now")]
+    );
+    // Trailing punctuation, a reference and an unclosed `(` stay text; a
+    // closed group stays in the link.
+    assert_eq!(para("www.a.org/x)."), [other("www.a.org/x"), text(").")]);
+    assert_eq!(para("http://a.b/c_(d)"), [other("http://a.b/c_(d)")]);
+    assert_eq!(para("http://a.b&amp;"), [other("http://a.b"), text("&amp;")]);
+    assert_eq!(para("ftp://a(b"), [other("ftp://a"), text("(b")]);
+    // A scheme in capitals only where a token starts; inside words too.
+    assert_eq!(para("HTTP://a.b x HTTP://c.d"), [other("HTTP://a.b"), text(" x HTTP://c.d")]);
+    assert_eq!(para("xwww.a.b"), [text("x"), other("www.a.b")]);
+    // Emails: the local part from the narrow characters before the `@`.
+    assert_eq!(para("mail a!b@c.de, or"), [text("mail a!"), other("b@c.de"), text(", or")]);
+    assert_eq!(para("a@b.cd- x@y z@w.v"), [other("a@b.c"), text("d- x@y "), other("z@w.v")]);
+    assert_eq!(para("no www. or http:// here"), [text("no www. or http:// here")]);
+    assert_eq!(para("http://a.b... x.y@z.com"), [other("http://a.b"), text("... "), other("x.y@z.com")]);
+}

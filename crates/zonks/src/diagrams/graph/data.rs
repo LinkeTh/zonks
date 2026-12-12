@@ -181,7 +181,6 @@ pub(crate) struct UsecaseFields {
     /// `jsonRows`: key, accessible key and value.
     pub(crate) json_rows: Option<Vec<(String, String, String)>>,
     pub(crate) boundary_type: Option<String>,
-    pub(crate) spread_ports: bool,
     pub(crate) folded_stereotype: bool,
     /// The label font (family, pixel size, bold) the stylesheet's custom
     /// properties give it.

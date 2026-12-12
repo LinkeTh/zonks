@@ -15,7 +15,9 @@ const IMAGE_PLACEHOLDER: f64 = 20.0;
 /// already character references (`decodeEntities`, by the caller), which
 /// the markup parse decodes in its text: `replaceIconSubstring` (Font Awesome references drawn
 /// from `icons`), `addHtmlSpan`'s `sanitizeText` and `innerHTML` parsing,
-/// then `white-space: nowrap` collapsing.
+/// then `white-space: nowrap` collapsing. Paragraphs get
+/// `paragraph_padding` (an icon shape's `.icon-shape p`), which their
+/// lines then fill alone: text outside them fails.
 pub(super) fn html_lines(
     html: &str,
     config: &Value,
@@ -23,13 +25,15 @@ pub(super) fn html_lines(
     base: TextStyle,
     stylesheet: Option<&str>,
     size: f64,
+    paragraph_padding: f64,
 ) -> Result<(String, Vec<HtmlBlock>)> {
     if html.is_empty() {
         return Ok((String::new(), vec![]));
     }
     // `replaceIconSubstring`: icon references become empty `<i>` tags.
     let html = replace_icons(html);
-    ensure!(!html.contains("$$"), "KaTeX labels are not implemented");
+    // A lone `$$` is text.
+    ensure!(crate::math::row::split(&html).is_none(), "KaTeX labels are not implemented");
     let sanitized = crate::text::sanitize::sanitize_text(&html, config).map_err(anyhow::Error::msg)?;
     if let Some(text) = zonks_html::label::plain_paragraph(&sanitized) {
         // With no attributes, inline objects or nested tags, the DOM walk
@@ -60,6 +64,7 @@ pub(super) fn html_lines(
             line_height: LineHeight::Inherited,
             margin_top: 0.0,
             margin_bottom: 0.0,
+            padding: paragraph_padding,
             paint: Paint::default(),
         };
         return Ok((sanitized, vec![block]));
@@ -92,6 +97,7 @@ pub(super) fn html_lines(
         size,
         palette: vec![Paint::default()],
         paint: 0,
+        paragraph_padding,
     };
     walk.top(&tree, tree.fragment_root())?;
     let palette = std::mem::take(&mut walk.palette);
@@ -139,7 +145,7 @@ pub(super) fn html_lines(
     // Empty lines take a line's height except after a final `<br>`
     // (`html_label_box`). A single line of collapsed white space (`<p> </p>`)
     // has no line box at all.
-    let blocks = walk
+    let blocks: Vec<HtmlBlock> = walk
         .blocks
         .into_iter()
         .map(|b| HtmlBlock {
@@ -147,9 +153,14 @@ pub(super) fn html_lines(
             line_height: b.line_height,
             margin_top: b.margin_top,
             margin_bottom: b.margin_bottom,
+            padding: b.padding,
             paint: b.paint,
         })
         .collect();
+    ensure!(
+        paragraph_padding == 0.0 || blocks.iter().all(|b| b.padding != 0.0 || b.lines.iter().all(|l| l.runs.is_empty())),
+        "icon shape labels with content outside their paragraphs are not implemented"
+    );
     // The label as the SVG serializes it: the DOM, not the assigned string
     // (DOMPurify returns text without `<` unchanged, so a bare `&` or a
     // named reference would reach the output as written).
@@ -165,6 +176,7 @@ struct BlockBuild {
     line_height: LineHeight,
     margin_top: f64,
     margin_bottom: f64,
+    padding: f64,
     /// A paragraph's own paint (its background).
     paint: Paint,
 }
@@ -177,6 +189,7 @@ impl BlockBuild {
             line_height: LineHeight::Inherited,
             margin_top: 0.0,
             margin_bottom: 0.0,
+            padding: 0.0,
             paint: Paint::default(),
         }
     }
@@ -205,6 +218,8 @@ struct LineWalk<'a> {
     /// The paints in use; `paint` is the current one.
     palette: Vec<Paint>,
     paint: u32,
+    /// Each paragraph's vertical padding.
+    paragraph_padding: f64,
 }
 
 impl LineWalk<'_> {
@@ -346,6 +361,7 @@ impl LineWalk<'_> {
             line_height,
             margin_top,
             margin_bottom,
+            padding: self.paragraph_padding,
             paint: Paint {
                 background: paint.background.clone(),
                 ..Paint::default()
@@ -568,8 +584,9 @@ fn selector_mentions(css: &str, sigil: char, name: &str) -> bool {
 
 /// A paragraph's computed `line-height` and vertical margins from its
 /// `style` (declarations in order, `!important` ones winning; empty values
-/// are invalid and dropped). Other declarations and unreadable values are
-/// ignored; margins are clamped to 0..=10000px.
+/// are invalid and dropped). Other declarations are ignored; unreadable
+/// line heights and margins are ignored and margins clamped to 0..=10000px,
+/// both with an `unsupported-style` warning.
 fn block_style(style: &str, size: f64) -> Result<(LineHeight, f64, f64, Paint)> {
     use crate::text::style_attribute::{Component, declarations};
     let mut line_height = (LineHeight::Inherited, false);
@@ -587,7 +604,13 @@ fn block_style(style: &str, size: f64) -> Result<(LineHeight, f64, f64, Paint)> 
             },
             _ => return None,
         };
-        px.is_finite().then(|| px.clamp(0.0, 10_000.0))
+        px.is_finite().then_some(px)
+    };
+    let dropped = |name: &str, source: &str, fallback: &str| {
+        crate::engine::warn(
+            crate::engine::WarningKind::UnsupportedStyle,
+            format!("label paragraph style `{name}: {source}` is not measured; {fallback}"),
+        );
     };
     for d in declarations(style).map_err(anyhow::Error::msg)? {
         if d.name.starts_with("--") || d.value.is_empty() {
@@ -608,7 +631,10 @@ fn block_style(style: &str, size: f64) -> Result<(LineHeight, f64, f64, Paint)> 
                     [Component::Number(n)] if (0.0..=100.0).contains(n) => LineHeight::Number(*n),
                     [Component::Dimension(v, unit)] if unit == "px" && (0.0..=10_000.0).contains(v) => LineHeight::Px(*v),
                     [Component::Percentage(p)] if (0.0..=10_000.0).contains(p) => LineHeight::Px(p / 100.0 * size),
-                    _ => continue,
+                    _ => {
+                        dropped(&d.name, &d.source, "the paragraph keeps the inherited line height");
+                        continue;
+                    }
                 };
                 if d.important || !line_height.1 {
                     line_height = (value, d.important);
@@ -616,7 +642,14 @@ fn block_style(style: &str, size: f64) -> Result<(LineHeight, f64, f64, Paint)> 
             }
             "margin-top" | "margin-bottom" => {
                 let k = usize::from(d.name == "margin-bottom");
-                let Some(value) = length(&d.value) else { continue };
+                let Some(px) = length(&d.value) else {
+                    dropped(&d.name, &d.source, "the paragraph is laid out without it");
+                    continue;
+                };
+                let value = px.clamp(0.0, 10_000.0);
+                if value != px {
+                    dropped(&d.name, &d.source, &format!("{value}px is used"));
+                }
                 if d.important || !margins[k].1 {
                     margins[k] = (value, d.important);
                 }

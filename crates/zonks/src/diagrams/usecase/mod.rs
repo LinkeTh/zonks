@@ -69,8 +69,6 @@ pub(crate) fn location_text(map: &SourceMap<'_>, l: &Location) -> String {
 pub(crate) enum Failure {
     /// A diagram error at its offset in the parser input.
     Error(ParseFailure),
-    /// Input this port does not handle.
-    Unsupported(String),
     /// A limit of the input (`LimitExceeded`).
     Limit(String),
 }
@@ -78,22 +76,18 @@ pub(crate) enum Failure {
 /// `parser.parse(input)` up to the committed model; `map` places the
 /// positions error messages name.
 pub(crate) fn parse(input: &str, map: &SourceMap<'_>) -> Result<model::Model, Failure> {
-    let tokens = lexer::tokenize(input).map_err(|e| match e.offset {
-        Some(offset) => Failure::Error(ParseFailure {
-            offset: Some(offset),
+    let tokens = lexer::tokenize(input).map_err(|e| {
+        Failure::Error(ParseFailure {
+            offset: Some(e.offset),
             ..ParseFailure::from(e.message)
-        }),
-        None => Failure::Unsupported(e.message),
+        })
     })?;
     let mut p = parser::Parser::new(input, &tokens);
-    if let Err(e) = p.start() {
-        return Err(match e {
-            parser::Error::Unsupported(m) => Failure::Unsupported(m.into()),
-            parser::Error::Recognition(message, token) => Failure::Error(ParseFailure {
-                offset: Some(token.span.map_or(input.len(), |s| s.0)),
-                ..ParseFailure::from(format!("Error parsing usecase diagram: {message}"))
-            }),
-        });
+    if let Err(parser::Error::Recognition(message, token)) = p.start() {
+        return Err(Failure::Error(ParseFailure {
+            offset: Some(token.span.map_or(input.len(), |s| s.0)),
+            ..ParseFailure::from(format!("Error parsing usecase diagram: {message}"))
+        }));
     }
     model::finalize(input, map, p.drafts)
 }

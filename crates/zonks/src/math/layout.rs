@@ -224,7 +224,13 @@ fn mtoken(el: ElementRef<'_>, tag: &str, cx: &Env<'_, '_>) -> Result<Box> {
     let Env { style, fonts, .. } = *cx;
     // As in Chromium (MathML Core), `mathvariant` values other than
     // `normal` are ignored.
-    let token = fonts.token(tag, &el.text(), el.attr("mathvariant") == Some("normal"), style.size)?;
+    let text = el.text();
+    // An empty token is an empty box: KaTeX wraps `\overset`/`\underset` over an ordinary base in an `<mi>`, whose
+    // HTML-parsed `<mover>` Mermaid's DOMPurify drops (see `math_labels::element`).
+    if text.is_empty() {
+        return Ok(Box::new(tag, 0.0, 0.0, 0.0));
+    }
+    let token = fonts.token(tag, &text, el.attr("mathvariant") == Some("normal"), style.size)?;
     let mut out = Box::new(tag, token.width, token.ascent, token.descent);
     out.marks = glyphs(fonts, &token, style.size, token.ascent, 1.0)?;
     Ok(out)

@@ -330,7 +330,12 @@ impl Parser<'_> {
         }
         self.consume(Kind::Colon)?;
         if !style_component(self.kind(1)) {
-            return Err(Error::Unsupported("usecase style parse errors are not implemented"));
+            // Chevrotain's `EarlyExitException` lists every style component.
+            let t = self.la(1);
+            return Err(Error::Recognition(
+                format!("Expecting: at least one style component but found: '{}'", self.image(t)),
+                t,
+            ));
         }
         while style_component(self.kind(1)) {
             self.take();

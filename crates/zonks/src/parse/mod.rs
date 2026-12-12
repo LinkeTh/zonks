@@ -332,8 +332,43 @@ pub(crate) fn parse_int(text: &str, radix: Option<u32>) -> f64 {
 /// Read a diagram's YAML frontmatter or metadata using the same scalar and
 /// mapping rules; a duplicate key's message names the key and its position,
 /// counted from `first_line` (serde-saphyr's own suggests a library option).
+/// A non-finite number (`.inf`, `.nan`, `1e400`) has no JSON value: it
+/// reads as null, which a configuration merge drops, and warns.
 pub(crate) fn yaml_value(text: &str, first_line: u64) -> Result<serde_json::Value, String> {
-    let options = serde_saphyr::options! {
+    let value = yaml_with(text, first_line, frontmatter_options())?;
+    // Only a non-finite number or an empty value reads as null
+    // (`null_as_string`); a second pass that rejects the former finds it.
+    if has_null(&value) {
+        let mut options = frontmatter_options();
+        options.non_finite_float_policy = serde_saphyr::NonFiniteFloatPolicy::Reject;
+        if let Err(e) = serde_saphyr::from_str_with_options::<serde_json::Value>(text, options)
+            && let serde_saphyr::Error::NonFiniteFloat { value, location } = e.without_snippet()
+        {
+            crate::engine::warn_at(
+                crate::engine::WarningKind::InvalidSetting,
+                format!("the front-matter value `{value}` is not a finite number; it is ignored"),
+                Some(crate::engine::Location {
+                    line: (location.line() + first_line - 1) as usize,
+                    column: location.column() as usize,
+                }),
+            );
+        }
+    }
+    Ok(value)
+}
+
+fn has_null(value: &serde_json::Value) -> bool {
+    match value {
+        serde_json::Value::Null => true,
+        serde_json::Value::Array(items) => items.iter().any(has_null),
+        serde_json::Value::Object(map) => map.values().any(has_null),
+        _ => false,
+    }
+}
+
+/// The scalar and mapping rules of [`yaml_value`].
+fn frontmatter_options() -> serde_saphyr::Options {
+    serde_saphyr::options! {
         strict_booleans: true,
         leading_zero_numbers_as_strings: true,
         allow_numeric_underscores: false,
@@ -344,7 +379,12 @@ pub(crate) fn yaml_value(text: &str, first_line: u64) -> Result<serde_json::Valu
         merge_keys: serde_saphyr::MergeKeyPolicy::AsOrdinary,
         reject_unsupported_tags: true,
         with_snippet: false,
-    };
+    }
+}
+
+/// `text` read with `options`; a duplicate key's message as [`yaml_value`]
+/// writes it.
+fn yaml_with(text: &str, first_line: u64, options: serde_saphyr::Options) -> Result<serde_json::Value, String> {
     serde_saphyr::from_str_with_options(text, options).map_err(|e| match e.without_snippet() {
         serde_saphyr::Error::DuplicateMappingKey { key, location } => {
             let key = key.as_deref().map(|k| format!(" `{k}`")).unwrap_or_default();
@@ -360,9 +400,28 @@ pub(crate) fn yaml_value(text: &str, first_line: u64) -> Result<serde_json::Valu
 
 /// `yaml.load(text, {schema: yaml.JSON_SCHEMA})`: the YAML of `@{ ... }`
 /// shape data (flowchart, agentflow, kanban) and of sequence participant
-/// metadata.
+/// metadata. Plain scalars resolve as Mermaid 12.4.1's js-yaml does
+/// (probed): `true`/`True`/`TRUE`, `null`/`Null`/`~`, decimal integers with
+/// leading zeros (`0123` is 123), lowercase `0x`/`0o`/`0b` prefixes and
+/// floats are values; underscores (`1_000`), uppercase prefixes, `yes`/`on`
+/// and timestamps stay text. Non-finite numbers (`.inf`, `.nan`, `1e400`;
+/// js-yaml reads Infinity, NaN and the text `1e400`) have no JSON value
+/// and read as null.
 pub(crate) fn load_yaml(text: &str) -> Result<serde_json::Value, String> {
-    yaml_value(text, 1).map_err(|e| format!("invalid shape data: {e}"))
+    let mut options = frontmatter_options();
+    options.leading_zero_numbers_as_strings = false;
+    options.legacy_octal_numbers = false;
+    options.lowercase_radix_prefixes_only = true;
+    yaml_with(text, 1, options).map_err(|e| format!("invalid shape data: {e}"))
+}
+
+/// Warns that `what`, a YAML number where Mermaid needs text, is drawn as its
+/// string where Mermaid fails.
+pub(crate) fn warn_non_text(what: &str) {
+    crate::engine::warn(
+        crate::engine::WarningKind::NonTextValue,
+        format!("{what} is a number, drawn as its string (Mermaid fails; quote it to keep its spelling)"),
+    );
 }
 
 /// The parser input of a Langium family's preprocessed `code` (front matter and

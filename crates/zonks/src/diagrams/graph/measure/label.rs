@@ -1,13 +1,15 @@
 //! Label measurement: `labelHelper`, `createText`, cluster titles, edge
 //! labels and C4 labels.
-use super::style::{label_bold, label_font_size, label_italic, label_nowrap, label_text_align, styles_to_strings, warn_unmeasured_label_styles};
+use super::style::{
+    label_bold, label_font_family, label_font_size, label_italic, label_nowrap, label_text_align, styles_to_strings, warn_unmeasured_label_styles,
+};
 use super::{C4Sections, LabelBox, Measure, Rect};
 use crate::diagrams::graph::data::{LayoutEdge, LayoutNode};
 use crate::output::dom::Fragment;
 use crate::svg::common::number as n;
 use crate::text::fonts::Font;
 use crate::text::measure::TextStyle;
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 
 /// The deterministic shaping charge of a measured set of labels. Layout
@@ -118,6 +120,15 @@ impl Measure<'_> {
         if let Some(c4) = &node.c4 {
             return self.c4_label(node, c4);
         }
+        // A `font-family` label style: the label measures (and draws) with it.
+        if let Some(family) = label_font_family(node)
+            && self.config["themeVariables"]["fontFamily"].as_str() != Some(family.as_str())
+        {
+            let config = self.derived_config(format!("family {family}"), |config| {
+                config["themeVariables"]["fontFamily"] = Value::from(family.as_str());
+            });
+            return Measure { config: &config, ..*self }.label(node, ignore_min_width);
+        }
         ensure!(
             node.img.is_none()
                 && (node.icon.is_none()
@@ -130,7 +141,7 @@ impl Measure<'_> {
         // it and has no minimum width.
         // Mindmap nodes (`node.type`) draw no icon: it only gives the label
         // its background (`addBackground`).
-        let icon_width = icon_shape(node).then_some(48.0_f64);
+        let icon_width = icon_shape(node).then(|| icon_size(node));
         let preset_width = node.preset.as_ref().and_then(|p| p.width).is_some_and(|w| w != 0.0 && !w.is_nan());
         let min_width = if label.is_empty() || ignore_min_width || icon_width.is_some() || preset_width {
             0.0
@@ -170,15 +181,20 @@ impl Measure<'_> {
         }
         let markdown = node.label_type == "markdown";
         // `.icon-shape p { padding: 2px }` (labels of icon shapes): the
-        // paragraph's text wraps 4px narrower than the `div`.
+        // paragraphs' text wraps 4px narrower than the `div`, and each
+        // paragraph is 4px taller.
         let padded = icon_width.is_some();
-        let text_width = if padded { wrapping - 2.0 * ICON_PARAGRAPH_PADDING } else { wrapping };
-        let mut label = self.create_styled_text(&text, markdown, true, text_width, min_width, base, size)?;
+        let (text_width, paragraph_padding) = if padded {
+            (wrapping - 2.0 * ICON_PARAGRAPH_PADDING, ICON_PARAGRAPH_PADDING)
+        } else {
+            (wrapping, 0.0)
+        };
+        let mut label = self.create_padded_text(&text, markdown, true, text_width, min_width, base, size, paragraph_padding)?;
         // A `white-space: nowrap` label style (class diagram notes) keeps
         // the span's lines whole: a wrapped (`display: table`) div grows to
         // the unwrapped lines.
         if label_nowrap(node) && label.html.as_ref().is_some_and(|h| h.layout == crate::text::measure::HtmlLayout::Wrapped) {
-            let natural = self.create_styled_text(&text, markdown, true, f64::INFINITY, min_width, base, size)?;
+            let natural = self.create_padded_text(&text, markdown, true, f64::INFINITY, min_width, base, size, paragraph_padding)?;
             ensure!(
                 natural.width >= label.width,
                 "nowrap labels narrower than their wrapping width are not implemented"
@@ -242,19 +258,11 @@ impl Measure<'_> {
                 markup.text.inset = ICON_PARAGRAPH_PADDING;
             }
         }
-        if padded {
-            let paragraphs = label.html.as_ref().map_or(0, |h| icon_paragraphs(&h.inner));
-            match paragraphs {
-                // An empty label has no `<p>`, nor does a KaTeX one (whose
-                // formula does not wrap).
-                0 => {}
-                // A wrapped label too (its connectors may end on the icon box
-                // inside the label outline).
-                1 => {
-                    pad_icon_paragraph(&mut label)?;
-                }
-                _ => bail!("multi-paragraph icon shape labels are not implemented"),
-            }
+        // An empty label has no `<p>`, nor does a KaTeX one (whose formula
+        // does not wrap). A wrapped label is padded too (its connectors may
+        // end on the icon box inside the label outline).
+        if padded && label.html.as_ref().is_some_and(|h| icon_paragraphs(&h.inner) > 0) {
+            pad_icon_paragraphs(&mut label)?;
         }
         Ok(label)
     }
@@ -380,7 +388,10 @@ impl Measure<'_> {
             let font = self.fonts.font_or_standard(&c4.font_family, weight, false, glyph_size)?;
             let mut union: Option<Rect> = None;
             for (i, line) in label.svg_lines.iter().enumerate() {
-                ensure!(!line.is_empty(), "empty C4 label lines are not implemented");
+                // An empty line adds no glyphs to the `<text>`'s `getBBox()`.
+                if line.is_empty() {
+                    continue;
+                }
                 let runs: Vec<(Font, String)> = line.iter().enumerate().map(|(j, w)| (font, w.run_text(j))).collect();
                 ensure!(
                     line.iter().all(|w| w.style == TextStyle::default()),
@@ -398,7 +409,8 @@ impl Measure<'_> {
                 };
                 crate::output::dom::bbox::grow(&mut union, r);
             }
-            let b = union.context("empty C4 label section")?;
+            // A section without glyphs: the empty box at its origin.
+            let b = union.unwrap_or_default();
             rendered.push((class, b, label));
         }
         let total_width = rendered.iter().map(|(_, b, _)| b.w).fold(0.0, f64::max);
@@ -456,35 +468,28 @@ pub(crate) fn icon_shape(node: &LayoutNode) -> bool {
     node.icon.is_some() && node.node_type.is_none()
 }
 
+/// An icon shape's icon size: `max(assetHeight ?? 48, assetWidth ?? 48)`
+/// (the `w` and `h` shape data).
+pub(crate) fn icon_size(node: &LayoutNode) -> f64 {
+    node.asset_height.unwrap_or(48.0).max(node.asset_width.unwrap_or(48.0))
+}
+
 /// The `<p>` elements of an HTML label's markup (`.icon-shape p` pads each).
 pub(crate) fn icon_paragraphs(inner: &str) -> usize {
     inner.matches("<p>").count() + inner.matches("<p ").count()
 }
 
-/// An icon shape's label of one paragraph with its padding: the `div`
-/// (`getBoundingClientRect`, the label box) and the paragraph's box grow by
-/// the padding on every side, the text moves in by it, and a paragraph
-/// background covers the padding.
-fn pad_icon_paragraph(label: &mut LabelBox) -> Result<()> {
+/// An icon shape's label with its paragraphs' horizontal padding (the
+/// layout pads them vertically): the `div` (`getBoundingClientRect`, the
+/// label box) and the paragraphs, which fill it, grow by the padding on
+/// both sides and the text moves in by it.
+fn pad_icon_paragraphs(label: &mut LabelBox) -> Result<()> {
     let pad = ICON_PARAGRAPH_PADDING;
-    let markup = label.html.as_mut().context("an HTML label")?;
-    ensure!(
-        markup.inner.starts_with("<p") && markup.inner.ends_with("</p>"),
-        "icon shape labels with content outside their paragraph are not implemented"
-    );
-    let text = &mut markup.text;
+    let text = &mut label.html.as_mut().context("an HTML label")?.text;
     label.width += 2.0 * pad;
-    label.height += 2.0 * pad;
     text.width += 2.0 * pad;
-    text.height += 2.0 * pad;
-    for line in &mut text.lines {
-        line.baseline += pad;
-    }
-    for fill in &mut text.fills {
-        fill.height += 2.0 * pad;
-    }
     for mark in &mut text.marks {
-        *mark = mark.translated(pad, pad);
+        *mark = mark.translated(pad, 0.0);
     }
     Ok(())
 }

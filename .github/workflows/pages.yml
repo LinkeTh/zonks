@@ -56,6 +56,10 @@ jobs:
         working-directory: tools/playground
         run: bun install --frozen-lockfile && bunx playwright install --with-deps chromium
 
+      # Packs and installs @zonks/wasm, renders in Node and Chromium, recovers from a trap.
+      - name: npm package smoke test
+        run: node crates/zonks-wasm/npm/smoke.mjs
+
       # Builds under /zonks/ and runs the smoke tests against that build.
       - name: Build and test under the Pages path
         working-directory: tools/playground

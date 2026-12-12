@@ -131,7 +131,18 @@ fn failure_target(cx: &Inputs<'_>, segment: &ScopeSegment, end: Option<bool>) ->
             rank(segment.source)
                 .zip(rank(segment.target))
                 .filter(|(a, b)| a != b)
-                .map_or(SpaceTarget::Scope, |(a, b)| SpaceTarget::RankGap { after_rank: a.min(b) })
+                .map_or(SpaceTarget::Scope, |(a, b)| {
+                    // A blocked end needs the gap beside it (the ends may lie
+                    // several gaps apart, beyond a label's layer).
+                    let after_rank = match end {
+                        Some(source) => {
+                            let (at, other) = if source { (a, b) } else { (b, a) };
+                            if at > other { at - 1 } else { at }
+                        }
+                        None => a.min(b),
+                    };
+                    SpaceTarget::RankGap { after_rank }
+                })
         })
 }
 

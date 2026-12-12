@@ -185,22 +185,22 @@ pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfi
     let root = Dom::ROOT;
     // `initGraphics(diagram, id)`.
     init_graphics(&mut d, id);
-    // The actors: `Object.keys(actors)` lists array-index names first.
+    // The actors in sorted order give the colours and positions; the legend
+    // lists `Object.keys(actors)`: array-index names first in numeric order,
+    // and no `__proto__`, whose assignment sets the object's prototype (its
+    // tasks still find it there).
     let names = db.actors();
-    ensure!(
-        !names
-            .iter()
-            .any(|a| a == "__proto__" || (!a.is_empty() && a.bytes().all(|b| b.is_ascii_digit()))),
-        "journey actors named like array indices or __proto__ are not implemented"
-    );
+    let index = |a: &str| a.parse::<u32>().ok().filter(|&n| n != u32::MAX && n.to_string() == a);
+    let mut legend: Vec<usize> = (0..names.len()).filter(|&i| names[i] != "__proto__").collect();
+    legend.sort_by_key(|&i| index(&names[i]).map_or((1, 0), |n| (0, n)));
     let colours: Vec<String> = (0..names.len())
         .map(|i| d.conf.actor_colours[i % d.conf.actor_colours.len()].clone())
         .collect();
     // `drawActorLegend`.
-    let max_width = actor_legend(&mut d, &names, &colours)?;
+    let max_width = actor_legend(&mut d, &names, &legend, &colours)?;
     let left_margin = d.conf.left_margin + max_width;
     let mut bounds = Bounds::default();
-    bounds.insert(0.0, 0.0, left_margin, names.len() as f64 * 50.0);
+    bounds.insert(0.0, 0.0, left_margin, legend.len() as f64 * 50.0);
     // `drawTasks`.
     let tasks = db.tasks.clone();
     draw_tasks(&mut d, &tasks, &names, &colours, left_margin, id, &mut bounds)?;

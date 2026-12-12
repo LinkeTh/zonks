@@ -91,7 +91,8 @@ struct Draw<'a> {
     regular: Font,
     bold: Font,
     italic: Font,
-    shift: (f64, f64, f64),
+    bold_italic: Font,
+    shift: (f64, f64, f64, f64),
     c: Config,
     icons: &'a crate::engine::IconPacks,
 }
@@ -114,7 +115,7 @@ impl Draw<'_> {
         let (body, size) = match (prefix, name) {
             (PREFIX, "folder") => (FOLDER.to_owned(), 24),
             (PREFIX, "file") => (FILE.to_owned(), 24),
-            _ => match self.icons.registered(prefix, name, 14.0)? {
+            _ => match self.icons.registered(prefix, name, 14.0) {
                 Some((svg, _)) => {
                     let mut f = crate::output::dom::Fragment::new();
                     crate::diagrams::graph::measure::append_icon_svg(&mut f, crate::output::dom::Fragment::ROOT, "14", Some(svg));
@@ -188,6 +189,7 @@ pub(crate) fn render(
     let regular = book.font_or_standard(family, 400, false, size)?;
     let bold = book.font_or_standard(family, 700, false, size)?;
     let italic = book.font_or_standard(family, 400, true, size)?;
+    let bold_italic = book.font_or_standard(family, 700, true, size)?;
     let shift_of = |f: Font| crate::text::measure::dominant_baseline_shift(book, f, "middle");
     let mut d = Draw {
         dom: crate::diagrams::document::svg_root(id, &config.stylesheet(id)?)?,
@@ -195,7 +197,8 @@ pub(crate) fn render(
         regular,
         bold,
         italic,
-        shift: (shift_of(regular)?, shift_of(bold)?, shift_of(italic)?),
+        bold_italic,
+        shift: (shift_of(regular)?, shift_of(bold)?, shift_of(italic)?, shift_of(bold_italic)?),
         c,
         icons,
     };
@@ -262,8 +265,9 @@ pub(crate) fn render(
                     .is_some_and(|cl| cl.split(crate::parse::js_space).any(|w| w == c))
         };
         let (bold, italic) = (has("treeView-node-dir"), has("treeView-node-description"));
-        ensure!(!(bold && italic), "bold italic tree view labels are not implemented");
-        let (font, shift) = if bold {
+        let (font, shift) = if bold && italic {
+            (d.bold_italic, d.shift.3)
+        } else if bold {
             (d.bold, d.shift.1)
         } else if italic {
             (d.italic, d.shift.2)

@@ -25,9 +25,6 @@ fn unexpected_characters_report_the_skipped_run() {
     let e = tokenize("usecase-beta\n a \"b").unwrap_err();
     assert_eq!(
         (e.message.as_str(), e.offset),
-        (
-            "Error lexing usecase diagram: unexpected character ->\"<-, skipped 1 characters",
-            Some(16)
-        )
+        ("Error lexing usecase diagram: unexpected character ->\"<-, skipped 1 characters", 16)
     );
 }

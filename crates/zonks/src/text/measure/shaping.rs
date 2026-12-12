@@ -38,16 +38,21 @@ impl FontRun {
 /// byte ranges with their glyphs, and the ranges holding a missing glyph.
 type Split = (Vec<FontRun>, Vec<std::ops::Range<usize>>);
 
-fn shape_split(book: &FontBook, face: fontdb::ID, weight: u16, text: &str, base: usize) -> Result<Split> {
+fn shape_split(book: &FontBook, face: fontdb::ID, weight: u16, text: &str, base: usize, rtl: bool) -> Result<Split> {
     let f = book.face(face).context("invalid font data")?;
     let mut buffer = harfrust::Buffer::new();
     buffer.push_str(text);
+    buffer.set_direction(if rtl {
+        harfrust::Direction::RightToLeft
+    } else {
+        harfrust::Direction::LeftToRight
+    });
     buffer.guess_segment_properties();
-    ensure!(
-        buffer.direction() == harfrust::Direction::LeftToRight,
-        "right-to-left text is not implemented"
-    );
     f.shape(&mut buffer, Some(weight))?;
+    if rtl {
+        // Back to logical order: the runs below read clusters ascending.
+        buffer.reverse_clusters();
+    }
     // Fallback retries a whole cluster when any of its glyphs is missing.
     // Gather neighboring clusters with the same coverage before allocating
     // the run's glyphs so their exact length is known.
@@ -124,14 +129,54 @@ pub(crate) fn font_runs(book: &FontBook, font: Font, text: &str) -> Result<Arc<[
     Ok(runs)
 }
 
-/// [`font_runs`], shaped.
+/// [`font_runs`], shaped: each directional run of the text (UAX #9 at a
+/// left-to-right paragraph level, as CSS `direction: ltr` and SVG text
+/// resolve it) shaped on its own in its direction, in logical order. The
+/// output keeps the logical order too; the viewer reorders each line.
 fn shape_runs(book: &FontBook, font: Font, text: &str) -> Result<Vec<FontRun>> {
     let mut runs = vec![];
-    let mut pending: Vec<std::ops::Range<usize>> = std::iter::once(0..text.len()).collect();
+    for (range, rtl) in directional_runs(text) {
+        shape_directional(book, font, text, range, rtl, &mut runs)?;
+    }
+    runs.sort_by_key(|r| r.range.start);
+    Ok(runs)
+}
+
+/// The level runs of `text` in logical order, each with whether it is
+/// right-to-left; one left-to-right run when nothing in it can raise a
+/// level to odd.
+pub(super) fn directional_runs(text: &str) -> Vec<(std::ops::Range<usize>, bool)> {
+    use unicode_bidi::{BidiClass, ParagraphBidiInfo, bidi_class};
+    // No character below U+0590 is right-to-left (the scan skips the lookup).
+    if !text.chars().any(|c| {
+        c >= '\u{590}'
+            && matches!(
+                bidi_class(c),
+                BidiClass::R | BidiClass::AL | BidiClass::RLE | BidiClass::RLO | BidiClass::RLI
+            )
+    }) {
+        return vec![(0..text.len(), false)];
+    }
+    let info = ParagraphBidiInfo::new(text, Some(unicode_bidi::Level::ltr()));
+    let mut runs: Vec<(std::ops::Range<usize>, bool)> = vec![];
+    let mut start = 0;
+    for (i, _) in text.char_indices().skip(1) {
+        if info.levels[i] != info.levels[start] {
+            runs.push((start..i, info.levels[start].is_rtl()));
+            start = i;
+        }
+    }
+    runs.push((start..text.len(), info.levels[start].is_rtl()));
+    runs
+}
+
+/// The runs of the `range` of `text` in one direction, with font fallback.
+fn shape_directional(book: &FontBook, font: Font, text: &str, range: std::ops::Range<usize>, rtl: bool, runs: &mut Vec<FontRun>) -> Result<()> {
+    let mut pending = vec![range];
     for face in std::iter::once(font.face).chain(font.list.iter().flatten().copied()) {
         let mut next = vec![];
         for range in pending {
-            let (covered, missing) = shape_split(book, face, font.weight, &text[range.clone()], range.start)?;
+            let (covered, missing) = shape_split(book, face, font.weight, &text[range.clone()], range.start, rtl)?;
             runs.extend(covered);
             next.extend(missing);
         }
@@ -146,7 +191,7 @@ fn shape_runs(book: &FontBook, font: Font, text: &str) -> Result<Vec<FontRun>> {
                 .chain(font.list.iter().copied())
                 .chain(std::iter::once(book.fallback_face('\u{fffd}', font.weight, font.italic)?));
             for face in faces.flatten() {
-                (replacement, _) = shape_split(book, face, font.weight, "\u{fffd}", 0)?;
+                (replacement, _) = shape_split(book, face, font.weight, "\u{fffd}", 0, false)?;
                 if !replacement.is_empty() {
                     break;
                 }
@@ -169,7 +214,7 @@ fn shape_runs(book: &FontBook, font: Font, text: &str) -> Result<Vec<FontRun>> {
             .fallback_face(hint, font.weight, font.italic)?
             .with_context(|| format!("no supplied font has a glyph for {hint:?} (U+{:04X})", hint as u32))?;
         let end = stretch_end(book, font, text, range.clone(), face)?;
-        let (covered, missing) = shape_split(book, face, font.weight, &text[range.start..end], range.start)?;
+        let (covered, missing) = shape_split(book, face, font.weight, &text[range.start..end], range.start, rtl)?;
         ensure!(!covered.is_empty(), "no supplied font shapes {:?}", &text[range.start..end]);
         runs.extend(covered);
         pending.extend(missing);
@@ -177,8 +222,7 @@ fn shape_runs(book: &FontBook, font: Font, text: &str) -> Result<Vec<FontRun>> {
             pending.push(end..range.end);
         }
     }
-    runs.sort_by_key(|r| r.range.start);
-    Ok(runs)
+    Ok(())
 }
 
 /// The end of the stretch of `range` (missing in the font's own faces)

@@ -204,6 +204,7 @@ pub(super) fn ports(cx: &Scope<'_>, l: &mut Layering, box_links: &BTreeSet<EdgeI
     // Coordinate assignment adds title separations; a repeat starts afresh.
     let separations = l.layered.separation.len();
     let (mut ports, mut order, mut ties) = port_offsets(cx, l, box_links, None, true);
+    marker_room(cx, l, &ports, &order);
     let mut x = coordinates(cx, l)?;
     let mut unsettled = None;
     for round in 0..=PORT_ORDER_ROUNDS {
@@ -221,6 +222,7 @@ pub(super) fn ports(cx: &Scope<'_>, l: &mut Layering, box_links: &BTreeSet<EdgeI
         }
         (ports, order, ties) = port_offsets(cx, l, box_links, Some(&x), true);
         l.layered.separation.truncate(separations);
+        marker_room(cx, l, &ports, &order);
         x = coordinates(cx, l)?;
     }
     // The side each closed child's portal was filed on, for docking.
@@ -237,6 +239,88 @@ pub(super) fn ports(cx: &Scope<'_>, l: &mut Layering, box_links: &BTreeSet<EdgeI
         }
     }
     Ok((ports, exact_sides(order, unsettled.as_ref()), portal_sides, ties, x))
+}
+/// Room across the flow for arrowheads that reach past their node's corner:
+/// an end on an incoming or outgoing side docks on its port's line
+/// (`ports`), and an arrowhead wider than twice that line's distance from
+/// the side's end overhangs the node's box into the node gap. Where the
+/// overhang and a clearance exceed the gap, the node and the nearest item
+/// beyond it in its layer keep it apart (`Separation`). Every end of the
+/// side counts at its outermost port, as docking may order a side's ends
+/// otherwise. A gap that holds the overhang adds nothing (fuzz seed 3562:
+/// a diamond's stacked arrowhead overlapped the node beside it).
+fn marker_room(cx: &Scope<'_>, l: &mut Layering, ports: &PortFractions, order: &SideOrders) {
+    let Layering { terms, layered, .. } = l;
+    let (graph, direction, clearance) = (cx.graph, cx.h[cx.id].direction, cx.clearance);
+    // Each term's reach across the flow from its center, before and after.
+    let mut reach: BTreeMap<usize, (f64, f64)> = BTreeMap::new();
+    let index: BTreeMap<Endpoint, usize> = (terms.iter().enumerate())
+        .filter_map(|(i, t)| match t {
+            Terminal::Item(e) => Some((*e, i)),
+            Terminal::Boundary(_) => None,
+        })
+        .collect();
+    for (&(item, side), (ends, _)) in order {
+        let Endpoint::Node(n) = item else {
+            continue;
+        };
+        // Only a side along the flow spreads its ends across it.
+        if matches!(side, Side::Top | Side::Bottom) == direction.horizontal() {
+            continue;
+        }
+        let Some(&v) = index.get(&item) else {
+            continue;
+        };
+        let node = graph.node(n);
+        let (length, start, end) = if matches!(side, Side::Top | Side::Bottom) {
+            (node.size.width, node.margins.left, node.margins.right)
+        } else {
+            (node.size.height, node.margins.top, node.margins.bottom)
+        };
+        // The ports' lines from the vertex's center (as the link offsets).
+        let offsets = (ends.iter())
+            .filter_map(|&(edge, source)| ports.get(&(v, edge, source)))
+            .map(|f| (f - 0.5) * length + (start - end) / 2.0);
+        let (low, high) = offsets.fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), o| (lo.min(o), hi.max(o)));
+        let widest = (ends.iter())
+            .map(|&(edge, source)| {
+                let m = graph.edge(edge);
+                if source { m.source_marker.width } else { m.target_marker.width }
+            })
+            .fold(0.0, f64::max);
+        if widest <= 0.0 || low > high {
+            continue;
+        }
+        let half = layered.nodes[VertexIx::new(v)].size.width / 2.0;
+        let at = reach.entry(v).or_insert((half, half));
+        at.0 = at.0.max(widest / 2.0 - low);
+        at.1 = at.1.max(high + widest / 2.0);
+    }
+    if reach.iter().all(|(&v, &(before, after))| {
+        let half = layered.nodes[VertexIx::new(v)].size.width / 2.0;
+        before <= half + EPSILON && after <= half + EPSILON
+    }) {
+        return;
+    }
+    let item = |v: VertexIx| matches!(terms.get(v.index()), Some(Terminal::Item(_)));
+    let extent = |v: VertexIx| {
+        let half = layered.nodes[v].size.width / 2.0;
+        reach.get(&v.index()).copied().unwrap_or((half, half))
+    };
+    let mut added = Vec::new();
+    for layer in &layered.layers {
+        let items: Vec<VertexIx> = layer.iter().copied().filter(|&v| item(v)).collect();
+        for pair in items.windows(2) {
+            let (before, after) = (pair[0], pair[1]);
+            let half = |v: VertexIx| layered.nodes[v].size.width / 2.0;
+            let distance = extent(before).1 + extent(after).0 + clearance;
+            // Only an overhang the gap does not hold.
+            if distance > half(before) + half(after) + cx.gap + EPSILON {
+                added.push(Separation { before, after, distance });
+            }
+        }
+    }
+    layered.separation.extend(added);
 }
 /// The sides whose order docking keeps: those placement ordered exactly and,
 /// when the rounds ran out, that the last coordinates (`placed`) order the
@@ -743,7 +827,24 @@ fn port_offsets(
             } else {
                 match side {
                     Side::Top | Side::Bottom => {
-                        let axis = if side == Side::Top {
+                        // An edge from outside to the group itself ends on the border,
+                        // above the title band: only a side a connector crosses (a
+                        // transit, or an edge from the group to a member) keeps its
+                        // hole, as in `attach::assign_portals`.
+                        let transit = peers.iter().any(|p| {
+                            matches!(scope.segments[p.1].terminal(p.2),
+                                Terminal::Boundary(portal) if h.portals[portal.0 as usize].kind == PortalKind::Transit)
+                        });
+                        let inward = || {
+                            h.portals.iter().any(|p| {
+                                let at = Terminal::Boundary(p.id);
+                                p.group == g
+                                    && visible(p.edge)
+                                    && !scope.segments.iter().any(|s| s.source == at || s.target == at)
+                                    && spacing::portal_face(h, repairs, cx.faces, p).sides().any(|s| s == Side::Top)
+                            })
+                        };
+                        let axis = if side == Side::Top && (transit || inward()) {
                             PortAxis::top(child.size.width, child.title, 0.0, title_margin(clearance, Some(marker)))
                         } else {
                             PortAxis::new(child.size.width, None)

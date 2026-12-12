@@ -46,26 +46,6 @@ pub(crate) struct KanbanDb {
     cnt: usize,
 }
 
-/// Whether js-yaml's `JSON_SCHEMA` might resolve the plain scalar `text`
-/// differently from the diagram YAML reader (numbers with leading zeros or `_`,
-/// `.inf`, capitalized booleans and nulls). Quoted strings are not told
-/// apart and fail too.
-fn ambiguous_scalar(text: &str) -> bool {
-    let t = text.trim();
-    let lower = t.to_ascii_lowercase();
-    t.is_empty()
-        || t.starts_with(|c: char| c.is_ascii_digit() || matches!(c, '+' | '-' | '.'))
-        || matches!(lower.as_str(), "~" | "null" | "true" | "false")
-}
-
-/// `value.toString()` for the scalar YAML values.
-fn js_to_string(key: &str, v: &Value) -> Res<String> {
-    match v {
-        Value::String(_) | Value::Bool(_) | Value::Number(_) => Ok(crate::config::js::string(v)),
-        other => Err(format!("kanban {key} values like {other} are not implemented")),
-    }
-}
-
 impl KanbanDb {
     pub(crate) fn new(config: Value) -> Self {
         Self {
@@ -126,18 +106,7 @@ impl KanbanDb {
             };
             let doc = crate::parse::load_yaml(&yaml)?;
             let doc = match doc {
-                Value::Object(map) => {
-                    for (key, v) in &map {
-                        if let Value::String(text) = v
-                            && ambiguous_scalar(text)
-                        {
-                            return Err(format!(
-                                "kanban shape data {key}: {text:?} (js-yaml scalar resolution) is not implemented"
-                            ));
-                        }
-                    }
-                    map
-                }
+                Value::Object(map) => map,
                 Value::Null => {
                     return Err("Cannot read properties of null (reading 'shape')".into());
                 }
@@ -150,12 +119,15 @@ impl KanbanDb {
                 }
                 // Only `kanbanItem` would be kept, and it is not lowercase.
             }
+            // `node.label = doc.label`: `getData`'s `sanitizeText` (DOMPurify)
+            // reads any other value as its string.
             if crate::config::js::truthy_opt(doc.get("label")) {
-                node.label = doc["label"].as_str().ok_or("non-string kanban labels are not implemented")?.to_owned();
+                node.label = crate::config::js::string(&doc["label"]);
             }
+            // `doc.icon.toString()` and so on.
             for (key, slot) in [("icon", &mut node.icon), ("assigned", &mut node.assigned), ("ticket", &mut node.ticket)] {
                 if crate::config::js::truthy_opt(doc.get(key)) {
-                    *slot = Some(js_to_string(key, &doc[key])?);
+                    *slot = Some(crate::config::js::string(&doc[key]));
                 }
             }
             if crate::config::js::truthy_opt(doc.get("priority")) {

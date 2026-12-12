@@ -53,6 +53,99 @@ fn static_icon_registrations_persist_and_replace_without_foreign_loaders() {
     assert!(serde_json::from_value::<RegisteredIconPack>(json!({"name":"foreign","loader":"javascript callback"})).is_err());
 }
 #[test]
+fn registered_icons_with_shape_bodies_are_drawn_as_written() {
+    // A lucide-style Iconify set: strokes on a group of shapes.
+    let body = "<g fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\"><circle cx=\"12\" cy=\"12\" r=\"10\"/><rect x=\"8\" y=\"8\" width=\"8\" height=\"8\" rx=\"1\"/><line x1=\"12\" y1=\"2\" x2=\"12\" y2=\"6\"/><polyline points=\"4 12 8 12\"/></g>";
+    let json = json!({"prefix":"lu","width":24,"height":24,"icons":{"cpu":{"body":body}}}).to_string();
+    let mut engine = EngineSession::new(crate::fonts::default());
+    engine
+        .register_icon_pack(RegisteredIconPack {
+            name: "lu".into(),
+            data: IconPackData::from_iconify_json(&json).unwrap(),
+        })
+        .unwrap();
+    engine.initialize(Some(&json!({"fontFamily":"courier"})));
+    for source in [
+        "architecture-beta\nservice s(lu:cpu)[S]\n",
+        "flowchart LR\nA@{ icon: \"lu:cpu\", form: \"circle\", label: \"A\" }\n",
+        "usecase-beta\nactor u@{ icon: \"lu:cpu\" }\nA(A)\nu --> A\n",
+    ] {
+        let svg = engine.render_svg(source, "a").unwrap_or_else(|e| panic!("{source}: {e:?}"));
+        assert!(svg.contains(&format!("viewBox=\"0 0 24 24\">{body}</svg>")), "{source}: {svg}");
+    }
+}
+#[test]
+fn registered_icons_with_unsupported_bodies_warn_and_draw_the_unknown_icon() {
+    let json = json!({"prefix":"lu","width":24,"height":24,"icons":{"bad":{"body":"<use href=\"#x\"/>"}}}).to_string();
+    let mut engine = EngineSession::new(crate::fonts::default());
+    engine
+        .register_icon_pack(RegisteredIconPack {
+            name: "lu".into(),
+            data: IconPackData::from_iconify_json(&json).unwrap(),
+        })
+        .unwrap();
+    engine.initialize(Some(&json!({"fontFamily":"courier"})));
+    for source in [
+        "architecture-beta\nservice s(lu:ICON)[S]\n",
+        "architecture-beta\ngroup g(lu:ICON)[G]\nservice s(server)[S] in g\n",
+        "flowchart LR\nA@{ icon: \"lu:ICON\", form: \"circle\", label: \"A\" }\n",
+        "---\nconfig:\n  look: cutwork\n---\nflowchart LR\nA@{ icon: \"lu:ICON\", form: \"square\", label: \"A\" }\n",
+        "treeView-beta\n  a icon(lu:ICON)\n",
+        "usecase-beta\nactor u@{ icon: \"lu:ICON\" }\nA(A)\nu --> A\n",
+    ] {
+        let unknown = engine.render_svg(&source.replace("ICON", "missing"), "a").unwrap();
+        assert!(engine.warnings().is_empty(), "{source}");
+        let svg = engine
+            .render_svg(&source.replace("ICON", "bad"), "a")
+            .unwrap_or_else(|e| panic!("{source}: {e:?}"));
+        assert_eq!(svg.replace("lu:bad", "lu:missing"), unknown, "{source}");
+        let warnings = engine.warnings();
+        assert_eq!(warnings.len(), 1, "{source}: {warnings:?}");
+        assert_eq!(warnings[0].kind, WarningKind::UnsupportedMarkup);
+        assert!(
+            warnings[0]
+                .message
+                .starts_with("the registered icon `lu:bad` draws as the unknown icon: "),
+            "{}",
+            warnings[0]
+        );
+    }
+}
+#[test]
+fn registered_icon_offsets_shift_the_view_box_as_mermaid() {
+    // Iconify's `house-32` pattern: a 24 px drawing in a 32 px box from -4.
+    let body = "<path fill=\"currentColor\" d=\"M2 2h20v20H2z\"/>";
+    let json = json!({"prefix":"fa","width":24,"height":24,"icons":{"off":{"body":body,"left":-4,"top":-4,"width":32,"height":32}}}).to_string();
+    let mut engine = EngineSession::new(crate::fonts::default());
+    engine
+        .register_icon_pack(RegisteredIconPack {
+            name: "fa".into(),
+            data: IconPackData::from_iconify_json(&json).unwrap(),
+        })
+        .unwrap();
+    engine.initialize(Some(&json!({"fontFamily":"courier"})));
+    for source in [
+        "architecture-beta\nservice s(fa:off)[S]\n",
+        "architecture-beta\ngroup g(fa:off)[G]\nservice s(server)[S] in g\n",
+        "flowchart LR\nA@{ icon: \"fa:off\", form: \"circle\", label: \"A\" }\n",
+        "---\nconfig:\n  look: cutwork\n---\nflowchart LR\nA@{ icon: \"fa:off\", form: \"square\", label: \"A\" }\n",
+        "treeView-beta\n  a icon(fa:off)\n",
+        "usecase-beta\nactor u@{ icon: \"fa:off\" }\nA(A)\nu --> A\n",
+        "flowchart LR\nA[\"fa:fa-off A\"]\n",
+    ] {
+        let svg = engine.render_svg(source, "a").unwrap_or_else(|e| panic!("{source}: {e:?}"));
+        assert!(svg.contains("viewBox=\"-4 -4 32 32\""), "{source}: {svg}");
+    }
+    // The content box is the drawing's inside the shifted viewBox: 30 px
+    // of 48 (24 px at 1.5 px per unit).
+    let svg = engine
+        .render_svg("flowchart LR\nA@{ icon: \"fa:off\", form: \"circle\" }\n", "a")
+        .unwrap();
+    // `iconCircle`'s radius: max(w, h) * SQRT2 / 2 + 20.
+    let r = crate::svg::common::number(15.0 * std::f64::consts::SQRT_2 + 20.0);
+    assert!(svg.contains(&format!("<path d=\"M{r} 0 A{r} {r} ")), "{r}");
+}
+#[test]
 fn clock_width_and_background_validate_before_changing_session_state() {
     let mut engine = EngineSession::new(vec![]);
     engine.set_clock(Some(-30_270_326_400_000)).unwrap();
@@ -458,6 +551,16 @@ fn usecase_parse_errors_have_source_positions() {
         .unwrap_err();
     assert_eq!(e.category, ErrorCategory::Parse, "{e}");
     assert_eq!(e.location.map(|l| (l.line, l.column)), Some((6, 9)), "{e}");
+    // A statement no path accepts, a style without value and invalid JSON.
+    for (source, at) in [
+        ("usecase-beta\nA(A)\nskinparam x\n", (3, 1)),
+        ("usecase-beta\nA(A)\nstyle A fill:\n", (3, 14)),
+        ("usecase-beta\njson j @{\"a\": 1,}\n", (2, 17)),
+    ] {
+        let e = session.render_svg(source, "a").unwrap_err();
+        assert_eq!(e.category, ErrorCategory::Parse, "{e}");
+        assert_eq!(e.location.map(|l| (l.line, l.column)), Some(at), "{e}");
+    }
 }
 
 #[test]
@@ -581,6 +684,42 @@ fn layout_refinement_off_changes_one_render_only() {
     assert_eq!(s.render_svg(source, "r").unwrap(), refined);
 }
 #[test]
+fn graph_labels_with_markup_beside_math_warn_and_render() {
+    for source in [
+        "flowchart LR\nA[\"$$x^2$$ <b>bold</b>\"]\n",
+        "flowchart LR\nA[\"$$x^2$$ &amp; y\"]\n",
+        "flowchart LR\nA[\"$$a$$<br>$$b$$\"]\n",
+    ] {
+        let mut engine = EngineSession::new(crate::fonts::default());
+        engine.initialize(None);
+        engine.render_svg(source, "g").unwrap();
+        let kinds: Vec<_> = engine.warnings().iter().map(|w| w.kind).collect();
+        assert_eq!(kinds, [WarningKind::UnsupportedMarkup], "{source}");
+    }
+}
+
+#[test]
+fn non_finite_front_matter_values_warn() {
+    let mut engine = EngineSession::new(crate::fonts::default());
+    engine.initialize(None);
+    let plain = engine.render_svg("flowchart LR\n  A --> B\n", "g").unwrap();
+    for value in [".inf", "-.Inf", ".nan", "1e400"] {
+        let source = format!("---\nconfig:\n  flowchart:\n    nodeSpacing: {value}\n---\nflowchart LR\n  A --> B\n");
+        assert_eq!(engine.render_svg(&source, "g").unwrap(), plain, "{value}");
+        let warnings: Vec<_> = engine.warnings().iter().map(ToString::to_string).collect();
+        assert_eq!(
+            warnings,
+            [format!(
+                "the front-matter value `{value}` is not a finite number; it is ignored (line 4, column 18) [invalid-setting]"
+            )]
+        );
+    }
+    // An empty value is null as well, and no number.
+    engine.render_svg("---\ntitle:\n---\nflowchart LR\n  A --> B\n", "g").unwrap();
+    assert!(engine.warnings().is_empty());
+}
+
+#[test]
 fn renders_report_their_fallbacks_as_warnings() {
     let kinds = |engine: &EngineSession| engine.warnings().iter().map(|w| w.kind).collect::<Vec<_>>();
     let mut engine = EngineSession::new(crate::fonts::default());
@@ -641,13 +780,15 @@ fn unmeasured_label_styles_and_markup_warn_once_per_property() {
             "label style `letter-spacing` is not measured; the label is laid out without it [unsupported-style]",
             "label attribute `lang` on <span> is ignored by the layout [unsupported-markup]",
             "label style `line-height` is not measured; the label is laid out without it [unsupported-style]",
-            "label style `font-family` is not measured; the label is laid out without it [unsupported-style]",
             "label style `font-size` is not measured; the label is laid out without it [unsupported-style]",
         ]
     );
     // Measured and paint-only styles warn nothing.
     engine
-        .render_svg("flowchart LR\n  A[a] --> B\n  style A font-size:20px,font-style:italic,color:red\n", "f")
+        .render_svg(
+            "flowchart LR\n  A[a] --> B\n  style A font-size:20px,font-style:italic,color:red,font-family:serif\n",
+            "f",
+        )
         .unwrap();
     assert!(engine.warnings().is_empty());
 }

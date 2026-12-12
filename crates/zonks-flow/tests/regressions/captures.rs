@@ -96,3 +96,13 @@ fn a_grid_whose_labels_walled_routes_in_lays_them_out_at_once() {
     assert!(r.diagnostics.is_empty(), "{:?}", r.diagnostics);
     assert_eq!((r.metrics.candidates, r.scene.labels.len()), (1, 56));
 }
+
+/// An edge between two sibling boxes on adjacent layers, ending on each box
+/// itself, docks on the line of its other portal where that fits: the parent
+/// aligned the boxes by predicted slots their places did not match, and the
+/// link jogged once (bends 6 in the base layout, 4 in the default).
+#[test]
+fn a_box_link_docks_on_its_facing_portal() {
+    assert_eq!(metrics("e2e-flowchart-visual-check-71", false), (0, 4, 0));
+    assert_eq!(metrics("e2e-flowchart-visual-check-71", true), (0, 2, 0));
+}

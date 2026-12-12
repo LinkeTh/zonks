@@ -19,6 +19,9 @@
 //! `FUZZ_CELLS=1` authored cells (`Placement::Cells`): the plain fuzz's graphs without
 //! layered constraints, every item in a drawn, partial or automatic cell (stacks
 //! included), with drawn cell spacing.
+//! `FUZZ_DERIVED=1` the derived grid (`Placement::Grid` without cells, a
+//! flowchart's `layout: grid`): the plain fuzz's graphs without layered
+//! constraints (combinable with `FUZZ_SIDES`).
 //! `FUZZ_HASH=1` prints a hash of each seed's result (`hash <seed>`, `hash-edit <seed>`).
 //! Ignored besides `fuzz`: the probe `shrink`. The other tests of this file run with
 //! `cargo test`, among them the property test
@@ -228,6 +231,10 @@ pub fn generate(seed: u64) -> (MeasuredGraph, LayoutOptions, WorkBudget) {
     if std::env::var("FUZZ_LANES").is_ok() {
         add_lanes(seed, &mut g, &mut o);
     }
+    if std::env::var("FUZZ_DERIVED").is_ok() {
+        drop_layered(&mut g);
+        o.placement = Placement::Grid;
+    }
     if std::env::var("FUZZ_CELLS").is_ok() {
         add_cells(seed, &mut g, &mut o);
     }
@@ -384,22 +391,14 @@ pub fn add_lanes(seed: u64, g: &mut MeasuredGraph, o: &mut LayoutOptions) {
     }
 }
 
-/// Requested sides (`Edge::source_side`, `Edge::target_side`) on a third of
-/// the node ends of visible edges that are no loops, from a stream of their
-/// own.
 /// Authored cells (drawn from a stream of their own): layered constraints and
 /// spans dropped, every item a cell in rows and columns -2..=3 or left to
 /// automatic placement, one vertical alignment per seed (stacks agree).
 pub fn add_cells(seed: u64, g: &mut MeasuredGraph, o: &mut LayoutOptions) {
     let mut r = Rng(seed.wrapping_mul(0xD6E8_FEB8_6659_FD93) | 1);
     o.placement = Placement::Cells;
+    drop_layered(g);
     let s = &mut g.semantic;
-    s.rank_constraints.clear();
-    s.order_constraints.clear();
-    s.same_rank_constraints.clear();
-    for e in &mut s.edges {
-        e.min_span = 1;
-    }
     const ALIGN: [CellAlign; 3] = [CellAlign::Start, CellAlign::Center, CellAlign::End];
     let vertical = ALIGN[r.below(3) as usize];
     let items: Vec<Endpoint> = (s.nodes.iter().map(|n| Endpoint::Node(n.id)))
@@ -435,6 +434,21 @@ pub fn add_cells(seed: u64, g: &mut MeasuredGraph, o: &mut LayoutOptions) {
     }
 }
 
+/// Drops what only layered placement accepts: rank, order and same-rank
+/// constraints and minimum spans.
+pub fn drop_layered(g: &mut MeasuredGraph) {
+    let s = &mut g.semantic;
+    s.rank_constraints.clear();
+    s.order_constraints.clear();
+    s.same_rank_constraints.clear();
+    for e in &mut s.edges {
+        e.min_span = 1;
+    }
+}
+
+/// Requested sides (`Edge::source_side`, `Edge::target_side`) on a third of
+/// the node ends of visible edges that are no loops, from a stream of their
+/// own.
 pub fn add_requested_sides(seed: u64, g: &mut MeasuredGraph) {
     let mut r = Rng(seed.wrapping_mul(0xA076_1D64_78BD_642F) | 1);
     const SIDES: [Side; 4] = [Side::Top, Side::Right, Side::Bottom, Side::Left];
@@ -988,6 +1002,36 @@ const PROPERTY_SEED_END: u64 = 160;
 /// once it lays out (or fails otherwise); never add one.
 const KNOWN_INVALID_GEOMETRY: &[u64] = &[];
 
+/// A node side the growth's prediction missed (`grow`), where the first
+/// layout merged ports, grows to its laid-out ends and lays out again: no
+/// two ends of a node that may grow (not a junction, not `fixed_size`) share
+/// a point (seed 81 merged three ends on such a side before).
+#[test]
+fn a_side_the_growth_missed_gets_its_own_ports() {
+    let (g, o, budget) = generate(81);
+    let mut request = LayoutRequest::new(&g, &o);
+    request.budget = budget;
+    let scene = layout(request).unwrap().scene;
+    validate::scene(&g, &o, &scene).unwrap();
+    let mut ends = std::collections::BTreeMap::<NodeId, Vec<(f64, f64)>>::new();
+    for route in &scene.edges {
+        let edge = g.semantic.edges.iter().find(|e| e.id == route.id).unwrap();
+        for (end, at) in [(edge.source, route.points[0]), (edge.target, *route.points.last().unwrap())] {
+            if let (Endpoint::Node(id), true) = (end, edge.visible) {
+                ends.entry(id).or_default().push((at.x, at.y));
+            }
+        }
+    }
+    for (id, mut at) in ends {
+        let node = g.nodes.iter().find(|n| n.id == id).unwrap();
+        if node.fixed_size || (node.size.width <= o.edge_clearance && node.size.height <= o.edge_clearance) {
+            continue;
+        }
+        at.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+        assert!(at.windows(2).all(|w| w[0] != w[1]), "{id:?} merges ports: {at:?}");
+    }
+}
+
 /// A component whose order fails in every alignment of a round (requested
 /// sides leave a portal's stub blocked, `blocked-terminal`, `FUZZ_SIDES`
 /// seed 462) lays out within its budget through its repair rounds: each
@@ -1039,6 +1083,139 @@ fn ends_on_a_padded_outline_keep_out_of_each_others_markers() {
     request.budget.retry_relaxed = false;
     let r = layout(request).expect("a layout on the first attempt");
     validate::scene(&g, &o, &r.scene).unwrap();
+}
+
+/// Seed 3562 (a group's edge to a flat diamond, its stacked arrowhead on
+/// the outermost port of the diamond's incoming side, nodes 0.87 apart) lays
+/// out in the default, the base and the wrapping layout: placement keeps
+/// the arrowhead's overhang past the diamond's corner off the node beside
+/// it (`marker-node`). The assembled scene is validated here, as a release
+/// build returns it unchecked.
+#[test]
+fn an_arrowhead_past_its_node_corner_keeps_off_the_node_beside() {
+    for (refinement, wrap_isolated) in [(true, false), (false, false), (true, true)] {
+        let (g, mut o, budget) = generate(3562);
+        (o.refinement, o.wrap_isolated) = (refinement, wrap_isolated);
+        let mut request = LayoutRequest::new(&g, &o);
+        request.budget = budget;
+        let r = layout(request).unwrap_or_else(|e| panic!("refinement {refinement}, wrap {wrap_isolated}: {e:?}"));
+        validate::scene(&g, &o, &r.scene).unwrap_or_else(|e| panic!("refinement {refinement}, wrap {wrap_isolated}: {e:?}"));
+    }
+}
+
+/// `FUZZ_SIDES` seed 7143 (two labeled loops on one side of a cylinder, the
+/// second's label left to the scope's shelf, and a connector requesting the
+/// cylinder's bottom side) lays out: the shelf lies past the stubs docked on
+/// the items' bottom sides, so the connector reaches its dock without
+/// crossing the shelf's label (`route-label`). The assembled scene is
+/// validated here, as a release build returns it unchecked.
+#[test]
+fn the_label_shelf_keeps_clear_of_stubs_below_the_items() {
+    let (mut g, o, budget) = generate(7143);
+    if std::env::var("FUZZ_SIDES").is_err() {
+        add_requested_sides(7143, &mut g);
+    }
+    let mut request = LayoutRequest::new(&g, &o);
+    request.budget = budget;
+    request.budget.retry_relaxed = false;
+    let r = layout(request).expect("a layout on the first attempt");
+    validate::scene(&g, &o, &r.scene).unwrap();
+}
+
+/// `FUZZ_SHARED` seed 6976 (a labeled edge into an open group whose box a
+/// loop label beside a member grows toward the edge's label) lays out
+/// without the relaxed retry: the target's stub is blocked by the label in
+/// the label layer before the group, and the space repair widens that gap,
+/// beside the blocked end, not the one after the source's rank.
+#[test]
+fn a_blocked_end_widens_the_gap_beside_it() {
+    let (g, mut o, budget) = generate(6976);
+    o.nested_groups = false;
+    let mut request = LayoutRequest::new(&g, &o);
+    request.budget = budget;
+    request.budget.retry_relaxed = false;
+    let r = layout(request).expect("a layout on the first attempt");
+    validate::scene(&g, &o, &r.scene).unwrap();
+}
+
+/// `FUZZ_SIDES` seed 921 (a loop label centred over the end of its node,
+/// reaching into the rank gap where the neighbouring node's requested end
+/// docks back toward it) lays out without the relaxed retry: a label beside
+/// a dock keeps off the stubs docked on the other nodes' sides, so it moves
+/// flush with its node instead of over that stub (`blocked-terminal`).
+#[test]
+fn a_label_beside_a_dock_keeps_off_other_nodes_stubs() {
+    let (mut g, o, budget) = generate(921);
+    if std::env::var("FUZZ_SIDES").is_err() {
+        add_requested_sides(921, &mut g);
+    }
+    let mut request = LayoutRequest::new(&g, &o);
+    request.budget = budget;
+    request.budget.retry_relaxed = false;
+    let r = layout(request).expect("a layout on the first attempt");
+    validate::scene(&g, &o, &r.scene).unwrap();
+}
+
+/// `FUZZ_SIDES` seeds 3141, 4970 and 7572 (a label beside its dock, a
+/// loop's or a connector's to its own group's border, on a side where other
+/// ends dock too) lay out without the relaxed retry: the label leaves a lane
+/// per other end of the side between their stubs and itself, where those
+/// routes (a loop's return too) turn; with one lane at the stubs' tips a
+/// route along it walled the next end's stub in (`no-visibility-path`).
+#[test]
+fn a_label_beside_a_dock_leaves_lanes_for_the_sides_other_ends() {
+    for seed in [3141, 4970, 7572] {
+        let (mut g, o, budget) = generate(seed);
+        if std::env::var("FUZZ_SIDES").is_err() {
+            add_requested_sides(seed, &mut g);
+        }
+        let mut request = LayoutRequest::new(&g, &o);
+        request.budget = budget;
+        request.budget.retry_relaxed = false;
+        let r = layout(request).unwrap_or_else(|e| panic!("seed {seed}: {e:?}"));
+        validate::scene(&g, &o, &r.scene).unwrap_or_else(|e| panic!("seed {seed}: {e:?}"));
+    }
+}
+
+/// `FUZZ_SIDES` seed 2634 (one node, two labeled connectors to its own
+/// group requesting its top side) lays out without the relaxed retry: the
+/// second label beside the side stacks past the first, its envelope four
+/// clearances beyond, so the first route turns at its carrier's end and the
+/// second arrives at its own a lane further out; two clearances apart, the
+/// carriers met where both routes had to turn (`no-visibility-path`). The
+/// seed's drawn budget (165 expansions per connector, no repair round) is
+/// too small for its loops, so the default budget lays it out.
+#[test]
+fn stacked_labels_beside_a_dock_leave_a_lane_between_them() {
+    let (mut g, o, _) = generate(2634);
+    if std::env::var("FUZZ_SIDES").is_err() {
+        add_requested_sides(2634, &mut g);
+    }
+    let mut request = LayoutRequest::new(&g, &o);
+    request.budget.retry_relaxed = false;
+    let r = layout(request).expect("a layout on the first attempt");
+    validate::scene(&g, &o, &r.scene).unwrap();
+}
+
+/// A route with no visibility path in its first alignment goes straight to
+/// the repair it asks for (`engine::finish::alignment_independent`): no
+/// other alignment is routed first. Seed 7033: two repair rounds, at most
+/// two solves in each of its three rounds (seed 864, before it, lays out in
+/// its first round since a loop's label stays between its ports; seed 183
+/// since stacked labels beside a dock leave a lane between them; the suite
+/// case fuzz-elk-random-613 since a label beside a dock leaves lanes for
+/// the side's other ends).
+#[test]
+fn a_failure_no_alignment_avoids_goes_straight_to_repair() {
+    let (g, o, budget) = generate(7033);
+    let mut request = LayoutRequest::new(&g, &o);
+    request.budget = budget;
+    request.budget.retry_relaxed = false;
+    let r = layout(request).expect("a layout after the repair");
+    validate::scene(&g, &o, &r.scene).unwrap();
+    let m = &r.metrics;
+    assert_eq!(m.refinement_rounds, 2);
+    assert!(m.candidates <= 2 * (m.refinement_rounds + 1), "{} solves", m.candidates);
 }
 
 /// `FUZZ_CELLS` seeds 462 and 933 (authored cells, node loops) lay out
@@ -1594,9 +1771,9 @@ fn a_label_beside_a_dock_clears_arrowheads_past_the_corner() {
     request.budget.retry_relaxed = false;
     let r = layout(request).expect("a layout on the first attempt");
     validate::scene(&g, &o, &r.scene).unwrap();
-    // A release build returns a label over the arrowhead; a debug build
-    // validates the solve and discards it, routing one candidate more.
-    assert_eq!(r.metrics.candidates, 3);
+    // The first candidate lays out (before the label left lanes for the
+    // side's other ends, it took three, the first two discarded).
+    assert_eq!(r.metrics.candidates, 1);
 }
 
 /// `FUZZ_CELLS` seeds 21, 101 and 203 (authored cells, thin nodes whose
@@ -1686,4 +1863,90 @@ fn a_side_grows_to_its_widest_arrowhead() {
         let r = layout(request).unwrap_or_else(|e| panic!("refinement {refinement}: {e:?}"));
         validate::scene(&g, &o, &r.scene).unwrap_or_else(|e| panic!("refinement {refinement}: {e:?}"));
     }
+}
+
+/// `FUZZ_CELLS` seed 1965 (authored cells, a scope with a label shelf): a
+/// label beside its connector's leg reached into the shelf's band, where the
+/// shelf's first label, placed without looking at earlier ones, overlapped
+/// it (`label-overlap`). Leg labels keep above the shelf (`labels::place`).
+#[test]
+fn authored_cells_leg_labels_keep_off_the_shelf() {
+    let (mut g, mut o, budget) = generate(1965);
+    if std::env::var("FUZZ_CELLS").is_err() {
+        add_cells(1965, &mut g, &mut o);
+    }
+    let mut request = LayoutRequest::new(&g, &o);
+    request.budget = budget;
+    let r = layout(request).expect("a layout");
+    validate::scene(&g, &o, &r.scene).unwrap();
+}
+
+/// `FUZZ_CELLS` seeds 1570 and 1472 (authored cells, a label shelf below
+/// items whose loops dock on their bottom sides): the shelf started right
+/// below the last row, so a loop's stub ran through its first label
+/// (`route-label`) or found no room (`blocked-terminal`). The shelf now
+/// lies below the scope's bottom padding (`authored::boxes`).
+#[test]
+fn authored_cells_shelves_leave_the_padding_to_bottom_stubs() {
+    for seed in [1570, 1472] {
+        let (mut g, mut o, budget) = generate(seed);
+        if std::env::var("FUZZ_CELLS").is_err() {
+            add_cells(seed, &mut g, &mut o);
+        }
+        let mut request = LayoutRequest::new(&g, &o);
+        request.budget = budget;
+        let r = layout(request).unwrap_or_else(|e| panic!("seed {seed}: {e:?}"));
+        validate::scene(&g, &o, &r.scene).unwrap_or_else(|e| panic!("seed {seed}: {e:?}"));
+    }
+}
+
+/// `FUZZ_DERIVED` seeds 753, 2480, 2535, 2855, 3167, 3877 and 4289, with
+/// `FUZZ_SIDES` 7 and 3405 (a derived grid, nodes too small for their
+/// ends: a 3-unit-high side holding an arrowhead and another end, a loop
+/// crowd): grid nodes kept their measured sizes, so ports sat closer than
+/// their markers (`route-marker`, `marker-node`) or found no room
+/// (`blocked-terminal`). Grid nodes grow like layered ones (`grow`).
+#[test]
+fn derived_grid_nodes_grow_to_their_ends() {
+    for (seed, sides) in [753, 2480, 2535, 2855, 3167, 3877, 4289]
+        .map(|s| (s, false))
+        .into_iter()
+        .chain([(7, true), (3405, true)])
+    {
+        let (mut g, mut o, budget) = generate(seed);
+        if std::env::var("FUZZ_DERIVED").is_err() {
+            drop_layered(&mut g);
+            o.placement = Placement::Grid;
+        }
+        // `generate` adds the sides itself under `FUZZ_SIDES`.
+        let sided = std::env::var("FUZZ_SIDES").is_ok();
+        if !sides && sided {
+            continue;
+        }
+        if sides && !sided {
+            add_requested_sides(seed, &mut g);
+        }
+        let mut request = LayoutRequest::new(&g, &o);
+        request.budget = budget;
+        let r = layout(request).unwrap_or_else(|e| panic!("seed {seed}: {e:?}"));
+        validate::scene(&g, &o, &r.scene).unwrap_or_else(|e| panic!("seed {seed}: {e:?}"));
+    }
+}
+
+/// `FUZZ_DERIVED` seed 737 (a derived grid, two edges ending on one empty
+/// group from above it): the grid placed both border ports at the top of
+/// the group's side, apart by two clearances but not by the arrowhead
+/// between them (`route-marker`). Kept places on a grid clear the markers
+/// of edges ending on the group (`attach::keep_border_places`).
+#[test]
+fn derived_grid_group_ends_clear_their_markers() {
+    let (mut g, mut o, budget) = generate(737);
+    if std::env::var("FUZZ_DERIVED").is_err() {
+        drop_layered(&mut g);
+        o.placement = Placement::Grid;
+    }
+    let mut request = LayoutRequest::new(&g, &o);
+    request.budget = budget;
+    let r = layout(request).expect("a layout");
+    validate::scene(&g, &o, &r.scene).unwrap();
 }

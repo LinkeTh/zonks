@@ -7,11 +7,30 @@ fn usecase_renders_well_formed_xml_and_rejects_unrepresentable_input() {
     session.initialize(Some(&json!({"fontFamily": "courier"})));
     let svg = session.render_svg("usecase-beta\nA(A)", "uc").unwrap();
     roxmltree::Document::parse(&svg).unwrap();
-    // Characters XML cannot represent and colliding DOM ids fail
-    // explicitly.
-    for source in ["usecase-beta\naccTitle: x\u{1}y\nA(A)", "usecase-beta\nA(Alpha)\n_A(Other)"] {
-        assert!(session.render_svg(source, "uc").is_err(), "{source:?}");
-    }
+    // Characters XML cannot represent become U+FFFD.
+    let svg = session.render_svg("usecase-beta\naccTitle: x\u{1}y\nA(A)", "uc").unwrap();
+    assert!(svg.contains("x\u{fffd}y") && !svg.contains('\u{1}'), "{svg}");
+    // So do controls in a label (jdi #133).
+    let svg = session.render_svg("usecase-beta\nA(A\u{1}B)", "uc").unwrap();
+    assert!(svg.contains(">A\u{fffd}B<"), "{svg}");
+    // A lexer error is a parse error at its position.
+    let e = session.render_svg("usecase-beta\n a \"b", "uc").unwrap_err();
+    assert_eq!(e.category, ErrorCategory::Parse, "{e}");
+    // The edge label's `div.labelBkg` has `padding: 0 2px`: the box is 4px
+    // wider than the `<p>`, which starts 2px in.
+    let svg = session
+        .render_svg("usecase-beta\nactor U\nL(\"Login\")\nU -- \"uses\" --> L\n", "uc")
+        .unwrap();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let rect = |class: &str| {
+        let r = doc.descendants().find(|n| n.attribute("class") == Some(class)).unwrap();
+        let num = |a: &str| r.attribute(a).unwrap().parse::<f64>().unwrap();
+        (num("x"), num("width"))
+    };
+    let ((bx, bw), (px, pw)) = (rect("labelBkg"), rect("labelP"));
+    assert!(bx == 0.0 && px == 2.0 && (bw - pw - 4.0).abs() < 1e-9, "{svg}");
+    // Colliding DOM ids fail explicitly.
+    assert!(session.render_svg("usecase-beta\nA(Alpha)\n_A(Other)", "uc").is_err());
 }
 
 #[test]
@@ -47,7 +66,7 @@ fn sequence_renderer_rejects_divergent_inputs() {
     let mut s = session(courier.clone());
     for source in [
         "sequenceDiagram\nloop empty\nend\n",
-        "sequenceDiagram\nparticipant A@{ \"alias\": 123 }\nA->>A: x\n",
+        "sequenceDiagram\nparticipant A@{ \"alias\": [1] }\nA->>A: x\n",
         "sequenceDiagram\n__proto__->>B: hi\n",
     ] {
         assert!(s.render_svg(source, "a").is_err(), "{source}");
@@ -63,6 +82,13 @@ fn sequence_renderer_rejects_divergent_inputs() {
         s.render_svg("sequenceDiagram\nA->>B: hi\nlinks A: {\"x\": \"https://e.com\"}\n", "a")
             .unwrap();
     }
+    // A scalar actor link is its `String()` (Mermaid fails at `trim`), a
+    // falsy one no link (Mermaid's `about:blank`).
+    let svg = s
+        .render_svg("sequenceDiagram\nA->>B: hi\nlinks A: {\"Dash\": 5, \"Off\": 0, \"No\": false}\n", "a")
+        .unwrap();
+    assert!(svg.contains("xlink:href=\"5\"") && svg.matches("<a").count() == 3, "{svg}");
+    assert!(s.warnings().iter().any(|w| w.kind == crate::engine::WarningKind::NonTextValue));
     // Entity placeholders are decoded to their characters.
     let svg = s.render_svg("sequenceDiagram\nA->>B: #35; x\n", "a").unwrap();
     assert!(svg.contains("># x<") && !svg.contains('\u{fb02}'), "{svg}");
@@ -70,7 +96,7 @@ fn sequence_renderer_rejects_divergent_inputs() {
     let mut s = session(json!({"fontFamily": "courier", "sequence": {"hideUnusedParticipants": true}}));
     // Fails in the popup, after the actors are drawn.
     let error = s
-        .render_svg("sequenceDiagram\nparticipant U\nA->>B: hi\nlinks A: {\"x\": 1}\n", "a")
+        .render_svg("sequenceDiagram\nparticipant U\nA->>B: hi\nlinks A: {\"x\": [1]}\n", "a")
         .unwrap_err();
     assert!(error.message.contains("actor links that are not text"), "{}", error.message);
     let svg = s.render_svg("sequenceDiagram\nA->>B: hi\n", "b").unwrap();
@@ -249,6 +275,21 @@ fn unknown_styles_and_markup_are_ignored() {
     // A paragraph's style applies wherever it stands among its attributes.
     let mut p = |attrs: &str| s.render_svg(&format!("flowchart TD\n  A[\"<p {attrs}>x</p>\"]\n"), "a").unwrap();
     assert_eq!(p("lang='en' style='margin-top:30px'"), p("style='margin-top:30px' lang='en'"));
+    // Unread or clamped paragraph line heights and margins warn.
+    s.render_svg(
+        "flowchart TD\n  A[\"<p style='margin-top:-5px;margin-bottom:2vh;line-height:2rem'>x</p>\"]\n",
+        "a",
+    )
+    .unwrap();
+    let warnings: Vec<_> = s.warnings().iter().map(ToString::to_string).collect();
+    assert_eq!(
+        warnings,
+        [
+            "label paragraph style `margin-top: -5px` is not measured; 0px is used [unsupported-style]",
+            "label paragraph style `margin-bottom: 2vh` is not measured; the paragraph is laid out without it [unsupported-style]",
+            "label paragraph style `line-height: 2rem` is not measured; the paragraph keeps the inherited line height [unsupported-style]",
+        ]
+    );
 }
 
 /// Text with white space the browser collapses is measured collapsed: it
@@ -342,6 +383,24 @@ fn sequence_katex_draws_formulas() {
     assert!(ys[0] < ys[1] && ys[1] < ys[2], "{ys:?}");
 }
 
+/// `\overset`/`\underset` over an ordinary base leave an empty `<mi>` after Mermaid's sanitizing: the label
+/// renders (the text beside the formula), the diagram does not fail.
+#[test]
+fn math_over_an_ordinary_base_renders() {
+    let mut s = EngineSession::new(crate::fonts::default());
+    s.initialize(Some(&json!({"fontFamily": "courier"})));
+    for source in [
+        "flowchart TD\n  A[\"$$\\overset{a}{b}$$\"] --> B[\"$$x \\underset{a}{b} y$$\"]\n",
+        "sequenceDiagram\nA->>B: $$\\overset{a}{b}$$\nA->>B: $$x \\underset{a}{b} y$$\n",
+    ] {
+        let svg = s.render_svg(source, "a").unwrap_or_else(|e| panic!("{source}: {e:#}"));
+        let doc = roxmltree::Document::parse(&svg).unwrap();
+        for t in ["x", "y"] {
+            assert!(doc.descendants().any(|n| n.has_tag_name("text") && n.text() == Some(t)), "{t}: {svg}");
+        }
+    }
+}
+
 /// A front matter title of a family that draws none is ignored.
 #[test]
 fn front_matter_titles_are_ignored_where_not_drawn() {
@@ -401,6 +460,45 @@ fn numeric_strings_and_invalid_sizes_are_read_alike() {
 }
 
 #[test]
+fn graph_spacing_reads_numeric_strings_and_warns_on_others() {
+    let render = |config: Value| {
+        let mut s = EngineSession::new(crate::fonts::default());
+        s.initialize(Some(&config));
+        let svg = s.render_svg("flowchart LR\n  A --> B\n  A --> C\n", "a").unwrap();
+        (svg, s.warnings().iter().map(ToString::to_string).collect::<Vec<_>>())
+    };
+    let (number, none) = render(json!({"flowchart": {"nodeSpacing": 200, "rankSpacing": 200}}));
+    assert!(none.is_empty(), "{none:?}");
+    assert_eq!(
+        render(json!({"flowchart": {"nodeSpacing": "200", "rankSpacing": "200"}})),
+        (number.clone(), none)
+    );
+    let (bad, warnings) = render(json!({"flowchart": {"nodeSpacing": "abc"}}));
+    assert_ne!(bad, number);
+    assert_eq!(bad, render(json!({"flowchart": {"nodeSpacing": 10}})).0);
+    assert_eq!(warnings, ["`nodeSpacing` is \"abc\", not a number; 10 is used [invalid-setting]"]);
+    let (negative, warnings) = render(json!({"flowchart": {"rankSpacing": -5}}));
+    assert_eq!(negative, render(json!({"flowchart": {"rankSpacing": 0}})).0);
+    assert_eq!(warnings, ["`rankSpacing` is -5, below 0; 0 is used [out-of-range-setting]"]);
+}
+
+#[test]
+fn negative_c4_sizes_warn() {
+    let mut s = EngineSession::new(crate::fonts::default());
+    s.initialize(Some(&json!({"c4": {"width": -100, "messageFontSize": -1}})));
+    s.render_svg("C4Context\nPerson(a, \"A\")\nSystem(b, \"B\")\nRel(a, b, \"Uses\")\n", "a")
+        .unwrap();
+    let warnings: Vec<_> = s.warnings().iter().map(ToString::to_string).collect();
+    assert_eq!(
+        warnings,
+        [
+            "`c4.messageFontSize` is -1, below 0; it is used as given, as in Mermaid [out-of-range-setting]",
+            "`c4.width` is -100, below 0; it is used as given, as in Mermaid [out-of-range-setting]",
+        ]
+    );
+}
+
+#[test]
 fn xychart_edge_cases_follow_mermaid() {
     let render = |config: Value, source: &str| {
         let mut s = EngineSession::new(crate::fonts::default());
@@ -410,11 +508,6 @@ fn xychart_edge_cases_follow_mermaid() {
     let courier = json!({"fontFamily": "courier"});
     for (config, source, reason) in [
         (courier.clone(), "xychart\n  x-axis [a, b]\n", "No Plot to render"),
-        (
-            courier.clone(),
-            "xychart\n  x-axis [a, b, c]\n  bar [1, 2]\n",
-            "fewer values than categories",
-        ),
         (
             json!({"fontFamily": "courier", "xyChart": {"width": 0}}),
             "xychart\n  bar [1, 2]\n",
@@ -603,8 +696,24 @@ fn venn_edge_cases_follow_mermaid() {
         let e = s.render_svg(&format!("venn-beta\n  set {id}\n"), "e").unwrap_err();
         assert!(format!("{e:?}").contains("Object.prototype"), "{id}: {e:?}");
     }
-    // Style values reach CSSOM's setProperty: no injected declarations.
-    for style in ["stroke-width:\"1; fill:blue\"", "fill-opacity:0.50", "stroke-width:\"url(x)\""] {
+    // As style and text targets they only meet `Map`s, as other ids; a
+    // union of them is unknown.
+    let svg = s
+        .render_svg(
+            "venn-beta\n  set A\n  style constructor fill:red\n  text toString note\n  text A __proto__\n",
+            "e",
+        )
+        .unwrap();
+    assert!(svg.contains(">__proto__<") && !svg.contains("red"), "{svg}");
+    let e = s.render_svg("venn-beta\n  set A\n  union A,constructor\n", "e").unwrap_err();
+    assert!(format!("{e:?}").contains("unknown set identifier: constructor"), "{e:?}");
+    // Functions, escapes and comments in style values are not emulated.
+    for style in [
+        "stroke-width:\"url(x)\"",
+        "fill-opacity:\"calc(1)\"",
+        "stroke-width:\"5\\\\70x\"",
+        "stroke-width:\"5lh\"",
+    ] {
         let e = s.render_svg(&format!("venn-beta\n  set A\n  style A {style}\n"), "f").unwrap_err();
         assert!(format!("{e:?}").contains("venn style"), "{style}: {e:?}");
     }
@@ -626,6 +735,63 @@ fn venn_edge_cases_follow_mermaid() {
     };
     let sets = "venn-beta\n  set P\n  set Q\n  set R\n  set S\n  union P,Q\n  union R,S\n";
     assert_eq!(after(sets), after(&format!("{sets}text P note\n")));
+}
+
+#[test]
+fn venn_debug_layout_draws_the_text_grid() {
+    let render = |debug: bool| {
+        let mut s = EngineSession::new(crate::fonts::default());
+        s.initialize(Some(&json!({"fontFamily": "courier", "venn": {"useDebugLayout": debug}})));
+        s.render_svg("venn-beta\n  set A\n    text a\n    text b\n    text c\n", "a").unwrap()
+    };
+    let svg = render(true);
+    assert_eq!(svg.matches("class=\"venn-text-debug-circle\"").count(), 1, "{svg}");
+    assert_eq!(svg.matches("class=\"venn-text-debug-cell\"").count(), 3, "{svg}");
+    assert!(svg.contains("stroke-dasharray=\"3 2\""), "{svg}");
+    assert!(!render(false).contains("venn-text-debug"));
+}
+
+#[test]
+fn venn_styles_follow_cssom() {
+    // The circle path's style as Chromium's CSSOM serializes it; rejected
+    // values are dropped with a warning (no injected declarations).
+    let path_style = |style: &str| {
+        let mut s = EngineSession::new(crate::fonts::default());
+        s.initialize(Some(&json!({"fontFamily": "courier"})));
+        let svg = s.render_svg(&format!("venn-beta\n  set A\n  style A {style}\n"), "a").unwrap();
+        let at = svg.find("<path").expect("path");
+        let style = svg[at..].split("style=\"").nth(1).and_then(|r| r.split('"').next()).expect("style");
+        (style.to_owned(), s.warnings().len())
+    };
+    for (style, opacity, width, warnings) in [
+        ("fill-opacity:0.50", "fill-opacity: 0.5;", "stroke-width: 2.5;", 0),
+        ("fill-opacity:\"1e2\"", "fill-opacity: 100;", "stroke-width: 2.5;", 0),
+        // Unquoted, the parser reads `1 e2`.
+        ("fill-opacity:1e2", "fill-opacity: 0.25;", "stroke-width: 2.5;", 1),
+        ("fill-opacity:\"-0.000001\"", "fill-opacity: -1e-06;", "stroke-width: 2.5;", 0),
+        ("fill-opacity:\"5%\"", "fill-opacity: 0.05;", "stroke-width: 2.5;", 0),
+        ("fill-opacity:\"1; fill:blue\"", "fill-opacity: 0.25;", "stroke-width: 2.5;", 1),
+        ("fill-opacity:\"\"", "", "stroke-width: 2.5;", 0),
+        ("stroke-width:5px", "fill-opacity: 0.1;", "", 1),
+        ("stroke-width:\"-1\"", "fill-opacity: 0.1;", "", 1),
+        ("stroke-width:\"1; fill:blue\"", "fill-opacity: 0.1;", "", 1),
+        ("stroke-width:\"5PX\"", "fill-opacity: 0.1;", "stroke-width: 5px;", 0),
+        ("stroke-width:\"+1E2%\"", "fill-opacity: 0.1;", "stroke-width: 100%;", 0),
+        ("stroke-width:1234567", "fill-opacity: 0.1;", "stroke-width: 1.23457e+06;", 0),
+        ("stroke-width:INHERIT", "fill-opacity: 0.1;", "stroke-width: inherit;", 0),
+    ] {
+        let (got, n) = path_style(style);
+        for (expected, property) in [(opacity, "fill-opacity"), (width, "stroke-width")] {
+            let ok = if expected.is_empty() {
+                !got.contains(property)
+            } else {
+                got.contains(expected)
+            };
+            assert!(ok, "{style}: {got}");
+        }
+        assert!(!got.contains("blue"), "{style}: {got}");
+        assert_eq!(n, warnings, "{style}");
+    }
 }
 
 #[test]
@@ -736,6 +902,12 @@ fn sankey_edge_cases_follow_mermaid() {
     let second = s.render_svg(base, "b").unwrap();
     assert!(first.contains("id=\"a-node-1\""), "{first}");
     assert!(second.contains("id=\"b-node-1\""), "{second}");
+    // Without any flow d3 draws NaN breadths; zonks draws zero-height nodes.
+    let svg = s.render_svg("sankey-beta\nA,B,0\nB,C,0\n", "z").unwrap();
+    assert!(
+        svg.contains("id=\"z-node-3\"") && svg.contains("height=\"0\"") && !svg.contains("NaN"),
+        "{svg}"
+    );
     let e = s.render_svg("sankey-beta\nA,B,x\n", "c").unwrap_err();
     assert!(format!("{e:?}").contains("non-numeric Sankey value"), "{e:?}");
     // Unknown or mistyped settings are the defaults.
@@ -786,12 +958,40 @@ fn journey_edge_cases_fail_explicitly() {
     };
     let courier = json!({"fontFamily": "courier"});
     let task = "journey\n  section S\n    T: 3: Me\n";
-    let e = render(courier.clone(), "journey\n  section S\n    T: 3: 12\n").unwrap_err();
-    assert!(e.contains("array indices"), "{e}");
     render(courier, task).unwrap();
     // Any other text placement draws tspans; mistyped settings are the defaults.
     let fallback = json!({"fontFamily": "courier", "journey": {"textPlacement": "old", "boxTextMargin": [], "titleFontSize": []}});
     render(fallback, "journey\n  title T\n  section S\n    T: 3: Me\n").unwrap();
+}
+
+/// A class `font-family` draws a treemap's labels in that family, and the
+/// label is sized to fit with it.
+/// An ER attribute with angle brackets and a formula draws its text content
+/// (Mermaid sets the div's `textContent`), with a warning.
+#[test]
+fn er_angled_attribute_with_math_draws_its_text() {
+    let mut s = EngineSession::new(crate::fonts::default());
+    let svg = s.render_svg("erDiagram\nA {\n  List~$$x$$~ name\n}\n", "a").unwrap();
+    assert!(svg.contains(">List&lt;$$x$$&gt;<"), "{svg}");
+    let warnings = s.warnings();
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert_eq!(warnings[0].kind, crate::engine::WarningKind::UnsupportedMarkup);
+}
+
+#[test]
+fn treemap_class_font_family_measures_the_label() {
+    let render = |class: &str| {
+        let source = format!("treemap-beta\n\"Section\"\n  \"a fairly long leaf name\": 10{class}\n  \"b\": 10\nclassDef cc font-family:courier\n");
+        EngineSession::new(crate::fonts::default()).render_svg(&source, "a").unwrap()
+    };
+    let size = |svg: &str| {
+        let at = svg.find(">a fairly long leaf name<").unwrap();
+        let style = &svg[svg[..at].rfind("font-size: ").unwrap() + 11..];
+        style[..style.find("px").unwrap()].to_owned()
+    };
+    let (plain, courier) = (render(""), render(":::cc"));
+    assert!(courier.contains("font-family: courier"), "{courier}");
+    assert_ne!(size(&plain), size(&courier), "{plain}\n{courier}");
 }
 
 #[test]
@@ -915,9 +1115,43 @@ fn kanban_follows_mermaid() {
     .unwrap();
     assert!(svg.contains("<a class=\"kanban-ticket-link\"><g"), "{svg}");
     assert!(!svg.contains("javascript"), "{svg}");
-    // js-yaml treats `0123` as a number while the diagram YAML reader keeps its spelling.
-    let e = api(courier.clone(), "kanban\n  a[A]\n    b[B]@{ ticket: 0123 }\n").unwrap_err();
-    assert!(e.contains("js-yaml"), "{e}");
+    // A lone `$$` (no KaTeX pair) is text in the label and the link.
+    let svg = api(
+        json!({"fontFamily": "courier", "kanban": {"ticketBaseUrl": "https://x/#TICKET#/z"}}),
+        "kanban\n  a[A]\n    b[B]@{ ticket: \"a$$b\" }\n",
+    )
+    .unwrap();
+    assert!(svg.contains("href=\"https://x/a$b/z\"") && svg.contains(">a$$b</tspan>"), "{svg}");
+    // Shape data as js-yaml's `JSON_SCHEMA` reads it, then `toString()`
+    // (Mermaid 12.4.1, probed): quoted scalars stay text, `0123` is 123,
+    // a label may be a number and an array joins its items.
+    let svg = api(
+        courier.clone(),
+        "kanban\n  a[A]\n    b[B]@{ ticket: 0123, assigned: \"true\", priority: \"123\" }\n    \
+         c[C]@{ label: 42, ticket: \"2037\" }\n    d[D]@{ label: \"1st task\", assigned: [x, y] }\n",
+    )
+    .unwrap();
+    for text in [
+        ">123</tspan>",
+        ">true</tspan>",
+        ">42</tspan>",
+        ">2037</tspan>",
+        ">1st task</tspan>",
+        ">x,y</tspan>",
+    ] {
+        assert!(svg.contains(text), "{text}: {svg}");
+    }
+    // Narrow sections (probed): at 20 the label width (-5) is an invalid
+    // `max-width`, the title keeps its natural width; at 25 it is 0, so
+    // `flowchart.wrappingWidth` wraps the title.
+    for (width, item) in [(20, "width=\"5\" height=\"56\""), (25, "width=\"10\" height=\"80\"")] {
+        let svg = api(
+            json!({"fontFamily": "courier", "kanban": {"sectionWidth": width}}),
+            "kanban\n  a[Todo]\n    b[Some longer task text]@{ ticket: MC-1 }\n",
+        )
+        .unwrap();
+        assert!(svg.contains(item), "{width}: {svg}");
+    }
     // Sections sharing an id: `getData` lists the item under each, each
     // section inserts both copies, and a second insertion keeps the
     // first height (56) and adds the ticket again (68).
@@ -973,6 +1207,9 @@ fn block_edge_cases_fail_explicitly() {
         assert!(e.contains(reason), "{source}: {e}");
     }
     assert!(render("block-beta\na<[\"Hello\"]>(right) b\na --> b\n").is_ok());
+    // Without its edge, Mermaid draws the arrow as a one-point polygon.
+    let svg = render("block-beta\na<[\"Hello\"]>(right ) b\n").unwrap();
+    assert!(svg.contains("<polygon points=\"0,0\""), "{svg}");
     // Label styles on blocks are not measured.
     for source in [
         "block-beta\na<[\"Hello\"]>(right)\nstyle a font-size:40px\n",
@@ -996,6 +1233,45 @@ fn block_default_class_fonts_follow_mermaid() {
     let styled = render("block-beta\na b\nclassDef foo fill:#f00\nclass b foo\nclassDef default font-size:24px\n");
     assert!(height(&styled) > height(&plain), "{styled}");
     assert_eq!(styled.matches("font-size: 24px").count(), 1, "{styled}");
+}
+
+#[test]
+fn block_class_font_family_measures_the_label() {
+    let render = |source: &str| {
+        let mut s = EngineSession::new(crate::fonts::default());
+        s.initialize(Some(&json!({"fontFamily": "courier"})));
+        s.render_svg(source, "a").unwrap()
+    };
+    let label_x = |svg: &str| -> f64 {
+        let rest = &svg[svg.find("class=\"label\"").unwrap()..];
+        let rest = &rest[rest.find("translate(").unwrap() + 10..];
+        rest[..rest.find(',').unwrap()].parse().unwrap()
+    };
+    let plain = render("block-beta\na[\"hello world\"]\nclassDef c font-family:serif\n");
+    let serif = render("block-beta\na[\"hello world\"]\nclassDef c font-family:serif\nclass a c\n");
+    // The label is laid out and drawn with the class's family.
+    assert!(
+        serif.contains("<text class=\"nodeLabel\" fill=\"currentColor\" stroke=\"none\" xml:space=\"preserve\" style=\"font-family: serif;"),
+        "{serif}"
+    );
+    assert!((label_x(&plain) - label_x(&serif)).abs() > 1.0, "{plain}\n{serif}");
+}
+
+#[test]
+fn block_composite_and_arrow_styles_leave_their_labels() {
+    let render = |source: &str| EngineSession::new(crate::fonts::default()).render_svg(source, "a").unwrap();
+    // `style` font styles reach the outline only (Mermaid's `labelStyle`
+    // keeps `color` and `text-align`); class rules still style the label.
+    let svg = render(
+        "block-beta\nblock:C[\"comp\"]\n  a\nend\nb<[\"arrow\"]>(right)\nstyle C font-weight:bold,font-size:30px\nstyle b font-weight:bold,font-size:30px\n",
+    );
+    assert!(!svg.contains("font-size: 30px") && !svg.contains("font-weight: 700"), "{svg}");
+    let svg = render("block-beta\nb<[\"arrow\"]>(right)\nclassDef big font-size:30px\nclass b big\n");
+    assert!(svg.contains("font-size: 30px"), "{svg}");
+    // `composite` writes `node.style ?? null`: a block's (empty) style
+    // (flowchart vertices write none: `tests::device_shapes_and_composites…`).
+    let svg = render("block-beta\nblock:C\n  a\nend\n");
+    assert!(svg.contains("class=\"basic cluster composite label-container\" style=\"\""), "{svg}");
 }
 
 #[test]
@@ -1181,6 +1457,12 @@ fn architecture_edge_cases_follow_mermaid() {
         s.render_svg(source, "a").map_err(|e| format!("{e:?}"))
     };
     let c = json!({"fontFamily": "courier"});
+    // marked's GFM autolinks are link tokens, which `markdownToLines` drops.
+    let svg = render(c.clone(), "architecture-beta\nservice db(database)[see https://example.com now]\n").unwrap();
+    assert!(
+        svg.contains(">see</tspan>") && svg.contains("> now</tspan>") && !svg.contains("example"),
+        "{svg}"
+    );
     for (config, source, reason) in [
         (
             c.clone(),
@@ -1341,6 +1623,8 @@ fn treeview_follows_mermaid_and_fails_explicitly() {
         "treeView-beta\n file :::highlight",
         "treeView-beta\n file ## note",
         "treeView-beta\n missing icon(nope:thing)",
+        // Bold (dir) and italic (description class) at once (jdi #75).
+        "treeView-beta\n dir/ :::treeView-node-description",
     ] {
         let r = s.outcome(source, "probe");
         assert!(r.error.is_none(), "{source}: {:?}", r.error);
@@ -1657,6 +1941,74 @@ fn icon_shape_labels_draw_the_padded_html_boxes() {
     }
 }
 
+/// The `w` and `h` shape data (`assetWidth`, `assetHeight`) size an icon
+/// shape's icon: `max(h ?? 48, w ?? 48)` square, the form around it and the
+/// outer box with it (Mermaid 12.4.1's `icon`, `iconSquare`).
+#[test]
+fn icon_shape_asset_sizes_size_the_icon() {
+    let mut session = EngineSession::new(crate::fonts::default());
+    session.initialize(None);
+    let svg = session
+        .render_svg("flowchart LR\n  A@{ icon: 'fa:bell', h: 64, label: 'Bell' }\n", "t")
+        .unwrap();
+    let node = &svg[svg.find("id=\"t-flowchart-A-").unwrap()..];
+    // The icon's `<svg>` is 64 px, its invisible box 64 square.
+    assert!(node.contains("width=\"64\" height=\"64\" viewBox="), "{node}");
+    assert!(node.contains("d=\"M-32 -32 L32 -32 L32 32 L-32 32\""), "{node}");
+    // The outer box: 64 + 8 + the padded label's 25 (one 21px line).
+    assert!(node.contains("d=\"M-32 -48.5 L32 -48.5 L32 48.5 L-32 48.5\""), "{node}");
+    // `iconSquare` adds the padding to the larger side (`w`).
+    let svg = session
+        .render_svg("flowchart LR\n  A@{ icon: 'fa:bell', form: 'square', w: 80, h: 30 }\n", "t")
+        .unwrap();
+    let node = &svg[svg.find("id=\"t-flowchart-A-").unwrap()..];
+    assert!(node.contains("width=\"80\" height=\"80\" viewBox="), "{node}");
+}
+
+/// Each `<p>` of an icon shape's label is padded (`.icon-shape p { padding:
+/// 2px }`): two one-line paragraphs stack 2 × (21 + 4) px, each line 2px
+/// into its own paragraph; text outside the paragraphs fails.
+#[test]
+fn icon_shape_labels_pad_every_paragraph() {
+    let mut session = EngineSession::new(crate::fonts::default());
+    session.initialize(None);
+    for source in [
+        "flowchart LR\n  A@{ icon: 'fa:bell', label: '<p>first paragraph</p><p>second</p>' }\n",
+        "flowchart LR\n  A[\"`one\n\ntwo`\"]\n  A@{ icon: 'fa:bell' }\n",
+    ] {
+        let svg = session.render_svg(source, "t").unwrap();
+        let node = &svg[svg.find("id=\"t-flowchart-A-").unwrap()..];
+        let label = &node[node.find("<g class=\"label\"").unwrap()..];
+        let label = &label[..label.find("</g>").unwrap()];
+        assert!(label.contains("class=\"labelP\" x=\"0\" y=\"0\""), "{label}");
+        assert!(label.contains("height=\"50\""), "{label}");
+        assert!(
+            label.contains(" y=\"17.353515625\">") && label.contains(" y=\"42.353515625\">"),
+            "{label}"
+        );
+    }
+    let error = session
+        .render_svg("flowchart LR\n  A@{ icon: 'fa:bell', label: '<p>a</p>b' }\n", "t")
+        .unwrap_err();
+    assert!(error.message.contains("outside their paragraphs"), "{error:?}");
+}
+
+/// `htmlLabels: false` does not change an icon shape's label: labels are
+/// laid out as HTML whatever `htmlLabels` says (docs/architecture.md,
+/// "Labels"), so the icon shape draws its padded HTML label.
+#[test]
+fn icon_shape_labels_ignore_html_labels_false() {
+    let source = "flowchart LR\n  A@{ icon: 'fa:bell', label: 'Bell' }\n";
+    let render = |config: serde_json::Value| {
+        let mut session = EngineSession::new(crate::fonts::default());
+        session.initialize(Some(&config));
+        session.render_svg(source, "t").unwrap()
+    };
+    let html = render(json!({}));
+    assert_eq!(render(json!({"htmlLabels": false})), html);
+    assert_eq!(render(json!({"flowchart": {"htmlLabels": false}})), html);
+}
+
 /// Mermaid's detectors match a prefix, so a doubled `-beta` suffix detects
 /// but no renderer takes it (an unsupported family, not an unknown diagram);
 /// a head no detector matches is an unknown diagram.
@@ -1772,4 +2124,125 @@ fn the_error_diagram_draws_the_dragon_and_the_versions() {
     }
     let error = session.render_svg("error\nfoo", "e").unwrap_err();
     assert_eq!(error.category, ErrorCategory::UnknownDiagram, "{error:?}");
+}
+
+/// Participant metadata as js-yaml reads it (Mermaid 12.4.1, probed): a
+/// numeric type draws a participant, a non-finite one reads as null, a
+/// numeric alias (which fails upstream) is drawn as its string with a warning.
+#[test]
+fn sequence_metadata_scalars_follow_js_yaml() {
+    let render = |source: &str| {
+        let mut s = EngineSession::new(crate::fonts::default());
+        s.initialize(Some(&json!({"fontFamily": "courier"})));
+        s.render_svg(source, "a").map_err(|e| format!("{e:?}"))
+    };
+    for kind in ["0012", ".inf", "'actor'"] {
+        render(&format!("sequenceDiagram\n  participant A@{{ \"type\": {kind} }}\n  A->>A: hi\n")).unwrap();
+    }
+    // Mermaid fails on a numeric alias (`t.match is not a function`); zonks
+    // draws it as its string with a warning.
+    let mut s = EngineSession::new(crate::fonts::default());
+    s.initialize(Some(&json!({"fontFamily": "courier"})));
+    let svg = s
+        .render_svg("sequenceDiagram\n  participant A@{ \"type\": \"actor\", \"alias\": 0012 }\n", "a")
+        .unwrap();
+    assert!(svg.contains(">12<"), "{svg}");
+    let kinds: Vec<&str> = s.warnings().iter().map(|w| w.kind.as_str()).collect();
+    assert_eq!(kinds, ["non-text-value"]);
+    let e = render("sequenceDiagram\n  participant A@{ \"alias\": [1] }\n").unwrap_err();
+    assert!(e.contains("alias"), "{e}");
+}
+
+#[test]
+fn numeric_flowchart_labels_render_with_a_warning() {
+    let mut s = EngineSession::new(crate::fonts::default());
+    s.initialize(Some(&json!({"fontFamily": "courier"})));
+    let svg = s.render_svg("flowchart TD\n  A@{ label: 0012 }\n", "a").unwrap();
+    assert!(svg.contains(">12<"), "{svg}");
+    let w = s.warnings();
+    assert_eq!(w.len(), 1, "{w:?}");
+    assert_eq!(w[0].kind.as_str(), "non-text-value");
+    assert!(w[0].message.starts_with("shape data label 12 is a number"), "{}", w[0].message);
+}
+
+/// No edge route of fuzz-elk-random-452 crosses itself: the `n10` loop's
+/// label, shifted off its neighbour's stubs, keeps its middle between the
+/// loop's ports (jdi #104; it used to turn back across its first leg).
+#[test]
+fn a_loop_label_shifted_off_a_neighbour_keeps_its_loop_uncrossed() {
+    let source = "flowchart RL\n  n0[n0 checkwwwwwww]\n  n1[n1 check retry routeww]\n  n2(n2 data load datawwwwwwww)\n  n3(n3 routewwww)\n  n4[n4 loadwwwwwwww]\n  n5(n5 datawww)\n  n6(n6 x datawwwwwwwwwww)\n  n7([n7 load storewwwwwwwww])\n  n8[[n8 x datawww]]\n  n9(n9 route routewwwwwww)\n  n10(n10 check loadwwwwwwwww)\n  n11(n11 load storewwwwwww)\n  n0 --- n0\n  n6 ---|route retry checkwwwwwwwwwww| n6\n  n6 -->|data x store retry store check parse parse route check| n1\n  n10 --> n7\n  n6 ==>|checkwwwwwwwww| n1\n  n10 --> n7\n  n8 --- n1\n  n10 ---|x retry datawwwwwww| n10\n  n0 ==> n9\n  n0 -->|retrywwwwwwwww| n11\n  n1 --> n2\n  n6 ==>|send x store load route send x data| n6\n  n5 --- n1\n  n10 ==> n10\n  n3 --> n9\n  n2 ==> n8\n  n0 --> n0\n  n1 --> n5\n  n10 ==>|retry| n9\n  n7 ==>|load parse sendwwwwwwww| n7\n  n11 --> n4\n  n7 -.-> n7\n";
+    assert_no_self_crossings(source, 22);
+}
+
+/// Every one of the `expected` routes of `source`'s flowchart is free of
+/// self-crossings.
+fn assert_no_self_crossings(source: &str, expected: usize) {
+    let svg = EngineSession::new(crate::fonts::default()).render_svg(source, "a").unwrap();
+    // The corners of an `M`/`L`/`Q` path (a rounded corner's control point).
+    let points = |d: &str| {
+        let tokens: Vec<&str> = d
+            .split(|c: char| c == ',' || c.is_ascii_whitespace() || "MLQ".contains(c))
+            .filter(|t| !t.is_empty())
+            .collect();
+        let values: Vec<f64> = tokens.iter().map(|t| t.parse().unwrap()).collect();
+        values.chunks(2).map(|p| zonks_flow::geometry::Point::new(p[0], p[1])).collect::<Vec<_>>()
+    };
+    let mut routes = 0;
+    for path in svg.split("<path").skip(1).filter(|p| p.contains("flowchart-link")) {
+        let d = &path[path.find(" d=\"").unwrap() + 4..];
+        let route = points(&d[..d.find('"').unwrap()]);
+        assert_eq!(zonks_flow::geometry::self_crossings(&route), 0, "{path}");
+        routes += 1;
+    }
+    assert_eq!(routes, expected);
+}
+
+#[test]
+fn a_loop_returns_round_its_label_not_through_its_own_stub() {
+    // fuzz-elk-random-765: `n8 ---|sendwwwwww| n8`'s return leg passed
+    // through its own source stub; a slide then drew it through its label.
+    let source = "flowchart TD\n  n0[[n0 x data]]\n  n1(n1 route load retry retry load retry data route store check check send)\n  n2\n  n3\n  n4[[n4 route xwwwww]]\n  n5([n5 parse parseww])\n  n6\n  n7(n7 load checkwwwww)\n  n8(n8 store load load)\n  n9([n9 send loadwwwwwwwwwwww])\n  n10(n10 data load routewwwwwwwwwww)\n  n11\n  n12{n12 load xwwwwwwwwww}\n  n13([n13 routewwwwwwww])\n  n14([n14 x checkwwwwwwwwwww])\n  n15[n15 send sendww]\n  n16{n16 parse parse retry}\n  n17\n  n18([n18 xwwwwwwwwww])\n  n19[[n19 parse route parsewww]]\n  n20([n20 sendwwwwwwwwwwww])\n  n3 ==> n18\n  n11 -->|data check routewwwwwww| n5\n  n18 --> n13\n  n8 ==> n1\n  n0 ==> n4\n  n1 -.-> n13\n  n20 --- n20\n  n3 ==> n19\n  n10 -.-> n11\n  n11 ==>|routewwwwwww| n5\n  n5 --> n2\n  n8 ---|sendwwwwww| n8\n  n18 --- n8\n  n16 ==> n19\n  n8 --> n8\n  n5 --> n1\n  n17 ==> n4\n  n5 --> n17\n  n1 ==>|data parse| n5\n  n17 -.-> n12\n  n1 --> n4\n  n6 --> n4\n  n4 --> n19\n  n0 --> n4\n  n6 -.-> n14\n  n5 --> n2\n  n17 --- n20\n  n0 --- n6\n  n10 -->|checkwww| n20\n  n14 -.-> n0\n  n15 --> n10\n  n10 ==>|parse load xww| n14\n  n19 --- n19\n";
+    assert_no_self_crossings(source, 33);
+}
+
+#[test]
+fn a_group_to_member_link_keeps_its_route_uncrossed() {
+    // regressions/flowchart/mermaid-12.4-grid-dev-routing-group-member
+    // (jdi #107): the group's border dock lies 44 from its member's, closer
+    // than their stubs reach together, and a quarter off its line (the two
+    // sides' port bounds); the stubs ran past each other, so `G --> M`
+    // turned back across its own source run.
+    let source = "---\nconfig:\n  layout: grid\n  grid:\n    rowGap: 72\n    columnGap: 96\n---\nflowchart TB\n  subgraph G[\"Group\"]\n    M[\"Member\"]@{ row: 1, column: 1 }\n  end\n  G@{ row: 1, column: 1 }\n  O[\"Outside\"]@{ row: 2, column: 4 }\n\n  G --> M\n  M --> G\n  M -->|<b>very long HTML label that must detour cleanly</b>| O\n";
+    assert_no_self_crossings(source, 3);
+}
+
+/// An unreadable pie font size warns and takes its default (jdi #72).
+#[test]
+fn pie_font_sizes_warn_when_unreadable() {
+    let mut s = EngineSession::new(crate::fonts::default());
+    s.initialize(Some(&json!({"themeVariables": {"pieLegendTextSize": "big", "pieTitleTextSize": "30px"}})));
+    let svg = s.render_svg("pie title T\n\"a\": 1\n", "p").unwrap();
+    assert!(svg.contains("font-size:17px;}"), "{svg}");
+    let messages: Vec<&str> = s.warnings().iter().map(|w| w.message.as_str()).collect();
+    assert_eq!(
+        messages,
+        ["`themeVariables.pieLegendTextSize` is \"big\", not a pixel size; 17px is used"]
+    );
+}
+
+#[test]
+fn hebrew_and_arabic_labels_render_in_logical_order_with_a_supplied_font() {
+    let fonts = crate::fonts::FontSet::new(vec![include_bytes!("../../../fixtures/fonts/DejaVuSans.ttf").to_vec()]);
+    let mut s = EngineSession::new(fonts);
+    s.initialize(Some(&json!({"fontFamily": "DejaVu Sans"})));
+    let svg = s
+        .render_svg(
+            "flowchart LR\n  A[\"שלום עולם\"] --> B[\"مرحبا بالعالم\"]\n  B --> C[\"السعر 250 دينار\"]\n",
+            "rtl",
+        )
+        .unwrap_or_else(|e| panic!("{}", e.message));
+    // Logical order: the viewer applies the bidi algorithm to each line.
+    for label in ["שלום עולם", "مرحبا بالعالم", "السعر 250 دينار"] {
+        assert!(svg.contains(&format!("{label}</tspan>")), "{svg}");
+    }
 }

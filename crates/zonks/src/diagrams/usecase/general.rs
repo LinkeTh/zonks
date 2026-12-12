@@ -6,7 +6,7 @@ use crate::config::RenderConfig;
 use crate::diagrams::graph::data::{LayoutData, LayoutEdge, LayoutNode, UsecaseFields};
 use crate::diagrams::graph::general::{self, Front, render_front_dom};
 use crate::output::dom::Dom;
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 
 /// `usecaseDomId(diagramId, modelId)`.
@@ -84,7 +84,6 @@ fn layout_node(node: &Node, conf: &Value) -> Result<LayoutNode> {
                 .as_ref()
                 .map(|rows| rows.iter().map(|r| (r.key.clone(), r.accessible_key.clone(), r.value.clone())).collect()),
             boundary_type: node.boundary_type.clone(),
-            spread_ports: node.spread_ports,
             folded_stereotype: node.has_folded_stereotype,
             font: label_font(node, conf)?,
             kind: kind(node),
@@ -245,7 +244,6 @@ pub(crate) fn render(
     let model = match super::parse(&input, &map) {
         Ok(model) => model,
         Err(super::Failure::Error(e)) => return Err(crate::parse::located(e, &map)),
-        Err(super::Failure::Unsupported(message)) => bail!(message),
         Err(super::Failure::Limit(message)) => {
             return Err(crate::diagnostics::input_limit("use-case parsing", message));
         }
@@ -293,12 +291,7 @@ pub(crate) fn render(
     )?;
     annotate(&mut dom, &data, id)?;
     apply_fonts(&mut dom, conf)?;
-    let svg = crate::diagrams::graph::paint::document(dom);
-    // Mermaid's markup may hold characters XML 1.0 cannot represent.
-    ensure!(
-        svg.chars()
-            .all(|c| matches!(c, '\t' | '\n' | '\r' | '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..)),
-        "use-case text with characters XML cannot represent is not implemented"
-    );
-    Ok(svg)
+    // Characters XML 1.0 cannot represent become U+FFFD in the common
+    // output pass (`output::xml_chars`).
+    Ok(crate::diagrams::graph::paint::document(dom))
 }

@@ -255,19 +255,21 @@ pub(crate) fn html_blocks_text(
     let mut fills = vec![];
     for (block, block_lines) in blocks.iter().zip(per_block) {
         group = group.max(block.margin_top);
-        if block_lines.is_empty() {
+        if block_lines.is_empty() && block.padding == 0.0 {
             group = group.max(block.margin_bottom);
             continue;
         }
         y += group;
         let strut = block.line_box(size);
         let top = y;
+        y += block.padding;
         for runs in block_lines {
             let (height, up) = line_box(book, fonts, block, &runs)?;
             let baseline = y + up + (strut - (ascent + descent)) / 2.0 + ascent;
             lines.push(text_line(book, fonts, &runs, baseline)?);
             y += height;
         }
+        y += block.padding;
         if let Some(color) = &block.paint.background {
             fills.push(BlockFill {
                 y: top,

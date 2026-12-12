@@ -1,9 +1,9 @@
 use super::*;
 
-/// Shapes whose text is part of the shape (class and entity boxes) and the
-/// small pseudo-state symbols keep their measured size under a crowd of
-/// connectors (`fixed_size`): nothing is painted scaled, so no text
-/// stretches and the start state keeps its disc.
+/// Shapes whose text is part of the shape (class and entity boxes, laid
+/// out again when they grow) and the small pseudo-state symbols (which keep
+/// their measured size under a crowd of connectors, `fixed_size`) are never
+/// painted scaled: no text stretches and the start state keeps its disc.
 #[test]
 fn boxes_with_their_own_text_and_symbols_are_never_scaled() {
     let lines = |head: &str, line: &str| {
@@ -21,6 +21,166 @@ fn boxes_with_their_own_text_and_symbols_are_never_scaled() {
     ] {
         let svg = render(&source, "grow").unwrap_or_else(|e| panic!("{source}: {e}"));
         assert!(!svg.contains("scale("), "{source}");
+    }
+}
+
+/// The numbers of an attribute value (path data, points), in order.
+fn numbers(value: &str) -> Vec<f64> {
+    value
+        .split(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-' || c == 'e'))
+        .filter_map(|v| v.parse().ok())
+        .collect()
+}
+
+/// The node group's translation and its first path's box `(x0, y0, x1, y1)`
+/// (the outline of a box drawn as a fragment), in the node's coordinates.
+fn node_outline(doc: &roxmltree::Document, id_part: &str) -> ((f64, f64), (f64, f64, f64, f64)) {
+    let g = doc
+        .descendants()
+        .find(|n| n.has_tag_name("g") && n.attribute("id").is_some_and(|id| id.contains(id_part)))
+        .unwrap_or_else(|| panic!("node {id_part}"));
+    let t = numbers(g.attribute("transform").unwrap());
+    let d = numbers(g.descendants().find(|n| n.has_tag_name("path")).unwrap().attribute("d").unwrap());
+    let (xs, ys) = (d.iter().step_by(2), d.iter().skip(1).step_by(2));
+    let (x0, x1) = xs.fold((f64::MAX, f64::MIN), |(a, b), &v| (a.min(v), b.max(v)));
+    let (y0, y1) = ys.fold((f64::MAX, f64::MIN), |(a, b), &v| (a.min(v), b.max(v)));
+    ((t[0], t[1]), (x0, y0, x1, y1))
+}
+
+/// A crowded class, entity or requirement box grows instead of merging
+/// its connectors' ports: wider than with one connector, every connector
+/// ending at its own point of the box.
+#[test]
+fn crowded_text_boxes_grow_and_keep_their_ports_apart() {
+    let lines = |head: &str, line: &str, count: usize| {
+        let mut source = format!("{head}\n");
+        for i in 0..count {
+            source.push_str(&line.replace("{i}", &i.to_string()));
+            source.push('\n');
+        }
+        source
+    };
+    let cases = [
+        ("classDiagram\nclass A {\n+int a\n+go() void\n}", "A --> B{i}", "classId-A-"),
+        ("erDiagram\nA {\nint id PK\nstring name\n}", "A ||--o{ B{i} : r{i}", "entity-A-"),
+        (
+            "requirementDiagram\nrequirement r {\nid: 1\ntext: t\n}",
+            "element e{i} {\ntype: s\n}\ne{i} - satisfies -> r",
+            "grow-r",
+        ),
+    ];
+    for (head, line, id) in cases {
+        let size = |count: usize| {
+            let svg = render(&lines(head, line, count), "grow").unwrap();
+            let doc = roxmltree::Document::parse(&svg).unwrap();
+            let ((tx, ty), (x0, y0, x1, y1)) = node_outline(&doc, id);
+            // The connectors' ends on the box.
+            let near = |x: f64, y: f64| x >= tx + x0 - 12.0 && x <= tx + x1 + 12.0 && y >= ty + y0 - 12.0 && y <= ty + y1 + 12.0;
+            let mut ends: Vec<(f64, f64)> = doc
+                .descendants()
+                .filter(|n| n.attribute("data-edge") == Some("true"))
+                .flat_map(|n| {
+                    let d = numbers(n.attribute("d").unwrap());
+                    [(d[0], d[1]), (d[d.len() - 2], d[d.len() - 1])]
+                })
+                .filter(|&(x, y)| near(x, y))
+                .collect();
+            ends.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            for w in ends.windows(2) {
+                assert!((w[0].0 - w[1].0).abs() + (w[0].1 - w[1].1).abs() > 1.0, "{head}: merged ends {w:?}");
+            }
+            assert!(!svg.contains("scale("), "{head}");
+            (x1 - x0, ends.len())
+        };
+        let ((sparse, _), (crowded, ends)) = (size(1), size(20));
+        assert_eq!(ends, 20, "{head}");
+        assert!(crowded > sparse + 10.0, "{head}: {sparse} -> {crowded}");
+    }
+}
+
+/// A grown class box is laid out at its new size: the dividers span the
+/// whole box and the members keep the padding to its left side.
+#[test]
+fn grown_class_boxes_lay_out_their_compartments_at_the_grown_size() {
+    let mut source = "classDiagram\nclass A {\n+int a\n+go() void\n}\n".to_owned();
+    for i in 0..20 {
+        source.push_str(&format!("A --> B{i}\n"));
+    }
+    let svg = render(&source, "grow").unwrap();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let (_, (x0, _, x1, _)) = node_outline(&doc, "classId-A-");
+    let a = doc
+        .descendants()
+        .find(|n| n.attribute("id").is_some_and(|id| id.contains("classId-A-")))
+        .unwrap();
+    let dividers: Vec<_> = a
+        .descendants()
+        .filter(|n| n.attribute("class").is_some_and(|c| c.starts_with("divider")))
+        .collect();
+    assert_eq!(dividers.len(), 2);
+    for divider in dividers {
+        let d = numbers(divider.descendants().find(|n| n.has_tag_name("path")).unwrap().attribute("d").unwrap());
+        assert_eq!((d[0], d[2]), (x0, x1));
+    }
+    let members = a.descendants().find(|n| n.attribute("class") == Some("members-group text")).unwrap();
+    // `class.padding`, 12 by default.
+    assert!((numbers(members.attribute("transform").unwrap())[0] - (x0 + 12.0)).abs() < 1e-9);
+}
+
+/// A crowded use-case actor and ellipse grow (the actor's outline around
+/// its figure, the ellipse's radii) and are drawn at that size: nothing is
+/// scaled, and the label keeps its place at the centre.
+#[test]
+fn crowded_usecase_shapes_grow_without_scaling() {
+    let cases = [
+        (
+            "direction TB\nactor Clerk",
+            "U{i}(\"Task {i}\")\nU{i} --o Clerk",
+            "usecase-Clerk",
+            "rect",
+            "width",
+        ),
+        (
+            "direction LR\nCheckout(\"Checkout\")",
+            "actor A{i}\nA{i} --o Checkout",
+            "usecase-Checkout",
+            "ellipse",
+            "ry",
+        ),
+    ];
+    for (head, line, id, tag, extent) in cases {
+        let shape = |count: usize| {
+            let mut source = format!("usecase-beta\n{head}\n");
+            for i in 0..count {
+                source.push_str(&line.replace("{i}", &i.to_string()));
+                source.push('\n');
+            }
+            let svg = render(&source, "grow").unwrap();
+            assert!(!svg.contains("scale("), "{id}");
+            let doc = roxmltree::Document::parse(&svg).unwrap();
+            let g = doc
+                .descendants()
+                .find(|n| n.has_tag_name("g") && n.attribute("id").is_some_and(|i| i.ends_with(id)))
+                .unwrap();
+            let size: f64 = g
+                .descendants()
+                .find(|n| n.has_tag_name(tag))
+                .unwrap()
+                .attribute(extent)
+                .unwrap()
+                .parse()
+                .unwrap();
+            let label = g
+                .descendants()
+                .find(|n| n.attribute("class").is_some_and(|c| c.split(' ').any(|c| c == "label")))
+                .and_then(|n| n.attribute("transform"))
+                .unwrap()
+                .to_owned();
+            (size, label)
+        };
+        let ((sparse, sparse_label), (crowded, crowded_label)) = (shape(1), shape(14));
+        assert!(crowded > sparse + 10.0, "{id}: {sparse} -> {crowded}");
+        assert_eq!(sparse_label, crowded_label, "{id}");
     }
 }
 
@@ -585,11 +745,26 @@ fn device_shapes_and_composites_render_in_flowcharts() {
         svg.contains(r#"d="M-75,-19.5 L-54,31.5 A54,12 0 0 0 54,31.5 L75,-19.5 A75,12 0 0 0 -75,-19.5 Z""#),
         "{svg}"
     );
-    // Composites ignore flowchart styles.
+    // Composites ignore flowchart styles and write no `style` (`node.style ?? null`).
     assert!(
-        svg.contains(r#"<rect class="basic cluster composite label-container" style="" x="-67.5" y="-18" width="135" height="36""#),
+        svg.contains(r#"<rect class="basic cluster composite label-container" x="-67.5" y="-18" width="135" height="36""#),
         "{svg}"
     );
     let e = render("flowchart LR\n a@{ shape: state }", "st").unwrap_err();
     assert!(format!("{e:#}").contains("NaN"), "{e:#}");
+}
+
+/// A C4 label line left empty (`nonMarkdownToLines` of two `<br/>` in a
+/// row) is an outer tspan without words that keeps its line index.
+#[test]
+fn empty_c4_label_lines_keep_their_index() {
+    let svg = render("C4Context\n Person(a, \"A<br/><br/>B\", \"x\")\n", "c4").unwrap();
+    let xml = roxmltree::Document::parse(&svg).unwrap();
+    let name = xml.descendants().find(|e| e.attribute("class") == Some("c4-name")).unwrap();
+    let rows: Vec<(&str, usize)> = name
+        .descendants()
+        .filter(|e| e.attribute("class") == Some("text-outer-tspan row"))
+        .map(|e| (e.attribute("y").unwrap(), e.children().filter(|c| c.is_element()).count()))
+        .collect();
+    assert_eq!(rows, [("-0.1em", 1), ("1em", 0), ("2.1em", 1)]);
 }

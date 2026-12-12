@@ -51,25 +51,21 @@ impl Db {
         crate::text::sanitize::sanitize_text(t, &self.config).map(|t| crate::text::sanitize::text_value(&t))
     }
 
-    /// `normalizeIdentifierList`. venn.js keys plain objects by set id, so
-    /// the names of `Object.prototype` members behave differently there
-    /// (`__proto__` replaces the prototype; the others are inherited
-    /// members); they fail explicitly.
-    fn ids(list: &[String]) -> Result<Vec<String>, String> {
-        list.iter()
-            .map(|i| {
-                let id = normalize_text(i);
-                if OBJECT_PROTOTYPE_MEMBERS.contains(&id.as_str()) {
-                    Err(format!("the venn set identifier {id:?} (an Object.prototype member) is not implemented"))
-                } else {
-                    Ok(id)
-                }
-            })
-            .collect()
+    /// `normalizeIdentifierList`.
+    fn ids(list: &[String]) -> Vec<String> {
+        list.iter().map(|i| normalize_text(i)).collect()
     }
 
+    /// venn.js keys plain objects by the subsets' set ids and tests them
+    /// with `in`, so the names of `Object.prototype` members are found
+    /// before they are laid out or labelled (`__proto__` also replaces the
+    /// prototype); they fail explicitly. Style and text targets only meet
+    /// `Map`s and behave as other ids.
     fn add_subset(&mut self, list: Vec<String>, label: Option<String>, size: Option<f64>) -> Result<(), String> {
-        let mut sets = Self::ids(&list)?;
+        let mut sets = Self::ids(&list);
+        if let Some(id) = sets.iter().find(|id| OBJECT_PROTOTYPE_MEMBERS.contains(&id.as_str())) {
+            return Err(format!("the venn set identifier {id:?} (an Object.prototype member) is not implemented"));
+        }
         js_sort(&mut sets);
         // `size ?? 10 / Math.pow(identifierList.length, 2)`.
         let size = size.unwrap_or(10.0 / (list.len() as f64 * list.len() as f64));
@@ -88,7 +84,7 @@ impl Db {
     }
 
     fn add_text(&mut self, list: Vec<String>, id: &str, label: Option<String>) -> Result<(), String> {
-        let mut sets = Self::ids(&list)?;
+        let mut sets = Self::ids(&list);
         js_sort(&mut sets);
         self.texts
             .push((sets, normalize_text(id), label.filter(|l| !l.is_empty()).map(|l| normalize_text(&l))));
@@ -96,7 +92,7 @@ impl Db {
     }
 
     fn add_style(&mut self, list: Vec<String>, data: Vec<(String, String)>) -> Result<(), String> {
-        let mut targets = Self::ids(&list)?;
+        let mut targets = Self::ids(&list);
         js_sort(&mut targets);
         // `styles[key] = …`: a repeated property keeps its first position
         // and takes the last value.
@@ -113,7 +109,7 @@ impl Db {
     }
 
     fn validate_union(&self, list: &[String]) -> Result<(), String> {
-        let unknown: Vec<String> = Self::ids(list)?.into_iter().filter(|i| !self.known.contains(i)).collect();
+        let unknown: Vec<String> = Self::ids(list).into_iter().filter(|i| !self.known.contains(i)).collect();
         if unknown.is_empty() {
             Ok(())
         } else {
@@ -283,7 +279,8 @@ pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfi
     // `renderTextNodes`.
     if let Some((lc, lt)) = layout.as_ref().filter(|_| !db.texts.is_empty()) {
         let family = tv["fontFamily"].as_str().context("themeVariables.fontFamily")?;
-        render_text_nodes(&mut dom, group, &db, &render_sets, lc, lt, scale, &style_of, fonts.book()?, family)?;
+        let debug = vc.get("useDebugLayout").is_some_and(crate::config::js::truthy);
+        render_text_nodes(&mut dom, group, &db, &render_sets, lc, lt, scale, &style_of, fonts.book()?, family, debug)?;
     }
     // Restyle the circles and the intersections.
     restyle(&mut dom, &data, &groups, tv, &palette, &style_of, scale, default_text.as_ref())?;

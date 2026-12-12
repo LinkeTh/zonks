@@ -132,7 +132,7 @@ pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfi
     dom.attr(title_text, "x", "0");
     dom.attr(title_text, "y", num(-(HEIGHT - 50.0) / 2.0));
     dom.attr(title_text, "class", "pieTitleText");
-    let legend_size = super::theme_px(theme, "pieLegendTextSize", 17.0);
+    let legend_size = font_size(theme, "pieLegendTextSize", 17.0);
     let mut legends = vec![];
     let mut longest = f64::NEG_INFINITY;
     let labels: Vec<String> = sections
@@ -220,7 +220,7 @@ pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfi
     }
     // Without sections `Math.max()` is -Infinity: the title alone sizes the view box.
     // The title, centred by its `text-anchor: middle` class.
-    let title_size = super::theme_px(theme, "pieTitleTextSize", 25.0);
+    let title_size = font_size(theme, "pieTitleTextSize", 25.0);
     let title_width = client_width(book, &family, title_size, &title)?;
     let left = HEIGHT / 2.0 - title_width / 2.0;
     let right = HEIGHT / 2.0 + title_width / 2.0;
@@ -231,4 +231,16 @@ pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfi
     crate::diagrams::document::configure_size(&mut dom, root, use_max_width, total_width, chart_height);
     crate::diagrams::document::a11y(&mut dom, root, id, "pie", &acc_title, &acc_description);
     Ok(crate::diagrams::document::finish(&dom, root))
+}
+
+/// [`super::theme_px`], warning when the theme sets an unreadable size
+/// (Mermaid writes it into the stylesheet, where the browser drops it).
+fn font_size(theme: &Value, key: &str, default: f64) -> f64 {
+    if let Some(v) = theme.get(key).filter(|v| !v.is_null() && super::px_size(Some(v)).is_none()) {
+        crate::engine::warn(
+            crate::engine::WarningKind::InvalidSetting,
+            format!("`themeVariables.{key}` is {v}, not a pixel size; {default}px is used"),
+        );
+    }
+    super::theme_px(theme, key, default)
 }

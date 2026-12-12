@@ -73,9 +73,20 @@ fn kanban_item(dom: &mut Dom, measure: &Measure, plain: &Measure, node: &DataNod
         ..LayoutNode::default()
     };
     let (label_styles, node_styles) = crate::diagrams::graph::measure::styles_to_strings(&styled);
-    // `kanbanNode.width - 10` while the labels are created.
-    let label_width = width - 10.0;
-    ensure!(label_width > 0.0, "kanban sections narrower than their item padding are not implemented");
+    // `kanbanNode.width - 10` while the labels are created, read as
+    // `width || flowchart.wrappingWidth` (`createText`'s default 200 when
+    // that is unset). A negative width writes an invalid `max-width` the
+    // browser drops: the labels keep their natural width (probed).
+    let mut label_width = width - 10.0;
+    if label_width == 0.0 {
+        label_width = match cfg.pointer("/flowchart/wrappingWidth") {
+            Some(v) if crate::config::js::truthy(v) => crate::config::number_or_default(Some(v), "flowchart.wrappingWidth"),
+            _ => 200.0,
+        };
+    }
+    if label_width < 0.0 {
+        label_width = f64::INFINITY;
+    }
     let text = |s: &str| measure.resolve_label(s);
     // `labelHelper`: a markdown label (`markdown-node-label`).
     let mut title = measure.create_text(&text(&node.label)?, true, true, label_width, 0.0)?;

@@ -591,8 +591,8 @@ fn longer_alt(kind: Kind) -> Option<Kind> {
 #[derive(Debug)]
 pub(crate) struct LexError {
     pub(crate) message: String,
-    /// The byte offset of a lexing error (`None`: unsupported input).
-    pub(crate) offset: Option<usize>,
+    /// The byte offset of the first skipped character.
+    pub(crate) offset: usize,
 }
 
 /// `usecaseLexer.tokenize(text)`; the first error, if any, as the
@@ -633,7 +633,7 @@ pub(crate) fn tokenize(text: &str) -> Result<Vec<Token>, LexError> {
                     "Error lexing usecase diagram: unexpected character ->{first}<-, skipped {} characters",
                     text[start..end].chars().count()
                 ),
-                offset: Some(start),
+                offset: start,
             });
         };
         if let Some(alt) = longer_alt(kind) {

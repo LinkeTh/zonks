@@ -342,22 +342,39 @@ fn facing_stubs_meet_instead_of_crossing() {
         ((edge, scope, true), end(Point::new(264.0, 120.0), Point::new(248.0, 120.0))),
         ((edge, scope, false), end(Point::new(220.0, 120.0), Point::new(250.5, 120.0))),
     ]);
-    meet_facing_stubs(&mut ends);
+    meet_facing_stubs(&mut ends, 8.0);
     assert_eq!(ends[&(edge, scope, true)].dock.stub, Point::new(250.5, 120.0));
     assert_eq!(ends[&(edge, scope, false)].dock.stub, Point::new(250.5, 120.0));
-    // Stubs that fit, or ends off one line, stay as they are.
+    // Stubs that fit stay as they are.
     let mut apart = BTreeMap::from([
         ((edge, scope, true), end(Point::new(264.0, 120.0), Point::new(248.0, 120.0))),
         ((edge, scope, false), end(Point::new(200.0, 120.0), Point::new(230.5, 120.0))),
     ]);
-    meet_facing_stubs(&mut apart);
+    meet_facing_stubs(&mut apart, 8.0);
     assert_eq!(apart[&(edge, scope, true)].dock.stub, Point::new(248.0, 120.0));
     let mut offset = BTreeMap::from([
         ((edge, scope, true), end(Point::new(264.0, 120.0), Point::new(248.0, 120.0))),
         ((edge, scope, false), end(Point::new(220.0, 100.0), Point::new(250.5, 100.0))),
     ]);
-    meet_facing_stubs(&mut offset);
-    assert_eq!(offset[&(edge, scope, true)].dock.stub, Point::new(248.0, 120.0));
+    // Ends off one line meet along the axis, each stub on its own line
+    // (jdi #107: a border portal 0.25 off its member's dock).
+    meet_facing_stubs(&mut offset, 8.0);
+    assert_eq!(offset[&(edge, scope, true)].dock.stub, Point::new(250.5, 120.0));
+    assert_eq!(offset[&(edge, scope, false)].dock.stub, Point::new(250.5, 100.0));
+    // Across a jog the shorter stub gives up at most a clearance.
+    let mut deep = BTreeMap::from([
+        ((edge, scope, true), end(Point::new(264.0, 120.0), Point::new(248.0, 120.0))),
+        ((edge, scope, false), end(Point::new(220.0, 100.0), Point::new(258.0, 100.0))),
+    ]);
+    meet_facing_stubs(&mut deep, 8.0);
+    assert_eq!(deep[&(edge, scope, true)].dock.stub, Point::new(248.0, 120.0));
+    // Ends that do not face each other (the other end behind) stay.
+    let mut behind = BTreeMap::from([
+        ((edge, scope, true), end(Point::new(264.0, 120.0), Point::new(248.0, 120.0))),
+        ((edge, scope, false), end(Point::new(270.0, 100.0), Point::new(300.5, 100.0))),
+    ]);
+    meet_facing_stubs(&mut behind, 8.0);
+    assert_eq!(behind[&(edge, scope, true)].dock.stub, Point::new(248.0, 120.0));
 }
 
 /// Ends of two connectors facing each other on one line, their stubs
@@ -381,6 +398,14 @@ fn facing_stubs_of_two_connectors_part() {
     part_facing_stubs(&mut ends, 8.0);
     assert_eq!(ends[&a].dock.stub, Point::new(77.0, 39.0));
     assert_eq!(ends[&b].dock.stub, Point::new(85.0, 39.0));
+    // A line that differs in its last bits is one line (jdi #30).
+    let y = 39.0 + 4.0 * f64::EPSILON * 39.0;
+    let mut noisy = BTreeMap::from([
+        (a, end(Point::new(68.0, y), Point::new(84.0, y))),
+        (b, end(Point::new(94.0, 39.0), Point::new(78.0, 39.0))),
+    ]);
+    part_facing_stubs(&mut noisy, 8.0);
+    assert_eq!(noisy[&a].dock.stub, Point::new(77.0, y));
     // Without the room for a clearance between them, or as one
     // connector's ends, they stay.
     let tight = BTreeMap::from([
@@ -418,4 +443,20 @@ fn remembered_diagonals_are_the_searched_ones() {
             }
         }
     }
+}
+
+#[test]
+fn a_place_on_the_title_holes_edge_keeps_its_side_at_every_scale() {
+    // A 100-long top side, the title's hole 40..60: the middle of the axis
+    // is the hole's near edge, which rounding must not push past the hole
+    // (a uniformly scaled group would dock on the title's other side).
+    let mut moved = vec![];
+    for k in 1..400 {
+        let s = k as f64 / 37.0;
+        let axis = PortAxis::new(100.0 * s, Some((40.0 * s, 60.0 * s)));
+        if (axis.to_real(0.5) - 0.4).abs() > 1e-9 {
+            moved.push(s);
+        }
+    }
+    assert!(moved.is_empty(), "{moved:?}");
 }

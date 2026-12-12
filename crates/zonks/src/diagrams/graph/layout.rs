@@ -68,8 +68,12 @@ pub(crate) fn place(data: &LayoutData, settings: &LayoutSettings, direction: Opt
     // dagre's precedence (`dagre::graph::prepare`): the top-level
     // `config.nodeSpacing`, the family's setting, then `config.flowchart`;
     // 10 by default (zonks's own, `config/defaults.json`, not Mermaid's 50).
-    // A negative spacing is none (zonks-flow keeps its own clearances).
-    let spacing = |value: &Value, key: &str| layout_spacing(config, key, value).and_then(|v| v.as_f64()).unwrap_or(10.0).max(0.0);
+    // A negative spacing is none (zonks-flow keeps its own clearances). A
+    // numeric string reads as its number; another value warns and is 10.
+    let spacing = |value: &Value, key: &str| {
+        let n = crate::config::number_at(layout_spacing(config, key, value).as_ref(), 10.0, Some(key));
+        crate::config::warn_negative(n, key, "0 is used").max(0.0)
+    };
     let diagram_type = settings.diagram_type.as_str();
     let table = markers::table(diagram_type).with_context(|| format!("zonks-flow does not lay out {diagram_type} diagrams"))?;
     let index: std::collections::BTreeMap<&str, usize> = data.nodes.iter().enumerate().map(|(i, n)| (n.id.as_str(), i)).collect();

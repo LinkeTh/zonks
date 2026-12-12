@@ -579,6 +579,9 @@ pub struct WorkBudget {
     pub rank_pivots: u32,
     /// Route search expansions per component of the rounds' candidates,
     /// shared equally by a round's candidates (what earlier rounds left).
+    /// A hard limit only with `retry_relaxed` off: the relaxed retry of an
+    /// exhausted layout searches again with a larger budget, and the
+    /// reported `QualityMetrics::search_expansions` counts both attempts.
     pub search_expansions: usize,
     /// Route search expansions per visible connector: a layout may use the
     /// larger of `search_expansions` and this times its visible connectors,

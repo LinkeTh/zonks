@@ -176,6 +176,22 @@ fn sanitized_operator_wrappers_leave_an_empty_operator() {
 }
 
 #[test]
+fn sanitized_ordinary_wrappers_leave_an_empty_box() {
+    let bytes = crate::math::fixture_fonts();
+    let faces = crate::text::fonts::FaceSet::new(&bytes).unwrap();
+    let book = crate::text::fonts::FontBook::new(&faces, None);
+    let fonts = MathFonts::new(&book).unwrap();
+    // Over an ordinary base `\overset`/`\underset` wrap their `<mover>`/`<munder>` in an `<mi>`; with it dropped the
+    // empty identifier takes no room and no spacing.
+    let alone = measure(r"\overset{a}{b}", &fonts).unwrap();
+    assert_eq!((alone.width, alone.height()), (0.0, 0.0), "{alone:?}");
+    let between = measure(r"x \underset{a}{b} y", &fonts).unwrap();
+    let plain = measure("x y", &fonts).unwrap();
+    assert!((between.width - plain.width).abs() < 1e-9, "{between:?}");
+    assert!((between.height() - plain.height()).abs() < 1e-9, "{between:?}");
+}
+
+#[test]
 fn a_solidus_operator_is_spaced_four_eighteenths_on_each_side() {
     let bytes = crate::math::fixture_fonts();
     let faces = crate::text::fonts::FaceSet::new(&bytes).unwrap();

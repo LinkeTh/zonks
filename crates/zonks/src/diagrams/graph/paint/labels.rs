@@ -55,13 +55,41 @@ pub(crate) fn append_html_label(
 
 /// An HTML-layout edge label (`insertEdgeLabel`, `addHtmlSpan` with a
 /// background): the `div.labelBkg` and, for a label with text, the `<p>`
-/// over it (`nonMarkdownToHTML`/`markdownToHTML` wrap the text in one; the
-/// div has no padding, so both share the label box). The family's stylesheet
-/// fills them with the HTML backgrounds (`.edgeLabel .label rect.labelBkg`/
-/// `.labelP`), not the SVG labels' half-transparent `.edgeLabel rect`.
+/// over it (`nonMarkdownToHTML`/`markdownToHTML` wrap the text in one). The
+/// div is the label box; where it has horizontal padding (use cases:
+/// `.labelBkg { padding: 0 2px }`, measured into the box) the `<p>` and the
+/// text sit inside it. The family's stylesheet fills them with the HTML
+/// backgrounds (`.edgeLabel .label rect.labelBkg`/`.labelP`), not the SVG
+/// labels' half-transparent `.edgeLabel rect`.
 fn html_edge_label(dom: &mut Dom, parent: NodeId, label: &LabelBox, has_text: bool, style: &str) -> Result<()> {
-    let background = Background::Html { paragraph: has_text };
-    append_html_label(dom, parent, label, "edgeLabel", background, style)
+    let text_width = label.html.as_ref().map_or(label.width, |h| h.text.width);
+    let pad = (label.width - text_width) / 2.0;
+    if pad <= 0.0 {
+        let background = Background::Html { paragraph: has_text };
+        return append_html_label(dom, parent, label, "edgeLabel", background, style);
+    }
+    let boxes: &[(&str, f64, f64)] = if has_text {
+        &[("labelBkg", 0.0, label.width), ("labelP", pad, text_width)]
+    } else {
+        &[("labelBkg", 0.0, label.width)]
+    };
+    for &(class, x, width) in boxes {
+        dom.append_with(
+            parent,
+            "rect",
+            &[
+                ("class", class),
+                ("x", &n(x)),
+                ("y", "0"),
+                ("width", &n(width)),
+                ("height", &n(label.height)),
+                ("fill", "none"),
+                ("style", "stroke: none;"),
+            ],
+        );
+    }
+    let inner = dom.append_with(parent, "g", &[("transform", &format!("translate({}, 0)", n(pad)))]);
+    append_html_label(dom, inner, label, "edgeLabel", Background::None, style)
 }
 
 /// `insertEdgeLabel`'s `edgeTerminals` groups of edge `k` (outside the

@@ -5,7 +5,7 @@
 use super::data::{LayoutData, LayoutNode};
 use super::measure::{LabelBox, Measure};
 use super::placed::PlacedNode;
-use anyhow::{Result, bail};
+use anyhow::Result;
 use serde_json::Value;
 
 /// What the painter needs beyond the shared layout result.
@@ -47,27 +47,27 @@ pub(crate) fn prepare(data: &mut LayoutData, config: &Value) -> Result<()> {
     }
     // A top-level subgraph with the default lane's identity is that lane
     // (with its title and styles), as `prepareLayoutForSwimlanes` reuses it.
-    let existing = data.nodes.iter().find(|n| n.id == DEFAULT_LANE);
-    if let Some(node) = existing {
-        if !node.is_group {
-            // Mermaid would make the node its own lane and recurse without end.
-            bail!("a node named {DEFAULT_LANE} is not implemented");
+    // Mermaid makes an ordinary node or nested subgraph of that name its own
+    // lane and recurses without end; zonks gives the lane a fresh id instead.
+    let taken = |id: &str| data.nodes.iter().find(|n| n.id == id);
+    let reuse = taken(DEFAULT_LANE).is_some_and(|n| n.is_group && n.parent_id.is_none());
+    let mut lane = DEFAULT_LANE.to_owned();
+    for k in 1.. {
+        if reuse || taken(&lane).is_none() {
+            break;
         }
-        if node.parent_id.is_some() {
-            bail!("a nested subgraph named {DEFAULT_LANE} is not implemented");
-        }
+        lane = format!("{DEFAULT_LANE}{k}");
     }
-    let reuse = existing.is_some();
     let color_index = data.nodes.iter().filter_map(|n| n.color_index).max().map_or(0, |c| c + 1);
     for i in loose {
-        data.nodes[i].parent_id = Some(DEFAULT_LANE.into());
+        data.nodes[i].parent_id = Some(lane.clone());
     }
     if reuse {
         return Ok(());
     }
     data.nodes.push(LayoutNode {
-        id: DEFAULT_LANE.into(),
-        dom_id: Some(DEFAULT_LANE.into()),
+        dom_id: Some(lane.clone()),
+        id: lane,
         is_group: true,
         shape: "swimlane".into(),
         padding: Value::from(20),
@@ -180,16 +180,16 @@ mod tests {
 
     /// A top-level subgraph named like the default lane is that lane: loose
     /// nodes join it, and it keeps its title; an ordinary node or a nested
-    /// subgraph of that name fails explicitly.
+    /// subgraph of that name leaves the lane a fresh id.
     #[test]
     fn an_existing_default_lane_takes_the_loose_nodes() {
         let svg =
             render("swimlane-beta TB\nsubgraph __swimlane_default__ [Others]\n  B\nend\nsubgraph L [Lane]\n  C\nend\nA --> B\nB --> C\n").unwrap();
         assert!(svg.contains("Others"));
         assert_eq!(svg.matches("<rect class=\"swimlane-title\"").count(), 2);
-        let e = render("swimlane-beta TB\n__swimlane_default__ --> A\n").unwrap_err();
-        assert!(e.contains("a node named __swimlane_default__"), "{e}");
-        let e = render("swimlane-beta TB\nsubgraph L\n  subgraph __swimlane_default__\n    B\n  end\nend\nA --> B\n").unwrap_err();
-        assert!(e.contains("nested subgraph"), "{e}");
+        let svg = render("swimlane-beta TB\n__swimlane_default__ --> A\n").unwrap();
+        assert!(svg.contains("id=\"__swimlane_default__1\""), "{svg}");
+        let svg = render("swimlane-beta TB\nsubgraph L\n  subgraph __swimlane_default__\n    B\n  end\nend\nA --> B\n").unwrap();
+        assert_eq!(svg.matches("<rect class=\"swimlane-title\"").count(), 2, "{svg}");
     }
 }

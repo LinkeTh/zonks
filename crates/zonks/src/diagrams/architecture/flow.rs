@@ -75,7 +75,7 @@ pub(super) fn layout(db: &Db, conf: &Conf, painter: &Painter<'_>, services: &[Se
         let mut node = flow::Node::new(i as u32);
         node.parent = parent(i).map(|p| flow::GroupId(p as u32));
         node.label = n.title.clone().unwrap_or_default();
-        let m = match n.kind {
+        let mut m = match n.kind {
             Kind::Junction => flow::NodeMeasurement::new(i as u32, JUNCTION, JUNCTION),
             Kind::Service => {
                 let b = service(i).context("an undrawn service")?.bounds;
@@ -92,6 +92,8 @@ pub(super) fn layout(db: &Db, conf: &Conf, painter: &Painter<'_>, services: &[Se
                 m
             }
         };
+        // Services and junctions paint at their measured size: no growth.
+        m.fixed_size = true;
         append_node(&mut graph, node, m);
     }
     // Edges.
@@ -114,9 +116,18 @@ pub(super) fn layout(db: &Db, conf: &Conf, painter: &Painter<'_>, services: &[Se
     };
     // Each edge's ends; loops stay out of the layout (`self_loop`).
     let mut ends = vec![];
+    // Per edge its label's turned box and offset from the midpoint (`Painter::label_box`).
+    let mut drawn = vec![];
     for (k, e) in db.edges.iter().enumerate() {
         let mut edge = flow::Edge::new(k as u32, endpoint(node_of(&e.lhs)?, e.lhs_group), endpoint(node_of(&e.rhs)?, e.rhs_group));
         ends.push((edge.source, edge.target));
+        drawn.push(match e.title.as_deref().filter(|t| !t.is_empty()) {
+            Some(t) => {
+                let (_, b, _, from_mid) = painter.label_box(e, t)?;
+                Some((b, from_mid))
+            }
+            None => None,
+        });
         if e.lhs == e.rhs {
             continue;
         }
@@ -126,13 +137,7 @@ pub(super) fn layout(db: &Db, conf: &Conf, painter: &Painter<'_>, services: &[Se
         let mut m = flow::EdgeMeasurement::new(k as u32);
         m.source_marker = marker(e.lhs_into);
         m.target_marker = marker(e.rhs_into);
-        m.label = match e.title.as_deref().filter(|t| !t.is_empty()) {
-            Some(t) => {
-                let (_, b, _) = painter.label_box(e, t)?;
-                Some(flow::Size::new(b.w, b.h))
-            }
-            None => None,
-        };
+        m.label = drawn[k].map(|(b, _)| flow::Size::new(b.w, b.h));
         graph.add_edge(edge, m);
     }
     for hint in &db.hints {
@@ -202,8 +207,79 @@ pub(super) fn layout(db: &Db, conf: &Conf, painter: &Painter<'_>, services: &[Se
         let label = label(k).map(|l| l.bounds.center()).map_or(points[points.len() / 2], |c| (c.x, c.y));
         edges.push(EdgePath { points, label });
     }
+    mermaid_labels(db, &drawn, &nodes, &group_rects, &mut edges, options.edge_clearance);
     record(db, &nodes, &group_rects, &edges, &ends, scene);
     Ok(Placement { nodes, groups, edges })
+}
+
+/// `drawEdges` centres a label on its edge's midpoint, a mixed-side one
+/// diagonally off its corner. A label moves there from its laid-out place
+/// when its edge is straight (one corner for mixed sides) and the box keeps
+/// `clear` off the nodes, group borders and titles, the other labels and the
+/// other routes.
+fn mermaid_labels(
+    db: &Db,
+    drawn: &[Option<(Bounds, (f64, f64))>],
+    nodes: &[Bounds],
+    groups: &[&flow::GroupPlacement],
+    edges: &mut [EdgePath],
+    clear: f64,
+) {
+    let rect = |(x, y): (f64, f64), b: Bounds| flow::Rect::new(x - b.w / 2.0, y - b.h / 2.0, b.w, b.h);
+    let mut boxes: Vec<_> = drawn.iter().zip(edges.iter()).map(|(d, p)| d.map(|(b, _)| rect(p.label, b))).collect();
+    for (k, e) in db.edges.iter().enumerate() {
+        let Some((b, (dx, dy))) = drawn[k].filter(|_| e.lhs != e.rhs) else {
+            continue;
+        };
+        let Some(mid) = midpoint(&edges[k].points, e.lhs_dir.x() != e.rhs_dir.x()) else {
+            continue;
+        };
+        let center = (mid.0 + dx, mid.1 + dy);
+        let candidate = rect(center, b);
+        let r = candidate.inflate(clear);
+        let segment = |a: &(f64, f64), b: &(f64, f64)| {
+            let (a, b) = (flow::Point::new(a.0, a.1), flow::Point::new(b.0, b.1));
+            let span = flow::Rect::new(a.x.min(b.x), a.y.min(b.y), (a.x - b.x).abs(), (a.y - b.y).abs());
+            // A loop's diagonal segments count where their extent meets the box.
+            (r.overlaps(span) || r.contains(a)) && r.intersects_segment(a, b)
+        };
+        let free = nodes.iter().all(|n| !r.overlaps(flow::Rect::new(n.x, n.y, n.w, n.h)))
+            && groups
+                .iter()
+                .all(|g| (g.bounds.contains_rect(r) || !g.bounds.overlaps(r)) && g.title.is_none_or(|t| !t.overlaps(r)))
+            && boxes.iter().enumerate().all(|(j, o)| j == k || o.is_none_or(|o| !o.overlaps(r)))
+            && edges
+                .iter()
+                .enumerate()
+                .all(|(j, p)| j == k || !p.points.windows(2).any(|w| segment(&w[0], &w[1])));
+        if free {
+            edges[k].label = center;
+            boxes[k] = Some(candidate);
+        }
+    }
+}
+
+/// Cytoscape's midpoint of an edge as `drawEdges` draws it: a straight
+/// route's middle, the corner of a mixed-side route with one bend. `None`
+/// for a route of any other shape.
+fn midpoint(points: &[(f64, f64)], mixed: bool) -> Option<(f64, f64)> {
+    let mut corners: Vec<(f64, f64)> = vec![];
+    for &p in points {
+        if corners.last().is_some_and(|&q| (p.0 - q.0).abs() + (p.1 - q.1).abs() < 1e-9) {
+            continue;
+        }
+        if let [.., a, b] = corners[..]
+            && ((a.0 - b.0).abs() < 1e-9 && (b.0 - p.0).abs() < 1e-9 || (a.1 - b.1).abs() < 1e-9 && (b.1 - p.1).abs() < 1e-9)
+        {
+            corners.pop();
+        }
+        corners.push(p);
+    }
+    match (mixed, &corners[..]) {
+        (false, &[a, b]) => Some(((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0)),
+        (true, &[_, c, _]) => Some(c),
+        _ => None,
+    }
 }
 
 /// An edge from a node to itself as cytoscape leaves it to `drawEdges`:

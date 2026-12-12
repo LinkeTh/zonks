@@ -137,7 +137,7 @@ impl Sankey {
         let mut columns = self.layers()?;
         let longest = columns.iter().map(Vec::len).max().unwrap_or(0);
         self.py = self.dy.min((self.y1 - self.y0) / (longest as f64 - 1.0));
-        self.initialize(&columns)?;
+        self.initialize(&columns);
         for i in 0..6 {
             let alpha = zonks_num::math::pow(0.99, f64::from(i));
             let beta = (1.0 - alpha).max(f64::from(i + 1) / 6.0);
@@ -148,15 +148,17 @@ impl Sankey {
     }
 
     /// `initializeNodeBreadths`.
-    fn initialize(&mut self, columns: &[Vec<usize>]) -> Result<()> {
+    fn initialize(&mut self, columns: &[Vec<usize>]) {
         // d3's `min` skips NaN.
         let ky = columns
             .iter()
             .map(|c| (self.y1 - self.y0 - (c.len() as f64 - 1.0) * self.py) / sum(c.iter().map(|&n| self.nodes[n].value)))
             .filter(|v| !v.is_nan())
             .fold(None, |m: Option<f64>, v| Some(m.map_or(v, |m| m.min(v))));
-        let ky = ky.context("Sankey columns without values are not implemented")?;
-        ensure!(ky.is_finite(), "Sankey columns without values are not implemented");
+        // All columns without flow: d3's `ky` is Infinity (or `undefined`)
+        // and every breadth NaN, which draws nothing. zonks draws
+        // zero-height nodes, spread over the column, instead.
+        let ky = ky.filter(|k| k.is_finite()).unwrap_or(0.0);
         for nodes in columns {
             let mut y = self.y0;
             for &n in nodes {
@@ -177,7 +179,6 @@ impl Sankey {
                 self.sort_links_of(n);
             }
         }
-        Ok(())
     }
 
     /// `reorderLinks` for one node: its source links by target breadth and

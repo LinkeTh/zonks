@@ -75,7 +75,8 @@ pub(crate) enum Validation {
     /// scene.
     Each,
     /// Only the assembled scene: every intermediate scene is taken as
-    /// valid (`select::Unchecked`), so the layout equals
+    /// valid (`select::Unchecked`; a grid's checked for shared tracks
+    /// alone, so its retry runs in every build), so the layout equals
     /// `Each`'s when they are.
     Deferred,
 }
@@ -88,16 +89,36 @@ fn layout_unmetered(request: LayoutRequest<'_>, validation: Validation) -> Resul
         _ => None,
     };
     let graph = sided.as_ref().unwrap_or(request.graph);
-    // Crowded nodes grow to their port demand (`grow`), once, from the
-    // measured sizes (authored cells: with the sides they face); everything
-    // after sees only the grown copy (the hierarchy does not read sizes).
+    // Crowded nodes grow to their port demand (`grow`) from the measured
+    // sizes (authored cells: with the sides they face); everything after
+    // sees only the grown copy (the hierarchy does not read sizes).
     let grown = crate::grow::grown(graph, &full_hierarchy, request.options);
     if sided.is_some() || grown.is_some() {
         // The grown sizes count toward the layout extent too.
         validate::input(grown.as_ref().unwrap_or(graph), request.options)?;
     }
     let graph = grown.as_ref().unwrap_or(graph);
-    layout_sized(LayoutRequest { graph, ..request }, full_hierarchy, validation)
+    let (options, meter) = (request.options, request.meter.clone());
+    let (budget, measured) = (request.budget, request.graph);
+    let result = layout_sized(LayoutRequest { graph, ..request }, full_hierarchy, validation)?;
+    // shortcut: growth predicts sides before ranking; where a side it missed
+    // merged ports, the nodes grow to the laid-out ends (`grow::regrown`) and
+    // the graph lays out again, once, as optional work: a side that layout
+    // misses again stays merged.
+    let Some(regrown) = crate::grow::regrown(graph, &result.scene, options).filter(|g| validate::input(g, options).is_ok()) else {
+        return Ok(result);
+    };
+    let hierarchy = Hierarchy::build_checked(measured, options)?;
+    let again = crate::meter::optional(crate::meter::Stage::Layout, || {
+        let request = LayoutRequest {
+            graph: &regrown,
+            options,
+            budget,
+            meter,
+        };
+        layout_sized(request, hierarchy, validation)
+    })?;
+    Ok(again.and_then(Result::ok).unwrap_or(result))
 }
 
 /// `layout_unmetered` on the sizes it settled.

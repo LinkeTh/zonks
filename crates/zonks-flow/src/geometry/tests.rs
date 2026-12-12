@@ -177,3 +177,41 @@ fn distant_serpentines_exhaust_a_range_scan_and_keep_every_actual_double() {
     assert_eq!(many.indexed_doubles(2, &vertical, &horizontal, &mut counts, &mut disjoint), 0);
     assert_eq!(disjoint, 0);
 }
+
+/// A loop turning back across its own first leg crosses itself once (the
+/// route of fuzz-elk-random-452's `n10` loop before jdi #104); a plain U and
+/// a straight continuation do not.
+#[test]
+fn a_route_counts_its_own_crossings() {
+    let p = |x: f64, y: f64| Point::new(x, y);
+    let crossing = [
+        p(942.5, 306.1),
+        p(942.5, 290.1),
+        p(990.4, 290.1),
+        p(990.4, 214.6),
+        p(977.5, 214.6),
+        p(977.5, 306.1),
+    ];
+    assert_eq!(self_crossings(&crossing), 1);
+    assert_eq!(self_crossings(&[p(942.5, 306.1), p(942.5, 214.6), p(977.5, 214.6), p(977.5, 306.1)]), 0);
+    assert_eq!(self_crossings(&[p(0.0, 0.0), p(5.0, 0.0), p(10.0, 0.0), p(10.0, 10.0)]), 0);
+}
+
+#[test]
+fn shared_track_length_counts_each_interval_once() {
+    let p = |x: f64, y: f64| Point::new(x, y);
+    // Two routes along y = 0 from 0..10 and 4..20: 6 shared; a third along
+    // 5..8 adds no length (the interval counts once); a route on y = 1 shares
+    // nothing; a route's own overlap does not count.
+    let a = [p(0.0, 0.0), p(10.0, 0.0), p(10.0, 30.0)];
+    let b = [p(4.0, 0.0), p(20.0, 0.0)];
+    let c = [p(5.0, 0.0), p(8.0, 0.0)];
+    let d = [p(0.0, 1.0), p(20.0, 1.0)];
+    let e = [p(30.0, 0.0), p(40.0, 0.0), p(40.0, 5.0), p(35.0, 5.0), p(35.0, 0.0), p(45.0, 0.0)];
+    let routes: [&[Point]; 5] = [&a, &b, &c, &d, &e];
+    assert_eq!(shared_track_length(routes, 1e-7), 6.0);
+    // Two routes leaving one dock along one line share their departure.
+    let f = [p(0.0, 0.0), p(0.0, 16.0), p(-20.0, 16.0)];
+    let g = [p(0.0, 0.0), p(0.0, 16.0), p(20.0, 16.0)];
+    assert_eq!(shared_track_length([&f[..], &g[..]], 1e-7), 16.0);
+}

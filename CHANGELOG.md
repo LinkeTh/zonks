@@ -4,6 +4,63 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.4] - Unreleased
+
+### Added
+
+- Right-to-left text: Hebrew and Arabic labels shape and measure per run (Unicode bidirectional algorithm via
+  `unicode-bidi`), Arabic letters join, and mixed-direction lines measure as the viewer draws them. The SVG keeps
+  logical order; browsers and the CLI's PNG output reorder it. The bundled fonts cover Hebrew; Arabic needs a supplied
+  font.
+- Crowded class, entity, requirement and use-case boxes grow instead of merging their connectors' ports, and are laid
+  out again at the grown size (compartments, columns and rows share the room; no text is scaled).
+- Registered icon packs: bodies with `g`, `circle`, `ellipse`, `rect`, `line`, `polyline` and `polygon` elements and
+  stroke attributes draw (path arcs too), and Iconify `left`/`top` offsets shift the icon's `viewBox` as Mermaid does
+  (set, icon and alias levels).
+- Icon shapes: `assetWidth`/`assetHeight` size the icon, and every paragraph of an icon label gets Mermaid's padding.
+- Architecture: bare URLs and email addresses in Markdown labels are links, as Mermaid's Markdown parser makes them;
+  `iconText` words wider than the icon are clipped as Chromium clips them.
+- Warnings: `out-of-range-setting` (negative graph spacings and C4 sizes); `invalid-setting` for non-finite front-matter
+  values (`.inf`, `.nan`) with their position, for non-numeric `nodeSpacing`/`rankSpacing` and unreadable pie font
+  sizes; `unsupported-style` for label paragraph line heights and margins the layout does not measure. An unsupported
+  registered icon body draws the unknown icon with an `unsupported-markup` warning instead of failing the render.
+- zonks-flow: `QualityMetrics::shared_track`, the track length distinct routes run along together.
+
+### Changed
+
+- `nodeSpacing`/`rankSpacing` given as numeric strings (`'100'`) are read as numbers, as Mermaid reads them.
+- Grown shapes are written with their own scaled coordinates instead of a scale transform, so strokes keep their width
+  in every renderer, PNG output included.
+- Sequence actor links with number or boolean values draw as their string with a `non-text-value` warning (falsy values
+  give no link); objects and arrays still fail.
+- Use-case diagrams report parse problems (unknown statements, styles without a value, invalid JSON) as parse errors at
+  their position.
+- Use-case edge-label backgrounds take Mermaid's 2 px horizontal padding; flowchart composite shapes no longer write an
+  empty `style` attribute.
+- Library API: `IconPackData` and `IconData` are `#[non_exhaustive]` (build them with `from_iconify_json` or by
+  deserializing), and so is zonks-flow's `QualityMetrics` (it gained `shared_track`; read its fields, as before).
+
+### Fixed
+
+- Layered layouts: a loop no longer crosses itself (its label stays between its ports; a route's search counts crossing
+  its own stubs); facing stubs of two connectors part where their lines differ only by rounding, and a group-to-member
+  link's facing stubs meet; labels beside a dock keep off other nodes' stubs and leave lanes for the side's other ends;
+  stacked beside-labels leave a lane between them; nodes regrow sides the growth prediction missed; an edge between
+  sibling boxes docks on its facing portal; edges to a titled group itself centre on its top.
+- A port on a group title's edge keeps its side at every scale (uniformly scaled diagrams lay out alike).
+- `layout: grid` (authored cells): the label shelf lies below the bottom padding, so bottom stubs no longer run through
+  shelf labels; the shared-track retry also runs in release builds, so release and debug layouts agree. Grid placement
+  without cells (library API) grows nodes to their ends and keeps group-end arrowheads apart.
+- Labels: control characters render (as U+FFFD) instead of failing; empty SVG label lines and a lone `$$` render;
+  graph labels mixing HTML and math draw as raw text with a warning; numeric shape-data labels draw as their string with
+  a warning; shape-data YAML scalars resolve as js-yaml's JSON schema.
+- Swimlanes accept a node named `__swimlane_default__`; tree views draw bold italic labels; user journeys order numeric
+  and `__proto__` actors as Mermaid does and never split a surrogate pair when wrapping; Sankey diagrams with no flow in
+  any column render; XY charts draw plots shorter than the category list; Kanban items keep inside narrow sections;
+  ER attributes with formulas, treemap labels in a class's font family, block-diagram composite and arrow styles and
+  `font-family` in `classDef`, Venn diagram debug layouts and `Object.prototype` names, architecture backtick titles and
+  edge-label midpoints, and empty math tokens render as Mermaid does.
+
 ## [0.2.3] - 2026-12-10
 
 ### Added

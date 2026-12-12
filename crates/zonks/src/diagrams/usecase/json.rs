@@ -1,7 +1,8 @@
 //! `parseOrderedJsonObject` for valid input: `JSON.parse`'s value with the
 //! source order of each object's keys (`PropertyOrderCollector`). A
 //! repeated key keeps its first position and its last value. Invalid JSON
-//! fails explicitly (V8's messages are not reproduced).
+//! is a parse error where the reader stopped (V8's messages are not
+//! reproduced).
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Json {
@@ -201,10 +202,11 @@ impl Reader<'_> {
     }
 }
 
-/// The object literal `text`, or an explicit failure for invalid JSON
-/// (including lone surrogates, which a Rust string cannot hold) and a
-/// limit of the input for JSON nested deeper than [`MAX_DEPTH`].
-pub(crate) fn parse_object(text: &str) -> Result<Json, super::Failure> {
+/// The object literal `text` at offset `base` of the parser input, or a
+/// parse error for invalid JSON (including lone surrogates, which a Rust
+/// string cannot hold) and a limit of the input for JSON nested deeper
+/// than [`MAX_DEPTH`].
+pub(crate) fn parse_object(text: &str, base: usize) -> Result<Json, super::Failure> {
     let mut r = Reader {
         s: text.as_bytes(),
         text,
@@ -219,9 +221,10 @@ pub(crate) fn parse_object(text: &str) -> Result<Json, super::Failure> {
         _ if r.too_deep => Err(super::Failure::Limit(format!(
             "usecase JSON nested deeper than {MAX_DEPTH} levels is not implemented"
         ))),
-        _ => Err(super::Failure::Unsupported(
-            "invalid usecase JSON (whose V8 messages are not reproduced) is not implemented".into(),
-        )),
+        _ => Err(super::Failure::Error(crate::diagnostics::ParseFailure {
+            offset: Some(base + r.at),
+            ..format!("Invalid JSON at position {}", r.at).into()
+        })),
     }
 }
 

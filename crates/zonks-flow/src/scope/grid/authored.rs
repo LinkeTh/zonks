@@ -566,7 +566,9 @@ fn boxes(
         let mut height = (top + grid_height + pad.bottom + gutter).max(least_height);
         if let Some((shelf, _)) = shelf {
             height += shelf;
-            shelf_heights.insert(id, shelf + pad.bottom + gutter);
+            // Below the padding: the stubs on the last row's bottom sides
+            // dock in it, clear of the shelf's labels.
+            shelf_heights.insert(id, shelf);
         }
         for ((row, column), stack) in &cells {
             let (cell_left, cell_top) = (left + columns[column], top + rows[row]);

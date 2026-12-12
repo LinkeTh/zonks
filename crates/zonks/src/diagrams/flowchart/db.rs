@@ -166,6 +166,10 @@ fn metadata_string(doc: &Map<String, Value>, key: &str) -> Res<Option<String>> {
     match doc.get(key) {
         v if !js::truthy_opt(v) => Ok(None),
         Some(Value::String(s)) => Ok(Some(s.clone())),
+        // A number where Mermaid keeps the value as given (`icon: 12` draws
+        // the unknown icon, probed) reads as its string; a shape number
+        // throws upstream.
+        Some(v @ Value::Number(_)) if key != "shape" => Ok(Some(js::string(v))),
         Some(other) => Err(format!("unsupported shape data {key}: {other}")),
         None => Ok(None),
     }
@@ -407,16 +411,26 @@ impl<'c> FlowDb<'c> {
             }
             vertex.kind = Some(shape);
         }
-        let label = metadata_string(&doc, "label")?;
+        // A label number throws upstream (a TypeError); it is drawn as its
+        // string, `0` included.
+        let label = match doc.get("label") {
+            Some(v @ Value::Number(_)) => {
+                crate::parse::warn_non_text(&format!("shape data label {}", js::string(v)));
+                Some(js::string(v))
+            }
+            _ => metadata_string(&doc, "label")?,
+        };
         if let Some(label) = &label {
             vertex.text = Some(label.clone());
             vertex.label_type = sanitize_label_type(doc.get("labelType").and_then(Value::as_str));
         }
         // `!doc.label?.trim() && vertex.text === id`: a non-nullish
-        // non-string label (`0`, `false`) throws there.
+        // non-string label (`0`, `false`) throws there; a number is drawn
+        // as its string (see `label` above).
         let no_label = || match doc.get("label") {
             None | Some(Value::Null) => Ok(true),
             Some(Value::String(l)) => Ok(trim(l).is_empty()),
+            Some(Value::Number(_)) => Ok(false),
             Some(other) => Err(format!("unsupported shape data label: {other}")),
         };
         if let Some(icon) = metadata_string(&doc, "icon")? {

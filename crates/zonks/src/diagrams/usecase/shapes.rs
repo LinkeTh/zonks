@@ -78,8 +78,10 @@ pub(crate) fn is_usecase_shape(shape: &str) -> bool {
 }
 
 impl Measure<'_> {
-    /// A use-case shape.
-    pub(crate) fn usecase_shape(&self, node: &LayoutNode) -> Result<MeasuredNode> {
+    /// A use-case shape, `grow` (width, height) larger than its text needs:
+    /// an actor's outline grows around its figure and label, an ellipse's
+    /// radii and a JSON table's value column and rows take the extra room.
+    pub(crate) fn usecase_shape(&self, node: &LayoutNode, grow: (f64, f64)) -> Result<MeasuredNode> {
         let fields = node.usecase.as_deref().context("use-case node fields")?;
         // The shared checks of measured styles; sizes come from the
         // use-case fonts.
@@ -158,8 +160,8 @@ impl Measure<'_> {
             // invisible outline rect.
             let stereotype_gap = if stereotype.is_some() { sh + STEREOTYPE_LABEL_GAP } else { 0.0 };
             let content = ACTOR_FIGURE_HEIGHT + ACTOR_LABEL_GAP + bh + stereotype_gap;
-            let w = ACTOR_FIGURE_WIDTH.max(bw).max(sw) + padding * 2.0;
-            let h = content + padding * 2.0;
+            let w = ACTOR_FIGURE_WIDTH.max(bw).max(sw) + padding * 2.0 + grow.0;
+            let h = content + padding * 2.0 + grow.1;
             let top = -content / 2.0;
             let glyph_y = top + ACTOR_FIGURE_HEIGHT / 2.0;
             let stereotype_top = top + ACTOR_FIGURE_HEIGHT + ACTOR_LABEL_GAP;
@@ -199,7 +201,7 @@ impl Measure<'_> {
                     // centred on y = -2; the unknown icon marks a fallback.
                     let icon = fields.icon.as_deref().unwrap_or("");
                     let (prefix, name) = icon.split_once(':').unwrap_or(("fa", icon));
-                    let registered = self.icons.registered(prefix, name, 42.0)?.map(|(svg, _)| svg);
+                    let registered = self.icons.registered(prefix, name, 42.0).map(|(svg, _)| svg);
                     after.append_with(
                         glyph,
                         "rect",
@@ -315,8 +317,8 @@ impl Measure<'_> {
         let half_padding = padding / 2.0;
         match node.shape.as_str() {
             "usecaseEllipse" => {
-                let rx = bw / 2.0 + half_padding * 2.0;
-                let ry = bh / 2.0 + half_padding * 2.0;
+                let rx = bw / 2.0 + half_padding * 2.0 + grow.0 / 2.0;
+                let ry = bh / 2.0 + half_padding * 2.0 + grow.1 / 2.0;
                 let (before, ellipse) = ellipse_body("basic label-container", &node_styles, (rx, ry));
                 let (lx, ly) = (-bw / 2.0, -bh / 2.0);
                 Ok(measured(
@@ -335,8 +337,8 @@ impl Measure<'_> {
                 // The stereotype above the label, 2 px apart.
                 let gap = if stereotype.is_some() { 2.0 } else { 0.0 };
                 let (lw, lh) = (bw.max(sw), bh + sh + gap);
-                let rx = lw / 2.0 + half_padding * 2.0;
-                let ry = lh / 2.0 + half_padding * 2.0;
+                let rx = lw / 2.0 + half_padding * 2.0 + grow.0 / 2.0;
+                let ry = lh / 2.0 + half_padding * 2.0 + grow.1 / 2.0;
                 let inset = (half_padding / 5.0).max(1.0).min(half_padding / 2.0);
                 let start_x = lw / 2.0 + inset;
                 let end_x = rx - inset;
@@ -383,7 +385,7 @@ impl Measure<'_> {
                 m.group_class = Some(format!("node {} usecase-business-shape", node.css_classes));
                 Ok(m)
             }
-            "usecaseJsonTable" => self.usecase_json_table(node, label, &label_styles, &node_styles),
+            "usecaseJsonTable" => self.usecase_json_table(node, label, &label_styles, &node_styles, grow),
             other => anyhow::bail!("the use-case shape {other} is not implemented"),
         }
     }
@@ -431,6 +433,7 @@ impl Measure<'_> {
         title: crate::diagrams::graph::measure::LabelBox,
         label_styles: &str,
         node_styles: &str,
+        grow: (f64, f64),
     ) -> Result<MeasuredNode> {
         let fields = node.usecase.as_deref().context("use-case node fields")?;
         let mut rows = vec![];
@@ -443,10 +446,15 @@ impl Measure<'_> {
         let key_width = max(&|r| r.0.width) + CELL_PADDING_X * 2.0;
         let measured_value_width = max(&|r| r.1.width) + CELL_PADDING_X * 2.0;
         let title_width = title.width + CELL_PADDING_X * 2.0;
-        let inner_width = title_width.max(key_width + measured_value_width);
+        let inner_width = title_width.max(key_width + measured_value_width) + grow.0;
         let value_width = measured_value_width + (inner_width - key_width - measured_value_width).max(0.0);
-        let title_height = title.height + CELL_PADDING_Y * 2.0;
-        let row_heights: Vec<f64> = rows.iter().map(|(k, v)| k.height.max(v.height) + CELL_PADDING_Y * 2.0).collect();
+        // The rows share the extra height; without rows the title takes it.
+        let row_grow = grow.1 / rows.len().max(1) as f64;
+        let title_height = title.height + CELL_PADDING_Y * 2.0 + if rows.is_empty() { grow.1 } else { 0.0 };
+        let row_heights: Vec<f64> = rows
+            .iter()
+            .map(|(k, v)| k.height.max(v.height) + CELL_PADDING_Y * 2.0 + row_grow)
+            .collect();
         let inner_height = title_height + row_heights.iter().sum::<f64>();
         // `numericStrokeWidth(stylesMap.get('stroke-width'))`.
         let stroke = node

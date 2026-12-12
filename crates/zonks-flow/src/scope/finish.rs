@@ -57,6 +57,34 @@ pub(super) fn labels(
             Some(place::physical(x[v], along[v], size, direction, cursor).translated(origin))
         })
         .collect();
+    // Each node child with the stubs docked on its sides (their reservation,
+    // the stub's two clearances and a label's one): a label beside another
+    // item keeps off them. Built for the first label beside a dock.
+    let stubbed = std::cell::OnceCell::new();
+    let stubbed = |children: &[PlacedChild]| {
+        stubbed.get_or_init(|| {
+            let at: BTreeMap<Endpoint, usize> = children.iter().enumerate().map(|(i, c)| (c.item, i)).collect();
+            let mut stubbed: Vec<Rect> = children.iter().map(|c| c.bounds.inflate(clearance * 2.0)).collect();
+            for &(index, _, _, side, _) in &l.reservations.ends {
+                let Terminal::Item(item @ Endpoint::Node(_)) = terms[index] else {
+                    continue;
+                };
+                let Some(&i) = at.get(&item) else {
+                    continue;
+                };
+                let reach = spacing::get(l.reservations.terminals[index], side) + clearance * 3.0;
+                let r = children[i].bounds;
+                let grown = match side {
+                    Side::Top => Rect::new(r.x, r.y - reach, r.width, reach),
+                    Side::Bottom => Rect::new(r.x, r.bottom(), r.width, reach),
+                    Side::Left => Rect::new(r.x - reach, r.y, reach, r.height),
+                    Side::Right => Rect::new(r.right(), r.y, reach, r.height),
+                };
+                stubbed[i] = stubbed[i].union(grown);
+            }
+            stubbed
+        })
+    };
     // The shelf: below the items, the labels placed on label vertices and
     // the labels beside docks placed before its first label.
     let mut label_y = None;
@@ -231,7 +259,8 @@ pub(super) fn labels(
                 // Clear of the scope's items and of the boxes the label may
                 // not enter.
                 let free = |rect: Rect| {
-                    !children.iter().any(|c| match c.item {
+                    !children.iter().zip(stubbed(children)).any(|(c, stubbed)| match c.item {
+                        Endpoint::Node(_) if c.item != item => stubbed.overlaps(rect),
                         Endpoint::Node(_) => c.bounds.overlaps(rect.inflate(clearance * 2.0)),
                         // A closed child is a box like the open ones.
                         Endpoint::Group(g) => hosts.excludes(g, c.bounds, rect, clearance),
@@ -256,9 +285,21 @@ pub(super) fn labels(
                         (r.y, r.bottom(), line_y, size.height)
                     };
                     let origin = centre - length / 2.0;
-                    [0.0, start - origin, end - length - origin]
+                    // A loop's route touches its label at the label's middle:
+                    // that stays between the loop's two ports, or the route
+                    // would turn back across its own first leg.
+                    let other = arrival.map(|(x, y)| if matches!(side, Side::Top | Side::Bottom) { x } else { y });
+                    let between = |shift: f64| {
+                        other.is_none_or(|other| {
+                            let middle = centre + shift;
+                            middle >= centre.min(other) - EPSILON && middle <= centre.max(other) + EPSILON
+                        })
+                    };
+                    // Flush with either end, or else as far as the other port.
+                    [Some(0.0), Some(start - origin), Some(end - length - origin), other.map(|o| o - centre)]
                         .into_iter()
-                        .find(|&shift| free(at(0.0, shift)))
+                        .flatten()
+                        .find(|&shift| between(shift) && free(at(0.0, shift)))
                         .unwrap_or(0.0)
                 };
                 let mut extra = 0.0;
@@ -281,7 +322,10 @@ pub(super) fn labels(
                     if !alone {
                         break;
                     }
-                    extra = far.max(extra) + clearance * 2.0;
+                    // Four clearances past it: the inner route turns at its
+                    // carrier's end, the outer one arrives at its own, a
+                    // clearance beyond each envelope and two apart.
+                    extra = far.max(extra) + clearance * 4.0;
                     rect = at(extra, shift);
                 }
                 // A loop arriving beneath its label returns around the
@@ -349,7 +393,21 @@ pub(super) fn labels(
                         }
                         return rect;
                     }
-                    let y = *label_y.get_or_insert_with(|| hosted.iter().map(|r| r.bottom()).fold(height.max(origin.y), f64::max) + rank_gap);
+                    let y = *label_y.get_or_insert_with(|| {
+                        // Past the stubs on the items' bottom sides too (a
+                        // requested or spilled end, a loop): a connector
+                        // docking there would cross the shelf's labels.
+                        let stubs = (l.reservations.ends.iter())
+                            .filter(|&&(_, _, _, side, _)| side == Side::Bottom)
+                            .filter_map(|&(index, ..)| {
+                                let Terminal::Item(item) = terms[index] else {
+                                    return None;
+                                };
+                                let r = children.iter().find(|c| c.item == item)?.bounds;
+                                Some(r.bottom() + spacing::get(l.reservations.terminals[index], Side::Bottom) + clearance * 3.0)
+                            });
+                        (hosted.iter().map(|r| r.bottom())).chain(stubs).fold(height.max(origin.y), f64::max) + rank_gap
+                    });
                     let rect = Rect::new(label_x, y, size.width, size.height);
                     label_x = rect.right() + gap;
                     rect

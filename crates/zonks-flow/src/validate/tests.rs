@@ -1026,9 +1026,10 @@ fn a_label_across_a_lane_border_is_invalid() {
     }
 }
 
-/// A node's outline is its measured size, or exactly the size the layout
-/// grows it to (`grow`): checked against the caller's measurements, a grown
-/// scene validates, and any other size fails `node-bounds`.
+/// A node's outline is its measured size or the size the layout grew it to
+/// (`grow`, read from the scene): checked against the caller's
+/// measurements, a grown scene validates, and a size below the measured one
+/// fails `node-bounds`.
 #[test]
 fn an_outline_is_its_measured_or_grown_size() {
     let o = LayoutOptions::default();
@@ -1050,12 +1051,13 @@ fn an_outline_is_its_measured_or_grown_size() {
     let scene = crate::layout(LayoutRequest::new(&g, &o)).unwrap().scene;
     assert!(scene.nodes.iter().all(|n| n.outline.width > 41.0), "20 ends grow both nodes");
     assert_eq!(codes(&g, &scene), Vec::<String>::new());
-    for (w, h) in [(-1.0, 0.0), (1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
-        let mut wrong = scene.clone();
-        let n = &mut wrong.nodes[0];
-        n.outline = Rect::new(n.outline.x, n.outline.y, n.outline.width + w, n.outline.height + h);
+    for (w, h, valid) in [(1.0, 0.0, true), (0.0, 1.0, true), (39.0, 30.0, false), (40.0, 29.0, false)] {
+        let mut sized = scene.clone();
+        let n = &mut sized.nodes[0];
+        let (w, h) = if valid { (n.outline.width + w, n.outline.height + h) } else { (w, h) };
+        n.outline = Rect::new(n.outline.x, n.outline.y, w, h);
         n.bounds = n.outline;
-        assert!(codes(&g, &wrong).iter().any(|c| c == "node-bounds"), "{w}x{h}");
+        assert_eq!(codes(&g, &sized).iter().any(|c| c == "node-bounds"), !valid, "{w}x{h}");
     }
     // Nodes measured with a fixed size keep it, and only it validates.
     let mut fixed = g.clone();

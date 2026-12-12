@@ -324,20 +324,26 @@ fn insert_edges(db: &BlockDb, blocks: &InsertedBlocks, measure: &Measure<'_>, cf
             },
             P { x: t.x, y: t.y },
         ];
-        let clip = |id: &str, point: P| -> Option<P> {
+        let clip = |id: &str, point: P| -> Option<Result<P>> {
             let &k = blocks.index_of.get(id)?;
             let m = blocks.measured[k].as_ref()?;
-            Some(intersect_outline(
+            // A one-point arrow: Mermaid's edge would serialize the node object.
+            if matches!(&m.outline, crate::diagrams::graph::measure::Outline::Polygon(p) if p.len() < 2) {
+                return Some(Err(anyhow::anyhow!(
+                    "edges of block arrows without a known direction are not implemented"
+                )));
+            }
+            Some(Ok(intersect_outline(
                 &m.outline,
                 blocks.placed[k].x,
                 blocks.placed[k].y,
                 m.width,
                 m.height,
                 point,
-            ))
+            )))
         };
         let mid = original[1];
-        let points = match (clip(&edge.start, mid), clip(&edge.end, mid)) {
+        let points = match (clip(&edge.start, mid).transpose()?, clip(&edge.end, mid).transpose()?) {
             (Some(a), Some(b)) => vec![a, mid, b],
             _ => original.to_vec(),
         };

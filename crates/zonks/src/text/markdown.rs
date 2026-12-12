@@ -4,7 +4,8 @@
 //! tokens: paragraphs of text, strong and em runs and inline HTML. Every
 //! other construct keeps its source text, which Mermaid shows as typed
 //! (headings, lists, code, links, strikethrough, line breaks, tables,
-//! link definitions).
+//! link definitions); GFM's bare URLs and emails, which pulldown-cmark does
+//! not link, are split from the text as marked does.
 //!
 //! Text keeps its source spelling as marked's tokens do: character
 //! references stay undecoded and a paragraph's lines keep their line
@@ -33,8 +34,8 @@ pub(crate) enum Inline {
     Em(Vec<Inline>),
     /// An inline HTML tag or comment.
     Html(String),
-    /// Any other inline construct's source (code spans, links, images,
-    /// strikethrough, hard line breaks).
+    /// Any other inline construct's source (code spans, links, bare URLs
+    /// and emails, images, strikethrough, hard line breaks).
     Other(String),
 }
 
@@ -201,7 +202,154 @@ impl<'s> Inlines<'s> {
 
     fn flush(&mut self, out: &mut Vec<Inline>) {
         if let Some(run) = self.run.take() {
-            out.push(Inline::Text(self.src[run].to_owned()));
+            autolinks(&self.src[run], out);
+        }
+    }
+}
+
+/// A text run split at marked's GFM autolinks (its `url` tokenizer): bare
+/// `http(s)://`, `ftp://` and `www.` URLs and email addresses become
+/// [`Inline::Other`]. marked tries them where a token starts (the run's
+/// start, after a link, with the scheme in any case) and where its text
+/// tokenizer stops (before a lowercase scheme or `www.`, and in a run of
+/// email characters before an `@`).
+fn autolinks(text: &str, out: &mut Vec<Inline>) {
+    let b = text.as_bytes();
+    // An email's local part `[A-Za-z0-9._+-]+@` starts at `i`. The text
+    // tokenizer stops at every character of a run of `[a-zA-Z0-9.!#$%&'*+/=?_`{|}~-]`
+    // before an `@`, a superset: the first local part found is marked's.
+    let mut local = vec![false; b.len() + 1];
+    for i in (0..b.len()).rev() {
+        local[i] = (b[i].is_ascii_alphanumeric() || b"._+-".contains(&b[i])) && (b.get(i + 1) == Some(&b'@') || local[i + 1]);
+    }
+    let (mut from, mut token, mut i) = (0, 0, 0);
+    let mut domain: Option<(usize, Option<usize>)> = None;
+    while i < b.len() {
+        let rest = &text[i..];
+        let scheme = ["https://", "http://", "ftp://", "www."].iter().find_map(|s| {
+            let head = rest.get(..s.len())?;
+            (if i == token { head.eq_ignore_ascii_case(s) } else { head == *s }).then_some(s.len())
+        });
+        let end = scheme
+            .filter(|&n| b.get(i + n).is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'-'))
+            .map(|n| {
+                // `[^\s<]*`, then `_backpedal`.
+                let url = rest[n..].find(|c| crate::parse::js_space(c) || c == '<').map_or(rest.len(), |e| n + e);
+                i + backpedal(&b[i..i + url])
+            })
+            .or_else(|| {
+                if !local[i] {
+                    return None;
+                }
+                // The `@` of the last local part tried, when it is this one's.
+                if domain.is_none_or(|(at, _)| at < i) {
+                    let at = i + rest.find('@')?;
+                    domain = Some((at, email_domain(b, at + 1)));
+                }
+                domain.and_then(|(_, end)| end)
+            });
+        match end {
+            Some(end) => {
+                if from < i {
+                    out.push(Inline::Text(text[from..i].to_owned()));
+                }
+                out.push(Inline::Other(text[i..end].to_owned()));
+                (from, token, i) = (end, end, end);
+            }
+            None => i += rest.chars().next().map_or(1, char::len_utf8),
+        }
+    }
+    if from < b.len() {
+        out.push(Inline::Text(text[from..].to_owned()));
+    }
+}
+
+/// The end of an email's domain from `at` (marked:
+/// `[a-zA-Z0-9-_]+(?:\.[a-zA-Z0-9-_]*[a-zA-Z0-9])+(?![-_])`, with its
+/// backtracking).
+fn email_domain(b: &[u8], at: usize) -> Option<usize> {
+    let label = |c: &&u8| c.is_ascii_alphanumeric() || **c == b'-' || **c == b'_';
+    let mut pos = at + b[at.min(b.len())..].iter().take_while(label).count();
+    if pos == at {
+        return None;
+    }
+    let mut any = false;
+    loop {
+        if b.get(pos) == Some(&b'.') {
+            let run = pos + 1 + b[pos + 1..].iter().take_while(label).count();
+            // A label ending in a letter or digit: the next one may follow.
+            if run > pos + 1 && b[run - 1].is_ascii_alphanumeric() {
+                (pos, any) = (run, true);
+                continue;
+            }
+            // Else its longest prefix that ends in one before another.
+            if let Some(end) = (pos + 2..run)
+                .rev()
+                .find(|&e| b[e - 1].is_ascii_alphanumeric() && b[e].is_ascii_alphanumeric())
+            {
+                return Some(end);
+            }
+        }
+        return (any && !matches!(b.get(pos), Some(b'-' | b'_'))).then_some(pos);
+    }
+}
+
+/// The length of `url` after marked's `_backpedal` loop (trailing
+/// punctuation, an unclosed `(` and a trailing character reference are
+/// dropped until nothing changes). The first pass runs the pattern; the
+/// later ones can only drop the tail, which the loop below does directly.
+fn backpedal(url: &[u8]) -> usize {
+    const STOP: &[u8] = b"?!.,:;*_'\"~()&";
+    const PUNCT: &[u8] = b"?!.,:;*_'\"~)";
+    // `&(?![a-zA-Z0-9]+;$)` fails at `i` in `s`.
+    let reference = |s: &[u8], i: usize| {
+        let n = s[i + 1..].iter().take_while(|c| c.is_ascii_alphanumeric()).count();
+        n > 0 && i + 1 + n + 1 == s.len() && s[i + 1 + n] == b';'
+    };
+    let (n, mut i) = (url.len(), 0);
+    while i < n {
+        let c = url[i];
+        if !STOP.contains(&c) {
+            i += url[i..].iter().take_while(|c| !STOP.contains(c)).count();
+        } else if c == b'(' {
+            match url[i..].iter().position(|&c| c == b')') {
+                Some(close) => i += close + 1,
+                None => break,
+            }
+        } else if c == b'&' && !reference(url, i) {
+            i += 1;
+        } else if PUNCT.contains(&c) {
+            let run = url[i..].iter().take_while(|c| PUNCT.contains(c)).count();
+            // `(?!$)`: a run to the end leaves its last character.
+            if i + run < n {
+                i += run;
+            } else if run > 1 {
+                i += run - 1;
+            } else {
+                break;
+            }
+        } else {
+            break;
+        }
+    }
+    let mut end = i;
+    loop {
+        let s = &url[..end];
+        // A reference at the end: `&`, letters or digits, `;`.
+        let name = s.iter().rev().skip(1).take_while(|c| c.is_ascii_alphanumeric()).count();
+        let amp = end.checked_sub(name + 2).filter(|&a| name > 0 && s[end - 1] == b';' && s[a] == b'&');
+        if let Some(amp) = amp {
+            end = amp;
+        } else if s.last().is_some_and(|c| PUNCT.contains(c))
+            // A `)` closing a `(...)` group stays.
+            && !(s.last() == Some(&b')') && {
+                let open = s[..end - 1].iter().rposition(|&c| c == b')').map_or(0, |p| p + 1);
+                s[open..end - 1].contains(&b'(')
+            })
+        {
+            end -= 1;
+        } else {
+            return end;
         }
     }
 }

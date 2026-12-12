@@ -18,6 +18,8 @@ fn packs(entries: &[(&str, u32, u32, &[TestIcon])]) -> IconPacks {
                             body: (*body).to_owned(),
                             width: *w,
                             height: None,
+                            left: None,
+                            top: None,
                         },
                     )
                 })
@@ -28,6 +30,8 @@ fn packs(entries: &[(&str, u32, u32, &[TestIcon])]) -> IconPacks {
                     prefix: (*name).to_owned(),
                     width: *width,
                     height: *height,
+                    left: None,
+                    top: None,
                     icons,
                 },
             )
@@ -58,14 +62,14 @@ fn registered_prefix_packs_come_first_then_font_awesome_free() {
     // `fa:wide` is in the pack named `fa`: Mermaid's inlined SVG, as wide
     // as its aspect (1.5em).
     let wide = lookup(&packs, "fa", "wide").unwrap();
-    assert_eq!((wide.width, wide.height, wide.box_em), (30, 20, 1.5));
+    assert_eq!((wide.view_box, wide.box_em), ((0, 0, 30, 20), 1.5));
     // `fa:car` is not: the stylesheet's fixed 1.25em box from fa7-solid.
     let car = lookup(&packs, "fa", "car").unwrap();
-    assert_eq!((car.width, car.box_em, car.glyph_em()), (40, 1.25, 1.0));
+    assert_eq!((car.view_box.2, car.box_em, car.glyph_em()), (40, 1.25, 1.0));
     assert_eq!(lookup(&packs, "fas", "car").unwrap(), car);
     // An icon's own width overrides the pack's; the aspect rounds up.
     let git = lookup(&packs, "fab", "git").unwrap();
-    assert_eq!((git.width, git.glyph_em()), (30, 0.75));
+    assert_eq!((git.view_box.2, git.glyph_em()), (30, 0.75));
     assert_eq!(lookup(&packs, "far", "bell").unwrap().box_em, 1.25);
     assert_eq!(glyph_em(4, 3), 1.34);
     assert_eq!(

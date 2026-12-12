@@ -1,11 +1,11 @@
 /// `html_lines` with the default style and no stylesheet.
 fn test_blocks(html: &str, config: &Value) -> Result<Vec<HtmlBlock>> {
-    html_lines(html, config, &crate::engine::NO_ICON_PACKS, TextStyle::default(), None, 16.0).map(|(_, b)| b)
+    html_lines(html, config, &crate::engine::NO_ICON_PACKS, TextStyle::default(), None, 16.0, 0.0).map(|(_, b)| b)
 }
 
 /// The lines of [`test_blocks`], without empty anonymous blocks.
 fn test_lines(html: &str, config: &Value) -> Result<(String, Vec<HtmlLine>)> {
-    let (inner, blocks) = html_lines(html, config, &crate::engine::NO_ICON_PACKS, TextStyle::default(), None, 16.0)?;
+    let (inner, blocks) = html_lines(html, config, &crate::engine::NO_ICON_PACKS, TextStyle::default(), None, 16.0, 0.0)?;
     let lines = blocks
         .into_iter()
         .filter(|b| !(b.line_height == LineHeight::Inherited && b.lines.len() == 1 && b.lines[0].runs.is_empty()))
@@ -53,7 +53,7 @@ fn plain_paragraph_preserves_the_measured_dom_run() {
                 ..TextStyle::default()
             },
         ] {
-            let measure = |html: &str| html_lines(html, &config, &crate::engine::NO_ICON_PACKS, style, None, 18.0).unwrap();
+            let measure = |html: &str| html_lines(html, &config, &crate::engine::NO_ICON_PACKS, style, None, 18.0, 0.0).unwrap();
             let markup = format!("<p>{text}</p>");
             let (inner, blocks) = measure(&markup);
             // The inert attribute takes the ordinary fragment parser and
@@ -258,6 +258,7 @@ fn rejects_inputs_outside_the_measured_subset() {
             base,
             None,
             16.0,
+            0.0,
         )
         .unwrap();
         blocks

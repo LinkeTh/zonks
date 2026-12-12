@@ -89,6 +89,17 @@ impl Draw<'_> {
         self.h[i].item.map(|k| self.items[k].css.clone()).unwrap_or_default()
     }
 
+    /// The family a node's labels draw (and measure) in: its classes'
+    /// `font-family`, else the theme's.
+    fn family(&self, i: usize) -> String {
+        let declared = self.css(i).iter().rev().find_map(|s| {
+            let (key, value) = s.split_once(':')?;
+            let value = value.trim().trim_end_matches("!important").trim();
+            (key.trim() == "font-family" && !value.is_empty()).then(|| value.to_owned())
+        });
+        declared.unwrap_or_else(|| self.family.to_owned())
+    }
+
     /// The label, shape and border styles of a node's classes.
     fn styles(&self, i: usize) -> Result<(String, String, Vec<String>)> {
         let node = LayoutNode {
@@ -97,12 +108,13 @@ impl Draw<'_> {
         };
         let (label, shape) = styles_to_strings(&node);
         let (border, _) = border_and_background_styles(&node);
-        // Label styles other than `color` would change the measured text.
+        // Other label styles would change the measured text (`font-family`
+        // is measured: `Draw::family`).
         for s in self.css(i) {
             let key = s.split(':').next().unwrap_or("").trim().to_owned();
             ensure!(
-                !is_label_style(&key) || key == "color",
-                "treemap class label styles other than color are not implemented"
+                !is_label_style(&key) || matches!(key.as_str(), "color" | "font-family"),
+                "treemap class label styles other than color and font-family are not implemented"
             );
         }
         Ok((label, shape, border))
@@ -124,6 +136,7 @@ impl Draw<'_> {
             let (w, hh) = (node.x1 - node.x0, node.y1 - node.y0);
             let root = node.depth == 0;
             let (label_styles, node_styles, border) = self.styles(i)?;
+            let family = self.family(i);
             let hidden = "display: none;";
             let rect_style = if root {
                 hidden.to_owned()
@@ -149,7 +162,7 @@ impl Draw<'_> {
                     w - 6.0 - 6.0
                 };
                 let available = js_max(15.0, space);
-                let measure = |t: &str| text_length(self.book, self.family, true, 12.0, t);
+                let measure = |t: &str| text_length(self.book, &family, true, 12.0, t);
                 label = original.clone();
                 if measure(&original)? > available {
                     let units: Vec<u16> = original.encode_utf16().collect();
@@ -173,7 +186,7 @@ impl Draw<'_> {
                 // `getBBox` ignores the clip: the label and the header (25 px
                 // even over a lower section) count in full.
                 grow_drawn(bounds, rect(node.x0, node.y0, w, SECTION_HEADER_HEIGHT));
-                if let Some(b) = header_text_box(self.book, self.family, true, 12.0, &label, 6.0, false)? {
+                if let Some(b) = header_text_box(self.book, &family, true, 12.0, &label, 6.0, false)? {
                     grow_drawn(bounds, rect(node.x0 + b.x, node.y0 + b.y, b.w, b.h));
                 }
             }
@@ -204,7 +217,7 @@ impl Draw<'_> {
                 } else {
                     // Anchored at its end, `w - 10`; it may reach out of the
                     // section to the left.
-                    if let Some(b) = header_text_box(self.book, self.family, false, 10.0, &value_text, w - 10.0, true)? {
+                    if let Some(b) = header_text_box(self.book, &family, false, 10.0, &value_text, w - 10.0, true)? {
                         grow_drawn(bounds, rect(node.x0 + b.x, node.y0 + b.y, b.w, b.h));
                     }
                     format!(
@@ -250,6 +263,7 @@ impl Draw<'_> {
             let node = &self.h[i];
             let (w, hh) = (node.x1 - node.x0, node.y1 - node.y0);
             let (label_styles, node_styles, _) = self.styles(i)?;
+            let family = self.family(i);
             let class_selector = node
                 .item
                 .and_then(|k| self.items[k].class_selector.clone())
@@ -270,7 +284,7 @@ impl Draw<'_> {
             };
             let (aw, ah) = (w - 2.0 * label_padding, hh - 2.0 * label_padding);
             let mut overflow: Option<f64> = None;
-            let measure = |size: f64| text_length(self.book, self.family, false, size, &leaf_name);
+            let measure = |size: f64| text_length(self.book, &family, false, size, &leaf_name);
             if aw < threshold || ah < threshold {
                 label.hidden = true;
             } else {
@@ -343,7 +357,7 @@ impl Draw<'_> {
                     let actual = value_of(label.size);
                     value.size = actual;
                     y = hh / 2.0 + label.size / 2.0 + spacing;
-                    let width = text_length(self.book, self.family, false, actual, &value_text)?;
+                    let width = text_length(self.book, &family, false, actual, &value_text)?;
                     value.hidden = width > aw || y + actual > hh - 4.0 || actual < min_value;
                 }
                 write!(

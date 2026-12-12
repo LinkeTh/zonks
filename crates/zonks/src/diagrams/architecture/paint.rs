@@ -1,7 +1,7 @@
 //! `svgDraw.ts` and `draw` of `architectureRenderer.ts`: services,
 //! junctions, edges (paths, arrows, labels), groups, the positions and
 //! `setupGraphViewbox` (the root's `getBBox()` plus the padding).
-use super::db::{Db, Edge, Kind};
+use super::db::{Db, Dir, Edge, Kind};
 use super::{Conf, EdgePath, GroupBox, Placement, conf};
 use crate::diagrams::graph::measure::{LabelBox, Measure};
 use crate::output::dom::num as n;
@@ -99,7 +99,7 @@ impl Painter<'_> {
                 f.append_raw(svg, crate::icons::builtin::builtin_icon(local));
             }
             Some((prefix, local)) => {
-                let registered = self.icons.registered(prefix, local, size)?.map(|(svg, _)| svg);
+                let registered = self.icons.registered(prefix, local, size).map(|(svg, _)| svg);
                 crate::diagrams::graph::measure::append_icon_svg(&mut f, g, &size_attr, registered);
             }
             None => crate::diagrams::graph::measure::append_icon_svg(&mut f, g, &size_attr, None),
@@ -110,10 +110,10 @@ impl Painter<'_> {
     /// A service's `iconText`: its sanitized HTML in the `size` square
     /// `.node-icon-text` flex box, as SVG text. The flex item (1px margins)
     /// is as wide as its widest unwrapped line, at most the box, centred
-    /// upright and clamped to `(size - 2) / fontSize` lines.
-    // shortcut: a word wider than the box overflows instead of being clipped
-    // at its edge (`overflow: hidden`); clip it when SVG text gets clip paths.
-    fn icon_text(&self, html: &str, size: f64) -> Result<String> {
+    /// upright and clamped to `(size - 2) / fontSize` lines. A word wider
+    /// than the item starts at its left edge and is clipped there
+    /// (`overflow: hidden`); `clip` names that clip path.
+    fn icon_text(&self, html: &str, size: f64, clip: &str) -> Result<String> {
         use crate::text::measure::{TextStyle, boxed_label, clamped_boxed_label, inline_html_lines};
         let html = crate::text::sanitize::sanitize_text(html, self.measure.config).map_err(anyhow::Error::msg)?;
         let lines = inline_html_lines(&html)?;
@@ -133,14 +133,24 @@ impl Painter<'_> {
             .ok()
             .filter(|c| *c >= 1.0)
             .map_or(usize::MAX, |c| c as usize);
-        let label = clamped_boxed_label(book, &fonts, family, &lines, (width, size), clamp)?;
+        let mut label = clamped_boxed_label(book, &fonts, family, &lines, (width, size), clamp)?;
+        label.align = crate::output::svg_text::Align::CenterOrStart;
+        let overflows = label.lines.iter().any(|l| l.width > width);
         let look = crate::output::svg_text::Look {
             class: "node-icon-text",
             style: "color: #fff",
             ..Default::default()
         };
         let text = crate::output::svg_text::label_fragment(&label, &look)?;
-        Ok(format!("<g transform=\"translate(1, 0)\">{}</g>", text.markup()))
+        if !overflows {
+            return Ok(format!("<g transform=\"translate(1, 0)\">{}</g>", text.markup()));
+        }
+        Ok(format!(
+            "<g transform=\"translate(1, 0)\"><clipPath id=\"{clip}\"><rect width=\"{}\" height=\"{}\"></rect></clipPath><g clip-path=\"url(#{clip})\">{}</g></g>",
+            n(width),
+            n(size),
+            text.markup()
+        ))
     }
 
     /// `drawServices`, before the layout: each service's markup and boxes.
@@ -163,7 +173,12 @@ impl Painter<'_> {
             if let Some(name) = &s.icon {
                 write!(inner, "<g>{}</g>", self.icon(name, size)?)?;
             } else if let Some(html) = &s.icon_text {
-                write!(inner, "<g>{}{}</g>", self.icon("blank", size)?, self.icon_text(html, size)?)?;
+                write!(
+                    inner,
+                    "<g>{}{}</g>",
+                    self.icon("blank", size)?,
+                    self.icon_text(html, size, &format!("{id}-icon-text-clip-{i}"))?
+                )?;
             } else {
                 write!(
                     inner,
@@ -249,9 +264,11 @@ impl Painter<'_> {
         Ok(painted)
     }
 
-    /// An edge label's markup, its box around the origin as turned and its
-    /// turn, wrapped at [`Conf::label_width`].
-    pub(super) fn label_box(&self, edge: &Edge, label: &str) -> Result<(String, Bounds, Turn)> {
+    /// An edge label's markup, its box around the origin as turned, its
+    /// turn, wrapped at [`Conf::label_width`], and the offset from the edge's
+    /// midpoint (a mixed-side edge's corner) to the centre of the box where
+    /// `drawEdges` draws it.
+    pub(super) fn label_box(&self, edge: &Edge, label: &str) -> Result<(String, Bounds, Turn, (f64, f64))> {
         let (markup, b) = text(&self.measure, label, self.conf.label_width(edge))?;
         let turn = Turn::of(edge);
         let local = self.tb.bbox(&b, true, turn.baseline())?;
@@ -259,13 +276,23 @@ impl Painter<'_> {
         let (x1, y1) = (local.x + local.w, local.y + local.h);
         let corners = [(local.x, local.y), (x1, local.y), (x1, y1), (local.x, y1)];
         let turned = crate::output::dom::bbox::bounds_of_points(corners.map(|(x, y)| (x * c - y * s, x * s + y * c)));
-        Ok((markup, turned, turn))
+        let (mut dx, mut dy) = (turned.x + turned.w / 2.0, turned.y + turned.h / 2.0);
+        if edge.lhs_dir.x() != edge.rhs_dir.x() {
+            // `translate(mid.x, mid.y - h / 2) translate(x * w' / 2, y * h' / 2)
+            // rotate(-x * y * 45, 0, h / 2)` with the unturned height h, the
+            // turned box w' x h', x = 1 for an L side and y = 1 for a T side.
+            let has = |d| edge.lhs_dir == d || edge.rhs_dir == d;
+            let f = |yes: bool| if yes { 1.0 } else { -1.0 };
+            dx += f(has(Dir::L)) * turned.w / 2.0 + s * local.h / 2.0;
+            dy += f(has(Dir::T)) * turned.h / 2.0 - c * local.h / 2.0;
+        }
+        Ok((markup, turned, turn, (dx, dy)))
     }
 
     /// An edge label centered on `center` (its laid-out box), turned as
     /// `drawEdges` turns it.
     fn edge_label(&self, edges_svg: &mut String, painted: &mut Painted, edge: &Edge, label: &str, (cx, cy): (f64, f64)) -> Result<()> {
-        let (markup, turned, turn) = self.label_box(edge, label)?;
+        let (markup, turned, turn, _) = self.label_box(edge, label)?;
         let (tx, ty) = (cx - turned.x - turned.w / 2.0, cy - turned.y - turned.h / 2.0);
         painted.add(turned.translated(tx, ty));
         let rotate = if turn.degrees == 0 {

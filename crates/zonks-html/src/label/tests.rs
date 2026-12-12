@@ -139,6 +139,8 @@ fn unwraps_unknown_elements() {
         ("<foo>&lt;script&gt;</foo>", "&lt;script&gt;"),
         ("<foo>&amp;</foo>", "&amp;"),
         ("<foo></foo>", ""),
+        // Controls pass: the SVG output writes them as U+FFFD.
+        ("<foo>&#1;</foo>", "\u{1}"),
     ] {
         assert_eq!(ok(dirty), clean, "{dirty}");
     }
@@ -148,7 +150,6 @@ fn unwraps_unknown_elements() {
         "<foo><script>x</script></foo>",
         "<foo><span hidden>x</span></foo>",
         "<foo><!-- c --></foo>",
-        "<foo>&#1;</foo>",
     ] {
         assert!(sanitize_markup(bad).is_err(), "{bad}");
     }
@@ -301,7 +302,6 @@ fn rejects_markup_outside_the_subset() {
         "<!DOCTYPE html><b>x</b>",
         "<b>x\0</b>",
         "a &notanentity; b<br>",
-        "<b>&#1;</b>",
         "<b title='&#1;'>x</b>",
         "<span hidden>x</span>",
         "<p align=right>x</p>",

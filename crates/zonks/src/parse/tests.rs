@@ -20,6 +20,67 @@ item: {<<: *defaults, count: 3}";
 }
 
 #[test]
+fn shape_data_scalars_resolve_as_js_yaml_json_schema() {
+    // Mermaid 12.4.1's kanban ticket (`String(value)`), probed.
+    let yaml = "{a: 0123, b: -012, c: 00, d: 0x1F, e: 0o17, f: 0b11, g: +12, h: .5, i: 1., j: 1e3, k: 012e1, \
+                l: True, m: TRUE, n: Null, o: ~, p: 9007199254740993, q: 0.0, \
+                r: 1_000, s: 0X1F, t: 0O17, u: tRUE, v: yes, w: 1:20, x: 2001-12-14, y: 0x_1F, z: +.nan, \
+                q1: '0123', q2: \"true\", q3: 'null', q4: [1, '2']}";
+    let doc = load_yaml(yaml).unwrap();
+    let js: Vec<String> = doc.as_object().unwrap().values().map(crate::config::js::string).collect();
+    assert_eq!(
+        js,
+        [
+            "123",
+            "-12",
+            "0",
+            "31",
+            "15",
+            "3",
+            "12",
+            "0.5",
+            "1",
+            "1000",
+            "120",
+            "true",
+            "true",
+            "null",
+            "null",
+            "9007199254740992",
+            "0",
+            // (The map is sorted.)
+            "0123",
+            "true",
+            "null",
+            "1,2",
+            "1_000",
+            "0X1F",
+            "0O17",
+            "tRUE",
+            "yes",
+            "1:20",
+            "2001-12-14",
+            "0x_1F",
+            "+.nan",
+        ]
+    );
+    for (key, value) in [("q1", "0123"), ("q2", "true"), ("q3", "null")] {
+        assert_eq!(doc[key], serde_json::json!(value), "{key}");
+    }
+    // Non-finite numbers have no JSON value: null, as before.
+    for non_finite in [".inf", "-.Inf", ".NaN", "1e400"] {
+        assert_eq!(
+            load_yaml(&format!("{{a: {non_finite}}}")).unwrap(),
+            serde_json::json!({"a": null}),
+            "{non_finite}"
+        );
+    }
+    assert_eq!(load_yaml("{a: '.inf'}").unwrap(), serde_json::json!({"a": ".inf"}));
+    // The front matter keeps the spelling of leading-zero numbers.
+    assert_eq!(yaml_value("a: 0123", 1).unwrap(), serde_json::json!({"a": "0123"}));
+}
+
+#[test]
 fn js_space_class_is_js_space() {
     let class = regex::Regex::new(&format!("^{JS_SPACE_CLASS}$")).expect("class");
     for c in (0..=0x10FFFF_u32).filter_map(char::from_u32) {

@@ -90,8 +90,9 @@ impl Measure<'_> {
         })
     }
 
-    /// `classBox(parent, node)`.
-    pub(crate) fn class_box(&self, node: &LayoutNode) -> Result<MeasuredNode> {
+    /// `classBox(parent, node)`, `grow` larger than its text needs: the
+    /// members stay at the left, the extra height below the last compartment.
+    pub(crate) fn class_box(&self, node: &LayoutNode, grow: (f64, f64)) -> Result<MeasuredNode> {
         let class = node.class_box.as_ref().context("class box data")?;
         let class_conf = self.config.get("class");
         let padding = crate::config::number_or(class_conf.and_then(|c| c.get("padding")), 12.0);
@@ -154,8 +155,8 @@ impl Measure<'_> {
         // `classBox`.
         let empty = class.members.is_empty() && class.methods.is_empty();
         let render_extra_box = empty && !hide_empty;
-        let w = helper.width();
-        let mut h = helper.height();
+        let w = helper.width() + grow.0;
+        let mut h = helper.height() + grow.1;
         if empty {
             h += gap;
         } else if !class.members.is_empty() && class.methods.is_empty() {

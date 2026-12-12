@@ -109,10 +109,16 @@ pub enum LayoutFeedback {
     BudgetExhausted,
 }
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct QualityMetrics {
+    /// Route crossings: between two routes, and of a route with itself.
     pub crossings: usize,
     pub bends: usize,
     pub route_length: f64,
+    /// Track length two or more distinct routes run along together
+    /// (`geometry::shared_track_length`; merged ports' trunks included).
+    #[serde(default)]
+    pub shared_track: f64,
     pub area: f64,
     pub declaration_displacement: usize,
     pub feedback_arcs: usize,

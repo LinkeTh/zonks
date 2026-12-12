@@ -215,7 +215,8 @@ pub(super) fn solve_unchecked(
 
 /// `placed` routed with its own spec, measured and, in a build that records
 /// attribution, validated (so its record keeps a failure); with deferred
-/// validation (`components::Validation`) taken as valid; otherwise the
+/// validation (`components::Validation`) taken as valid but for shared
+/// tracks (`select::Unchecked::deferred`); otherwise the
 /// selection validates it only when it would choose it (`Unchecked`).
 pub(super) fn route(cx: &Component<'_>, repairs: &Repairs, placed: &Placed, router: &mut Router) -> Result<Unchecked, LayoutError> {
     let (request, h) = (cx.request, cx.h);
@@ -320,10 +321,11 @@ pub(super) fn route(cx: &Component<'_>, repairs: &Repairs, placed: &Placed, rout
         diagnostics: placed.diagnostics.clone(),
         record: record.map(Box::new),
     };
-    Ok(Unchecked::new(
-        candidate,
-        RECORDING || cx.validation == crate::components::Validation::Deferred,
-    ))
+    Ok(if !RECORDING && cx.validation == crate::components::Validation::Deferred {
+        Unchecked::deferred(candidate)
+    } else {
+        Unchecked::new(candidate, RECORDING)
+    })
 }
 
 /// The candidate's record as far as it got, kept by the router in case the

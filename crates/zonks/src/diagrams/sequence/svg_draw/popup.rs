@@ -44,12 +44,31 @@ impl Draw<'_> {
         let mut link_y = 20.0;
         let keys: Vec<String> = a.links.0.iter().map(|(k, _)| k.clone()).collect();
         for key in crate::diagrams::sequence::renderer::js_key_order(&keys) {
-            let Some((_, Value::String(url))) = a.links.0.iter().find(|(k, _)| *k == key) else {
-                bail!("sequence actor links that are not text are not implemented");
+            let Some((_, value)) = a.links.0.iter().find(|(k, _)| *k == key) else {
+                bail!("sequence actor link {key} without its value");
+            };
+            // `sanitizeUrl(value)`: a falsy value is `about:blank` (written
+            // as no link, like an empty one); any other non-string throws
+            // at `value.trim()`, so zonks draws a scalar as its `String()`.
+            let url = match value {
+                Value::String(url) => url.clone(),
+                Value::Null | Value::Bool(false) => String::new(),
+                Value::Number(n) if n.as_f64().is_none_or(|n| n == 0.0) => String::new(),
+                Value::Array(_) | Value::Object(_) => {
+                    bail!("sequence actor links that are not text are not implemented")
+                }
+                v => {
+                    let url = crate::config::js::string(v);
+                    crate::engine::warn(
+                        crate::engine::WarningKind::NonTextValue,
+                        format!("actor link {key} value {url} is not text, drawn as its string (Mermaid fails)"),
+                    );
+                    url
+                }
             };
             // The URL is decoded to its characters first, so that the
             // link policy (under every security level) sees what it means.
-            let href = crate::text::sanitize::checked_link(url);
+            let href = crate::text::sanitize::checked_link(&url);
             let d = &mut self.dom;
             let link = d.append(g, "a");
             if let Some(href) = href {

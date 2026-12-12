@@ -144,6 +144,7 @@ fn kept(property: &str, value: &str) -> Result<bool, String> {
         // SVG geometry properties accept a unitless value.
         "stroke-width" | "rx" | "ry" => length(value, true),
         "font-size" => length(value, false),
+        "font-family" => crate::text::fonts::parse_family_list(value).is_ok(),
         "font-weight" => {
             one_of(&["normal", "bold", "bolder", "lighter"])
                 || (lower.len() == 3 && lower.ends_with("00") && ('1'..='9').contains(&lower.chars().next().unwrap()))

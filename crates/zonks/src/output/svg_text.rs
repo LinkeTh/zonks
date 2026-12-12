@@ -93,6 +93,10 @@ pub(crate) enum Align {
     #[default]
     Center,
     End,
+    /// Centred, but a line wider than the box starts at its start edge, as
+    /// CSS aligns an overflowing line box in a block (not in a flex item's
+    /// centring, which [`Align::Center`] keeps).
+    CenterOrStart,
 }
 
 /// A text run: one font and one paint.
@@ -348,6 +352,7 @@ fn line_x(label: &TextLabel, line: f64) -> f64 {
     match label.align {
         Align::Start => label.inset,
         Align::Center => (label.width - line) / 2.0,
+        Align::CenterOrStart => ((label.width - line) / 2.0).max(0.0),
         Align::End => label.width - label.inset - line,
     }
 }
@@ -667,6 +672,8 @@ fn append_image(
                 write!(css, " color: {color};")?;
             }
             css.push_str(opacity);
+            let (left, top, vw, vh) = icon.view_box;
+            let view_box = format!("{left} {top} {vw} {vh}");
             let svg = w.append_with(
                 parent,
                 "svg",
@@ -676,7 +683,7 @@ fn append_image(
                     ("y", &n(baseline + image.drop - image.height)),
                     ("width", &n(glyph)),
                     ("height", &n(image.height)),
-                    ("viewBox", &format!("0 0 {} {}", icon.width, icon.height)),
+                    ("viewBox", &view_box),
                     ("overflow", "visible"),
                     ("style", &css),
                 ],

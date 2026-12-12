@@ -53,48 +53,63 @@ struct ShapeState {
     rough_size: Option<(f64, f64)>,
 }
 
+/// Shapes with text of their own that the layout may grow: they are laid
+/// out again at the grown size ([`Measure::text_box`]), never scaled.
+pub(crate) fn relaid(shape: &str) -> bool {
+    matches!(shape, "classBox" | "erBox" | "requirementBox") || crate::diagrams::usecase::shapes::is_usecase_shape(shape)
+}
+
 pub(super) const NOTCH_SIZE: f64 = 12.0;
 
 pub(super) const TAG_RATIO: f64 = 0.2;
 
 impl Measure<'_> {
+    /// A [`relaid`] shape laid out `grow` (width, height) larger than its
+    /// text needs: the size the layout grew it to.
+    pub(crate) fn text_box(&self, node: &LayoutNode, grow: (f64, f64)) -> Result<MeasuredNode> {
+        if let Some(config) = self.usecase_font(node) {
+            return Measure { config: &config, ..*self }.text_box(node, grow);
+        }
+        match node.shape.as_str() {
+            "classBox" => self.class_box(node, grow),
+            "requirementBox" => self.requirement_box(node, grow),
+            "erBox" => self.er_box(node, grow),
+            _ => self.usecase_shape(node, grow),
+        }
+    }
+
+    /// The configuration with a use-case label's font from the
+    /// stylesheet's custom properties (`applyUsecaseFonts`), where it
+    /// differs from the theme's.
+    fn usecase_font(&self, node: &LayoutNode) -> Option<std::rc::Rc<Value>> {
+        let (family, size, _) = node.usecase.as_ref()?.font.as_ref()?;
+        let theme = &self.config["themeVariables"];
+        let size = format!("{}px", crate::svg::common::number(*size));
+        (theme["fontFamily"].as_str() != Some(family) || theme["fontSize"].as_str() != Some(&size)).then(|| {
+            self.derived_config(format!("font {size} {family}"), |config| {
+                config["themeVariables"]["fontFamily"] = Value::from(family.as_str());
+                config["themeVariables"]["fontSize"] = Value::from(size.as_str());
+            })
+        })
+    }
+
     /// `insertMeasuredNode`: the node's `getBBox()` size, and the outline
     /// `node.intersect` clips edges against.
     /// `dir` is the direction `insertNode` passes (`forkJoin` turns with
     /// it).
     pub(crate) fn shape(&self, node: &LayoutNode, dir: Option<&str>) -> Result<MeasuredNode> {
         ensure!(!node.is_group, "groups are measured separately");
-        // Use-case labels take their fonts from the stylesheet's custom
-        // properties (`applyUsecaseFonts`).
-        if let Some((family, size, _)) = node.usecase.as_ref().and_then(|u| u.font.as_ref()) {
-            let theme = &self.config["themeVariables"];
-            let size = format!("{}px", crate::svg::common::number(*size));
-            if theme["fontFamily"].as_str() != Some(family) || theme["fontSize"].as_str() != Some(&size) {
-                let config = self.derived_config(format!("font {size} {family}"), |config| {
-                    config["themeVariables"]["fontFamily"] = Value::from(family.as_str());
-                    config["themeVariables"]["fontSize"] = Value::from(size.as_str());
-                });
-                let measure = Measure { config: &config, ..*self };
-                return measure.shape(node, dir);
-            }
-        }
-        if crate::diagrams::usecase::shapes::is_usecase_shape(&node.shape) {
-            return self.usecase_shape(node);
+        if let Some(config) = self.usecase_font(node) {
+            return Measure { config: &config, ..*self }.shape(node, dir);
         }
         if node.shape == "labelRect" {
             return self.label_rect(node);
         }
-        if node.shape == "classBox" {
-            return self.class_box(node);
+        if relaid(&node.shape) {
+            return self.text_box(node, (0.0, 0.0));
         }
         if node.shape == "rectWithTitle" {
             return self.rect_with_title(node);
-        }
-        if node.shape == "requirementBox" {
-            return self.requirement_box(node);
-        }
-        if node.shape == "erBox" {
-            return self.er_box(node);
         }
         let padding = node.padding.as_f64().unwrap_or(0.0);
         let handler = resolve_handler(node)?;
@@ -184,7 +199,8 @@ impl Measure<'_> {
             // These handlers do not call `styles2String`: the label takes
             // `node.labelStyle` and the rect `node.style`.
             ("composite", Some(p)) => (p.label_style.clone(), p.style.clone()),
-            // Flowchart vertices carry neither (their styles are `cssStyles`).
+            // Flowchart vertices carry neither (their styles are `cssStyles`;
+            // the rect has no `style` attribute).
             ("composite", None) => (String::new(), String::new()),
             ("block_arrow", Some(p)) => (p.label_style.clone(), String::new()),
             _ => styles_to_strings(node),
@@ -222,7 +238,7 @@ impl Measure<'_> {
         // padded `<p>` over the `div.labelBkg`.
         let label_background = match &label.html {
             Some(html) if super::icon_shape(node) => Background::Html {
-                paragraph: super::icon_paragraphs(&html.inner) == 1,
+                paragraph: super::icon_paragraphs(&html.inner) > 0,
             },
             _ if node.icon.is_some() || node.img.is_some() => Background::Rect,
             _ => Background::None,
@@ -258,6 +274,12 @@ impl Measure<'_> {
             let mut empty = node.clone();
             empty.label.clear();
             self.label(&empty, ignore_min_width)
+        } else if matches!(handler, "composite" | "block_arrow") && node.preset.is_some() {
+            // Block composites and arrows style only their outline with
+            // `style`: the label takes `node.labelStyle` and class rules.
+            let mut unstyled = node.clone();
+            unstyled.css_styles = None;
+            self.label(&unstyled, ignore_min_width)
         } else if handler == "bpmnAnnotation" {
             // `node.wrappingWidth = 160` before `labelHelper`.
             let mut wrapped = node.clone();

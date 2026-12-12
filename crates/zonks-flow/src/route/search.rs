@@ -204,7 +204,17 @@ impl Router {
             pending.add(p, q);
             false
         });
-        for lines in [&mut tracks, &mut departures, &mut arrivals, &mut stubs, &mut pending] {
+        // The route's own dock-to-stub runs (`at_docks`), reaching a
+        // clearance past the stub: crossing one is a route crossing itself.
+        let mut own = TrackLines::default();
+        for dock in self.docks.into_iter().flatten() {
+            let (p, q) = (dock.point, dock.stub);
+            let d = p.distance(q);
+            if d > EPSILON {
+                own.add(p, Point::new(q.x + (q.x - p.x) / d * c, q.y + (q.y - p.y) / d * c));
+            }
+        }
+        for lines in [&mut tracks, &mut departures, &mut arrivals, &mut stubs, &mut pending, &mut own] {
             lines.sort();
         }
         let lines = |mut v: Vec<f64>, low: f64, high: f64| {
@@ -215,7 +225,7 @@ impl Router {
         };
         let xs = lines(xs, window.x, window.right());
         let ys = lines(ys, window.y, window.bottom());
-        for lines in [&mut tracks, &mut departures, &mut arrivals, &mut stubs, &mut pending] {
+        for lines in [&mut tracks, &mut departures, &mut arrivals, &mut stubs, &mut pending, &mut own] {
             lines.index(&xs, &ys);
         }
         let (nx, ny) = (xs.len(), ys.len());
@@ -234,7 +244,7 @@ impl Router {
             edge,
             &mut scratch,
             window,
-            (&xs, &ys, [&tracks, &departures, &arrivals, &stubs, &pending]),
+            (&xs, &ys, [&tracks, &departures, &arrivals, &stubs, &pending, &own]),
             trunks.headings,
             [source, target],
             [start, end],
@@ -254,7 +264,7 @@ impl Router {
         edge: Option<EdgeId>,
         scratch: &mut Scratch,
         window: Rect,
-        (xs, ys, [tracks, departures, arrivals, stubs, pending]): (&[f64], &[f64], [&TrackLines; 5]),
+        (xs, ys, [tracks, departures, arrivals, stubs, pending, own]): (&[f64], &[f64], [&TrackLines; 6]),
         headings: [Option<Point>; 2],
         [source, target]: [usize; 2],
         [start, end]: [Point; 2],
@@ -380,6 +390,19 @@ impl Router {
                     cross(p, q);
                     false
                 });
+                // A move across its own run, or to or from a point on it
+                // (half a crossing each: a route passing through a grid
+                // vertex there pays one), save its search's ends.
+                let mut touches = 0;
+                own.near(a, b, low, |p, q| {
+                    cross(p, q);
+                    for m in [a, b] {
+                        if m.distance(start) > EPSILON && m.distance(end) > EPSILON && proper_touch(m, a, b, p, q) {
+                            touches += 1;
+                        }
+                    }
+                    false
+                });
                 let mut along = |lines: &TrackLines| {
                     let mut shares = false;
                     lines.near(a, b, low, |p, q| {
@@ -389,12 +412,13 @@ impl Router {
                     });
                     shares
                 };
-                match (along(departures), along(arrivals)) {
-                    (false, false) => Some((congestion, Trunk::No)),
-                    (true, false) => Some((congestion, Trunk::Departure)),
-                    (false, true) => Some((congestion, Trunk::Arrival)),
-                    (true, true) => None,
-                }
+                let trunk = match (along(departures), along(arrivals)) {
+                    (false, false) => Trunk::No,
+                    (true, false) => Trunk::Departure,
+                    (false, true) => Trunk::Arrival,
+                    (true, true) => return None,
+                };
+                Some((congestion + touches as f64 * crossing_cost / 2.0, trunk))
             })
         };
         let mut finish = None;
@@ -843,5 +867,17 @@ impl TrackLines {
         scan(&self.horizontal, self.from[low.1], r.bottom())
             || scan(&self.vertical, self.from[self.rows + low.0], r.right())
             || self.other.iter().any(|&(p, q)| near(p, q) && visit(p, q))
+    }
+}
+
+/// Whether `m`, an end of the move `a`-`b`, lies inside the run `p`-`q`
+/// (short of its ends) with the move across it, not along it.
+fn proper_touch(m: Point, a: Point, b: Point, p: Point, q: Point) -> bool {
+    let horizontal = |d: Point| d.x.abs() > d.y.abs();
+    let inside = |v: f64, lo: f64, hi: f64| v > lo.min(hi) + EPSILON && v < lo.max(hi) - EPSILON;
+    match (horizontal(delta(p, q)), horizontal(delta(a, b))) {
+        (true, false) => (m.y - p.y).abs() <= EPSILON && inside(m.x, p.x, q.x),
+        (false, true) => (m.x - p.x).abs() <= EPSILON && inside(m.y, p.y, q.y),
+        _ => false,
     }
 }

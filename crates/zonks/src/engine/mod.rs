@@ -42,20 +42,31 @@ pub struct RegisteredIconPack {
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[non_exhaustive]
 pub struct IconPackData {
     pub prefix: String,
     pub width: u32,
     pub height: u32,
+    /// The default `viewBox` offsets (Iconify's `left`, `top`; 0 when absent).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub top: Option<i32>,
     pub icons: std::collections::BTreeMap<String, IconData>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[non_exhaustive]
 pub struct IconData {
     pub body: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub width: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub height: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub top: Option<i32>,
 }
 
 /// The default work budget per 50,000 characters of `maxTextSize`, in
@@ -133,9 +144,13 @@ pub(crate) type PackMap = std::collections::BTreeMap<String, IconPackData>;
 /// icon cannot be drawn).
 type LabelCache = std::collections::BTreeMap<(String, String), std::result::Result<std::sync::Arc<crate::icons::label::IconPaths>, String>>;
 
-/// A registered icon as `append_icon_svg` draws it: `viewBox` width,
-/// height and body.
-pub(crate) type RegisteredSvg<'a> = (u32, u32, &'a str);
+/// A registered icon as `append_icon_svg` draws it: its `viewBox`
+/// (Iconify's `left top width height`) and body.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct RegisteredSvg<'a> {
+    pub(crate) view_box: (i32, i32, u32, u32),
+    pub(crate) body: &'a str,
+}
 
 /// The registered packs as one render reads them, with the label icons it
 /// validated (`icons::label`: each icon parsed once per render, its paths
@@ -156,16 +171,25 @@ impl IconPacks {
     }
 
     /// `getIconSVG`'s registered icon: the pack `prefix`'s icon `name` as
-    /// `append_icon_svg` draws it (`viewBox` width, height and body, checked
-    /// as path-only markup) and its content box `size` pixels square; `None`
+    /// `append_icon_svg` draws it (`viewBox` and body, checked
+    /// as `icons::path::viewport` allows) and its content box `size` pixels square; `None`
     /// when the pack lacks it (Mermaid's `isIconAvailable`; Mermaid draws
-    /// its built-in or unknown icon).
-    pub(crate) fn registered(&self, prefix: &str, name: &str, size: f64) -> Result<Option<(RegisteredSvg<'_>, crate::svg::Bounds)>> {
-        let Some(pack) = self.packs.get(prefix) else { return Ok(None) };
-        let Some(data) = pack.icons.get(name) else { return Ok(None) };
-        let (w, h) = (data.width.unwrap_or(pack.width), data.height.unwrap_or(pack.height));
-        let bbox = crate::icons::path::viewport(&data.body, w, h, size)?;
-        Ok(Some(((w, h, data.body.as_str()), bbox)))
+    /// its built-in or unknown icon), and with an `unsupported-markup`
+    /// warning when its body is outside that allow-list (drawn as unknown).
+    pub(crate) fn registered(&self, prefix: &str, name: &str, size: f64) -> Option<(RegisteredSvg<'_>, crate::svg::Bounds)> {
+        let pack = self.packs.get(prefix)?;
+        let data = pack.icons.get(name)?;
+        let view_box = pack.view_box(data);
+        match crate::icons::path::viewport(&data.body, view_box, size) {
+            Ok(bbox) => Some((RegisteredSvg { view_box, body: &data.body }, bbox)),
+            Err(e) => {
+                warn(
+                    WarningKind::UnsupportedMarkup,
+                    format!("the registered icon `{prefix}:{name}` draws as the unknown icon: {e:#}"),
+                );
+                None
+            }
+        }
     }
 }
 
@@ -180,12 +204,24 @@ impl std::ops::Deref for IconPacks {
 pub(crate) static NO_ICON_PACKS: std::sync::LazyLock<IconPacks> = std::sync::LazyLock::new(|| IconPacks::new(Default::default()));
 
 impl IconPackData {
+    /// `icon`'s `viewBox` (`left`, `top`, `width`, `height`): its own
+    /// values, else the pack's, else Iconify's defaults (0, 0).
+    pub(crate) fn view_box(&self, icon: &IconData) -> (i32, i32, u32, u32) {
+        (
+            icon.left.or(self.left).unwrap_or(0),
+            icon.top.or(self.top).unwrap_or(0),
+            icon.width.unwrap_or(self.width),
+            icon.height.unwrap_or(self.height),
+        )
+    }
+
     /// An Iconify JSON icon set (`IconifyJSON`, e.g. an `@iconify-json/*`
     /// package's `icons.json`) as static pack data. Metadata (`info`,
     /// `categories`, `chars`, …) is ignored; the default size is Iconify's
     /// 16×16; an alias without transformations becomes a copy of its
-    /// parent. Offsets (`left`, `top`), rotations and flips of an icon or
-    /// alias are not implemented and fail.
+    /// parent with its own `viewBox` values (`width`, `height`, `left`,
+    /// `top`) over the parent's. Rotations and flips of an icon or alias are
+    /// not implemented and fail.
     pub fn from_iconify_json(text: &str) -> Result<Self> {
         use anyhow::Context;
         use serde_json::Map;
@@ -219,15 +255,19 @@ impl IconPackData {
                 })
                 .transpose()
         };
-        // Offsets, rotations and flips change the drawing.
+        let offset = |object: &Map<String, Value>, key: &str| -> Result<Option<i32>> {
+            object
+                .get(key)
+                .map(|v| {
+                    v.as_i64()
+                        .and_then(|n| i32::try_from(n).ok())
+                        .with_context(|| format!("the Iconify {key} {v} is not a whole number"))
+                })
+                .transpose()
+        };
+        // Rotations and flips change the drawing.
         let plain = |object: &Map<String, Value>, what: &str| -> Result<()> {
-            for (key, neutral) in [
-                ("left", json!(0)),
-                ("top", json!(0)),
-                ("rotate", json!(0)),
-                ("hFlip", json!(false)),
-                ("vFlip", json!(false)),
-            ] {
+            for (key, neutral) in [("rotate", json!(0)), ("hFlip", json!(false)), ("vFlip", json!(false))] {
                 ensure!(
                     object.get(key).is_none_or(|v| *v == neutral),
                     "{what}: the Iconify {key} is not implemented"
@@ -264,6 +304,8 @@ impl IconPackData {
                     body: body.to_owned(),
                     width: dimension(icon, "width")?,
                     height: dimension(icon, "height")?,
+                    left: offset(icon, "left")?,
+                    top: offset(icon, "top")?,
                 },
             );
         }
@@ -278,7 +320,7 @@ impl IconPackData {
         for name in aliases.keys() {
             // The chain to an icon (Iconify's own depth limit is 36).
             let mut at = name;
-            let mut dimensions = (None, None);
+            let mut dimensions = (None, None, None, None);
             for _ in 0..36 {
                 let alias = aliases
                     .get(at)
@@ -293,6 +335,8 @@ impl IconPackData {
                 plain(alias, &format!("the alias {at:?}"))?;
                 dimensions.0 = dimensions.0.or(dimension(alias, "width")?);
                 dimensions.1 = dimensions.1.or(dimension(alias, "height")?);
+                dimensions.2 = dimensions.2.or(offset(alias, "left")?);
+                dimensions.3 = dimensions.3.or(offset(alias, "top")?);
                 at = alias
                     .get("parent")
                     .and_then(Value::as_str)
@@ -306,6 +350,8 @@ impl IconPackData {
                         body: icon.body.clone(),
                         width: dimensions.0.or(icon.width),
                         height: dimensions.1.or(icon.height),
+                        left: dimensions.2.or(icon.left),
+                        top: dimensions.3.or(icon.top),
                     };
                     icons.insert(name.clone(), copy);
                     break;
@@ -317,6 +363,8 @@ impl IconPackData {
             prefix,
             width,
             height,
+            left: offset(set, "left")?,
+            top: offset(set, "top")?,
             icons,
         })
     }

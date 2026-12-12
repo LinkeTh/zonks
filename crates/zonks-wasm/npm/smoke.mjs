@@ -1,7 +1,9 @@
 // The installed-package smoke test of @zonks/wasm: packs target/wasm-pkg,
 // installs the tarball into a fresh directory, renders through the Node entry
 // in Node and through the web entry in headless Chromium (the playground's
-// Playwright), and type-checks an import with the playground's TypeScript.
+// Playwright), recovers from a trap through `createInstance()`, and
+// type-checks an import with the playground's TypeScript. CI runs it in
+// .github/workflows/pages.yml.
 //
 //   cargo xtask wasm build
 //   (cd tools/playground && bun install --frozen-lockfile)
@@ -48,6 +50,19 @@ assert.equal(fresh.fonts.length, 18);
 assert.notEqual(fresh.api.initSync().memory, initSync().memory);
 assert.equal(fresh.api.render(${JSON.stringify(source)}), svg);
 console.log('node: version', JSON.stringify(version()), 'svg', svg.length, 'chars; fresh instance renders the same');
+// A real trap: the memory grown to its limit from outside, a render that
+// needs new memory aborts the instance; a new one renders again.
+const { memory } = initSync();
+for (let pages = 1024; pages >= 1; pages >>= 1) {
+  try {
+    for (;;) memory.grow(pages);
+  } catch {}
+}
+const big = 'flowchart LR\\n' + Array.from({ length: 2000 }, (_, i) => \` n\${i} --> n\${i + 1}\`).join('\\n');
+assert.throws(() => render(big), WebAssembly.RuntimeError);
+const recovered = await createInstance();
+assert.equal(recovered.api.render(${JSON.stringify(source)}), svg);
+console.log('node: a render traps; createInstance() renders again');
 `,
 );
 process.stdout.write(run('node', ['node-smoke.mjs'], dir));

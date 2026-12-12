@@ -39,3 +39,27 @@ fn legend_line_breaks_take_javascript_whitespace() {
     let svg = s.render_svg("journey\nsection S\n  T: 3: a<br\u{feff}>b\n", "m").unwrap();
     assert!(svg.contains(r#"<tspan x="50">a b</tspan>"#), "{svg}");
 }
+
+#[test]
+fn actor_names_follow_javascript_object_keys() {
+    // `Object.keys(actors)`: array indices first, numerically; `__proto__`
+    // sets the prototype and leaves the legend, but its task circle draws.
+    let mut s = crate::engine::EngineSession::new(crate::fonts::default());
+    let svg = s.render_svg("journey\nsection S\n  T: 3: b, 10, 2, __proto__, 01, a\n", "m").unwrap();
+    let legend: Vec<&str> = svg.split("<tspan x=\"50\">").skip(1).map(|t| &t[..t.find('<').unwrap()]).collect();
+    assert_eq!(legend, ["2", "10", "01", "a", "b"], "{svg}");
+    assert!(svg.contains("<title>__proto__</title>"), "{svg}");
+}
+
+#[test]
+fn breaking_after_an_astral_character_leaves_a_replacement_character() {
+    // `brokenWord.slice(0, -1)` keeps a lone surrogate, written as U+FFFD.
+    let fonts = crate::fonts::FontSet::new(vec![
+        include_bytes!("../../../assets/fonts/LiberationSans-Regular.ttf").to_vec(),
+        include_bytes!("../../../fixtures/fonts/NotoSansMath-Regular.ttf").to_vec(),
+    ]);
+    let mut s = crate::engine::EngineSession::new(fonts);
+    let word = "\u{1d400}".repeat(80);
+    let svg = s.render_svg(&format!("journey\nsection S\n  T: 3: {word}\n"), "m").unwrap();
+    assert!(svg.contains("\u{1d400}\u{fffd}-</tspan>"), "{svg}");
+}

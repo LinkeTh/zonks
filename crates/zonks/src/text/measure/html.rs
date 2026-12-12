@@ -165,6 +165,10 @@ pub(crate) struct HtmlBlock {
     /// Vertical margins in px, not negative.
     pub(crate) margin_top: f64,
     pub(crate) margin_bottom: f64,
+    /// Vertical padding in px, above and below its lines (an icon
+    /// label's `.icon-shape p { padding: 2px }`): it keeps its margins
+    /// apart and an empty block open.
+    pub(crate) padding: f64,
     /// The paragraph's own paint (its background).
     pub(crate) paint: Paint,
 }
@@ -390,7 +394,7 @@ pub(super) fn html_blocks_box(
         let layout = if width < min_width { HtmlLayout::MinWidth } else { HtmlLayout::Natural };
         (layout, width.max(min_width), lines)
     };
-    if lines.iter().all(Vec::is_empty) && !blocks.iter().any(|b| b.margin_top != 0.0 || b.margin_bottom != 0.0) {
+    if lines.iter().all(Vec::is_empty) && !blocks.iter().any(|b| b.margin_top != 0.0 || b.margin_bottom != 0.0 || b.padding != 0.0) {
         // No text at all: an empty box.
         return Ok(((if min_width > 0.0 { min_width } else { 0.0 }, 0.0, layout), lines));
     }
@@ -415,11 +419,11 @@ fn stack(book: &FontBook, fonts: &dyn Fn(TextStyle) -> Result<Font>, blocks: &[H
     let (mut height, mut group) = (0.0, 0.0f64);
     for (block, lines) in blocks.iter().zip(lines) {
         group = group.max(block.margin_top);
-        if lines.is_empty() {
+        if lines.is_empty() && block.padding == 0.0 {
             group = group.max(block.margin_bottom);
             continue;
         }
-        height += group;
+        height += group + 2.0 * block.padding;
         for runs in lines {
             height += line_box(book, fonts, block, runs)?.0;
         }

@@ -723,7 +723,8 @@ pub(crate) struct Reservations {
     pub terminals: Vec<Insets>,
     /// The longest arrowhead docking on each side of a terminal (connectors'
     /// and loops'): a label beside a dock there, a loop's too, clears every
-    /// stub of the side.
+    /// stub of the side. A side hosting such a label adds a clearance per
+    /// other end there, the lanes their routes turn in before the label.
     pub arrowheads: Vec<Insets>,
     /// Every visible end docking on a terminal item: its index, edge,
     /// source flag, side and marker width (an arrowhead wider than a short
@@ -853,7 +854,7 @@ pub(crate) fn plan(
                 set_max(&mut result.perimeter, port_side, clearance * 3.0 + reach);
             }
             if let Some(size) = beside_label(h, scope, segment, source, measurement) {
-                beside.push((index, port_side, size));
+                beside.push((index, port_side, size, segment.edge, source));
             }
         }
         if same {
@@ -885,7 +886,23 @@ pub(crate) fn plan(
     // A label without an inter-rank gap here (a loop, or a segment to this
     // scope's own boundary) sits just beyond this dock, past the stubs of
     // the side.
-    for (index, port_side, size) in beside {
+    // The side's other ends (a loop's arrival too) turn between their stubs
+    // and such a label: a lane each, a clearance apart.
+    let mut lanes = BTreeMap::new();
+    for &(index, port_side, _, edge, source) in beside.iter().filter(|_| repairs.placement() == Placement::Layered) {
+        let on_side = || (result.ends.iter()).filter(|&&(at, _, _, side, _)| at == index && side == port_side);
+        // A loop's return needs a lane of its own only beside other ends.
+        let others = on_side().filter(|&&(_, e, _, _, _)| e != edge).count();
+        let returns = on_side().any(|&(_, e, s, _, _)| e == edge && s != source);
+        let others = others + usize::from(others > 0 && returns);
+        let at = lanes.entry((index, port_side)).or_insert(0);
+        *at = others.max(*at);
+    }
+    for ((index, port_side), others) in lanes {
+        let reach = get(result.arrowheads[index], port_side) + clearance * others as f64;
+        set_max(&mut result.arrowheads[index], port_side, reach);
+    }
+    for (index, port_side, size, _, _) in beside {
         let extent = if matches!(port_side, Side::Left | Side::Right) {
             size.width
         } else {

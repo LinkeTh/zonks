@@ -17,10 +17,13 @@ pub enum WarningKind {
     /// (`securityLevel: sandbox` renders as `strict`).
     UnsupportedSetting,
     /// Label markup drawn as its raw text (KaTeX in sequence diagrams) or a
-    /// label attribute the layout ignores (`dir="rtl"`, `lang`).
+    /// label attribute the layout ignores (`dir="rtl"`, `lang`). Also a
+    /// registered icon whose body is outside the drawable allow-list, drawn
+    /// as the unknown icon.
     UnsupportedMarkup,
     /// A label style property the layout does not measure (`letter-spacing`);
-    /// the label is laid out without it.
+    /// the label is laid out without it. Also a venn style value CSSOM
+    /// rejects (`stroke-width: 5 px`), drawn without it as in Mermaid.
     UnsupportedStyle,
     /// Text white space a family collapses or draws as spaces where
     /// Mermaid keeps it (git graph, pie, Ishikawa, timeline, tree view).
@@ -33,13 +36,22 @@ pub enum WarningKind {
     UnknownTarget,
     /// More placement entries than the diagram has occurrences of the id.
     ExtraEntry,
+    /// A YAML or JSON scalar where Mermaid needs text (a flowchart
+    /// shape-data `label`, a sequence participant `alias`, a sequence actor
+    /// link); drawn as its string where Mermaid fails.
+    NonTextValue,
+    /// A number of the right type outside the range its setting takes (a
+    /// negative size or spacing); the message says whether it is clamped
+    /// or used as given, as Mermaid uses it.
+    OutOfRangeSetting,
 }
 
 impl WarningKind {
     /// The kind's stable code (`invalid-setting`, `unsupported-setting`,
     /// `unsupported-markup`, `unsupported-style`, `collapsed-white-space`,
     /// `ignored-title`, `unknown-key`,
-    /// `unknown-target`, `extra-entry`).
+    /// `unknown-target`, `extra-entry`, `non-text-value`,
+    /// `out-of-range-setting`).
     pub fn as_str(self) -> &'static str {
         match self {
             WarningKind::InvalidSetting => "invalid-setting",
@@ -51,6 +63,8 @@ impl WarningKind {
             WarningKind::UnknownKey => "unknown-key",
             WarningKind::UnknownTarget => "unknown-target",
             WarningKind::ExtraEntry => "extra-entry",
+            WarningKind::NonTextValue => "non-text-value",
+            WarningKind::OutOfRangeSetting => "out-of-range-setting",
         }
     }
 }

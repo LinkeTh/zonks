@@ -185,3 +185,17 @@ fn the_validator_checks_requested_sides() {
         Err(LayoutError::InvalidGeometry(_))
     ));
 }
+
+/// Requested-sides seed 4713, shrunk (jdi #30): two connectors between a
+/// same-rank pair at `node_spacing` 10 meet across the node gap, one on the
+/// upper node's padded bottom (its stub a margin longer), the other on the
+/// diamond's top below; their stubs part instead of overlapping
+/// (`shared-track`; their lines differed in the last bits, so the two ends
+/// sorted out of place order and were never paired).
+#[test]
+fn facing_stubs_of_different_connectors_part_across_a_node_gap() {
+    let g: MeasuredGraph = serde_json::from_str(include_str!("fixtures/sides/facing-stubs.graph.json")).unwrap();
+    let o: LayoutOptions = serde_json::from_str(include_str!("fixtures/sides/facing-stubs.options.json")).unwrap();
+    let r = layout(LayoutRequest::new(&g, &o)).unwrap();
+    validate::scene(&g, &o, &r.scene).unwrap();
+}

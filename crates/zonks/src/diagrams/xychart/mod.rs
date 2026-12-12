@@ -208,4 +208,44 @@ mod tests {
         assert_eq!(width("R&amp;D"), width("R&D"));
         assert!(width("&nbsp;") > width("\u{a0}"));
     }
+
+    /// The SVG of a chart and the markup of the group with the given class (up to its closing tag).
+    fn group(svg: &str, class: &str) -> String {
+        let start = svg.find(&format!("class=\"{class}\"")).unwrap_or_else(|| panic!("no {class} in {svg}"));
+        let end = svg[start..].find("</g>").unwrap();
+        svg[start..start + end].to_owned()
+    }
+
+    #[test]
+    fn plots_shorter_or_longer_than_the_categories_draw_their_given_values() {
+        // `categories.map((c, i) => [c, data[i]])`: missing values are not drawn; extra values are cut off.
+        let svg = crate::render("xychart\n x-axis [a, b, c]\n bar [1, 2]\n line [3]\n bar [1, 2, 3, 4]\n line [4, 5]", "x").unwrap();
+        assert_eq!(group(&svg, "bar-plot-0").matches("<rect").count(), 2);
+        assert_eq!(group(&svg, "bar-plot-2").matches("<rect").count(), 3);
+        assert!(!svg.contains("NaN"));
+        // A line of one point has no segment: `M x,y` alone.
+        let one = group(&svg, "line-plot-1");
+        assert!(one.contains("d=\"M") && !one.contains('L'), "{one}");
+        let two = group(&svg, "line-plot-3");
+        assert_eq!(two.matches('L').count(), 1, "{two}");
+    }
+
+    #[test]
+    fn bars_without_a_first_plot_value_draw_without_a_data_label() {
+        let src = "%%{init: {\"xyChart\": {\"showDataLabel\": true}}}%%\nxychart\n x-axis [a, b, c]\n bar [1]\n bar [2, 3, 4]";
+        let svg = crate::render(src, "x").unwrap();
+        // `labelData` is the first plot's values, for every bar plot.
+        assert_eq!(group(&svg, "bar-plot-0").matches("<text").count(), 1);
+        let second = group(&svg, "bar-plot-1");
+        assert_eq!(second.matches("<rect").count(), 3);
+        assert_eq!(second.matches("<text").count(), 1);
+        assert!(second.contains(">1</text>"), "{second}");
+    }
+
+    #[test]
+    fn numeric_x_axes_spread_any_number_of_values() {
+        let svg = crate::render("xychart\n x-axis 0 --> 10\n bar [1, 2]\n bar [1, 2, 3, 4, 5]", "x").unwrap();
+        assert_eq!(group(&svg, "bar-plot-0").matches("<rect").count(), 2);
+        assert_eq!(group(&svg, "bar-plot-1").matches("<rect").count(), 5);
+    }
 }

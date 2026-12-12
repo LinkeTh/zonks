@@ -407,7 +407,7 @@ fn math_mixed_with_text_is_one_centred_row() {
     assert_eq!(texts, ["from", "to"], "{svg}");
     let glyph = |t: &str| doc.descendants().find(|n| n.has_tag_name("text") && n.text() == Some(t)).unwrap();
     assert!(num(&glyph("a"), "x") < num(&glyph("b"), "x"), "{svg}");
-    // Markup beside a formula fails explicitly.
-    let e = render_err("flowchart LR\n  A[\"<b>area</b> $$x^2$$\"]\n");
-    assert!(e.contains("HTML markup or a lone `$$` beside math"), "{e}");
+    // Markup beside a formula draws the label's raw text.
+    let svg = render("flowchart LR\n  A[\"<b>area</b> $$x^2$$\"]\n", serde_json::json!({}));
+    assert!(svg.contains("&lt;b&gt;area&lt;/b&gt; $$x^2$$"), "{svg}");
 }

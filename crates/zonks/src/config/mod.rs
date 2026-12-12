@@ -77,7 +77,20 @@ pub(crate) fn number_or_default(value: Option<&Value>, path: &str) -> f64 {
     number_at(value, default_value(path).map_or(0.0, js::number), Some(path))
 }
 
-fn number_at(value: Option<&Value>, default: f64, path: Option<&str>) -> f64 {
+/// `n`, the value of the setting `path`, warning `out-of-range-setting`
+/// when it is negative; `effect` says what becomes of it.
+pub(crate) fn warn_negative(n: f64, path: &str, effect: &str) -> f64 {
+    if n < 0.0 {
+        crate::engine::warn(
+            crate::engine::WarningKind::OutOfRangeSetting,
+            format!("`{path}` is {n}, below 0; {effect}"),
+        );
+    }
+    n
+}
+
+/// [`number_or`] whose warning names the setting `path`.
+pub(crate) fn number_at(value: Option<&Value>, default: f64, path: Option<&str>) -> f64 {
     let number = value
         .filter(|v| matches!(v, Value::Number(_) | Value::String(_)))
         .map(js::number)

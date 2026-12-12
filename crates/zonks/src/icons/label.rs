@@ -67,13 +67,12 @@ pub(crate) struct IconPaths {
 }
 
 /// A registered icon as a label draws it: its paths (rebuilt after
-/// validation, shared within the render) in its `viewBox` of `width` ×
-/// `height`, and its inline box.
+/// validation, shared within the render) in its `viewBox` (`left`,
+/// `top`, `width`, `height`), and its inline box.
 #[derive(Clone, Debug)]
 pub(crate) struct LabelIcon {
     pub(crate) paths: std::sync::Arc<IconPaths>,
-    pub(crate) width: u32,
-    pub(crate) height: u32,
+    pub(crate) view_box: (i32, i32, u32, u32),
     /// The inline box's width in em (the glyph's own, or the Font Awesome
     /// stylesheet's fixed width).
     pub(crate) box_em: f64,
@@ -83,7 +82,7 @@ pub(crate) struct LabelIcon {
 
 impl PartialEq for LabelIcon {
     fn eq(&self, other: &Self) -> bool {
-        (&self.paths.nodes, self.width, self.height, self.box_em.to_bits()) == (&other.paths.nodes, other.width, other.height, other.box_em.to_bits())
+        (&self.paths.nodes, self.view_box, self.box_em.to_bits()) == (&other.paths.nodes, other.view_box, other.box_em.to_bits())
     }
 }
 
@@ -104,7 +103,7 @@ impl LabelIcon {
     /// with `height: 1em` (`calculateSize`: the aspect rounded up to
     /// 1/100).
     pub(crate) fn glyph_em(&self) -> f64 {
-        glyph_em(self.width, self.height)
+        glyph_em(self.view_box.2, self.view_box.3)
     }
 }
 
@@ -181,12 +180,11 @@ pub(crate) fn lookup(packs: &IconPacks, prefix: &str, name: &str) -> Result<Labe
             .clone()
             .map_err(anyhow::Error::msg)?
     };
-    let (width, height) = (icon.width.unwrap_or(pack.width), icon.height.unwrap_or(pack.height));
+    let view_box = pack.view_box(icon);
     Ok(LabelIcon {
         paths,
-        width,
-        height,
-        box_em: box_em.unwrap_or_else(|| glyph_em(width, height)),
+        view_box,
+        box_em: box_em.unwrap_or_else(|| glyph_em(view_box.2, view_box.3)),
         spent: packs.label_bytes.clone(),
     })
 }

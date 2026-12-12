@@ -29,7 +29,7 @@ impl Measure<'_> {
         };
         let mut svg = None;
         if let Some((prefix, name)) = icon.split_once(':')
-            && let Some((registered, bbox)) = self.icons.registered(prefix, name, size)?
+            && let Some((registered, bbox)) = self.icons.registered(prefix, name, size)
         {
             viewport = bbox;
             svg = Some(registered);

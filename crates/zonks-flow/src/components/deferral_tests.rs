@@ -31,18 +31,55 @@ fn run(
 const DEFERRED: Option<Validation> = Some(Validation::Deferred);
 const EACH: Option<Validation> = Some(Validation::Each);
 
-/// Fuzz seed 3562, shrunk (a group's edge to a diamond, its stacked
-/// arrowhead): a scene the deferred validation takes as valid is not, and
-/// the assembled scene built from it fails (`marker-node`; seeds 443 and
-/// 7076 no longer fail since searches keep off other ends' dock-to-stub
-/// runs, 6633 since the shelf row clears the labels beside docks).
+/// `FUZZ_SIDES` seed 6222, shrunk (a group's edge requested on the right
+/// side of a flat parallelogram with four loops): a scene the deferred
+/// validation takes as valid is not, and the assembled scene built from it
+/// fails (`route-marker`; seeds 443 and 7076 no longer fail since searches
+/// keep off other ends' dock-to-stub runs, 6633 since the shelf row clears
+/// the labels beside docks, 3562 since placement keeps an arrowhead's
+/// overhang past its node's corner).
 #[cfg(all(debug_assertions, not(feature = "attribution")))]
 fn failing() -> (MeasuredGraph, LayoutOptions, WorkBudget) {
-    serde_json::from_str(include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/fixtures/deferral/fuzz-3562.json"
-    )))
-    .unwrap()
+    fixture("fuzz-sides-6222")
+}
+fn fixture(name: &str) -> (MeasuredGraph, LayoutOptions, WorkBudget) {
+    let path = format!("{}/tests/fixtures/deferral/{name}.json", env!("CARGO_MANIFEST_DIR"));
+    serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap()
+}
+
+/// Fuzz seed 3562, shrunk (a group's edge to a flat diamond, its stacked
+/// arrowhead on the outermost port of the diamond's incoming side, nodes
+/// 0.87 apart): the deferred attempt's scene is valid, the arrowhead's
+/// overhang past the diamond's corner kept off the node beside it
+/// (`marker-node`).
+#[test]
+fn an_arrowhead_overhang_keeps_off_the_node_beside_in_the_deferred_attempt() {
+    let (graph, options, budget) = fixture("fuzz-3562");
+    let request = LayoutRequest {
+        budget,
+        ..LayoutRequest::new(&graph, &options)
+    };
+    let result = layout_unmetered(request, Validation::Deferred).expect("the deferred attempt lays out");
+    crate::validate::scene(&graph, &options, &result.scene).unwrap();
+}
+
+/// `FUZZ_CELLS` seed 9057, shrunk: the first candidate routes one edge
+/// along another end's stub (`shared-track`). The deferred attempt took it
+/// as valid, so only a debug build retried (from its rerun); it checks the
+/// tracks of the solves it chooses (`validate::tracks`), retries with the
+/// stubs protected (`Repairs::protect_stubs`) in every build and lays out
+/// as validating each.
+#[test]
+fn a_deferred_grid_layout_retries_a_shared_track() {
+    let (graph, options, budget) = fixture("fuzz-cells-9057");
+    let request = LayoutRequest {
+        budget,
+        ..LayoutRequest::new(&graph, &options)
+    };
+    let deferred = layout_unmetered(request, Validation::Deferred).expect("the deferred attempt lays out");
+    crate::validate::scene(&graph, &options, &deferred.scene).unwrap();
+    let exact = run(&graph, &options, budget, None, EACH).0.unwrap();
+    assert_eq!(deferred.scene, exact.scene);
 }
 
 /// Only a debug build checks the deferred layout's assembled scene

@@ -5,7 +5,7 @@ use super::super::{Measure, Outline, Painted};
 use super::{ShapeInput, ShapeState};
 use crate::output::dom::{Dom, Fragment, NodeId};
 use crate::svg::common::number as n;
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 use serde_json::Value;
 
 impl Measure<'_> {
@@ -113,17 +113,12 @@ impl Measure<'_> {
         } = state;
         // `getIconSVG`: the registered pack's icon, else the built-in unknown icon.
         let icon = node.icon.as_deref().context("icon shapes without an icon are not implemented")?;
-        ensure!(
-            node.asset_width.is_none() && node.asset_height.is_none(),
-            "icon shapes with asset sizes are not implemented"
-        );
-        ensure!(label.html.is_some(), "SVG icon shape labels are not implemented");
-        let size = 48.0_f64;
-        // The icon markup (Iconify's `iconToHTML` at 48 px) and its
-        // `getBBox()`: the content's box inside the 48 px viewport (the
-        // unknown icon fills it).
+        let size = super::super::icon_size(node);
+        // The icon markup (Iconify's `iconToHTML` at `size` px) and its
+        // `getBBox()`: the content's box inside the viewport (the unknown
+        // icon fills it).
         let registered = match icon.split_once(':') {
-            Some((prefix, name)) => self.icons.registered(prefix, name, size)?,
+            Some((prefix, name)) => self.icons.registered(prefix, name, size),
             None => None,
         };
         let (svg, bbox) = match registered {
@@ -290,7 +285,7 @@ impl Measure<'_> {
                 ],
             );
             let inner = dom.append(g, "g");
-            append_icon_svg(dom, inner, "48", svg);
+            append_icon_svg(dom, inner, &n(size), svg);
         };
         // `iconCircle` appends the icon before inserting the outer box.
         let mut after = Fragment::new();
@@ -348,11 +343,13 @@ impl Measure<'_> {
 }
 
 /// `getIconSVG`'s `<svg>` (Iconify's `iconToHTML`) `size` pixels square,
-/// appended to `parent`: a registered icon's body (`width`, `height`, the
+/// appended to `parent`: a registered icon's body (its `viewBox`, the
 /// pack's markup, inserted as written), else the built-in unknown icon.
-pub(crate) fn append_icon_svg(dom: &mut Dom, parent: NodeId, size: &str, registered: Option<(u32, u32, &str)>) {
+pub(crate) fn append_icon_svg(dom: &mut Dom, parent: NodeId, size: &str, registered: Option<crate::engine::RegisteredSvg<'_>>) {
     let view_box = match registered {
-        Some((w, h, _)) => format!("0 0 {w} {h}"),
+        Some(crate::engine::RegisteredSvg {
+            view_box: (left, top, w, h), ..
+        }) => format!("{left} {top} {w} {h}"),
         None => "0 0 80 80".to_owned(),
     };
     let svg = dom.append_with(
@@ -365,7 +362,7 @@ pub(crate) fn append_icon_svg(dom: &mut Dom, parent: NodeId, size: &str, registe
             ("viewBox", &view_box),
         ],
     );
-    if let Some((_, _, body)) = registered {
+    if let Some(crate::engine::RegisteredSvg { body, .. }) = registered {
         // The pack's markup as Mermaid inserts it (`innerHTML`): its
         // spelling (self-closing tags included) is kept.
         dom.append_raw(svg, body.to_owned());

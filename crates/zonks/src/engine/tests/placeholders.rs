@@ -193,14 +193,23 @@ fn placeholders_decode_once_in_html_markup() {
 /// Whether `run(n)` takes about linear time: the fastest of `runs` at
 /// `16 * n` takes less than 40 times the fastest at `n` (linear: 16 times,
 /// quadratic: 256). The sizes interleave, so machine load slows both
-/// alike; no wall-clock limit applies.
-fn assert_linear(what: &str, n: usize, runs: usize, run: impl Fn(usize)) {
+/// alike; no wall-clock limit applies. `n` first doubles until the small
+/// run takes a few milliseconds, so a busy machine's scheduling jitter
+/// cannot dominate it.
+fn assert_linear(what: &str, mut n: usize, runs: usize, run: impl Fn(usize)) {
     use std::time::{Duration, Instant};
     let time = |n| {
         let start = Instant::now();
         run(n);
         start.elapsed()
     };
+    // At most 8 doublings (256x): time and memory stay bounded on any machine.
+    for _ in 0..8 {
+        if (0..runs).map(|_| time(n)).min().unwrap_or(Duration::MAX) >= Duration::from_millis(2) {
+            break;
+        }
+        n *= 2;
+    }
     let (mut small, mut large) = (Duration::MAX, Duration::MAX);
     for _ in 0..runs {
         small = small.min(time(n));

@@ -245,6 +245,7 @@ impl Draw<'_> {
                 line_height: line,
                 margin_top: 0.0,
                 margin_bottom: 0.0,
+                padding: 0.0,
                 paint: Paint::default(),
             };
             let (measured, lines) = html_blocks_text(self.book, &fonts, &[block], max_width, 0.0)?;

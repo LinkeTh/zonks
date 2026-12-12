@@ -124,7 +124,9 @@ fn grown_nodes_scale_their_shapes_only() {
     // Sixty parallel connectors with circle ends (which do not stack, so
     // they keep half a circle apart) do not fit the diamonds' sides at the
     // tight port packing: the layout grows both, and they paint at their
-    // grown size with unscaled strokes and labels; C and D keep their size.
+    // grown size in their own geometry (no scale transform, which resvg
+    // would apply to the strokes too) with unscaled labels; C and D keep
+    // their size.
     let mut source = String::from("flowchart TD\nC{C} --> D[D]\n");
     for _ in 0..60 {
         source.push_str("A{A} --o B{B}\n");
@@ -137,19 +139,22 @@ fn grown_nodes_scale_their_shapes_only() {
         let end = start + svg[start..].find("class=\"label\"").unwrap();
         svg[start..end].to_owned()
     };
+    // The x extent of a diamond's polygon.
+    let width = |shape: &str| {
+        let points = &shape[shape.find("points=\"").unwrap() + 8..];
+        let xs: Vec<f64> = points[..points.find('"').unwrap()]
+            .split(' ')
+            .map(|p| p.split(',').next().unwrap().parse().unwrap())
+            .collect();
+        xs.iter().copied().fold(f64::MIN, f64::max) - xs.iter().copied().fold(f64::MAX, f64::min)
+    };
     for grown in ["A", "B", "S"] {
         let shape = node(grown);
-        assert!(shape.contains("<g transform=\"scale("), "{grown}: {shape}");
-        // `vector-effect` is not inherited: on every stroked element.
-        for tag in ["<path", "<polygon", "<circle"] {
-            for part in shape.split(tag).skip(1) {
-                let element = &part[..part.find('>').unwrap()];
-                assert!(element.contains("vector-effect=\"non-scaling-stroke\""), "{grown}: {tag}{element}");
-            }
-        }
+        assert!(!shape.contains("scale(") && !shape.contains("vector-effect"), "{grown}: {shape}");
     }
     for kept in ["C", "D"] {
         let shape = node(kept);
         assert!(!shape.contains("scale("), "{kept}: {shape}");
     }
+    assert!(width(&node("A")) > width(&node("C")) + 10.0);
 }

@@ -5,22 +5,80 @@ use super::vennjs::{self, Circle};
 use super::{Db, StyleEntry, Subset, TextNode, as_area, theme};
 use crate::output::dom::{Dom, NodeId, num};
 use crate::parse::js_sort;
+use crate::svg::values::css_number;
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::Value;
 
-/// A user `fill-opacity` or `stroke-width` for CSSOM's `setProperty`:
-/// plain non-negative numbers in their shortest form serialize unchanged;
-/// anything else (units, signs, exponents, injected declarations) fails
-/// explicitly. The parser reads `5px` as `5 px`, which CSSOM drops in
-/// Mermaid; it fails here.
-fn numeric_style(property: &str, value: &str) -> Result<String> {
-    let number = value;
-    let canonical = !number.is_empty()
-        && number.chars().all(|c| c.is_ascii_digit() || c == '.')
-        && number.parse::<f64>().is_ok_and(|x| x.is_finite() && num(x) == number)
-        && number.chars().filter(char::is_ascii_digit).count() <= 6;
-    ensure!(canonical, "the venn style {property}:{value:?} is not implemented");
-    Ok(value.to_owned())
+/// A user `fill-opacity` or `stroke-width` through CSSOM's `setProperty`,
+/// as Chromium serializes it: numbers in six significant digits (clamped
+/// to the `float` range), `stroke-width` lengths and percentages,
+/// `fill-opacity` percentages as numbers, the CSS-wide keywords. A value
+/// CSSOM rejects (`5 px`, the parser's reading of `5px`; a negative width;
+/// several tokens; injected declarations) is `None` with a warning: Mermaid
+/// draws without it. Escapes, comments, functions (`calc()`, `var()`) and
+/// newer units fail explicitly.
+fn cssom_value(property: &str, value: &str) -> Result<Option<String>> {
+    let unsupported = || format!("the venn style {property}:{value:?} is not implemented");
+    let v = value.trim_matches([' ', '\t', '\n', '\r', '\x0c']);
+    ensure!(!v.contains(['\\', '/', '(']), unsupported());
+    let keyword = v.to_ascii_lowercase();
+    if ["inherit", "initial", "unset", "revert", "revert-layer"].contains(&keyword.as_str()) {
+        return Ok(Some(keyword));
+    }
+    let width = property == "stroke-width";
+    let accepted = match css_dimension(v) {
+        None => None,
+        Some((x, unit)) => {
+            let x = x.clamp(-f64::from(f32::MAX), f64::from(f32::MAX));
+            let unit = unit.to_ascii_lowercase();
+            match unit.as_str() {
+                _ if width && x < 0.0 => None,
+                "" => Some(css_number(x)),
+                "%" if !width => Some(css_number(x / 100.0)),
+                "%" | "px" | "cm" | "mm" | "q" | "in" | "pt" | "pc" | "em" | "rem" | "ex" | "ch" | "vw" | "vh" | "vmin" | "vmax" if width => {
+                    Some(format!("{}{unit}", css_number(x)))
+                }
+                u if width && u.bytes().all(|b| b.is_ascii_alphabetic()) => bail!(unsupported()),
+                _ => None,
+            }
+        }
+    };
+    if accepted.is_none() {
+        crate::engine::warn(
+            crate::engine::WarningKind::UnsupportedStyle,
+            format!("the venn style {property}:{value:?} is no valid CSS value; it is dropped as in Mermaid"),
+        );
+    }
+    Ok(accepted)
+}
+
+/// A CSS number token at the start of `v` and the rest (its unit).
+fn css_dimension(v: &str) -> Option<(f64, &str)> {
+    let b = v.as_bytes();
+    let digits = |i: &mut usize| {
+        let start = *i;
+        while b.get(*i).is_some_and(u8::is_ascii_digit) {
+            *i += 1;
+        }
+        *i > start
+    };
+    let mut i = usize::from(matches!(b.first(), Some(b'+' | b'-')));
+    let int = digits(&mut i);
+    let mut j = i + 1;
+    let frac = b.get(i) == Some(&b'.') && digits(&mut j);
+    if frac {
+        i = j;
+    }
+    if !int && !frac {
+        return None;
+    }
+    if matches!(b.get(i), Some(b'e' | b'E')) {
+        let mut j = i + 1 + usize::from(matches!(b.get(i + 1), Some(b'+' | b'-')));
+        if digits(&mut j) {
+            i = j;
+        }
+    }
+    Some((v[..i].parse().ok()?, &v[i..]))
 }
 
 /// d3's `schemeCategory10` (venn.js's default colour scheme).
@@ -109,7 +167,8 @@ pub(super) fn draw_areas(
         let key = d.sets.join(",");
         if d.sets.len() == 1 {
             dom.style(p, "fill", Some(colours(&key)))?;
-            dom.style(p, "fill-opacity", Some(".25"))?;
+            // CSSOM serializes d3's `.25`.
+            dom.style(p, "fill-opacity", Some("0.25"))?;
         }
         let text_fill = if d.sets.len() == 1 { colours(&key) } else { "#444" };
         dom.style(t, "fill", Some(text_fill))?;
@@ -174,19 +233,26 @@ pub(super) fn restyle(
                 .or_else(|| primary.clone())
                 .context("venn circle colour")?;
             dom.attr(g, "class", format!("venn-area venn-circle venn-set-{}", i % 8));
+            // `?? 0.1`: an empty value removes the declaration, a rejected one
+            // keeps venn.js's `0.25`.
             let fill_opacity = match style_of(&key, "fill-opacity") {
-                Some(v) => numeric_style("fill-opacity", &v)?,
-                None => "0.1".into(),
+                Some(v) if v.is_empty() => Some(None),
+                Some(v) => cssom_value("fill-opacity", &v)?.map(Some),
+                None => Some(Some("0.1".into())),
             };
             let stroke = style_of(&key, "stroke").filter(|s| !s.is_empty()).unwrap_or_else(|| base.clone());
             let width = match style_of(&key, "stroke-width").filter(|s| !s.is_empty()) {
-                Some(v) => numeric_style("stroke-width", &v)?,
-                None => num(5.0 * scale),
+                Some(v) => cssom_value("stroke-width", &v)?,
+                None => Some(num(5.0 * scale)),
             };
             dom.style(p, "fill", Some(&base))?;
-            dom.style(p, "fill-opacity", Some(&fill_opacity))?;
+            if let Some(o) = fill_opacity {
+                dom.style(p, "fill-opacity", o.as_deref())?;
+            }
             dom.style(p, "stroke", Some(&stroke))?;
-            dom.style(p, "stroke-width", Some(&width))?;
+            if let Some(w) = width {
+                dom.style(p, "stroke-width", Some(&w))?;
+            }
             dom.style(p, "stroke-opacity", Some("0.95"))?;
             let text_colour = match style_of(&key, "color").filter(|s| !s.is_empty()) {
                 Some(c) => c,
@@ -253,6 +319,7 @@ pub(super) fn render_text_nodes(
     style_of: &dyn Fn(&str, &str) -> Option<String>,
     book: &crate::text::fonts::FontBook,
     family: &str,
+    debug: bool,
 ) -> Result<()> {
     let text_group = dom.append(parent, "g");
     dom.attr(text_group, "class", "venn-text-nodes");
@@ -293,6 +360,22 @@ pub(super) fn render_text_nodes(
         let g = dom.append(text_group, "g");
         dom.attr(g, "class", "venn-text-area");
         dom.attr(g, "font-size", format!("{}px", num(40.0 * scale)));
+        // `useDebugLayout`: the inner circle and the grid cells.
+        if debug {
+            let c = dom.append(g, "circle");
+            for (k, v) in [
+                ("class", "venn-text-debug-circle".to_owned()),
+                ("cx", num(centre.x)),
+                ("cy", num(centre.y)),
+                ("r", num(inner)),
+                ("fill", "none".into()),
+                ("stroke", "purple".into()),
+                ("stroke-width", num(1.5 * scale)),
+                ("stroke-dasharray", format!("{} {}", num(6.0 * scale), num(4.0 * scale))),
+            ] {
+                dom.attr(c, k, v);
+            }
+        }
         let inner_w = (80.0 * scale).max(inner * 2.0 * 0.95);
         let inner_h = (60.0 * scale).max(inner * 2.0 * 0.95);
         let has_label = area.label.as_deref().is_some_and(|l| !l.is_empty());
@@ -308,6 +391,22 @@ pub(super) fn render_text_nodes(
             let row = ((i as f64) / cols).floor();
             let x = start_x + cell_w * (col + 0.5);
             let y = start_y + cell_h * (row + 0.5);
+            if debug {
+                let r = dom.append(g, "rect");
+                for (k, v) in [
+                    ("class", "venn-text-debug-cell".to_owned()),
+                    ("x", num(start_x + cell_w * col)),
+                    ("y", num(start_y + cell_h * row)),
+                    ("width", num(cell_w)),
+                    ("height", num(cell_h)),
+                    ("fill", "none".into()),
+                    ("stroke", "teal".into()),
+                    ("stroke-width", num(scale)),
+                    ("stroke-dasharray", format!("{} {}", num(4.0 * scale), num(3.0 * scale))),
+                ] {
+                    dom.attr(r, k, v);
+                }
+            }
             let (bw, bh) = (cell_w * 0.9, cell_h * 0.9);
             // The `foreignObject`'s flex box: the text wrapped to its width
             // (`white-space: normal`), centred both ways, as SVG text.

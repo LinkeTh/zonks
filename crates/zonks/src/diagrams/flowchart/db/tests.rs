@@ -171,3 +171,37 @@ fn generated_edge_ids_are_unique() {
     let ids: Vec<&str> = db.edges.iter().map(|e| e.id.as_str()).collect();
     assert_eq!(ids, ["L_A_B_C_0", "L_A_B_C_1", "L_A_B_C_2", "L_X_Y_0", "L_X_Y_2"]);
 }
+
+/// Shape data reads `0012` as js-yaml does (the number 12), a label Mermaid
+/// 12.4.1 fails on (probed: a TypeError) and zonks draws as its string with
+/// a `non-text-value` warning; quoted, it is text.
+#[test]
+fn shape_data_labels_resolve_as_js_yaml() {
+    let db = |source: &str| {
+        let input = super::super::parser::Dialect::Flowchart.parser_input(source);
+        FlowDb::from_input(&input, None, Cow::Owned(serde_json::json!({})))
+    };
+    let Ok(numeric) = db("flowchart TD\nA@{ label: 0012 }") else {
+        panic!("a numeric label");
+    };
+    assert_eq!(numeric.vertices[0].text.as_deref(), Some("12"));
+    let Ok(zero) = db("flowchart TD\nA@{ label: 0, icon: x }") else {
+        panic!("a zero label");
+    };
+    assert_eq!(zero.vertices[0].text.as_deref(), Some("0"));
+    let Err(e) = db("flowchart TD\nA@{ label: true }") else {
+        panic!("a boolean label");
+    };
+    assert!(e.message.contains("unsupported shape data label"), "{}", e.message);
+    let Ok(quoted) = db("flowchart TD\nA@{ label: '0012' }") else {
+        panic!("a quoted label");
+    };
+    assert_eq!(quoted.vertices[0].text.as_deref(), Some("0012"));
+    // Other fields take a number as its string (Mermaid draws `icon: 12`
+    // as the unknown icon); non-finite numbers read as null.
+    let Ok(icon) = db("flowchart TD\nA@{ icon: 0012, pos: 0x1F, w: .inf }") else {
+        panic!("numeric fields");
+    };
+    assert_eq!(icon.vertices[0].icon.as_deref(), Some("12"));
+    assert_eq!(icon.vertices[0].pos.as_deref(), Some("31"));
+}

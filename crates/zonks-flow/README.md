@@ -62,8 +62,8 @@ and edge clearances below `validate::MIN_CLEARANCE`: geometry is compared with a
 `SemanticGraph` owns nodes, groups, edges, optional source locations, and hard constraints. `MeasuredGraph` supplies shape sizes, physical margins,
 group titles and padding, edge label sizes, terminal label sizes (`EdgeMeasurement::source_label`/`target_label`, one per end, visible edges only),
 and marker envelopes. Styling remains with the caller, indexed by semantic identity. Node measurements include their already measured labels.
-In layered placement and authored cells a node too small for its connector ends grows (its outline; the margins stay), unless it is measured with
-`NodeMeasurement::fixed_size`, and the caller paints the shape at the placed outline (see the ports below).
+In every placement a node too small for its connector ends grows (its outline; the margins stay), unless it is measured with
+`NodeMeasurement::fixed_size` (architecture diagrams measure every node so), and the caller paints the shape at the placed outline (see the ports below).
 Attachment outlines support rectangles, diamonds, ellipses, normalized polygons, and elliptic cylinders; unrelated routes avoid conservative
 rectangular layout bounds.
 
@@ -141,8 +141,9 @@ share the border). The validator checks that the lanes are contiguous bands in o
 lies in one lane (`label-lane`).
 
 A debug build validates every returned scene independently, structurally and geometrically; a release build returns it unchecked (the
-check costs about 5 % of a layout), and a caller that needs the guarantee calls `validate::scene` itself, as the example above does. It checks identity coverage, measured sizes (each outline equals its measurement,
-or the size the layout grows the node to: `node-bounds`), containment, sibling overlap, docking
+check costs about 5 % of a layout), and a caller that needs the guarantee calls `validate::scene` itself, as the example above does. It checks identity coverage, measured sizes (each outline is the size the layout grew
+the node to, read from the scene, never below its measurement; a `fixed_size` node or one in an architecture grid keeps its measurement:
+`node-bounds`), containment, sibling overlap, docking
 direction (along the outline's outward normal at the dock; at a corner, outward from both edges or within the cone of their normals), requested sides,
 minimum spans and hard constraints (against the reported ranks and orders and against the placed boxes), route continuity (no route doubles back along
 its own line), node/label/title/marker clearance, label carriers, distinct tracks, and authorized container crossings. Failed searches return a
@@ -192,11 +193,12 @@ against, at most `WorkBudget::terminal_label_checks` (default 16,000,000) per la
 scene's bounds and the groups), title bands and that no route enters a terminal label.
 
 Ordinary connectors between adjacent layers are routed first, as a channel: each gets a vertical drop from its port, one horizontal track and a
-vertical entry, with overlapping pairs ordered by fewer crossings and label bands avoided. Before ranking, a node (layered placement, not a
+vertical entry, with overlapping pairs ordered by fewer crossings and label bands avoided. Before ranking, a node (not a
 point-like junction at most a clearance across whose side's ends are all equal, nor `fixed_size`) grows along a side where the ends predicted there lack a pitch or more of the
 room the tight packing of distinct ports needs (a side with a requested end: the uncrowded spacing) or than its widest marker, within its part beyond a corner's diagonal
-where the adjacent side is occupied too, and the layout runs on the grown sizes; a circle grows in both axes. Sides the prediction misses stay as
-measured. Ports on a side are ordered by their opposite end; where
+where the adjacent side is occupied too, and the layout runs on the grown sizes; a circle grows in both axes. Where a side the prediction missed (a feedback
+edge the ranking reversed otherwise, a flat edge or a spill that moved ends, a repair that turned ends onto it) merged ports, its node grows to the
+laid-out ends and the layout runs once more on those sizes, as optional work within the budget; a side that run misses again stays merged. Ports on a side are ordered by their opposite end; where
 the ports of two adjacent sides would meet at their common corner (on a slanted or curved outline, or a small one), both sides keep to their own part
 of the outline, split at the diagonal toward the bounding box's corner; a side that cannot separate all ports with marker clearance merges consecutive
 compatible ends into shared ports, whose connectors share only a common trunk. After placement and routing, two branches that still turn together can

@@ -34,7 +34,6 @@ pub(crate) struct Node {
     pub(crate) boundary_type: Option<String>,
     pub(crate) wrapping_width: Value,
     pub(crate) min_width: Option<Value>,
-    pub(crate) spread_ports: bool,
     pub(crate) dom_id: String,
     pub(crate) has_folded_stereotype: bool,
     /// `annotateUsecaseElements`' `aria-label`.
@@ -139,7 +138,6 @@ pub(crate) fn data(model: &Model, config: &Value) -> Result<Data, String> {
         if !node.is_group && !node.shape.starts_with("usecaseActor") {
             node.min_width = Some(conf["minNodeWidth"].clone());
         }
-        node.spread_ports = matches!(node.shape.as_str(), "usecaseEllipse" | "usecaseBusiness");
     }
     annotate::accessible_names(&mut nodes, &mut edges)?;
     annotate::prepare_layout(&mut nodes, &mut edges);
@@ -456,7 +454,9 @@ impl Data {
                 some(m, "noteTargetLabel", target_label.map(Value::from));
                 some(m, "boundaryType", n.boundary_type.clone().map(Value::from));
                 some(m, "minWidth", n.min_width.clone());
-                some(m, "spreadPorts", n.spread_ports.then_some(json!(true)));
+                // Mermaid's `spreadPorts`, an ELK port hint zonks-flow has no use for.
+                let spread = matches!(n.shape.as_str(), "usecaseEllipse" | "usecaseBusiness");
+                some(m, "spreadPorts", spread.then_some(json!(true)));
                 some(m, "hasFoldedStereotype", n.has_folded_stereotype.then_some(json!(true)));
                 some(
                     m,

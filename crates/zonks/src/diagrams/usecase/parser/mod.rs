@@ -17,10 +17,9 @@ pub(crate) use drafts::{
 /// A recognition exception.
 #[derive(Debug)]
 pub(crate) enum Error {
-    /// Chevrotain's message and the offending token.
+    /// Chevrotain's message (or, for a decision whose message this port
+    /// does not build, a shorter one) and the offending token.
     Recognition(String, Token),
-    /// A decision whose Chevrotain message this port does not build.
-    Unsupported(&'static str),
 }
 
 type Res<T> = Result<T, Error>;
@@ -356,7 +355,12 @@ impl<'a> Parser<'a> {
                         || (self.kind(1) == Identifier && matches!(second, LeftParen | LeftBracket))
                 };
                 if forbidden || !entity_path {
-                    return Err(Error::Unsupported("usecase statement parse errors are not implemented"));
+                    // Chevrotain lists every statement path here.
+                    let t = self.la(1);
+                    return Err(Error::Recognition(
+                        format!("Expecting: one of the statement token sequences but found: '{}'", self.image(t)),
+                        t,
+                    ));
                 }
                 self.entity_statement()
             }

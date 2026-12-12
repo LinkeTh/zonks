@@ -98,8 +98,9 @@ impl Measure<'_> {
         }))
     }
 
-    /// `requirementBox(parent, node)`.
-    pub(crate) fn requirement_box(&self, node: &LayoutNode) -> Result<MeasuredNode> {
+    /// `requirementBox(parent, node)`, `grow` larger than its text needs:
+    /// the fields stay at the left, the extra height below them.
+    pub(crate) fn requirement_box(&self, node: &LayoutNode, grow: (f64, f64)) -> Result<MeasuredNode> {
         let fields = node.requirement_box.as_ref().context("requirement data")?;
         let (label_styles, node_styles) = crate::diagrams::graph::measure::styles_to_strings(node);
         let theme = &self.config["themeVariables"];
@@ -165,8 +166,8 @@ impl Measure<'_> {
             crate::output::dom::bbox::grow(&mut shape_box, t.bounds());
         }
         let shape_box = shape_box.unwrap_or_default();
-        let w = shape_box.w + PADDING;
-        let h = shape_box.h + PADDING;
+        let w = shape_box.w + PADDING + grow.0;
+        let h = shape_box.h + PADDING + grow.1;
         let (x, y) = (-w / 2.0, -h / 2.0);
         for (i, t) in texts.iter_mut().enumerate() {
             // The transform round-trips through its string form.

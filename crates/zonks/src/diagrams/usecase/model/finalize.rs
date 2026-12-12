@@ -41,7 +41,7 @@ pub(crate) fn finalize<'a>(text: &'a str, map: &'a crate::diagnostics::SourceMap
     // `parseOrderedJsonObject`, which the visitor runs while visiting.
     let mut json_values = vec![];
     for draft in &d.json {
-        json_values.push(json::parse_object(&text[draft.literal.0..draft.literal.1])?);
+        json_values.push(json::parse_object(&text[draft.literal.0..draft.literal.1], draft.literal.0)?);
     }
     let mut f = Finalizer {
         b: Builder {

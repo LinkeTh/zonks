@@ -166,6 +166,7 @@ fn line_boxes_grow_for_scripts_and_images() {
         line_height: LineHeight::Inherited,
         margin_top: 0.0,
         margin_bottom: 0.0,
+        padding: 0.0,
         paint: Paint::default(),
     };
     let height = |b: HtmlBlock| super::html::html_blocks_box(book, &fonts, &[b], 1e6, 0.0).unwrap().0.1;
@@ -212,4 +213,55 @@ fn line_breaks_split_on_javascript_white_space() {
     );
     assert_eq!(split_line_breaks(""), [""]);
     assert_eq!(split_line_breaks("<br>"), ["", ""]);
+}
+
+/// Liberation Sans with DejaVu Sans as the face for Hebrew and Arabic.
+fn rtl_set() -> crate::fonts::FontSet {
+    crate::fonts::FontSet::new(vec![
+        include_bytes!("../../../assets/fonts/LiberationSans-Regular.ttf").to_vec(),
+        include_bytes!("../../../fixtures/fonts/DejaVuSans.ttf").to_vec(),
+    ])
+}
+
+#[test]
+fn bidi_splits_text_into_directional_level_runs() {
+    assert_eq!(shaping::directional_runs("plain text"), [(0..10, false)]);
+    // UAX #9 at a left-to-right paragraph level: the space after the
+    // Hebrew word joins it, the digits after it take level 2.
+    assert_eq!(
+        shaping::directional_runs("Hello שלום 123 world"),
+        [(0..6, false), (6..15, true), (15..18, false), (18..24, false)]
+    );
+    assert_eq!(shaping::directional_runs("مرحبا بالعالم"), [(0..25, true)]);
+}
+
+#[test]
+fn right_to_left_runs_shape_joined_in_logical_order() {
+    let set = rtl_set();
+    let book = &set.book().unwrap();
+    let font = book.font("sans-serif", 400, false, 16.0).unwrap();
+    let word = "سلم";
+    let runs = font_runs(book, font, word).unwrap();
+    assert_eq!(runs.len(), 1);
+    let clusters: Vec<u32> = runs[0].glyphs.iter().map(|g| g.cluster).collect();
+    assert!(clusters.is_sorted(), "{clusters:?}");
+    // Joined (initial, medial, final forms), not the isolated letters.
+    let isolated: f64 = word.chars().map(|c| advance(book, font, &c.to_string()).unwrap()).sum();
+    let joined = advance(book, font, word).unwrap();
+    assert!(joined < isolated, "{joined} {isolated}");
+    let positions = shaping::char_positions(book, font, word).unwrap();
+    assert!(positions.is_sorted() && positions[3] == joined, "{positions:?}");
+}
+
+#[test]
+fn mixed_direction_text_measures_each_run_on_its_own() {
+    let set = rtl_set();
+    let book = &set.book().unwrap();
+    let font = book.font("sans-serif", 400, false, 16.0).unwrap();
+    let whole = advance(book, font, "Hello שלום 123 world").unwrap();
+    let parts: f64 = ["Hello ", "שלום ", "123", " world"].iter().map(|t| advance(book, font, t).unwrap()).sum();
+    assert_eq!(whole, parts);
+    let arabic = advance(book, font, "السعر 250 دينار").unwrap();
+    let parts: f64 = ["السعر ", "250", " دينار"].iter().map(|t| advance(book, font, t).unwrap()).sum();
+    assert_eq!(arabic, parts);
 }

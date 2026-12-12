@@ -617,10 +617,9 @@ fn clean(tree: &mut Tree, root: NodeId) -> Result<(), String> {
     let mut stack: Vec<(NodeId, usize)> = tree.nodes[root].children.iter().map(|&c| (c, 1)).collect();
     while let Some((id, depth)) = stack.pop() {
         let element = match &tree.nodes[id].kind {
-            Kind::Text(text) => {
-                xml_text(text)?;
-                continue;
-            }
+            // Controls in text pass: the SVG output and the measurement
+            // read them as U+FFFD.
+            Kind::Text(_) => continue,
             Kind::Element(e) => e,
             Kind::Comment(_) => return Err("comment".into()),
             _ => return Err("a non-element node".into()),

@@ -129,6 +129,15 @@ pub(super) fn label_bold(node: &LayoutNode) -> bool {
     }
 }
 
+/// The node's label-wide `font-family` (its span style), without `!important`.
+pub(super) fn label_font_family(node: &LayoutNode) -> Option<String> {
+    let styles = style_map(node.css_compiled_styles.iter().chain(node.css_styles.iter().flatten()));
+    let (_, value) = styles.into_iter().find(|(k, _)| k == "font-family")?;
+    let value = value?;
+    let value = value.trim_end_matches("!important").trim();
+    (!matches!(value, "" | "inherit" | "initial" | "unset")).then(|| value.to_owned())
+}
+
 /// Whether the node's styles set `font-style: italic` on its label (any
 /// other value is upright).
 pub(super) fn label_italic(node: &LayoutNode) -> bool {
@@ -184,9 +193,9 @@ pub(super) fn inert_style(style: &str) -> bool {
 }
 
 /// Warns once per property for label styles that change the text's
-/// metrics but are not measured (`letter-spacing`, a `font-family`); the
-/// label is laid out without them. Node labels (`edge: false`) measure
-/// `font-size`, `font-weight` (bold or normal), `font-style: italic` and
+/// metrics but are not measured (`letter-spacing`, say); the label is laid
+/// out without them. Node labels (`edge: false`) measure `font-size`,
+/// `font-family`, `font-weight` (bold or normal), `font-style: italic` and
 /// `white-space: nowrap`; edge labels none of them.
 pub(super) fn warn_unmeasured_label_styles<'a>(styles: impl Iterator<Item = &'a String>, edge: bool) {
     for (key, value) in style_map(styles) {
@@ -197,7 +206,7 @@ pub(super) fn warn_unmeasured_label_styles<'a>(styles: impl Iterator<Item = &'a 
             "color" | "text-decoration" | "text-shadow" | "text-overflow" | "text-align" => true,
             _ if matches!(value, "" | "normal" | "none" | "initial" | "inherit" | "unset") => true,
             _ if edge => false,
-            "font-size" => true,
+            "font-size" | "font-family" => true,
             "font-weight" => matches!(value, "bold" | "700" | "400"),
             "font-style" => value == "italic",
             "white-space" => value == "nowrap",

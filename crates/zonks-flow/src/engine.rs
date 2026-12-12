@@ -346,6 +346,9 @@ pub(crate) fn measure(scene: &LayoutScene, metrics: &mut QualityMetrics) -> Resu
         crate::meter::charge(tests / crate::meter::SEGMENT_TESTS_PER_UNIT, crate::meter::Stage::Measurement)?;
     }
     metrics.crossings += routes.straight_crossings();
+    // A route crossing itself counts like a crossing with another one.
+    metrics.crossings += scene.edges.iter().map(|e| crate::geometry::self_crossings(&e.points)).sum::<usize>();
+    metrics.shared_track = crate::geometry::shared_track_length(scene.edges.iter().map(|e| &e.points[..]), crate::geometry::EPSILON);
     Ok(())
 }
 #[cfg(test)]

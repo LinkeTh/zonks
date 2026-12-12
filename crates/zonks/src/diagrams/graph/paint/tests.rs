@@ -59,3 +59,21 @@ fn only_the_layouts_growth_scales_a_shape() {
         assert_eq!(grown_factor(grown, outline), 1.0, "{grown} on {outline}");
     }
 }
+
+#[test]
+fn grown_paths_scale_their_own_coordinates() {
+    use super::nodes::scaled_path;
+    // Relative and shorthand commands come out absolute and scaled.
+    assert_eq!(
+        scaled_path("M1 2 h3 v4 l1 1 z", (2.0, 0.5)).as_deref(),
+        Some("M 2 1 L 8 1 L 8 3 L 10 3.5 Z")
+    );
+    // Arcs become curves through scaled points.
+    let arc = scaled_path("M0 0 A5 5 0 0 1 10 0", (2.0, 1.0)).unwrap();
+    let end: Vec<f64> = arc.rsplit(' ').take(2).map(|v| v.parse().unwrap()).collect();
+    assert!(
+        arc.starts_with("M 0 0 C ") && (end[1] - 20.0).abs() < 1e-9 && end[0].abs() < 1e-9,
+        "{arc}"
+    );
+    assert_eq!(scaled_path("M0 0 X", (1.0, 1.0)), None);
+}

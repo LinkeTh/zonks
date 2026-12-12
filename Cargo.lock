@@ -1563,6 +1563,7 @@ dependencies = [
  "serde_json",
  "svgtypes",
  "time",
+ "unicode-bidi",
  "unicode-linebreak",
  "zonks-css",
  "zonks-flow",

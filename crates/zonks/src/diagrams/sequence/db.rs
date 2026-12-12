@@ -312,20 +312,23 @@ impl SequenceDb {
             _ => kind.map_or(Value::Null, Value::from),
         };
         let mut description = description.cloned();
-        // A numeric or other non-text alias fails upstream later on.
-        if let Some(alias) = doc.get("alias").filter(|a| !a.is_string() && crate::config::js::truthy(a)) {
-            return Err(format!("participant alias {alias} that is not text is not implemented"));
-        }
-        // An alias in the metadata when no other description is given (a
-        // truthy alias is text here).
-        if let Some(alias) = doc.get("alias").filter(|a| crate::config::js::truthy(a)).and_then(Value::as_str)
+        // A non-text alias fails upstream later on (`t.match is not a
+        // function`); a number is drawn as its string.
+        let alias = match doc.get("alias").filter(|a| crate::config::js::truthy(a)) {
+            None => None,
+            Some(Value::String(a)) => Some(a.clone()),
+            Some(a @ Value::Number(_)) => {
+                crate::parse::warn_non_text(&format!("participant alias {}", crate::config::js::string(a)));
+                Some(crate::config::js::string(a))
+            }
+            Some(a) => return Err(format!("participant alias {a} that is not text is not implemented")),
+        };
+        // An alias in the metadata when no other description is given.
+        if let Some(alias) = alias
             && description.as_ref().is_none_or(|d| d.text == name)
         {
             let wrap = description.and_then(|d| d.wrap);
-            description = Some(Text {
-                text: alias.to_owned(),
-                wrap,
-            });
+            description = Some(Text { text: alias, wrap });
         }
         if let Some(index) = self.actors.iter().position(|(k, _)| k == id) {
             let old = &mut self.actors[index].1;
@@ -361,6 +364,9 @@ impl SequenceDb {
         }
         let kind = match kind {
             Value::String(s) => s,
+            // Mermaid draws an unknown (numeric) type as a participant, as
+            // it does an unknown name (probed).
+            Value::Number(_) => crate::config::js::string(&kind),
             other => return Err(format!("participant type {other} is not text")),
         };
         let actor = Actor {

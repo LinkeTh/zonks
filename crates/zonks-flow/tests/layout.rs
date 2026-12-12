@@ -217,42 +217,90 @@ fn a_lane_beyond_every_member_lies_in_the_scope() {
 
 #[test]
 fn a_complete_candidate_survives_later_quality_budget_exhaustion() {
-    // The candidates of this graph (a captured suite case,
-    // `regressions/flowchart/fuzz-elk-random-357.mmd`, with its own options)
-    // need different amounts of route search, so under a budget between
-    // their needs one runs out while another completes; which one runs out
-    // is not pinned. (The corpus fixtures route without a search: only
-    // improvement probes search there, and those never run out.) The budget
-    // halves from the conservative first candidate's need until a candidate
-    // runs out.
+    // The candidates of these graphs (captured suite cases,
+    // `regressions/flowchart/fuzz-elk-random-{117,357}.mmd`, with their own
+    // options) need different amounts of route search, so under a budget
+    // between their needs one runs out while another completes; which one
+    // runs out is not pinned. (The corpus fixtures route without a search:
+    // only improvement probes search there, and those never run out.) The
+    // budget is bisected between none and the conservative first
+    // candidate's need for the largest budget at which a candidate runs out.
+    // Without the relaxed retry the budget is a hard limit: a retry after
+    // every candidate ran out (117 below its window) searches with its own,
+    // larger budget, and its expansions count on top.
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/captures");
-    let read = |ext: &str| std::fs::read_to_string(format!("{dir}/fuzz-elk-random-357.{ext}.json")).unwrap();
+    for name in ["fuzz-elk-random-117", "fuzz-elk-random-357"] {
+        let read = |ext: &str| std::fs::read_to_string(format!("{dir}/{name}.{ext}.json")).unwrap();
+        let graph: MeasuredGraph = serde_json::from_str(&read("graph")).unwrap();
+        let options: LayoutOptions = serde_json::from_str(&read("options")).unwrap();
+        let mut baseline = LayoutRequest::new(&graph, &options);
+        baseline.budget.candidates = 1;
+        baseline.budget.ordering_sweeps = 2;
+        baseline.budget.rank_pivots = 16;
+        let first = layout(baseline).unwrap();
+        assert!(first.metrics.search_expansions > 0);
+        let run = |budget: usize| {
+            let mut limited = LayoutRequest::new(&graph, &options);
+            limited.budget.search_expansions = budget;
+            limited.budget.search_expansions_per_edge = 0;
+            limited.budget.retry_relaxed = false;
+            let result = layout(limited);
+            match &result {
+                Ok(result) => {
+                    validate::scene(&graph, &options, &result.scene).unwrap();
+                    assert!(result.metrics.search_expansions <= budget, "{name}: {budget}");
+                }
+                Err(error) => assert!(matches!(error, LayoutError::BudgetExhausted(_)), "{name}: {budget}: {error:?}"),
+            }
+            result.ok().filter(|r| !r.diagnostics.iter().any(|d| d.code == "route-search-budget"))
+        };
+        // Each of the four alignments gets an equal share: four times the
+        // first candidate's need completes every candidate.
+        let (mut short, mut enough) = (0, 4 * (first.metrics.search_expansions + 1));
+        assert!(run(enough).is_some(), "{name}: every candidate completes");
+        while enough - short > 1 {
+            let mid = short + (enough - short) / 2;
+            if run(mid).is_some() {
+                enough = mid;
+            } else {
+                short = mid;
+            }
+        }
+        let mut limited = LayoutRequest::new(&graph, &options);
+        limited.budget.search_expansions = short;
+        limited.budget.search_expansions_per_edge = 0;
+        limited.budget.retry_relaxed = false;
+        let result = layout(limited).expect("a complete candidate survives");
+        // The candidate that ran out was not the only one: another
+        // alignment completed.
+        assert!(result.diagnostics.iter().any(|d| d.code == "route-search-budget"), "{name}");
+        assert!(result.metrics.candidates > 1, "{name}");
+    }
+}
+
+#[test]
+fn the_relaxed_retry_searches_beyond_the_requested_budget() {
+    // Every candidate of this capture runs out of 100 expansions (its
+    // candidates complete from 168 on): the layout fails within the budget,
+    // and the relaxed retry searches with its own (`WorkBudget::relaxed`).
+    // The metrics count both attempts, so they exceed the request's budget
+    // without any search drawing more than it was given.
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/captures");
+    let read = |ext: &str| std::fs::read_to_string(format!("{dir}/fuzz-elk-random-117.{ext}.json")).unwrap();
     let graph: MeasuredGraph = serde_json::from_str(&read("graph")).unwrap();
     let options: LayoutOptions = serde_json::from_str(&read("options")).unwrap();
-    let mut baseline = LayoutRequest::new(&graph, &options);
-    baseline.budget.candidates = 1;
-    baseline.budget.ordering_sweeps = 2;
-    baseline.budget.rank_pivots = 16;
-    let first = layout(baseline).unwrap();
-    assert!(first.metrics.search_expansions > 0);
-    // Each of the four alignments gets an equal share.
-    let mut share = first.metrics.search_expansions + 1;
-    loop {
-        let mut limited = LayoutRequest::new(&graph, &options);
-        limited.budget.search_expansions = 4 * share;
-        limited.budget.search_expansions_per_edge = 0;
-        let result = layout(limited).unwrap();
-        validate::scene(&graph, &options, &result.scene).unwrap();
-        assert!(result.metrics.search_expansions <= 4 * share);
-        if result.diagnostics.iter().any(|d| d.code == "route-search-budget") {
-            // The candidate that ran out was not the only one: another
-            // alignment completed.
-            assert!(result.metrics.candidates > 1);
-            break;
-        }
-        share /= 2;
-        assert!(share > 0, "no candidate ran out of its search budget");
-    }
+    let request = |retry_relaxed| {
+        let mut request = LayoutRequest::new(&graph, &options);
+        request.budget.search_expansions = 100;
+        request.budget.search_expansions_per_edge = 0;
+        request.budget.retry_relaxed = retry_relaxed;
+        request
+    };
+    assert!(matches!(layout(request(false)), Err(LayoutError::BudgetExhausted(_))));
+    let result = layout(request(true)).unwrap();
+    validate::scene(&graph, &options, &result.scene).unwrap();
+    assert!(result.diagnostics.iter().any(|d| d.code == "budget-relaxed"));
+    assert!(result.metrics.search_expansions > 100);
 }
 
 #[test]

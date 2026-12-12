@@ -114,8 +114,8 @@ impl Measure<'_> {
         let spanning = p.positioned && p.width_in_columns > 1 && pw > natural;
         let width = if spanning { pw } else { natural };
         let points = block_arrow_points(&p.directions, bh, padding, width);
-        // A single point: edges would serialize the node object.
-        ensure!(points.len() > 1, "block arrows without a known direction are not implemented");
+        // Without a known direction a single point, as in Mermaid (edges
+        // to it fail in `insert_edges`).
         let translate = (-width / 2.0, height / 2.0);
         bounds.polygon(&points, translate.0, translate.1);
         let painted = Painted::BlockArrow {

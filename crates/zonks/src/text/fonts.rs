@@ -418,7 +418,7 @@ pub(crate) fn dropped_family(value: &str) -> bool {
 /// The family names of a CSS `font-family` value: comma separated, each
 /// either a quoted string or a sequence of identifiers joined by single
 /// spaces.
-fn parse_family_list(value: &str) -> Result<Vec<String>> {
+pub(crate) fn parse_family_list(value: &str) -> Result<Vec<String>> {
     let mut families = vec![];
     for part in value.split(',') {
         let part = part.trim_matches(|c: char| c.is_ascii_whitespace());

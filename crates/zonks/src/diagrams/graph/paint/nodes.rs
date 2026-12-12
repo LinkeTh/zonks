@@ -211,9 +211,12 @@ pub(super) fn grown_factor(grown: f64, outline: f64) -> f64 {
 }
 
 /// [`paint_shape`] for a node the layout grew by `(sx, sy)`: a rectangle
-/// takes the grown size, any other shape a scale transform under which
-/// every element keeps its stroke width. The label is painted apart and
-/// keeps its size.
+/// takes the grown size, any other shape its geometry scaled about the
+/// node's centre ([`scale_geometry`]), so strokes keep their width in every
+/// renderer. A shape that cannot be scaled so (markup, text, a transform
+/// other than a translation) takes a scale transform under which every
+/// element keeps its stroke width in browsers. The label is painted apart
+/// and keeps its size.
 #[expect(clippy::too_many_arguments)] // `paint_shape`'s inputs and the scale
 fn paint_grown_shape(
     dom: &mut Dom,
@@ -238,12 +241,147 @@ fn paint_grown_shape(
     }
     let inner = dom.append_with(g, "g", &[("transform", &format!("scale({},{})", n(sx), n(sy)))]);
     paint_shape(dom, inner, config, id, node, measured, dom_id)?;
+    if let Some(edits) = scaled_geometry(dom, inner, (sx, sy)) {
+        for edit in edits {
+            if let Some(tag) = edit.tag {
+                dom.set_tag(edit.node, tag);
+            }
+            for name in edit.removed {
+                dom.remove_attr(edit.node, name);
+            }
+            for (name, value) in edit.attrs {
+                dom.attr(edit.node, name, value);
+            }
+        }
+        // The scaled shape in place of the scale group.
+        for child in dom.children(inner).to_vec() {
+            dom.adopt(g, child);
+        }
+        dom.remove(inner);
+        return Ok(());
+    }
     // `vector-effect` is not inherited: every element under the scale, not
     // only the shape's own (a sketch's or a wrapper group's paths).
     for child in dom.descendants(inner) {
         dom.attr(child, "vector-effect", "non-scaling-stroke");
     }
     Ok(())
+}
+
+/// One element's change in [`scaled_geometry`].
+struct Edit {
+    node: NodeId,
+    tag: Option<&'static str>,
+    removed: Vec<&'static str>,
+    attrs: Vec<(&'static str, String)>,
+}
+
+/// The changes that scale the elements below `root` by `(sx, sy)` about
+/// the origin in their own geometry (paths made absolute, arcs as curves;
+/// a circle scaled unevenly becomes an ellipse); `None` where an element
+/// is one that cannot be scaled so.
+fn scaled_geometry(dom: &Dom, root: NodeId, (sx, sy): (f64, f64)) -> Option<Vec<Edit>> {
+    let num = |node: NodeId, name: &str| -> Option<Option<f64>> {
+        match dom.get_attr(node, name) {
+            None => Some(None),
+            Some(v) => v.trim().parse::<f64>().ok().filter(|v| v.is_finite()).map(Some),
+        }
+    };
+    let mut edits = vec![];
+    for node in std::iter::once(root).chain(dom.descendants(root)) {
+        // Text and verbatim markup are not looked into.
+        if dom.children(node).iter().any(|&c| dom.tag(c).is_none()) {
+            return None;
+        }
+        let mut edit = Edit {
+            node,
+            tag: None,
+            removed: vec![],
+            attrs: vec![],
+        };
+        if node != root
+            && let Some(t) = dom.get_attr(node, "transform")
+        {
+            // Only translations commute with the scale: (sx·tx, sy·ty).
+            let (mut tx, mut ty) = (0.0, 0.0);
+            for token in svgtypes::TransformListParser::from(t) {
+                let svgtypes::TransformListToken::Translate { tx: x, ty: y } = token.ok()? else {
+                    return None;
+                };
+                (tx, ty) = (tx + x, ty + y);
+            }
+            edit.attrs.push(("transform", format!("translate({}, {})", n(tx * sx), n(ty * sy))));
+        }
+        let mut scale = |names: &[&'static str], s: f64| -> Option<()> {
+            for &name in names {
+                if let Some(v) = num(node, name)? {
+                    edit.attrs.push((name, n(v * s)));
+                }
+            }
+            Some(())
+        };
+        match dom.tag(node)? {
+            "g" | "a" => {}
+            "rect" => {
+                scale(&["x", "width", "rx"], sx)?;
+                scale(&["y", "height", "ry"], sy)?;
+                // A corner radius given once stands for both.
+                match (num(node, "rx")?, num(node, "ry")?) {
+                    (Some(r), None) => edit.attrs.push(("ry", n(r * sy))),
+                    (None, Some(r)) => edit.attrs.push(("rx", n(r * sx))),
+                    _ => {}
+                }
+            }
+            "ellipse" | "circle" | "line" => {
+                scale(&["cx", "rx", "x1", "x2"], sx)?;
+                scale(&["cy", "ry", "y1", "y2"], sy)?;
+                if let Some(r) = num(node, "r")? {
+                    if (sx - sy).abs() <= 1e-9 {
+                        edit.attrs.push(("r", n(r * sx)));
+                    } else {
+                        edit.tag = Some("ellipse");
+                        edit.removed.push("r");
+                        edit.attrs.extend([("rx", n(r * sx)), ("ry", n(r * sy))]);
+                    }
+                }
+            }
+            "polygon" | "polyline" => {
+                let values: Vec<f64> = dom
+                    .get_attr(node, "points")?
+                    .split(|c: char| c == ',' || c.is_ascii_whitespace())
+                    .filter(|v| !v.is_empty())
+                    .map(|v| v.parse::<f64>().ok().filter(|v| v.is_finite()))
+                    .collect::<Option<_>>()?;
+                let points: Vec<String> = values
+                    .chunks(2)
+                    .map(|p| (p.len() == 2).then(|| format!("{},{}", n(p[0] * sx), n(p[1] * sy))))
+                    .collect::<Option<_>>()?;
+                edit.attrs.push(("points", points.join(" ")));
+            }
+            "path" => edit.attrs.push(("d", scaled_path(dom.get_attr(node, "d")?, (sx, sy))?)),
+            _ => return None,
+        }
+        edits.push(edit);
+    }
+    Some(edits)
+}
+
+/// Path data `d` scaled by `(sx, sy)`, in absolute `M`/`L`/`C`/`Q`/`Z`
+/// commands (`None` for invalid data).
+pub(super) fn scaled_path(d: &str, (sx, sy): (f64, f64)) -> Option<String> {
+    use svgtypes::SimplePathSegment as S;
+    let p = |x: f64, y: f64| format!("{} {}", n(x * sx), n(y * sy));
+    let mut out = vec![];
+    for segment in svgtypes::SimplifyingPathParser::from(d) {
+        out.push(match segment.ok()? {
+            S::MoveTo { x, y } => format!("M {}", p(x, y)),
+            S::LineTo { x, y } => format!("L {}", p(x, y)),
+            S::CurveTo { x1, y1, x2, y2, x, y } => format!("C {} {} {}", p(x1, y1), p(x2, y2), p(x, y)),
+            S::Quadratic { x1, y1, x, y } => format!("Q {} {}", p(x1, y1), p(x, y)),
+            S::ClosePath => "Z".to_owned(),
+        });
+    }
+    Some(out.join(" "))
 }
 
 /// The shape `insertNode`'s handler painted, appended to the node group
@@ -273,7 +411,12 @@ fn paint_shape(dom: &mut Dom, g: NodeId, config: &Value, id: &str, node: &Layout
             }
         }
         Painted::Rect { w, h, rx, dash, class } => {
-            let rect = dom.append_with(g, "rect", &[("class", class), ("style", styles)]);
+            let rect = dom.append_with(g, "rect", &[("class", class)]);
+            // `composite` writes `node.style ?? null`: flowchart vertices
+            // (no block preset) have none.
+            if !(class.contains("composite") && node.preset.is_none()) {
+                dom.attr(rect, "style", styles);
+            }
             if let Some(r) = rx {
                 dom.attrs(rect, &[("rx", &n(*r)), ("ry", &n(*r))]);
             }

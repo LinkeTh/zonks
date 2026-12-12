@@ -252,6 +252,63 @@ fn a_lone_outer_end_aligns_with_its_border_port() {
     }
 }
 
+/// An edge to a titled closed group itself ends on its top border, above the
+/// title band, so its lone dock takes the side's centre, not a place beside
+/// the title (jdi #53: `X --> C` into a composite state).
+#[test]
+fn an_edge_to_a_titled_group_docks_on_its_centre() {
+    // Edge 0 from node 0 to group 0 around nodes 1 to 3; with `inward`, edge
+    // 3 from the group to node 1 shares its top side.
+    let dock = |inward: bool| {
+        let mut g = MeasuredGraph::default();
+        let mut m = GroupMeasurement::new(0);
+        m.title = Some(Size::new(10.0, 21.0));
+        m.padding = Insets::uniform(8.0);
+        g.add_group(Group::new(0), m);
+        for id in 0..4u32 {
+            let mut n = Node::new(id);
+            n.parent = (id > 0).then_some(GroupId(0));
+            g.add_node(n, NodeMeasurement::new(id, 136.0, 37.0));
+        }
+        let mut measured = EdgeMeasurement::new(0);
+        measured.target_marker = Marker {
+            length: 5.5,
+            width: 12.0,
+            stacks: false,
+        };
+        g.add_edge(Edge::new(0, Endpoint::Node(NodeId(0)), Endpoint::Group(GroupId(0))), measured);
+        for (id, target) in [(1, 2), (2, 3)] {
+            g.add_edge(
+                Edge::new(id, Endpoint::Node(NodeId(1)), Endpoint::Node(NodeId(target))),
+                EdgeMeasurement::new(id),
+            );
+        }
+        if inward {
+            g.add_edge(
+                Edge::new(3, Endpoint::Group(GroupId(0)), Endpoint::Node(NodeId(1))),
+                EdgeMeasurement::new(3),
+            );
+        }
+        let options = LayoutOptions {
+            nested_groups: true,
+            ..Default::default()
+        };
+        let result = layout(LayoutRequest::new(&g, &options)).expect("a layout");
+        validate::scene(&g, &options, &result.scene).unwrap();
+        let group = result.scene.groups.iter().find(|g| g.id == GroupId(0)).unwrap();
+        let edge = result.scene.edges.iter().find(|e| e.id == EdgeId(0)).unwrap();
+        let at = *edge.points.last().unwrap();
+        assert!((at.y - group.bounds.y).abs() <= 1e-6, "docks at {at:?} off the top of {:?}", group.bounds);
+        (at.x, group.bounds, group.title_band(options.edge_clearance).unwrap())
+    };
+    let (x, bounds, _) = dock(false);
+    assert!((x - bounds.center().x).abs() <= 1e-6, "docks at {x} on {bounds:?}");
+    // An edge from the group to a member crosses the title band from the
+    // top border: the side keeps the title's hole.
+    let (x, _, band) = dock(true);
+    assert!(x <= band.x || x >= band.right(), "docks at {x} in the title band {band:?}");
+}
+
 /// The wide outside node is between the destinations of the two member
 /// links. Its link to the group can take the middle slot on their common
 /// face, even when the outside node's centre is beyond both inner docks.

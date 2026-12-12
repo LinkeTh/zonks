@@ -3,7 +3,7 @@
 use super::config::{ChartConfig, Theme};
 use super::{Drawable, RectElem, Shapes};
 use crate::output::dom::{Dom, NodeId, num};
-use anyhow::{Result, bail};
+use anyhow::Result;
 
 /// The bar data labels (`showDataLabel`).
 fn data_labels(
@@ -18,11 +18,12 @@ fn data_labels(
     let outside = chart.show_data_label_outside_bar;
     let mut items = vec![];
     for (i, r) in rects.iter().enumerate() {
-        // `labelData[i].toString()`: the first plot's values.
-        let Some(&value) = label_data.get(i) else {
-            bail!("XY chart bar labels without a first-plot value are not implemented");
-        };
-        if r.width > 0.0 && r.height > 0.0 {
+        // `labelData[i].toString()`: the first plot's values. Mermaid throws when the first plot has no value at `i`;
+        // such a bar is drawn without a label.
+        if let Some(&value) = label_data.get(i)
+            && r.width > 0.0
+            && r.height > 0.0
+        {
             items.push((r, num(value)));
         }
     }

@@ -33,7 +33,8 @@ pub(crate) fn supported(text: &str) -> bool {
 }
 
 /// The label of `text`'s formulas and text in `family` (`fonts`, its
-/// default style the label's font), `None` without a `$$` in it: a formula
+/// default style the label's font), `None` without a `$$…$$` pair in it
+/// (`hasKatex`; a lone `$$` is text): a formula
 /// alone centred in a box widened to `min_width`, otherwise one row of the
 /// text items (trimmed: the flex row drops the white space between items)
 /// with each formula an inline box, its middle on the text line's (lines
@@ -47,11 +48,8 @@ pub(crate) fn label(
     line_height: LineHeight,
     min_width: f64,
 ) -> Result<Option<(HtmlLayout, TextLabel)>> {
-    if !text.contains("$$") {
-        return Ok(None);
-    }
     let Some((prose, formulas)) = split(text) else {
-        anyhow::bail!("a lone `$$` in labels is not implemented");
+        return Ok(None);
     };
     let font = fonts(TextStyle::default())?;
     let size = font.size;
@@ -125,6 +123,7 @@ pub(crate) fn label(
         line_height,
         margin_top: 0.0,
         margin_bottom: 0.0,
+        padding: 0.0,
         paint: Paint::default(),
     };
     // `white-space: nowrap`: the row never wraps.

@@ -252,7 +252,7 @@ impl Docks {
         // Ends facing each other closer than their stubs reach: a grid
         // group's padding, or neighbours across the flow at a tight
         // `node_spacing` (a flat edge).
-        meet_facing_stubs(&mut ends);
+        meet_facing_stubs(&mut ends, c);
         part_facing_stubs(&mut ends, c);
         Self { ends }
     }
@@ -323,13 +323,15 @@ fn opposite_key(
     }
 }
 
-/// A segment whose two ends face each other on one line, closer than their
-/// stubs reach (a grid group's padding between a border and its member, or
-/// a flat edge between neighbours at a tight `node_spacing`):
-/// the shorter stub ends where the longer one does, so the route runs
-/// straight instead of turning back. The longer stub keeps its arrowhead's
-/// room; nothing changes when the shorter one would vanish.
-fn meet_facing_stubs(ends: &mut BTreeMap<(EdgeId, ScopeId, bool), End>) {
+/// A segment whose two ends face each other, closer along their stubs' axis
+/// than the stubs reach (a grid group's padding between a border and its
+/// member, or a flat edge between neighbours at a tight `node_spacing`):
+/// the shorter stub ends where the longer one does along that axis, so the
+/// route runs straight (or jogs across, where the ends' lines differ)
+/// instead of turning back over its own run. The longer stub keeps its
+/// arrowhead's room; nothing changes when the shorter one would vanish, or
+/// give up more than a clearance across a jog.
+fn meet_facing_stubs(ends: &mut BTreeMap<(EdgeId, ScopeId, bool), End>, c: f64) {
     // The axis-aligned direction from `a` to `b`, if it is one.
     let heading = |a: Point, b: Point| {
         let (dx, dy) = (b.x - a.x, b.y - a.y);
@@ -345,15 +347,18 @@ fn meet_facing_stubs(ends: &mut BTreeMap<(EdgeId, ScopeId, bool), End>) {
             continue;
         };
         let (a, b) = (a.dock, b.dock);
-        // Facing on one line: each stub points straight at the other end.
+        // Facing: the stubs point at each other along one axis, the other
+        // end ahead of each (its line may differ: a portal kept apart from
+        // its member's dock by the two sides' port bounds).
         let (Some(u), Some(v)) = (heading(a.point, a.stub), heading(b.point, b.stub)) else {
             continue;
         };
-        if heading(a.point, b.point) != Some(u) || heading(b.point, a.point) != Some(v) {
+        if (u.0 + v.0, u.1 + v.1) != (0, 0) {
             continue;
         }
+        let gap = (b.point.x - a.point.x) * f64::from(u.0) + (b.point.y - a.point.y) * f64::from(u.1);
         let (sa, sb) = (a.point.distance(a.stub), b.point.distance(b.stub));
-        if sa + sb <= a.point.distance(b.point) + EPSILON {
+        if gap <= EPSILON || sa + sb <= gap + EPSILON {
             continue;
         }
         let (short, own, base, long) = if sa <= sb {
@@ -361,8 +366,17 @@ fn meet_facing_stubs(ends: &mut BTreeMap<(EdgeId, ScopeId, bool), End>) {
         } else {
             (false, v, b.point, a.stub)
         };
-        if heading(base, long) == Some(own) {
-            ends.get_mut(&(edge, scope, short)).expect("both ends exist").dock.stub = long;
+        // The longer stub's reach, on the shorter one's line.
+        let tip = if own.0 != 0 {
+            Point::new(long.x, base.y)
+        } else {
+            Point::new(base.x, long.y)
+        };
+        // Across a jog the shorter stub ends in a corner: it gives up at
+        // most a clearance, so its own arrowhead keeps its room.
+        let jog = tip.distance(long) > EPSILON;
+        if heading(base, tip) == Some(own) && (!jog || base.distance(tip) + c >= sa.min(sb) - EPSILON) {
+            ends.get_mut(&(edge, scope, short)).expect("both ends exist").dock.stub = tip;
         }
     }
 }
@@ -388,7 +402,12 @@ fn part_facing_stubs(ends: &mut BTreeMap<(EdgeId, ScopeId, bool), End>, c: f64) 
             }
         })
         .collect();
-    lines.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)).then(a.2.total_cmp(&b.2)).then(a.3.total_cmp(&b.3)));
+    // A line is equal within `EPSILON` (docks on one line may differ in the
+    // last bits): its ends sort by place even where those bits disagree.
+    lines.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)).then(a.2.total_cmp(&b.2)));
+    for line in lines.chunk_by_mut(|a, b| (a.0, a.1) == (b.0, b.1) && (a.2 - b.2).abs() <= EPSILON) {
+        line.sort_by(|a, b| a.3.total_cmp(&b.3));
+    }
     for pair in lines.windows(2) {
         let (a, b) = (pair[0], pair[1]);
         if (a.0, a.1) != (b.0, b.1) || (a.2 - b.2).abs() > EPSILON || a.4.0 == b.4.0 {

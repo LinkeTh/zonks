@@ -35,7 +35,7 @@ use serde_json::Value;
 #[cfg(test)]
 pub(crate) use edges::{marker_id, marker_offset};
 pub(crate) use labels::{append_html_label, append_svg_text_lines, node_label_text_style, svg_text_lines};
-pub(crate) use nodes::{color_slot, paint_node};
+pub(crate) use nodes::{color_slot, grown_scale, paint_node};
 
 /// Everything painting reads.
 pub(crate) struct Painting<'a> {

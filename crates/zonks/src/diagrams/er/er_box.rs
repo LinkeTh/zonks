@@ -140,7 +140,11 @@ impl Measure<'_> {
             let plain = self.markdown_text_content(&text)?.replace("&lt;", "<").replace("&gt;", ">");
             // Measured (`getBoundingClientRect`) like a paragraph of the
             // same text.
-            let measured = plain.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+            let mut measured = plain.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+            if crate::math::row::split(&measured).is_some() {
+                // Text content is never KaTeX: `$` as a reference.
+                measured = measured.replace('$', "&#36;");
+            }
             ensure!(
                 !plain.contains(['\n', '\r', '\u{fb02}', '\u{b6}'])
                     && !plain.contains("\\n")
@@ -174,8 +178,10 @@ impl Measure<'_> {
         })
     }
 
-    /// `erBox(parent, node)` with HTML labels.
-    pub(crate) fn er_box(&self, node: &LayoutNode) -> Result<MeasuredNode> {
+    /// `erBox(parent, node)` with HTML labels, `grow` larger than its text
+    /// needs: the extra width shared by the columns, the extra height by the
+    /// rows. A box of only its name is a rectangle the painter grows.
+    pub(crate) fn er_box(&self, node: &LayoutNode, grow: (f64, f64)) -> Result<MeasuredNode> {
         let entity = node.er_box.as_ref().context("ER entity data")?;
         let label = if entity.alias.is_empty() {
             node.label.clone()
@@ -245,10 +251,27 @@ impl Measure<'_> {
                 max_comment += difference / sections;
             }
         }
+        let spread = grow.0 / sections;
+        max_type += spread;
+        max_name += spread;
+        if keys_present {
+            max_keys += spread;
+        }
+        if comment_present {
+            max_comment += spread;
+        }
         let max_width = max_type + max_name + max_keys + max_comment;
+        // Each row takes its share of the extra height, its cells centred in it.
+        let extra = grow.1 / rows.len().max(1) as f64;
+        for (i, row) in rows.iter_mut().enumerate() {
+            *row = (row.0 + extra * i as f64, row.1 + extra);
+        }
+        for (i, c) in cells.iter_mut().enumerate() {
+            c.y += extra * ((i / 4) as f64 + 0.5);
+        }
         let rows_height: f64 = rows.iter().map(|r| r.1).sum();
-        let w = (shape_box.w + padding * 2.0).max(max_width);
-        let h = rows_height + name_height;
+        let w = (shape_box.w + padding * 2.0 + grow.0).max(max_width);
+        let h = rows_height + name_height + if rows.is_empty() { grow.1 } else { 0.0 };
         let (x, y) = (-w / 2.0, -h / 2.0);
         for c in &mut cells {
             let column = match c.class {

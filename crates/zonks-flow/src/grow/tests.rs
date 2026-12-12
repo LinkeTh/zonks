@@ -137,12 +137,17 @@ fn point_like_junctions_keep_their_size_and_merge() {
 }
 
 #[test]
-fn grid_placement_keeps_the_measured_sizes() {
-    let g = graph(&[(40.0, 30.0, Shape::Rectangle), (40.0, 30.0, Shape::Rectangle)], &[(0, 1); 20]);
+fn grid_placement_grows_all_but_fixed_sizes() {
+    let mut g = graph(&[(40.0, 30.0, Shape::Rectangle), (40.0, 30.0, Shape::Rectangle)], &[(0, 1); 20]);
     let options = LayoutOptions {
         placement: Placement::Grid,
         ..LayoutOptions::default()
     };
+    assert!(grow(&g, &options).is_some());
+    // Architecture diagrams measure their nodes so.
+    for n in &mut g.nodes {
+        n.fixed_size = true;
+    }
     assert!(grow(&g, &options).is_none());
 }
 

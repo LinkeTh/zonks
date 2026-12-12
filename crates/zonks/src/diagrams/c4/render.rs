@@ -60,13 +60,15 @@ impl Conf {
         let c4 = &cfg["c4"];
         // A value of the wrong type falls back to its default.
         let number = |k: &str| crate::config::number_or_default(c4.get(k), &format!("c4.{k}"));
+        // A negative size or margin draws as in Mermaid (degenerate shapes).
+        let size = |k: &str| crate::config::warn_negative(number(k), &format!("c4.{k}"), "it is used as given, as in Mermaid");
         let default = |k: &str| crate::config::default_value(&format!("c4.{k}")).unwrap_or(&Value::Null);
         let font = |prefix: &str| -> Font {
             let family = format!("{prefix}FontFamily");
             let weight = format!("{prefix}FontWeight");
             Font {
                 family: c4[&family].as_str().or(default(&family).as_str()).unwrap_or_default().to_owned(),
-                size: number(&format!("{prefix}FontSize")),
+                size: size(&format!("{prefix}FontSize")),
                 weight: js_string(&c4[&weight]).or_else(|| js_string(default(&weight))).unwrap_or_default(),
             }
         };
@@ -86,11 +88,11 @@ impl Conf {
             message.weight = weight;
         }
         Ok(Self {
-            diagram_margin_x: number("diagramMarginX"),
-            diagram_margin_y: number("diagramMarginY"),
-            shape_margin: number("c4ShapeMargin"),
-            shape_padding: number("c4ShapePadding"),
-            width: number("width"),
+            diagram_margin_x: size("diagramMarginX"),
+            diagram_margin_y: size("diagramMarginY"),
+            shape_margin: size("c4ShapeMargin"),
+            shape_padding: size("c4ShapePadding"),
+            width: size("width"),
             next_line_padding_x: number("nextLinePaddingX"),
             wrap: c4["wrap"].as_bool().unwrap_or(false),
             use_max_width: crate::config::js::truthy(&c4["useMaxWidth"]),

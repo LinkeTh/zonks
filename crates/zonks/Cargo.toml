@@ -36,6 +36,7 @@ formel = { version = "0.4", default-features = false }
 katex = { workspace = true }
 regex = "1"
 unicode-linebreak = "0.1"
+unicode-bidi = "0.3"
 roxmltree = { workspace = true }
 rustc-hash = { workspace = true }
 

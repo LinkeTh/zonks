@@ -127,12 +127,22 @@ fn iconify_json_sets_become_pack_data() {
     assert_eq!((data.prefix.as_str(), data.width, data.height), ("test-icons", 24, 16));
     assert_eq!(data.icons["b"].height, Some(12));
     assert_eq!((data.icons["c"].width, data.icons["c"].height), (Some(6), Some(12)));
+    // Offsets (`left`, `top`) default from the set; an icon's own and then
+    // an alias's override them, as Iconify merges them.
+    let mut offset = set.clone();
+    offset["top"] = json!(-1);
+    offset["icons"]["a"]["left"] = json!(-2);
+    offset["aliases"]["c"]["top"] = json!(3);
+    let data = IconPackData::from_iconify_json(&offset.to_string()).unwrap();
+    assert_eq!(data.view_box(&data.icons["a"]), (-2, -1, 24, 12));
+    assert_eq!(data.view_box(&data.icons["b"]), (-2, -1, 24, 12));
+    assert_eq!(data.view_box(&data.icons["c"]), (-2, 3, 6, 12));
     for (change, reason) in [
         (json!({"aliases": {"b": {"parent": "a", "rotate": 1}}}), "rotate"),
         (json!({"aliases": {"b": {"parent": "x"}}}), "no known parent"),
         (json!({"aliases": {"b": {"parent": "b"}}}), "does not reach"),
         (json!({"icons": {"a": {"body": "x", "hFlip": true}}}), "hFlip"),
-        (json!({"left": 2}), "left"),
+        (json!({"left": 0.5}), "whole number"),
         (json!({"loader": "x"}), "\"loader\""),
         (json!({"width": 1.5}), "whole number"),
         (json!({"prefix": null}), "needs a prefix"),

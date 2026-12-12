@@ -43,7 +43,7 @@ fn layout_data_matches_mermaid() {
             total += 1;
             let expected = decode(&serde_json::from_str(expected.as_str().unwrap()).unwrap());
             let result = match super::super::parse(&input, &map) {
-                Err(super::super::Failure::Unsupported(e) | super::super::Failure::Limit(e)) => Err(format!("unsupported {e}")),
+                Err(super::super::Failure::Limit(e)) => Err(format!("unsupported {e}")),
                 Err(super::super::Failure::Error(e)) => Err(format!("error: {e}")),
                 Ok(model) => data(&model, &config).map(|d| decode(&d.to_json())),
             };

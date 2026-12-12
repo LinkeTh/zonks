@@ -318,3 +318,88 @@ fn a_turned_label_wider_than_its_column_keeps_its_edge_straight() {
     // Six lines turned are wider than the column: the frame makes room beside it.
     assert_eq!(path.attribute("d").unwrap().matches('L').count(), 1, "{svg}");
 }
+
+#[test]
+fn code_span_titles_render_as_empty_lines() {
+    // `markdownToLines` drops code spans: a title of one is an outer tspan
+    // without words, which adds nothing to the service's box.
+    let (svg, inspection) = crate::inspect::capture(|| {
+        crate::render(
+            "architecture-beta\ngroup g(cloud)[`x`]\nservice a(database)[`plain`] in g\nservice b(server)[\"`a`\"] in g\nservice c(disk) in g\nservice d(disk)[\"a<br/>`b`<br/>c\"]\na:R -- L:b\nb:R -- L:c\nc:R -- L:d\n",
+            "arch",
+        )
+        .unwrap()
+    });
+    let xml = roxmltree::Document::parse(&svg).unwrap();
+    let rows = |id: &str| -> Vec<(String, usize)> {
+        let service = xml.descendants().find(|e| e.attribute("id") == Some(id)).unwrap();
+        service
+            .descendants()
+            .filter(|e| e.attribute("class") == Some("text-outer-tspan row"))
+            .map(|e| (e.attribute("y").unwrap().to_owned(), e.children().filter(|c| c.is_element()).count()))
+            .collect()
+    };
+    assert_eq!(rows("arch-service-a"), [("-0.1em".to_owned(), 0)]);
+    assert_eq!(rows("arch-service-b"), [("-0.1em".to_owned(), 0)]);
+    // An empty line between two keeps its index.
+    assert_eq!(
+        rows("arch-service-d"),
+        [("-0.1em".to_owned(), 1), ("1em".to_owned(), 0), ("2.1em".to_owned(), 1)]
+    );
+    let nodes = &inspection.layouts[0].nodes;
+    let size = |id: &str| {
+        let n = nodes.iter().find(|n| n.id == id).unwrap();
+        (n.width, n.height)
+    };
+    assert_eq!(size("a"), size("c"));
+    assert_eq!(size("b"), size("c"));
+}
+
+#[test]
+fn edge_labels_sit_where_draw_edges_puts_them() {
+    let at = |sides: &str| {
+        let svg = crate::render(&format!("architecture-beta\n  service a\n  service b\n  a:{sides}\n"), "arch").unwrap();
+        let xml = roxmltree::Document::parse(&svg).unwrap();
+        let path = xml.descendants().find(|e| e.attribute("id") == Some("arch-L_a_b_0")).unwrap();
+        let points: Vec<(f64, f64)> = path
+            .attribute("d")
+            .unwrap()
+            .split(['M', 'L'])
+            .filter_map(|p| p.trim().split_once(','))
+            .map(|(x, y)| (x.parse().unwrap(), y.parse().unwrap()))
+            .collect();
+        let tf = xml
+            .descendants()
+            .find(|e| e.attribute("data-id").is_some())
+            .unwrap()
+            .attribute("transform")
+            .unwrap();
+        let (x, y) = tf["translate(".len()..tf.find(')').unwrap()].split_once(", ").unwrap();
+        (points, (x.parse::<f64>().unwrap(), y.parse::<f64>().unwrap()))
+    };
+    // `translate(midX, midY)` on a straight edge.
+    let (points, (x, y)) = at("R -[x]- L:b");
+    let (a, b) = (points[0], points[points.len() - 1]);
+    assert!((x - (a.0 + b.0) / 2.0).abs() < 1e-6 && (y - a.1).abs() < 1e-6, "{points:?} {x},{y}");
+    // A mixed-side label sits inside its corner, towards both legs.
+    let (points, (x, y)) = at("B -[x]- L:b");
+    let corner = points[points.len() - 2];
+    assert!(x > corner.0 && y < corner.1, "{points:?} {x},{y}");
+}
+
+/// An `iconText` word wider than the icon starts at the flex item's left
+/// edge and is clipped there (`overflow: hidden`); fitting text needs no
+/// clip.
+#[test]
+fn wide_icon_text_words_are_clipped() {
+    let svg = crate::render("architecture-beta\nservice a \"Supercalifragilistic short\"[A]\n", "arch").unwrap();
+    assert!(
+        svg.contains(
+            "<clipPath id=\"arch-icon-text-clip-0\"><rect width=\"78\" height=\"80\"></rect></clipPath><g clip-path=\"url(#arch-icon-text-clip-0)\">"
+        ),
+        "{svg}"
+    );
+    assert!(svg.contains("<tspan x=\"0\" y=\"36\">Supercalifragilistic</tspan>"), "{svg}");
+    let svg = crate::render("architecture-beta\nservice a \"Short\"[A]\n", "arch").unwrap();
+    assert!(!svg.contains("clipPath"), "{svg}");
+}

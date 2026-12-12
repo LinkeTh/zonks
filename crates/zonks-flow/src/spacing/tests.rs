@@ -181,8 +181,10 @@ fn a_loop_label_clears_a_connector_arrowhead_of_its_side() {
         &BTreeMap::new(),
     );
     assert_eq!(r.loops.side(EdgeId(4)), Some(Side::Bottom));
-    assert_eq!(get(r.arrowheads[0], Side::Bottom), 12.0);
-    assert_eq!(get(r.terminals[0], Side::Bottom), 12.0 + 20.0 + 5.0 * 8.0);
+    // Past the arrowhead, a lane for the departure and one for the loop's
+    // return turn between the stubs and the label.
+    assert_eq!(get(r.arrowheads[0], Side::Bottom), 12.0 + 2.0 * 8.0);
+    assert_eq!(get(r.terminals[0], Side::Bottom), 12.0 + 2.0 * 8.0 + 20.0 + 5.0 * 8.0);
 }
 #[test]
 fn a_third_labeled_loop_takes_an_unused_flow_side() {

@@ -6,19 +6,42 @@ use super::markdown::{
     svg_markdown_lines,
 };
 use super::{HtmlMarkup, LabelBox, Measure, Rect};
-use crate::output::svg_text::TextLabel;
+use crate::output::svg_text::{Paint, TextLabel};
 use crate::text::fonts::Font;
-use crate::text::measure::{HtmlLayout, LineHeight, TextStyle, html_blocks_text, html_text_label};
+use crate::text::measure::{HtmlBlock, HtmlLayout, HtmlLine, LineHeight, TextStyle, html_blocks_text, html_text_label};
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 
 impl Measure<'_> {
     /// A label holding `$$…$$` formulas (`math::row::label`), centred in
-    /// a box widened to `min_width`.
+    /// a box widened to `min_width`; with markup or entities beside them
+    /// (outside `math::row`'s subset) its raw text, one row like the formula row.
     fn math_label(&self, text: &str, base: TextStyle, fonts: &dyn Fn(TextStyle) -> Result<Font>, min_width: f64) -> Result<Option<LabelBox>> {
         let family = self.config["themeVariables"]["fontFamily"]
             .as_str()
             .context("themeVariables.fontFamily")?;
+        if crate::math::row::split(text).is_some() && !crate::math::row::supported(text) {
+            crate::engine::warn(
+                crate::engine::WarningKind::UnsupportedMarkup,
+                "labels draw KaTeX (`$$…$$`) with markup beside it as their raw text",
+            );
+            let run = text.split_ascii_whitespace().collect::<Vec<_>>().join(" ");
+            let block = HtmlBlock {
+                lines: vec![HtmlLine {
+                    runs: vec![(run, base)],
+                    paints: vec![Paint::default()],
+                }],
+                line_height: LineHeight::Inherited,
+                margin_top: 0.0,
+                margin_bottom: 0.0,
+                padding: 0.0,
+                paint: Paint::default(),
+            };
+            let (measured, lines) = html_blocks_text(self.fonts, fonts, &[block], f64::INFINITY, min_width)?;
+            let label = html_text_label(self.fonts, fonts, lines, measured, family)?;
+            let (w, h, layout) = measured;
+            return Ok(Some(html_box(w, h, layout, crate::svg::escape(text), label)));
+        }
         let label = crate::math::row::label(self.fonts, fonts, family, text, base, LineHeight::Inherited, min_width)?;
         Ok(label.map(|(layout, label)| html_box(label.width, label.height, layout, crate::svg::escape(text), label)))
     }
@@ -40,10 +63,14 @@ impl Measure<'_> {
     /// `replaceIconSubstring`, then `addHtmlSpan`'s `sanitizeText` and
     /// `innerHTML` parsing.
     pub(crate) fn markdown_text_content(&self, text: &str) -> Result<String> {
-        ensure!(!text.contains("$$"), "KaTeX labels are not implemented");
         let html = decode_entities(&markdown_to_html(text, self.config)?);
         let html = replace_icons(&html);
-        ensure!(!html.contains("$$"), "KaTeX labels are not implemented");
+        if crate::math::row::split(&html).is_some() {
+            crate::engine::warn(
+                crate::engine::WarningKind::UnsupportedMarkup,
+                "text content with KaTeX (`$$…$$`) keeps the formula's raw text",
+            );
+        }
         let sanitized = crate::text::sanitize::sanitize_text(&html, self.config).map_err(anyhow::Error::msg)?;
         let tree = crate::text::html_tree::Tree::parse_fragment(&sanitized, "span");
         Ok(tree.text_content(tree.fragment_root()))
@@ -60,6 +87,23 @@ impl Measure<'_> {
         min_width: f64,
         base: TextStyle,
         size: Option<f64>,
+    ) -> Result<LabelBox> {
+        self.create_padded_text(text, markdown, html, width, min_width, base, size, 0.0)
+    }
+
+    /// [`Self::create_styled_text`] with each HTML paragraph padded
+    /// vertically by `paragraph_padding` (`html_lines`).
+    #[expect(clippy::too_many_arguments)]
+    pub(crate) fn create_padded_text(
+        &self,
+        text: &str,
+        markdown: bool,
+        html: bool,
+        width: f64,
+        min_width: f64,
+        base: TextStyle,
+        size: Option<f64>,
+        paragraph_padding: f64,
     ) -> Result<LabelBox> {
         let mut font = self.label_font()?;
         ensure!(!base.italic || html, "italic SVG labels are not implemented");
@@ -96,7 +140,7 @@ impl Measure<'_> {
             } else {
                 non_markdown_to_html(text)
             };
-            let (inner, blocks) = html_lines(&html, self.config, self.icons, base, self.stylesheet, font.size)?;
+            let (inner, blocks) = html_lines(&html, self.config, self.icons, base, self.stylesheet, font.size, paragraph_padding)?;
             let (measured, text) = html_blocks_text(self.fonts, &fonts, &blocks, width, min_width)?;
             let (w, h, layout) = measured;
             let family = self.config["themeVariables"]["fontFamily"]
@@ -145,7 +189,12 @@ impl Measure<'_> {
         let size = font.size;
         let mut union: Option<(Rect, Rect)> = None;
         for (i, line) in lines.iter().enumerate() {
-            ensure!(!line.is_empty(), "empty SVG label lines are not implemented");
+            // An empty line (e.g. a lone code span, which `markdownToLines`
+            // drops) is an outer tspan without glyphs: it takes its line
+            // index but adds nothing to the `<text>`'s `getBBox()`.
+            if line.is_empty() {
+                continue;
+            }
             let runs = line
                 .iter()
                 .enumerate()
@@ -168,7 +217,8 @@ impl Measure<'_> {
                 Some((m, s)) => (crate::svg::path::union(m, middle), crate::svg::path::union(s, left)),
             });
         }
-        let (b, left) = union.context("empty SVG label")?;
+        // A `<text>` without glyphs: `getBBox()` is the empty box at its origin.
+        let (b, left) = union.unwrap_or_default();
         // `withMinWidth` widens the measured box (not the `<text>`, whose
         // `getBBox()` stays `svg_box`) around its centre; see
         // `label_origin`.

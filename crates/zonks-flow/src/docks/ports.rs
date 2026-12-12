@@ -71,8 +71,12 @@ impl PortAxis {
     }
     pub fn to_real(self, fraction: f64) -> f64 {
         let v = fraction * self.virtual_length();
+        // A place on the hole's near edge stays there, however it rounds
+        // (a uniformly scaled side keeps it on the same side of the title);
+        // the far edge lies `EPSILON` past it (`top`), far beyond rounding.
+        let rounding = 64.0 * f64::EPSILON * self.length.max(1.0);
         let u = match self.hole {
-            Some((a, b)) if v > a => v + (b - a),
+            Some((a, b)) if v > a + rounding => v + (b - a),
             _ => v,
         };
         u / self.length
