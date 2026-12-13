@@ -122,29 +122,23 @@ fn svg_lines_follow_mermaids_line_splitting() {
     );
     // marked 16: a `**` closer before a letter or digit is right-flanking;
     // after punctuation it must precede white space or punctuation.
-    assert_eq!(markdown_to_html("&lt;**1**1", &Value::Null).unwrap(), "<p>&lt;<strong>1</strong>1</p>");
-    assert_eq!(markdown_to_html("a **b**c", &Value::Null).unwrap(), "<p>a <strong>b</strong>c</p>");
-    assert_eq!(markdown_to_html("**b.**c", &Value::Null).unwrap(), "<p>**b.**c</p>");
+    assert_eq!(markdown_to_html("&lt;**1**1", true).unwrap(), "<p>&lt;<strong>1</strong>1</p>");
+    assert_eq!(markdown_to_html("a **b**c", true).unwrap(), "<p>a <strong>b</strong>c</p>");
+    assert_eq!(markdown_to_html("**b.**c", true).unwrap(), "<p>**b.**c</p>");
     // A list is output as its raw text.
-    assert_eq!(markdown_to_html("1.", &Value::Null).unwrap(), "1.");
+    assert_eq!(markdown_to_html("1.", true).unwrap(), "1.");
     // A single indented paragraph too, with or without auto wrap.
-    assert_eq!(markdown_to_html("  Hi", &Value::Null).unwrap(), "<p>  Hi</p>");
-    assert_eq!(
-        markdown_to_html("  Hi", &serde_json::json!({"markdownAutoWrap": false})).unwrap(),
-        "<p>&nbsp;&nbsp;Hi</p>"
-    );
+    assert_eq!(markdown_to_html("  Hi", true).unwrap(), "<p>  Hi</p>");
+    assert_eq!(markdown_to_html("  Hi", false).unwrap(), "<p>&nbsp;&nbsp;Hi</p>");
     // Paragraphs keep the indentation of their first line as text.
     assert_eq!(
-        markdown_to_html("a *b*\n  c\n\n  d e", &Value::Null).unwrap(),
+        markdown_to_html("a *b*\n  c\n\n  d e", true).unwrap(),
         "<p>a <em>b</em><br/>c</p><p>  d e</p>"
     );
     // Intraword `_` and shortcut references without definitions are
     // literal (marked 16).
-    assert_eq!(
-        markdown_to_html("**a_b** [c, d]", &Value::Null).unwrap(),
-        "<p><strong>a_b</strong> [c, d]</p>"
-    );
-    assert_eq!(markdown_to_html("- x", &Value::Null).unwrap(), "- x");
+    assert_eq!(markdown_to_html("**a_b** [c, d]", true).unwrap(), "<p><strong>a_b</strong> [c, d]</p>");
+    assert_eq!(markdown_to_html("- x", true).unwrap(), "- x");
     // A list's raw text is one word.
     assert_eq!(words(&svg_markdown_lines("- x").unwrap()), [vec![("- x".into(), false, false)]]);
     assert_eq!(decode_html_entities("&amp;lt; &quot; &gt;"), "&lt; &quot; >");
@@ -276,71 +270,50 @@ fn rejects_inputs_outside_the_measured_subset() {
     // Runs of one style merge.
     assert_eq!(weights(bold), [700, 900]);
     // Expectations from marked 16.3.0 with Mermaid's markdownToHTML.
-    let no_wrap = serde_json::json!({"markdownAutoWrap": false});
     // Backslash escapes of inert punctuation are literal; placeholders
     // never collide with the text, lists keep their raw text, and
     // underscore thematic breaks are block structure.
-    assert_eq!(markdown_to_html("\\+String name", &config).unwrap(), "<p>+String name</p>");
-    assert_eq!(markdown_to_html("int[] id", &config).unwrap(), "<p>int[] id</p>");
-    assert_eq!(markdown_to_html("a _ b", &config).unwrap(), "<p>a _ b</p>");
+    assert_eq!(markdown_to_html("\\+String name", true).unwrap(), "<p>+String name</p>");
+    assert_eq!(markdown_to_html("int[] id", true).unwrap(), "<p>int[] id</p>");
+    assert_eq!(markdown_to_html("a _ b", true).unwrap(), "<p>a _ b</p>");
     // Tokens other than paragraphs, text and emphasis are raw text.
-    assert_eq!(markdown_to_html("- \\+x", &config).unwrap(), "- \\+x");
-    assert_eq!(markdown_to_html("___", &config).unwrap(), "___");
-    assert_eq!(markdown_to_html("# a", &config).unwrap(), "# a");
-    assert_eq!(markdown_to_html("~a~", &config).unwrap(), "<p>~a~</p>");
-    assert_eq!(markdown_to_html("a `c` [l](u)", &config).unwrap(), "<p>a `c` [l](u)</p>");
-    assert_eq!(markdown_to_html("#int a", &config).unwrap(), "<p>#int a</p>");
-    assert_eq!(markdown_to_html("**bold**", &config).unwrap(), "<p><strong>bold</strong></p>");
-    assert_eq!(markdown_to_html("**bold**", &no_wrap).unwrap(), "<p><strong>bold</strong></p>");
+    assert_eq!(markdown_to_html("- \\+x", true).unwrap(), "- \\+x");
+    assert_eq!(markdown_to_html("___", true).unwrap(), "___");
+    assert_eq!(markdown_to_html("# a", true).unwrap(), "# a");
+    assert_eq!(markdown_to_html("~a~", true).unwrap(), "<p>~a~</p>");
+    assert_eq!(markdown_to_html("a `c` [l](u)", true).unwrap(), "<p>a `c` [l](u)</p>");
+    assert_eq!(markdown_to_html("#int a", true).unwrap(), "<p>#int a</p>");
+    assert_eq!(markdown_to_html("**bold**", true).unwrap(), "<p><strong>bold</strong></p>");
+    assert_eq!(markdown_to_html("**bold**", false).unwrap(), "<p><strong>bold</strong></p>");
     assert_eq!(
-        markdown_to_html("The **cat**\n  in the hat", &config).unwrap(),
+        markdown_to_html("The **cat**\n  in the hat", true).unwrap(),
         "<p>The <strong>cat</strong><br/>in the hat</p>"
     );
     assert_eq!(
-        markdown_to_html("The **cat**\n  in the hat", &no_wrap).unwrap(),
+        markdown_to_html("The **cat**\n  in the hat", false).unwrap(),
         "<p>The&nbsp;<strong>cat</strong><br/>in&nbsp;the&nbsp;hat</p>"
     );
-    assert_eq!(markdown_to_html("A *b* c", &config).unwrap(), "<p>A <em>b</em> c</p>");
-    assert_eq!(markdown_to_html("A *b* c", &no_wrap).unwrap(), "<p>A&nbsp;<em>b</em>&nbsp;c</p>");
+    assert_eq!(markdown_to_html("A *b* c", true).unwrap(), "<p>A <em>b</em> c</p>");
+    assert_eq!(markdown_to_html("A *b* c", false).unwrap(), "<p>A&nbsp;<em>b</em>&nbsp;c</p>");
     assert_eq!(
-        markdown_to_html("First line<br/>Second line", &config).unwrap(),
+        markdown_to_html("First line<br/>Second line", true).unwrap(),
         "<p>First line<br/>Second line</p>"
     );
     assert_eq!(
-        markdown_to_html("First line<br/>Second line", &no_wrap).unwrap(),
+        markdown_to_html("First line<br/>Second line", false).unwrap(),
         "<p>First&nbsp;line<br/>Second&nbsp;line</p>"
     );
-    assert_eq!(markdown_to_html("x-y (1).", &config).unwrap(), "<p>x-y (1).</p>");
-    assert_eq!(markdown_to_html("x-y (1).", &no_wrap).unwrap(), "<p>x-y&nbsp;(1).</p>");
-    assert_eq!(markdown_to_html("a &lt; b", &config).unwrap(), "<p>a &lt; b</p>");
-    assert_eq!(markdown_to_html("a &lt; b", &no_wrap).unwrap(), "<p>a&nbsp;&lt;&nbsp;b</p>");
+    assert_eq!(markdown_to_html("x-y (1).", true).unwrap(), "<p>x-y (1).</p>");
+    assert_eq!(markdown_to_html("x-y (1).", false).unwrap(), "<p>x-y&nbsp;(1).</p>");
+    assert_eq!(markdown_to_html("a &lt; b", true).unwrap(), "<p>a &lt; b</p>");
+    assert_eq!(markdown_to_html("a &lt; b", false).unwrap(), "<p>a&nbsp;&lt;&nbsp;b</p>");
     assert_eq!(
-        markdown_to_html("One two **three** four *five* six", &config).unwrap(),
+        markdown_to_html("One two **three** four *five* six", true).unwrap(),
         "<p>One two <strong>three</strong> four <em>five</em> six</p>"
     );
     assert_eq!(
-        markdown_to_html("One two **three** four *five* six", &no_wrap).unwrap(),
+        markdown_to_html("One two **three** four *five* six", false).unwrap(),
         "<p>One&nbsp;two&nbsp;<strong>three</strong>&nbsp;four&nbsp;<em>five</em>&nbsp;six</p>"
     );
-    assert_eq!(markdown_to_html("plain text", &config).unwrap(), "<p>plain text</p>");
-}
-
-#[test]
-fn a_derived_configuration_is_built_once_per_base_and_key() {
-    use std::rc::Rc;
-    let base = serde_json::json!({"a": 1});
-    let cache = DerivedConfigs::default();
-    let set = |v: i64| move |c: &mut Value| c["a"] = Value::from(v);
-    let first = derived_config(&base, Some(&cache), "two".to_owned(), set(2));
-    // Found again: the change does not run a second time.
-    let again = derived_config(&base, Some(&cache), "two".to_owned(), |_| panic!("built twice"));
-    assert!(Rc::ptr_eq(&first, &again) && first["a"] == 2);
-    // Another key, and the same key over another base (a derived one), build their own.
-    assert_eq!(derived_config(&base, Some(&cache), "three".to_owned(), set(3))["a"], 3);
-    let nested = derived_config(&first, Some(&cache), "two".to_owned(), set(4));
-    assert!(!Rc::ptr_eq(&first, &nested) && nested["a"] == 4);
-    assert_eq!(cache.borrow().len(), 3);
-    // Without a cache every use builds.
-    let fresh = derived_config(&base, None, "two".to_owned(), set(2));
-    assert!(!Rc::ptr_eq(&first, &fresh) && fresh == first);
+    assert_eq!(markdown_to_html("plain text", true).unwrap(), "<p>plain text</p>");
 }

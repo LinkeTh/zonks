@@ -74,7 +74,7 @@ pub(crate) fn render_front(
     config: &RenderConfig,
     fonts: &crate::fonts::RenderFonts,
     icons: &crate::engine::IconPacks,
-) -> Result<String> {
+) -> Result<crate::output::Rendered> {
     render_front_dom(front, id, config, fonts, icons).map(super::paint::document)
 }
 
@@ -105,14 +105,13 @@ pub(crate) fn render_front_dom(
         Some(defs) => config.resolved.stylesheet_with(id, defs),
         None => config.stylesheet(id),
     }?;
-    let derived = Default::default();
     let measure = Measure {
         config: cfg,
         fonts: book,
         icons,
         merged_svg: false,
         stylesheet: Some(&stylesheet),
-        derived: Some(&derived),
+        overrides: Default::default(),
     };
     // The title's box, at the baseline `insertTitle` puts it on.
     let title_box = if front.title.is_empty() {

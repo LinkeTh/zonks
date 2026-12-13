@@ -153,7 +153,12 @@ impl Conf {
     }
 }
 
-pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfig, fonts: &crate::fonts::RenderFonts) -> Result<String> {
+pub(crate) fn render(
+    source: &str,
+    id: &str,
+    config: &crate::config::RenderConfig,
+    fonts: &crate::fonts::RenderFonts,
+) -> Result<crate::output::Rendered> {
     let cfg = &config.resolved.config;
     let db = parser::parse_db_with(&*config.code_for(source)?, cfg)?;
     let (nodes, links) = graph(db)?;

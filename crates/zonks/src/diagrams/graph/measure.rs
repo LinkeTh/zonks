@@ -39,41 +39,46 @@ pub(crate) struct Measure<'a> {
     /// The diagram's stylesheet, when label `class` and `id` attributes may
     /// be checked against it (`None` rejects them).
     pub(crate) stylesheet: Option<&'a str>,
-    /// The render's configurations derived from `config` for a node's own
-    /// font (`derived_config`), kept so that each is built once per render
-    /// and not once per node; `None` builds one per use. A measurer built
-    /// over a temporary `config` must set this to `None`: the cache keys a
-    /// base by its address, which a temporary's successor may reuse.
-    pub(crate) derived: Option<&'a DerivedConfigs>,
+    /// Values read in place of the configuration's: a node's own label font.
+    pub(crate) overrides: Overrides<'a>,
 }
 
-/// A render's derived configurations, by what they were derived from and for.
-pub(crate) type DerivedConfigs = std::cell::RefCell<Vec<((usize, String), std::rc::Rc<Value>)>>;
+/// What a measurer reads in place of its configuration, without a copy
+/// of it: a label's own font, and `createText` called without its
+/// configuration argument.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Overrides<'a> {
+    /// In place of `themeVariables.fontFamily`.
+    pub(crate) font_family: Option<&'a str>,
+    /// In place of `themeVariables.fontSize`.
+    pub(crate) font_size: Option<&'a str>,
+    /// `markdownAutoWrap` at its default (the configuration's is not read).
+    pub(crate) default_markdown_auto_wrap: bool,
+}
 
 impl Measure<'_> {
-    /// `config` with `change` applied, built once per `key` where the
-    /// render keeps them (`derived`).
-    pub(crate) fn derived_config(&self, key: String, change: impl FnOnce(&mut Value)) -> std::rc::Rc<Value> {
-        derived_config(self.config, self.derived, key, change)
+    /// `themeVariables.fontFamily`, or its override.
+    pub(crate) fn theme_font_family(&self) -> Option<&str> {
+        self.overrides
+            .font_family
+            .or_else(|| self.config["themeVariables"]["fontFamily"].as_str())
     }
-}
 
-/// `base` with `change` applied, found in `cache` under `key` or built and
-/// kept there. The base is part of the key by its address, so every keyed
-/// base must live as long as the cache (the render's configuration, or a
-/// derived one, which the cache holds).
-fn derived_config(base: &Value, cache: Option<&DerivedConfigs>, key: String, change: impl FnOnce(&mut Value)) -> std::rc::Rc<Value> {
-    let key = (std::ptr::from_ref(base) as usize, key);
-    if let Some(found) = cache.and_then(|d| d.borrow().iter().find(|(k, _)| *k == key).map(|(_, c)| c.clone())) {
-        return found;
+    /// [`Self::theme_font_family`], required.
+    pub(crate) fn font_family(&self) -> anyhow::Result<&str> {
+        anyhow::Context::context(self.theme_font_family(), "themeVariables.fontFamily")
     }
-    let mut config = base.clone();
-    change(&mut config);
-    let config = std::rc::Rc::new(config);
-    if let Some(cache) = cache {
-        cache.borrow_mut().push((key, config.clone()));
+
+    /// `themeVariables.fontSize`, or its override.
+    pub(crate) fn theme_font_size(&self) -> Option<&str> {
+        self.overrides.font_size.or_else(|| self.config["themeVariables"]["fontSize"].as_str())
     }
-    config
+
+    /// Whether markdown wraps automatically (`markdownAutoWrap`, unless
+    /// overridden to its default).
+    pub(crate) fn markdown_auto_wrap(&self) -> bool {
+        self.overrides.default_markdown_auto_wrap || self.config.get("markdownAutoWrap") != Some(&Value::Bool(false))
+    }
 }
 
 /// The outline a shape's `node.intersect` uses (`rendering-elements/intersect`),

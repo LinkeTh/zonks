@@ -33,3 +33,15 @@ fn errors() {
         assert_eq!(e.offset, Some(offset), "{input:?}: {}", e.message);
     }
 }
+
+/// `CLASS_DEF` names have two or more characters; a shorter one leaves
+/// `classDef` an `ID2` (a parse error in Mermaid too), named as such.
+#[test]
+fn one_character_class_names_fail_clearly() {
+    for input in ["treemap\n\"A\": 1\nclassDef c\n", "treemap\nclassDef x color:red\n\"A\": 1\n"] {
+        let e = parse(input).unwrap_err();
+        assert_eq!(e.offset, input.find("classDef"), "{input:?}");
+        assert!(e.message.contains("at least two characters"), "{}", e.message);
+    }
+    assert_eq!(db_of("treemap\n\"A\": 1\nclassDef cc\n").unwrap().classes[0].id, "cc");
+}

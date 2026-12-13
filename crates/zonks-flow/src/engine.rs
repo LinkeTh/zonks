@@ -266,18 +266,9 @@ fn rounds(cx: &Component<'_>, selection: &mut Selection<'_>, feedback: &mut Vec<
         // The last: loops back on their documented sides, where spilling
         // them to other sides left no route (several loops on a small
         // outline). A failure still reports the spilled layout's error.
-        // A grid's very last: every label on its scope's shelf, where labels
-        // on the legs walled routes in (several labeled connectors at one
-        // node). It runs only where every other pass failed, the relaxed
-        // retry's too (`WorkBudget::retry_relaxed`): before it, its rounds
-        // would spend the work the retry needs.
-        let (loops, shelved) = if !repairs.documented_loops && has_node_loops(request.graph) {
-            (true, false)
-        } else if grid && !repairs.shelved_labels && !request.budget.retry_relaxed {
-            (repairs.documented_loops, true)
-        } else {
+        if repairs.documented_loops || !has_node_loops(request.graph) {
             break;
-        };
+        }
         // A failure reports the first pass's error.
         if spilled_error.is_none() {
             spilled_error = last_error.take();
@@ -286,8 +277,7 @@ fn rounds(cx: &Component<'_>, selection: &mut Selection<'_>, feedback: &mut Vec<
         // The layout's placement stays: this pass turns a grid's borders by
         // `documented_loops` (`Repairs::apply`), not as a layered layout.
         repairs = Repairs::new(request.options.placement);
-        repairs.documented_loops = loops;
-        repairs.shelved_labels = shelved;
+        repairs.documented_loops = true;
         cache.clear();
     }
     Ok(spilled_error.or(last_error))

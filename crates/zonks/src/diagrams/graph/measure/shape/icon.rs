@@ -30,7 +30,7 @@ impl Measure<'_> {
         };
         const SEPARATOR_GAP: f64 = 8.0;
         const INDICATOR_ROW: f64 = 20.0;
-        let pad = node.padding.as_f64().unwrap_or(8.0);
+        let pad = node.padding(8.0);
         let w = f64::max(bw + pad * 2.0, 80.0);
         let h = bh + SEPARATOR_GAP + INDICATOR_ROW + pad * 2.0;
         let (x, y) = (-w / 2.0, -h / 2.0);
@@ -136,7 +136,7 @@ impl Measure<'_> {
         *group_class = Some("icon-shape default".to_owned());
         let top = node.pos.as_deref() == Some("t");
         let label_padding = if node.label.is_empty() { 0.0 } else { 8.0 };
-        let half_padding = node.padding.as_f64().unwrap_or(0.0) / 2.0;
+        let half_padding = node.padding(0.0) / 2.0;
         // The shape around the icon: its width and height.
         let (w, h) = match handler {
             "iconSquare" | "iconRounded" => (size + half_padding * 2.0, size + half_padding * 2.0),

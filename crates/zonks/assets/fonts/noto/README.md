@@ -5,7 +5,8 @@ these faces after the twelve Liberation files. They only extend coverage: generi
 names resolve to Liberation, and a character the label's family list lacks takes the first supplied face that
 covers it in the requested style (`text::fonts::FontBook::fallback_face`, supplied order on a tie), resolved per
 character (marks, joiners and variation selectors stay with their base). Without the
-feature, emoji, CJK, Hangul and the math symbols Liberation lacks fail explicitly.
+feature, emoji, CJK, Hangul and the math symbols Liberation lacks draw as the missing glyph
+(a `missing-glyph` warning).
 
 Built by [`tools/noto-fonts/build.py`](../../../../../tools/noto-fonts/build.py) (pinned upstream files and
 SHA-256, fontTools 4.68.0): static instances (variable sources instanced at their regular default), no hinting, all

@@ -76,10 +76,10 @@ pub(super) fn draw_axis(
         dom.attr(tick, "transform", format!("translate({},0)", num(scale.scale(v) + offset)));
         let line = dom.append(tick, "line");
         dom.attr(line, "stroke", "currentColor");
-        dom.attr(line, "y2", num(k * size));
+        dom.attr_num(line, "y2", k * size);
         let text = dom.append(tick, "text");
         dom.attr(text, "fill", "currentColor");
-        dom.attr(text, "y", num(k * spacing));
+        dom.attr_num(text, "y", k * spacing);
         dom.attr(text, "dy", if top { "0em" } else { "0.71em" });
         dom.text(text, &ticks::format_axis(format, v)?);
         texts.push(text);

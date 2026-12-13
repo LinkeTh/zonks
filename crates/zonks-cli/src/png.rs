@@ -32,7 +32,7 @@ pub(crate) fn rasterize(svg: &str, fonts: &FontSet, scale: f32) -> Result<Vec<u8
         bail!("PNG output does not load linked images ({:?}); render to SVG instead", href(image));
     }
     let background = doc.root_element().attribute("style").map(background).transpose()?.flatten();
-    let svg = &for_usvg(&inlined, &doc);
+    let svg = &for_usvg(&inlined, &doc)?;
     let options = usvg::Options {
         font_family: "sans-serif".into(),
         ..usvg::Options::default()
@@ -64,11 +64,12 @@ pub(crate) fn rasterize(svg: &str, fonts: &FontSet, scale: f32) -> Result<Vec<u8
 
 /// `svg` (parsed as `doc`) with each `filter` attribute and `filter`
 /// declaration of a `style` attribute that references no `<filter>`
-/// element replaced by `none`, and the root's `background` and
+/// element replaced by `none`, the root's `background` and
 /// `background-color` declarations dropped (the raster is filled with the
 /// colour [`background`] reads; usvg would paint it again, misreading CSS
-/// Color 4 forms); only attribute values change.
-fn for_usvg(svg: &str, doc: &Document) -> String {
+/// Color 4 forms), and each paint ([`usvg_paint`]) as usvg reads it; only
+/// attribute values change. A paint usvg cannot read as browsers do fails.
+fn for_usvg(svg: &str, doc: &Document) -> Result<String> {
     let filters: HashSet<&str> = doc
         .descendants()
         .filter(|n| n.tag_name().name() == "filter")
@@ -84,33 +85,45 @@ fn for_usvg(svg: &str, doc: &Document) -> String {
         let inner = inner.trim().trim_matches(['"', '\'']);
         inner.strip_prefix('#').is_some_and(|id| !filters.contains(id))
     };
-    let edits = doc.descendants().filter(Node::is_element).flat_map(|n| {
-        n.attributes().filter_map(move |a| match a.name() {
-            "filter" if missing(a.value()) => Some((a.range_value(), "none".to_owned())),
-            "style" => {
-                let mut changed = false;
-                let root = n == doc.root_element();
-                let style = a
-                    .value()
-                    .split(';')
-                    .filter_map(|declaration| match declaration.split_once(':') {
-                        Some((name, value)) if name.trim() == "filter" && missing(value) => {
-                            changed = true;
-                            Some(format!("{name}: none"))
+    let mut edits = vec![];
+    for n in doc.descendants().filter(Node::is_element) {
+        for a in n.attributes() {
+            match a.name() {
+                "filter" if missing(a.value()) => edits.push((a.range_value(), "none".to_owned())),
+                name if PAINTS.contains(&name) => {
+                    if let Some(paint) = usvg_paint(a.value())? {
+                        edits.push((a.range_value(), escape(&paint)));
+                    }
+                }
+                "style" => {
+                    let mut changed = false;
+                    let root = n == doc.root_element();
+                    let mut declarations = vec![];
+                    for declaration in a.value().split(';') {
+                        match declaration.split_once(':') {
+                            Some((name, value)) if name.trim() == "filter" && missing(value) => {
+                                changed = true;
+                                declarations.push(format!("{name}: none"));
+                            }
+                            Some((name, _)) if root && matches!(name.trim(), "background" | "background-color") => changed = true,
+                            Some((name, value)) if PAINTS.contains(&name.trim()) => match usvg_paint(value)? {
+                                Some(paint) => {
+                                    changed = true;
+                                    declarations.push(format!("{name}: {paint}"));
+                                }
+                                None => declarations.push(declaration.to_owned()),
+                            },
+                            _ => declarations.push(declaration.to_owned()),
                         }
-                        Some((name, _)) if root && matches!(name.trim(), "background" | "background-color") => {
-                            changed = true;
-                            None
-                        }
-                        _ => Some(declaration.to_owned()),
-                    })
-                    .collect::<Vec<_>>()
-                    .join(";");
-                changed.then(|| (a.range_value(), escape(&style)))
+                    }
+                    if changed {
+                        edits.push((a.range_value(), escape(&declarations.join(";"))));
+                    }
+                }
+                _ => {}
             }
-            _ => None,
-        })
-    });
+        }
+    }
     let mut out = String::with_capacity(svg.len());
     let mut at = 0;
     for (range, text) in edits {
@@ -119,7 +132,39 @@ fn for_usvg(svg: &str, doc: &Document) -> String {
         at = range.end;
     }
     out.push_str(&svg[at..]);
-    out
+    Ok(out)
+}
+
+/// The properties (and presentation attributes) whose colours
+/// [`usvg_paint`] checks.
+const PAINTS: [&str; 6] = ["fill", "stroke", "color", "stop-color", "flood-color", "lighting-color"];
+
+/// A paint value (`!important` kept) rewritten so svgtypes reads it as
+/// browsers do: a space-separated `rgb()`/`hsl()` in the comma form
+/// ([`svgtypes_color`]), `rebeccapurple` as hex; `None` for a value usvg
+/// reads as it is (other keywords and hex, a legacy comma form, `url()`). Other colour functions
+/// (`hwb()`, `lab()`, `oklch()`, `color()`, `color-mix()`, relative
+/// colours, `none` channels) fail: usvg cannot paint them exactly.
+fn usvg_paint(value: &str) -> Result<Option<String>> {
+    let (colour, important) = value.split_once('!').map_or((value, None), |(v, i)| (v, Some(i)));
+    let colour = colour.trim();
+    let Some((name, arguments)) = colour.split_once('(') else {
+        // svgtypes lacks `rebeccapurple`.
+        return Ok(colour.eq_ignore_ascii_case("rebeccapurple").then(|| "#663399".to_owned()));
+    };
+    let name = name.trim().to_ascii_lowercase();
+    if name == "url" || matches!(name.as_str(), "rgb" | "rgba" | "hsl" | "hsla") && arguments.contains(',') {
+        return Ok(None);
+    }
+    let rewritten = matches!(name.as_str(), "rgb" | "rgba" | "hsl" | "hsla")
+        .then(|| svgtypes_color(colour))
+        .flatten()
+        .filter(|c| svgtypes::Color::from_str(c).is_ok())
+        .with_context(|| format!("PNG output cannot paint the colour {colour:?}; render to SVG instead"))?;
+    Ok(Some(match important {
+        Some(important) => format!("{rewritten} !{important}"),
+        None => rewritten,
+    }))
 }
 
 /// `text` as an attribute value in either quote.
@@ -157,8 +202,10 @@ fn background(style: &str) -> Result<Option<tiny_skia::Color>> {
 /// space-separated `rgb()`/`hsl()` (mixed numbers and percentages, unitless
 /// saturation and lightness, a percentage alpha) rewritten to the comma
 /// form, `rebeccapurple` (missing from svgtypes) as hex. `None` for a
-/// colour function browsers drop: legacy `rgb()` mixing numbers and
-/// percentages, legacy `hsl()` with unitless saturation or lightness.
+/// colour function browsers drop (legacy `rgb()` mixing numbers and
+/// percentages, legacy `hsl()` with unitless saturation or lightness) and
+/// for those svgtypes cannot read exactly (other colour functions,
+/// relative colours, `none` channels).
 fn svgtypes_color(value: &str) -> Option<String> {
     let lower = value.to_ascii_lowercase();
     if lower == "rebeccapurple" {
@@ -170,7 +217,7 @@ fn svgtypes_color(value: &str) -> Option<String> {
     let hsl = match name {
         "rgb" | "rgba" => false,
         "hsl" | "hsla" => true,
-        _ => return Some(lower),
+        _ => return None,
     };
     let legacy = args.contains(',');
     let (channels, alpha): (Vec<&str>, Option<&str>) = if legacy {

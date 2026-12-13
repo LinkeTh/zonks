@@ -5,30 +5,44 @@ use anyhow::{Context, Result};
 use serde_json::Value;
 
 /// A font as `conf` holds it: family, size (`parseFontSize` input) and
-/// weight.
-#[derive(Clone, Debug)]
+/// weight, parsed once (text is measured and styled with them many times).
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct FontConf {
     pub(crate) family: String,
-    pub(crate) size: Value,
-    pub(crate) weight: Value,
+    /// `parseFontSize(size)`: the number and its CSS spelling.
+    size: Option<(f64, String)>,
+    /// The numeric weight text is measured with.
+    weight: Option<u16>,
+    /// The weight's CSS spelling (`style('font-weight', w)`).
+    weight_css: String,
 }
 
 impl FontConf {
-    /// `parseFontSize(size)`: the number and its CSS spelling.
-    pub(crate) fn size(&self) -> Result<(f64, String)> {
-        parse_font_size(&self.size).context("sequence font size")
-    }
-    /// The weight's CSS spelling (`style('font-weight', w)`).
-    pub(crate) fn weight_css(&self) -> String {
-        match &self.weight {
+    fn new(family: String, size: &Value, weight: &Value) -> Self {
+        let weight_css = match weight {
             Value::Number(n) => crate::svg::common::number(n.as_f64().unwrap_or(400.0)),
             Value::String(s) => s.clone(),
             _ => "400".into(),
+        };
+        Self {
+            family,
+            size: parse_font_size(size),
+            weight: weight_number(weight),
+            weight_css,
         }
+    }
+    /// `parseFontSize(size)`: the number and its CSS spelling.
+    pub(crate) fn size(&self) -> Result<(f64, &str)> {
+        let (n, css) = self.size.as_ref().context("sequence font size")?;
+        Ok((*n, css))
+    }
+    /// The weight's CSS spelling (`style('font-weight', w)`).
+    pub(crate) fn weight_css(&self) -> &str {
+        &self.weight_css
     }
     /// The numeric weight text is measured with.
     pub(crate) fn weight(&self) -> Result<u16> {
-        weight_number(&self.weight).context("sequence font weight")
+        self.weight.context("sequence font weight")
     }
 }
 
@@ -75,9 +89,9 @@ pub(crate) fn parse_font_size(v: &Value) -> Option<(f64, String)> {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct Conf {
+pub(crate) struct Conf<'c> {
     pub(crate) theme: String,
-    pub(crate) theme_variables: Value,
+    pub(crate) theme_variables: &'c Value,
     pub(crate) width: f64,
     /// The configured actor height (the renderer tracks the drawn one).
     pub(crate) height: f64,
@@ -107,53 +121,54 @@ pub(crate) struct Conf {
     pub(crate) sequence_label_box_height: Option<f64>,
 }
 
-impl Conf {
-    pub(crate) fn new(config: &Value) -> Result<Self> {
-        let seq = config.get("sequence").cloned().unwrap_or(Value::Null);
+impl<'c> Conf<'c> {
+    pub(crate) fn new(config: &'c Value) -> Result<Self> {
+        static NULL: Value = Value::Null;
+        let seq = config.get("sequence").unwrap_or(&NULL);
         // `assignWithDepth(conf, config)`: top-level keys over the section.
-        let get = |key: &str| -> Value {
+        let get = |key: &str| -> &'c Value {
             match config.get(key) {
-                Some(v) if key != "sequence" => v.clone(),
-                _ => seq.get(key).cloned().unwrap_or(Value::Null),
+                Some(v) if key != "sequence" => v,
+                _ => seq.get(key).unwrap_or(&NULL),
             }
         };
-        let num = |key: &str| crate::config::number_or_default(Some(&get(key)), &format!("sequence.{key}"));
-        let flag = |key: &str| crate::config::js::truthy(&get(key));
+        // A finite number needs no default (nor its path).
+        let num = |key: &str| match get(key) {
+            Value::Number(n) if n.as_f64().is_some_and(f64::is_finite) => n.as_f64().unwrap_or_default(),
+            v => crate::config::number_or_default(Some(v), &format!("sequence.{key}")),
+        };
+        let flag = |key: &str| crate::config::js::truthy(get(key));
         let text = |key: &str| -> String {
             match get(key) {
-                Value::String(s) => s,
+                Value::String(s) => s.clone(),
                 _ => String::new(),
             }
         };
         let truthy = |v: &Value| crate::config::js::truthy(v);
         // An unreadable font size or weight falls back to the section's default.
-        let default = |key: &str| crate::config::default_value(&format!("sequence.{key}")).cloned().unwrap_or(Value::Null);
-        let font = |prefix: &str| -> FontConf {
-            let pick = |own: &str, top: &str| {
-                let top = config.get(top).cloned().unwrap_or(Value::Null);
-                if truthy(&top) {
-                    top
-                } else {
-                    seq.get(own).cloned().unwrap_or(Value::Null)
-                }
+        let default = |key: &str| crate::config::default_value(&format!("sequence.{key}")).unwrap_or(&NULL);
+        // A font from its family, size and weight settings.
+        let font = |[family, size, weight]: [&str; 3]| -> FontConf {
+            let pick = |own: &str, top: &str| match config.get(top) {
+                Some(top) if truthy(top) => top,
+                _ => seq.get(own).unwrap_or(&NULL),
             };
-            FontConf {
-                family: match pick(&format!("{prefix}FontFamily"), "fontFamily") {
-                    Value::String(s) => s,
-                    _ => String::new(),
-                },
-                size: Some(pick(&format!("{prefix}FontSize"), "fontSize"))
-                    .filter(|v| parse_font_size(v).is_some())
-                    .unwrap_or_else(|| default(&format!("{prefix}FontSize"))),
-                weight: Some(pick(&format!("{prefix}FontWeight"), "fontWeight"))
-                    .filter(|v| weight_number(v).is_some())
-                    .unwrap_or_else(|| default(&format!("{prefix}FontWeight"))),
-            }
+            let family = match pick(family, "fontFamily") {
+                Value::String(s) => s.clone(),
+                _ => String::new(),
+            };
+            let size = Some(pick(size, "fontSize"))
+                .filter(|v| parse_font_size(v).is_some())
+                .unwrap_or_else(|| default(size));
+            let weight = Some(pick(weight, "fontWeight"))
+                .filter(|v| weight_number(v).is_some())
+                .unwrap_or_else(|| default(weight));
+            FontConf::new(family, size, weight)
         };
         let label_box_height = seq.get("labelBoxHeight").and_then(Value::as_f64);
         Ok(Self {
             theme: text("theme"),
-            theme_variables: config.get("themeVariables").cloned().unwrap_or(Value::Null),
+            theme_variables: config.get("themeVariables").unwrap_or(&Value::Null),
             width: num("width"),
             height: num("height"),
             actor_margin: num("actorMargin"),
@@ -171,15 +186,15 @@ impl Conf {
             right_angles: flag("rightAngles"),
             show_sequence_numbers: flag("showSequenceNumbers"),
             force_menus: flag("forceMenus"),
-            hide_unused_participants: get("hideUnusedParticipants") == Value::Bool(true),
+            hide_unused_participants: *get("hideUnusedParticipants") == Value::Bool(true),
             // `if (useMaxWidth)` (`?? true` when absent).
             use_max_width: match get("useMaxWidth") {
                 Value::Null => true,
-                v => truthy(&v),
+                v => truthy(v),
             },
-            actor_font: font("actor"),
-            note_font: font("note"),
-            message_font: font("message"),
+            actor_font: font(["actorFontFamily", "actorFontSize", "actorFontWeight"]),
+            note_font: font(["noteFontFamily", "noteFontSize", "noteFontWeight"]),
+            message_font: font(["messageFontFamily", "messageFontSize", "messageFontWeight"]),
             message_align: text("messageAlign"),
             note_align: text("noteAlign"),
             sequence_label_box_height: label_box_height,

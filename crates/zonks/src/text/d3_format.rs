@@ -39,19 +39,28 @@ fn to_precision(x: f64, p: usize) -> String {
     }
 }
 
-/// `Math.round(x).toString(radix)` for a non-negative `x`.
-fn radix(x: f64, radix: u32) -> Result<String> {
+/// `Math.round(x).toString(radix)` for a finite, non-negative `x` and a
+/// radix of 2, 8 or 16: V8 writes such an integer exactly, whatever its
+/// size.
+fn radix(x: f64, radix: u32) -> String {
     let r = js_round(x);
-    ensure!(
-        r < 18_446_744_073_709_551_616.0,
-        "radix formats of numbers above 2^64 are not implemented"
-    );
-    let v = r as u64;
-    Ok(match radix {
-        2 => format!("{v:b}"),
-        8 => format!("{v:o}"),
-        _ => format!("{v:x}"),
-    })
+    // `r = m * 2^e` with an integer `m` below 2^53.
+    let (m, e) = if r < 9_007_199_254_740_992.0 {
+        (r as u64, 0)
+    } else {
+        let bits = r.to_bits();
+        ((bits & ((1 << 52) - 1)) | (1 << 52), ((bits >> 52) & 0x7ff) as u32 - 1075)
+    };
+    let digit_bits = radix.trailing_zeros();
+    // The exponent's remainder shifts `m` (at most 3 bits: below 2^56);
+    // the rest are whole zero digits.
+    let v = m << (e % digit_bits);
+    let zeros = "0".repeat((e / digit_bits) as usize);
+    match radix {
+        2 => format!("{v:b}{zeros}"),
+        8 => format!("{v:o}{zeros}"),
+        _ => format!("{v:x}{zeros}"),
+    }
 }
 
 /// `formatDecimalParts(x, p)`: the coefficient digits and exponent.
@@ -177,11 +186,12 @@ const PREFIXES: [&str; 17] = ["y", "z", "a", "f", "p", "n", "\u{b5}", "m", "", "
 impl Format {
     /// `format(specifier)`; an invalid specifier is `invalid format: …`.
     pub(crate) fn new(specifier: &str) -> Result<Self> {
-        // JavaScript's `.` is one UTF-16 unit that is no line terminator.
-        ensure!(
-            specifier.chars().all(|c| (c as u32) < 0x10000),
-            "format specifiers with astral characters are not implemented"
-        );
+        // The regular expression has no `u` flag: its `.` (the fill) is one
+        // UTF-16 unit and every other part ASCII, so an astral character
+        // never matches.
+        if specifier.chars().any(|c| (c as u32) >= 0x10000) {
+            bail!("invalid format: {specifier}");
+        }
         static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
         let re = RE.get_or_init(|| {
             regex::Regex::new("^(?:([^\n\r\u{2028}\u{2029}])?([<>=^]))?([+\\-( ])?([$#])?(0)?([0-9]+)?(,)?(\\.[0-9]+)?(~)?([a-zA-Z%])?$")
@@ -270,16 +280,18 @@ impl Format {
             let mut prefix_exponent = 0;
             body = match kind {
                 '%' => to_fixed(x * 100.0, p)?,
-                'b' => radix(x, 2)?,
+                'b' => radix(x, 2),
+                // From 1e21, `toLocaleString("en")` without its commas: the
+                // shortest round-trip digits padded with zeros, as Rust's
+                // `Display` writes them.
                 'd' => {
                     let r = js_round(x);
-                    ensure!(r < 1e21, "integer formats from 1e21 are not implemented");
-                    js_string(r)
+                    if r < 1e21 { js_string(r) } else { format!("{r}") }
                 }
                 'e' => to_exponential(x, Some(p)),
                 'f' => to_fixed(x, p)?,
                 'g' => to_precision(x, p),
-                'o' => radix(x, 8)?,
+                'o' => radix(x, 8),
                 'p' => rounded(x * 100.0, p)?,
                 'r' => rounded(x, p)?,
                 's' => {
@@ -287,8 +299,8 @@ impl Format {
                     prefix_exponent = pe;
                     s
                 }
-                'X' => radix(x, 16)?.to_ascii_uppercase(),
-                'x' => radix(x, 16)?,
+                'X' => radix(x, 16).to_ascii_uppercase(),
+                'x' => radix(x, 16),
                 other => bail!("format type {other}"),
             };
             if self.trim {

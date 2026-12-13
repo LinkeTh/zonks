@@ -81,8 +81,8 @@ fn a_lane_keeps_its_side_of_a_label_in_its_exit_gap() {
 
 /// `nclamvn__Viet-ERP__2` under `layout: grid` (20 nodes, 56 labeled
 /// connectors, most at four nodes): labels on the legs walled routes in,
-/// whatever room the space repairs gave, until the relaxed retry's last pass
-/// shelved them (`Repairs::shelved_labels`, 23 solves). Carriers now keep
+/// whatever room the space repairs gave, until a relaxed-retry pass (since
+/// removed) shelved them all (23 solves). Carriers now keep
 /// room off the stub tips of crowded sides (`grid::labels::place`): the
 /// first round lays every label out on its connector.
 #[test]

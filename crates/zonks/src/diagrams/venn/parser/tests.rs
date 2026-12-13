@@ -1,8 +1,9 @@
 use super::super::{Db, parse_db_with};
 use serde_json::json;
 
-fn db(source: &str) -> anyhow::Result<Db> {
-    crate::parse::from_source(parse_db_with, source, &json!({}))
+fn db(source: &str) -> anyhow::Result<Db<'static>> {
+    static CONFIG: std::sync::LazyLock<serde_json::Value> = std::sync::LazyLock::new(|| json!({}));
+    crate::parse::from_source(parse_db_with, source, &CONFIG)
 }
 
 #[test]

@@ -18,9 +18,9 @@ pub(crate) struct Task {
 #[derive(Debug)]
 #[cfg_attr(test, derive(Serialize))]
 #[cfg_attr(test, serde(rename_all = "camelCase"))]
-pub(crate) struct Db {
+pub(crate) struct Db<'c> {
     #[cfg_attr(test, serde(skip))]
-    config: Value,
+    config: &'c Value,
     pub(crate) direction: String,
     pub(crate) sections: Vec<String>,
     pub(crate) tasks: Vec<Task>,
@@ -31,8 +31,8 @@ pub(crate) struct Db {
     pub(crate) acc_description: String,
 }
 
-impl Db {
-    pub(crate) fn new(config: Value) -> Self {
+impl<'c> Db<'c> {
+    pub(crate) fn new(config: &'c Value) -> Self {
         Self {
             config,
             direction: "LR".into(),
@@ -46,7 +46,7 @@ impl Db {
     }
 
     fn sanitize(&self, t: &str) -> Res<String> {
-        sanitize_text(t, &self.config).map(|t| crate::text::sanitize::text_value(&t))
+        sanitize_text(t, self.config).map(|t| crate::text::sanitize::text_value(&t))
     }
 
     /// `commonDb.setDiagramTitle`.

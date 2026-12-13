@@ -127,12 +127,6 @@ fn annotate(dom: &mut Dom, data: &Data, id: &str) -> Result<()> {
     let attr = |v: &str| crate::text::sanitize::attribute_value(v.trim_matches(crate::parse::js_space));
     // Mermaid annotates `select('#' + domId)`: with ids that collide
     // (`A`, `_A`) the first element twice and the others not at all.
-    for (i, node) in data.nodes.iter().enumerate() {
-        ensure!(
-            data.nodes[..i].iter().all(|n| n.dom_id != node.dom_id),
-            "use-case elements with colliding DOM ids are not implemented"
-        );
-    }
     for node in &data.nodes {
         let element_id = format!("{id}-{}", node.dom_id);
         let element = dom
@@ -235,7 +229,7 @@ pub(crate) fn render(
     config: &RenderConfig,
     fonts: &crate::fonts::RenderFonts,
     icons: &crate::engine::IconPacks,
-) -> Result<String> {
+) -> Result<crate::output::Rendered> {
     let cfg = &config.resolved.config;
     let (src, settings) = general::source(config, source, id, &["usecase"], "usecase")?;
     let (code, text) = (&src.code, src.text());

@@ -108,7 +108,7 @@ fn append_asset_node(dom: &mut Dom, parent: NodeId, node: &AssetNode, theme: &[(
     'attributes: for (name, value) in &node.attributes {
         // Every placeholder starts with `MERMAID_`.
         if !value.contains("MERMAID_") && diagram_type.is_none_or(|t| t == "flowchart-v2" || !value.contains("flowchart-v2")) {
-            dom.attr(element, name, value.to_string());
+            dom.attr(element, name, value);
             continue;
         }
         let mut value = value.to_string();

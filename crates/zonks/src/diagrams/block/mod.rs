@@ -131,7 +131,7 @@ pub(crate) fn render(
     config: &RenderConfig,
     fonts: &crate::fonts::RenderFonts,
     icons: &crate::engine::IconPacks,
-) -> Result<String> {
+) -> Result<crate::output::Rendered> {
     let cfg = &config.resolved.config;
     let mut db = parse(&*config.code_for(source)?, cfg)?;
     let book = fonts.book()?;
@@ -141,7 +141,7 @@ pub(crate) fn render(
         icons,
         merged_svg: false,
         stylesheet: None,
-        derived: None,
+        overrides: Default::default(),
     };
     // `block.padding` (`getConfig()?.block?.padding`).
     let padding = crate::config::number_or(cfg.pointer("/block/padding"), 8.0);
@@ -220,11 +220,11 @@ pub(crate) fn render(
 }
 
 /// The database of a block source.
-fn parse_db_with(code: &crate::config::Preprocessed, cfg: &Value) -> Result<BlockDb> {
+fn parse_db_with<'c>(code: &crate::config::Preprocessed, cfg: &'c Value) -> Result<BlockDb<'c>> {
     let text = crate::config::render_text(&code.cleaned, cfg).map_err(anyhow::Error::msg)?;
     let input = crate::config::parser_input(text);
     let map = crate::diagnostics::SourceMap::new(code, &input);
-    let mut db = BlockDb::new(cfg.clone());
+    let mut db = BlockDb::new(cfg);
     parser::parse(&input, &mut db).map_err(|e| crate::parse::located(e, &map))?;
     Ok(db)
 }
@@ -232,13 +232,13 @@ fn parse_db_with(code: &crate::config::Preprocessed, cfg: &Value) -> Result<Bloc
 /// [`parse_db_with`] with `source` preprocessed here (tests; a render
 /// passes its own preprocessing).
 #[cfg(test)]
-pub(crate) fn parse_db(source: &str, cfg: &Value) -> Result<BlockDb> {
+pub(crate) fn parse_db<'c>(source: &str, cfg: &'c Value) -> Result<BlockDb<'c>> {
     let code = crate::config::preprocess_diagram(source).map_err(anyhow::Error::msg)?;
     parse_db_with(&code, cfg)
 }
 
 /// Parses the preprocessed `code` into a block database.
-fn parse(code: &crate::config::Preprocessed, cfg: &Value) -> Result<BlockDb> {
+fn parse<'c>(code: &crate::config::Preprocessed, cfg: &'c Value) -> Result<BlockDb<'c>> {
     let text = crate::config::render_text(&code.cleaned, cfg).map_err(anyhow::Error::msg)?;
     let diagram_type = crate::config::detect_type(text).context("no diagram type")?;
     ensure!(

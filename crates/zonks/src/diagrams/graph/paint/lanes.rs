@@ -153,7 +153,7 @@ pub(super) fn usecase_boundary(dom: &mut Dom, parent: NodeId, bbox: &mut Option<
         .measure
         .create_text(&crate::diagrams::graph::measure::decode_entities(&node.label), true, true, 200.0, 0.0)?;
     let (bw, bh) = (label.width, label.height);
-    let padding = node.padding.as_f64().unwrap_or(0.0);
+    let padding = node.padding(0.0);
     let kind = node.usecase.as_ref().and_then(|u| u.boundary_type.as_deref()).unwrap_or("rect");
     let package = kind == "package";
     // `getUsecaseSystemBoundaryGeometry`.
@@ -170,10 +170,11 @@ pub(super) fn usecase_boundary(dom: &mut Dom, parent: NodeId, bbox: &mut Option<
     let (lx, ly) = if package {
         (x + (tab_width - bw) / 2.0, y + (tab_height - bh) / 2.0)
     } else {
-        let top_margin = p
-            .config
-            .pointer("/flowchart/subGraphTitleMargin/top")
-            .map_or(Ok(0.0), |v| v.as_f64().context("numeric subGraphTitleMargin"))?;
+        let top_margin = crate::config::number_at(
+            p.config.pointer("/flowchart/subGraphTitleMargin/top"),
+            0.0,
+            Some("flowchart.subGraphTitleMargin.top"),
+        );
         (placed.title_centre() - bw / 2.0, y + top_margin)
     };
     let dom_id = node.dom_id.as_deref().unwrap_or(&node.id);

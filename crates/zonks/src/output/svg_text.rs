@@ -314,10 +314,9 @@ pub(crate) fn css_paint(property: &str, value: &str) -> Result<Option<String>> {
     css_color(value).map(Some)
 }
 
-/// A CSS colour from a label's styles: a hex colour, a keyword (a named
-/// colour, `transparent`, `currentcolor`) or `rgb()`/`rgba()`/`hsl()`/
-/// `hsla()` of plain numbers and percentages. Anything else (other
-/// keywords, other functions, `var()`, `url()`) fails explicitly.
+/// A CSS colour from a label's styles, at most 64 bytes, as
+/// [`zonks_html::style_attribute::is_colour`] reads it. Anything else
+/// (other keywords, other functions, `var()`, `url()`) fails explicitly.
 pub(crate) fn css_color(value: &str) -> Result<String> {
     // CSS whitespace only: browsers drop a value behind U+00A0.
     let value = value.trim_matches([' ', '\t', '\n', '\r']);

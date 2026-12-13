@@ -136,7 +136,7 @@ pub(crate) fn render(
     config: &crate::config::RenderConfig,
     fonts: &crate::fonts::RenderFonts,
     icons: &crate::engine::IconPacks,
-) -> Result<String> {
+) -> Result<crate::output::Rendered> {
     let cfg = &config.resolved.config;
     let db = parser::parse_db_with(&*config.code_for(source)?, cfg)?;
     let common = db.common;
@@ -277,8 +277,8 @@ pub(crate) fn render(
         let (lw, lh) = d.bbox(font, shift, &nodes[i].name)?;
         let height = lh + d.c.padding_y * 2.0;
         let label_x = indent + d.c.padding_x + if icon.is_some() { offset } else { 0.0 };
-        d.dom.attr(label, "x", num(label_x));
-        d.dom.attr(label, "y", num(y + height / 2.0));
+        d.dom.attr_num(label, "x", label_x);
+        d.dom.attr_num(label, "y", y + height / 2.0);
         let width = lw + d.c.padding_x * 2.0 + if icon.is_some() { offset } else { 0.0 };
         nodes[i].bbox = (indent, y, width, height);
         let highlight = nodes[i]
@@ -287,10 +287,10 @@ pub(crate) fn render(
             .is_some_and(|c| c.split(crate::parse::js_space).any(|w| w == "highlight"));
         if highlight {
             let r = d.dom.insert_first(g, "rect");
-            d.dom.attr(r, "x", num(indent));
-            d.dom.attr(r, "y", num(y + 1.0));
+            d.dom.attr_num(r, "x", indent);
+            d.dom.attr_num(r, "y", y + 1.0);
             d.dom.attr(r, "width", "0");
-            d.dom.attr(r, "height", num(height - 2.0));
+            d.dom.attr_num(r, "height", height - 2.0);
             d.dom.attr(r, "rx", "3");
             d.dom.attr(r, "class", "treeView-highlight-bg");
         }
@@ -320,8 +320,8 @@ pub(crate) fn render(
             d.dom.text(t, desc);
             d.dom.attr(t, "dominant-baseline", "middle");
             d.dom.attr(t, "class", "treeView-node-description");
-            d.dom.attr(t, "x", num(desc_x));
-            d.dom.attr(t, "y", num(cy));
+            d.dom.attr_num(t, "x", desc_x);
+            d.dom.attr_num(t, "y", cy);
             let (w, _) = d.bbox(d.italic, d.shift.2, desc)?;
             total_w = total_w.max(desc_x + w + d.c.padding_x);
         }
@@ -335,7 +335,7 @@ pub(crate) fn render(
         if highlight {
             let r = d.dom.children(g)[0];
             let w = total_w - nodes[i].bbox.0 + 8.0;
-            d.dom.attr(r, "width", num(w));
+            d.dom.attr_num(r, "width", w);
             total_w = total_w.max(nodes[i].bbox.0 + w + 2.0);
         }
     }

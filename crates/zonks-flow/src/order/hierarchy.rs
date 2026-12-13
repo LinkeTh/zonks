@@ -41,6 +41,9 @@ struct State {
     /// The nest's linked children by layer, in `Nest::children` order: a child
     /// stays in its layer as the sweep permutes the layer.
     children_at: IxVec<LayerIx, Vec<(usize, VertexIx)>>,
+    /// Each border port's first entry in `Nest::outer` (its parent's link
+    /// and whether that link's source end is at this scope's vertex).
+    outer_of: IxVec<VertexIx, Option<(usize, bool)>>,
 }
 
 /// One nest's layer orders.
@@ -69,11 +72,16 @@ pub(crate) fn hierarchy(nests: &mut [Nest], budget: WorkBudget) -> Result<Vec<us
                 children_at[layer_of[vertex]].push((child, vertex));
             }
         }
+        let mut outer_of = IxVec::filled(nest.g.nodes.len(), None);
+        for &(v, link, at_source) in &nest.outer {
+            outer_of[v].get_or_insert((link, at_source));
+        }
         states.push(State {
             scorer,
             st,
             layer_of,
             children_at,
+            outer_of,
         });
     }
     let original: Vec<Layers> = nests.iter().map(|n| n.g.layers.clone()).collect();
@@ -179,7 +187,7 @@ fn starts(
 ) -> Result<Option<(f64, Vec<Layers>)>, LayoutError> {
     let mut best: Option<(f64, Vec<Layers>)> = None;
     let vertices = members.iter().map(|&i| nests[i].g.nodes.len()).sum();
-    for (k, seed) in hierarchy_seeds().into_iter().enumerate() {
+    for (k, seed) in hierarchy_seeds(vertices).into_iter().enumerate() {
         for &i in members {
             if frozen(nests, fixed, i) {
                 continue;
@@ -390,6 +398,7 @@ impl Frame {
 /// not recursion: a hierarchy is as deep as the groups nest.
 fn pass(nests: &mut [Nest], states: &mut [State], root: usize, downward: bool, fixed: &[bool]) -> Result<(), LayoutError> {
     let mut stack = vec![Frame::new(nests, root, downward)];
+    let mut moved = Vec::new();
     while let Some(f) = stack.last_mut() {
         let i = f.i;
         if let Some(&(c, _)) = f.kids.get(f.kid) {
@@ -403,9 +412,11 @@ fn pass(nests: &mut [Nest], states: &mut [State], root: usize, downward: bool, f
         if !f.kids.is_empty() {
             // The layer's children are swept.
             let li = f.all[f.at];
-            if child_ports(nests, states, i, &f.kids) {
+            moved.clear();
+            child_ports(nests, states, i, &f.kids, &mut moved);
+            if !moved.is_empty() {
                 let State { scorer, st, .. } = &mut states[i];
-                scorer.reshift(&nests[i].g);
+                scorer.reshift_links(&nests[i].g, &moved);
                 // The moved ports lie on links at this layer's children:
                 // only the windows the layer affects change.
                 st.cache.invalidate(scorer, li);
@@ -444,7 +455,7 @@ fn pass(nests: &mut [Nest], states: &mut [State], root: usize, downward: bool, f
 /// a port of `c` (`Nest::outer`).
 fn outer_key(nests: &[Nest], states: &[State], c: usize, v: VertexIx) -> Option<f64> {
     let p = nests[c].parent?;
-    let &(_, link, at_source) = nests[c].outer.iter().find(|o| o.0 == v)?;
+    let (link, at_source) = states[c].outer_of[v]?;
     let parent = &states[p];
     Some(parent.scorer.end_coordinate(&nests[p].g, &parent.st.pos, link, !at_source))
 }
@@ -510,10 +521,9 @@ pub(super) fn port_fraction(pos: usize, width: usize) -> f64 {
 }
 
 /// Nest `i`'s links at the border ports of `children` (its linked children
-/// in one layer) placed by the children's current port orders; whether any
-/// moved.
-fn child_ports(nests: &mut [Nest], states: &[State], i: usize, children: &[(usize, VertexIx)]) -> bool {
-    let mut moved = false;
+/// in one layer) placed by the children's current port orders; the links
+/// whose ports moved pushed to `moved`.
+fn child_ports(nests: &mut [Nest], states: &[State], i: usize, children: &[(usize, VertexIx)], moved: &mut Vec<usize>) {
     for &(c, _) in children {
         for o in 0..nests[c].outer.len() {
             let (v, link, at_source) = nests[c].outer[o];
@@ -522,11 +532,12 @@ fn child_ports(nests: &mut [Nest], states: &[State], i: usize, children: &[(usiz
             let at = Some(port_fraction(s.st.pos[v], width));
             let l = &mut nests[i].g.links[link];
             let port = if at_source { &mut l.source_port } else { &mut l.target_port };
-            moved |= *port != at;
-            *port = at;
+            if *port != at {
+                *port = at;
+                moved.push(link);
+            }
         }
     }
-    moved
 }
 
 /// Every link at a closed child's border port placed by the child's

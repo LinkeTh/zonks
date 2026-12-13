@@ -118,21 +118,21 @@ pub(crate) struct ClassDef {
 }
 
 #[derive(Debug)]
-pub(crate) struct BlockDb {
+pub(crate) struct BlockDb<'c> {
     pub(crate) blocks: Vec<Block>,
     pub(crate) by_id: HashMap<String, usize>,
     pub(crate) edges: Vec<Edge>,
     edge_count: HashMap<String, usize>,
     pub(crate) classes: Vec<(String, ClassDef)>,
     next_color_index: usize,
-    config: Value,
+    config: &'c Value,
 }
 
 pub(crate) const ROOT: usize = 0;
 
-impl BlockDb {
+impl<'c> BlockDb<'c> {
     /// `clear()`.
-    pub(crate) fn new(config: Value) -> Self {
+    pub(crate) fn new(config: &'c Value) -> Self {
         let root = Block {
             id: "root".into(),
             kind: "composite".into(),
@@ -151,7 +151,7 @@ impl BlockDb {
     }
 
     fn sanitize(&self, text: &str) -> Result<String> {
-        crate::text::sanitize::sanitize_text(text, &self.config).map_err(anyhow::Error::msg)
+        crate::text::sanitize::sanitize_text(text, self.config).map_err(anyhow::Error::msg)
     }
 
     /// `blockDatabase.set(id, block)` for a new id (a JavaScript `Map`

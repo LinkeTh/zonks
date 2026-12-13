@@ -8,8 +8,9 @@
 //!
 //! Characters the faces of the list do not cover fall back per glyph to the
 //! supplied face that covers them and matches the requested style best
-//! ([`FaceSet::fallback_face`]); a character no supplied face covers fails
-//! explicitly (`measure::font_runs`).
+//! ([`FaceSet::fallback_face`]); a character no supplied face covers
+//! measures as the primary face's missing glyph, with a `missing-glyph`
+//! warning (`measure::font_runs`).
 use anyhow::{Context, Result, ensure};
 use fontdb::{Database, ID, Style};
 use harfrust::{Buffer, Direction, Language, Script, ShapeOptions, ShapePlan, ShaperFont, Tag};
@@ -80,7 +81,28 @@ pub(crate) struct FaceSet {
     /// Per family name (ASCII lowercase), the faces naming it, in database
     /// order: id, weight and whether the style is not normal.
     families: rustc_hash::FxHashMap<String, Vec<(ID, u16, bool)>>,
+    /// [`Self::resolve_list`]'s results by CSS `font-family` value, weight
+    /// and style: labels resolve the same few lists over and over, and the
+    /// set never changes.
+    lists: Mutex<FxHashMap<String, Vec<ListStyle>>>,
 }
+
+/// A list's resolution at a weight and style (italic or not).
+type ListStyle = (u16, bool, ResolvedList);
+
+/// A CSS `font-family` list resolved over a [`FaceSet`]: the face of each
+/// resolvable family (duplicates dropped), and how many families resolved.
+#[derive(Clone, Copy)]
+struct ResolvedList {
+    faces: [Option<ID>; LIST + 1],
+    /// The distinct faces in `faces`; more than `LIST + 1` are counted, not kept.
+    distinct: usize,
+    resolved: usize,
+}
+
+/// The most `font-family` values a [`FaceSet`] keeps resolved (then it
+/// starts afresh).
+const LISTS_KEPT: usize = 256;
 
 /// A render's view of a [`FaceSet`]: the faces, with the session's
 /// caches when the render runs in one (shaped runs are memoized there,
@@ -249,6 +271,7 @@ impl FaceSet {
             files: files.to_vec(),
             faces,
             families,
+            lists: Mutex::default(),
         })
     }
 
@@ -275,10 +298,11 @@ impl FaceSet {
 
     /// `families`, or `serif` when no family of the list is available.
     fn standard_or<'f>(&self, families: &'f str, weight: u16, italic: bool) -> Result<&'f str> {
-        let none = parse_family_list(families)?
-            .iter()
-            .all(|family| self.family_face(family, weight, italic).is_none());
-        Ok(if none { "serif" } else { families })
+        Ok(if self.resolve_list(families, weight, italic)?.resolved == 0 {
+            "serif"
+        } else {
+            families
+        })
     }
 
     /// The font for a CSS `font-family` list at `weight` and style: the
@@ -286,29 +310,16 @@ impl FaceSet {
     /// family; a missing bold or italic face is synthesized), and the faces
     /// of up to three further resolvable families for per-glyph fallback.
     pub(crate) fn font(&self, families: &str, weight: u16, italic: bool, size: f64) -> Result<Font> {
-        let mut faces = vec![];
-        let mut resolved = 0;
-        for family in parse_family_list(families)? {
-            if let Some(face) = self.family_face(&family, weight, italic) {
-                resolved += 1;
-                if !faces.contains(&face) {
-                    faces.push(face);
-                }
-            }
-        }
-        let (&face, rest) = faces
-            .split_first()
-            .with_context(|| format!("no supplied font matches font-family {families:?}"))?;
+        let resolved = self.resolve_list(families, weight, italic)?;
+        let face = resolved.faces[0].with_context(|| format!("no supplied font matches font-family {families:?}"))?;
         ensure!(
-            resolved <= LIST + 1,
+            resolved.resolved <= LIST + 1,
             "font-family lists with more than {LIST} fallback families are not implemented"
         );
-        // One face per resolved family: `rest` fits.
-        debug_assert!(rest.len() <= LIST);
+        // One face per resolved family: the rest fits.
+        debug_assert!(resolved.distinct <= LIST + 1);
         let mut list = [None; LIST];
-        for (slot, face) in list.iter_mut().zip(rest) {
-            *slot = Some(*face);
-        }
+        list.copy_from_slice(&resolved.faces[1..]);
         Ok(Font {
             face,
             size,
@@ -316,6 +327,41 @@ impl FaceSet {
             italic,
             list,
         })
+    }
+
+    /// The faces of the families of `families` ([`Self::family_face`] of
+    /// each), kept per list.
+    fn resolve_list(&self, families: &str, weight: u16, italic: bool) -> Result<ResolvedList> {
+        let lists = || self.lists.lock().unwrap_or_else(|e| e.into_inner());
+        let kept = lists()
+            .get(families)
+            .and_then(|styles| styles.iter().find(|s| (s.0, s.1) == (weight, italic)).map(|s| s.2));
+        if let Some(resolved) = kept {
+            return Ok(resolved);
+        }
+        let mut resolved = ResolvedList {
+            faces: [None; LIST + 1],
+            distinct: 0,
+            resolved: 0,
+        };
+        for family in parse_family_list(families)? {
+            if let Some(face) = self.family_face(&family, weight, italic) {
+                resolved.resolved += 1;
+                let kept = &resolved.faces[..resolved.distinct.min(LIST + 1)];
+                if !kept.contains(&Some(face)) {
+                    if let Some(slot) = resolved.faces.get_mut(resolved.distinct) {
+                        *slot = Some(face);
+                    }
+                    resolved.distinct += 1;
+                }
+            }
+        }
+        let mut lists = lists();
+        if lists.len() >= LISTS_KEPT {
+            lists.clear();
+        }
+        lists.entry(families.to_owned()).or_default().push((weight, italic, resolved));
+        Ok(resolved)
     }
 
     /// CSS font matching within one family (aliases applied): the

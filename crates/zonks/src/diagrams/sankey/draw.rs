@@ -70,15 +70,15 @@ pub(super) fn draw_nodes(d: &mut Draw, nodes: &[Node]) -> Result<()> {
         let node_id = d.next_id("node");
         d.dom.attr(g, "id", node_id);
         d.dom.attr(g, "transform", format!("translate({},{})", num(n.x0), num(n.y0)));
-        d.dom.attr(g, "x", num(n.x0));
-        d.dom.attr(g, "y", num(n.y0));
+        d.dom.attr_num(g, "x", n.x0);
+        d.dom.attr_num(g, "y", n.y0);
         d.boxes.translate(g, n.x0, n.y0);
         let r = d.dom.append(g, "rect");
         let (h, w) = (n.y1 - n.y0, n.x1 - n.x0);
         // Blink draws (and bounds) no rectangle with a negative side.
         ensure!(h >= 0.0 && w >= 0.0, "Sankey nodes with a negative width or height are not implemented");
-        d.dom.attr(r, "height", num(h));
-        d.dom.attr(r, "width", num(w));
+        d.dom.attr_num(r, "height", h);
+        d.dom.attr_num(r, "width", w);
         d.dom.attr(r, "fill", d.colors.get(&n.id)?);
         d.boxes.leaf(r, Rect { x: 0.0, y: 0.0, w, h });
     }
@@ -130,8 +130,8 @@ pub(super) fn draw_labels(d: &mut Draw, nodes: &[Node], central: usize, cfg: &Va
             }
             let (x, anchor) = position(n);
             let y = (n.y1 + n.y0) / 2.0;
-            d.dom.attr(t, "x", num(x));
-            d.dom.attr(t, "y", num(y));
+            d.dom.attr_num(t, "x", x);
+            d.dom.attr_num(t, "y", y);
             d.dom.attr(t, "dy", if conf.show_values { "0em" } else { "0.35em" });
             d.dom.attr(t, "text-anchor", anchor);
             let text = label_text(n);
@@ -166,8 +166,8 @@ pub(super) fn draw_links(d: &mut Draw, nodes: &[Node], links: &[Link]) -> Result
                 let lg = d.dom.append(g, "linearGradient");
                 d.dom.attr(lg, "id", gid.as_str());
                 d.dom.attr(lg, "gradientUnits", "userSpaceOnUse");
-                d.dom.attr(lg, "x1", num(s.x1));
-                d.dom.attr(lg, "x2", num(t.x0));
+                d.dom.attr_num(lg, "x1", s.x1);
+                d.dom.attr_num(lg, "x2", t.x0);
                 for (offset, node) in [("0%", s), ("100%", t)] {
                     let stop = d.dom.append(lg, "stop");
                     d.dom.attr(stop, "offset", offset);
@@ -196,7 +196,7 @@ pub(super) fn draw_links(d: &mut Draw, nodes: &[Node], links: &[Link]) -> Result
         let p = d.dom.append(g, "path");
         d.dom.attr(p, "d", path.as_str());
         d.dom.attr(p, "stroke", stroke);
-        d.dom.attr(p, "stroke-width", num(l.width.max(1.0)));
+        d.dom.attr_num(p, "stroke-width", l.width.max(1.0));
         d.boxes.leaf(p, crate::svg::path::path(&path)?);
     }
     Ok(())

@@ -421,7 +421,7 @@ fn shadow_filter(dom: &mut Dom, parent: NodeId, id: &str, dx: f64, dy: f64, devi
     dom.append_with(filter, "feDropShadow", &[("dx", &n(dx)), ("dy", &n(dy)), ("stdDeviation", &n(deviation))])
 }
 
-/// The finished document (see [`Dom::serialize`]).
-pub(crate) fn document(dom: Dom) -> String {
-    dom.markup(Dom::ROOT)
+/// The finished document ([`Dom::document`], values as written).
+pub(crate) fn document(dom: Dom) -> crate::output::Rendered {
+    dom.document(Dom::ROOT, false)
 }

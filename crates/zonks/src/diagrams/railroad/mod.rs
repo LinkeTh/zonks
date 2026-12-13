@@ -375,7 +375,7 @@ pub(crate) fn render(
     dialect: Dialect,
     config: &crate::config::RenderConfig,
     fonts: &crate::fonts::RenderFonts,
-) -> Result<String> {
+) -> Result<crate::output::Rendered> {
     let cfg = &config.resolved.config;
     let lang = dialect.language();
     // The renderer draws no title.

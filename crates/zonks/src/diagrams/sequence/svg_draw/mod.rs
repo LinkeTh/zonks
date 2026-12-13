@@ -7,7 +7,9 @@ use crate::output::svg_text::{Paint, TextLabel};
 use crate::text::fonts::FontBook;
 use crate::text::measure::{HtmlBlock, HtmlLine, LineHeight, TextStyle, html_blocks_text, html_text_label, normal_line_spacing, split_line_breaks};
 use anyhow::{Context, Result, ensure};
+use rustc_hash::FxHashMap;
 use serde_json::{Map, Value};
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -101,22 +103,22 @@ impl Rect {
 
 /// A `textObj` for `drawText`.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct TextData {
+pub(crate) struct TextData<'f> {
     pub(crate) x: f64,
     pub(crate) y: f64,
     pub(crate) width: Option<f64>,
     pub(crate) height: Option<f64>,
     pub(crate) text: String,
-    pub(crate) class: Option<String>,
-    pub(crate) dy: Option<String>,
+    pub(crate) class: Option<Cow<'f, str>>,
+    pub(crate) dy: Option<Cow<'f, str>>,
     pub(crate) fill: Option<String>,
-    pub(crate) font: Option<FontConf>,
-    pub(crate) anchor: Option<String>,
-    pub(crate) valign: Option<String>,
+    pub(crate) font: Option<&'f FontConf>,
+    pub(crate) anchor: Option<Cow<'f, str>>,
+    pub(crate) valign: Option<Cow<'f, str>>,
     pub(crate) text_margin: f64,
     pub(crate) tspan: bool,
-    pub(crate) dominant_baseline: Option<String>,
-    pub(crate) alignment_baseline: Option<String>,
+    pub(crate) dominant_baseline: Option<Cow<'f, str>>,
+    pub(crate) alignment_baseline: Option<Cow<'f, str>>,
 }
 
 /// The header or footer band geometry (`actorBands.ts`).
@@ -127,15 +129,25 @@ struct Bands {
     label_center_y: f64,
 }
 
-/// A [`Draw::dims`] measurement's inputs: text, family, size and weight.
-type DimsKey = (String, String, u64, u16);
+/// One font's measurements in [`Draw::dims`] and [`Draw::text_bbox_height`]:
+/// the font as `conf` holds it, resolved once to the family, size and weight
+/// it measures in, and its texts' measurements.
+pub(crate) struct FontMemo {
+    font: FontConf,
+    family: String,
+    size: f64,
+    weight: u16,
+    dims: FxHashMap<String, (f64, f64, f64)>,
+    bbox: FxHashMap<String, f64>,
+}
 
 pub(crate) struct Draw<'a> {
     pub(crate) dom: Dom,
-    pub(crate) conf: &'a Conf,
+    pub(crate) conf: &'a Conf<'a>,
     pub(crate) book: &'a FontBook<'a>,
-    /// This render's measurements, so each text is measured once per font.
-    pub(crate) dims_memo: RefCell<HashMap<DimsKey, (f64, f64, f64)>>,
+    /// This render's measurements by font (a render has a handful), so each
+    /// text is measured once per font.
+    pub(crate) font_memo: RefCell<Vec<FontMemo>>,
     /// This render's KaTeX labels, by text, font size (its bits) and
     /// whether text lines wrap.
     pub(crate) math_memo: RefCell<HashMap<(String, u64, bool), TextLabel>>,
@@ -183,17 +195,40 @@ impl Draw<'_> {
     /// `;`-ended family and measures in the page's serif while the drawn
     /// text inherits the root family, so wider fonts overflowed their boxes.
     pub(crate) fn dims(&self, text: &str, font: &FontConf) -> Result<(f64, f64, f64)> {
-        let (size, _) = font.size()?;
+        font.size()?;
         ensure!(!font.family.is_empty(), "sequence fonts without a family");
+        let at = self.font_memo_index(font)?;
+        let dims = {
+            let memo = self.font_memo.borrow();
+            let m = &memo[at];
+            if let Some(dims) = m.dims.get(text) {
+                return Ok(*dims);
+            }
+            crate::text::measure::calculate_text_dimensions(self.book, text, &m.family, m.size, m.weight)?
+        };
+        self.font_memo.borrow_mut()[at].dims.insert(text.to_owned(), dims);
+        Ok(dims)
+    }
+
+    /// The index of `font`'s entry in [`Self::font_memo`], resolved (size,
+    /// drawn family, weight) and added on first use.
+    fn font_memo_index(&self, font: &FontConf) -> Result<usize> {
+        if let Some(at) = self.font_memo.borrow().iter().position(|m| m.font == *font) {
+            return Ok(at);
+        }
+        let (size, _) = font.size()?;
         let family = self.drawn_family(font)?;
         let weight = font.weight()?;
-        let key = (text.to_owned(), family.clone(), size.to_bits(), weight);
-        if let Some(dims) = self.dims_memo.borrow().get(&key) {
-            return Ok(*dims);
-        }
-        let dims = crate::text::measure::calculate_text_dimensions(self.book, text, &family, size, weight)?;
-        self.dims_memo.borrow_mut().insert(key, dims);
-        Ok(dims)
+        let mut memo = self.font_memo.borrow_mut();
+        memo.push(FontMemo {
+            font: font.clone(),
+            family,
+            size,
+            weight,
+            dims: FxHashMap::default(),
+            bbox: FxHashMap::default(),
+        });
+        Ok(memo.len() - 1)
     }
 
     /// The KaTeX label of `text` (`math::row`) as `drawKatex`'s `div` lays it
@@ -347,11 +382,18 @@ impl Draw<'_> {
 
     /// The SVG text box height of `text` in `font` (`getBBox().height`).
     fn text_bbox_height(&self, text: &str, font: &FontConf) -> Result<f64> {
-        let (size, _) = font.size()?;
-        let family = self.drawn_family(font)?;
-        let f = self.book.font(&family, font.weight()?, false, size)?;
-        let b = crate::text::measure::svg_text_box_at(self.book, &[(f, text.to_owned())], 0.0)?;
-        Ok(b.height)
+        let at = self.font_memo_index(font)?;
+        let height = {
+            let memo = self.font_memo.borrow();
+            let m = &memo[at];
+            if let Some(height) = m.bbox.get(text) {
+                return Ok(*height);
+            }
+            let f = self.book.font(&m.family, m.weight, false, m.size)?;
+            crate::text::measure::svg_text_box_at(self.book, &[(f, text.to_owned())], 0.0)?.height
+        };
+        self.font_memo.borrow_mut()[at].bbox.insert(text.to_owned(), height);
+        Ok(height)
     }
 
     /// `svgDrawCommon.drawRect` (and `svgDraw.drawRect`'s `data-look`).
@@ -423,9 +465,11 @@ impl Draw<'_> {
     }
 
     /// `drawText(elem, textData)`: one `<text>` per line.
-    pub(crate) fn draw_text(&mut self, elem: NodeId, t: &mut TextData) -> Result<Vec<(NodeId, f64)>> {
-        let lines: Vec<String> = split_line_breaks(&t.text).iter().map(|s| (*s).to_owned()).collect();
-        let (font_size, font_px) = match &t.font {
+    pub(crate) fn draw_text(&mut self, elem: NodeId, t: &mut TextData<'_>) -> Result<Vec<(NodeId, f64)>> {
+        align_anchor(t);
+        let t = &*t;
+        let lines = split_line_breaks(&t.text);
+        let (font_size, font_px) = match t.font {
             Some(f) => {
                 let (n, css) = f.size()?;
                 (Some(n), Some(css))
@@ -435,19 +479,18 @@ impl Draw<'_> {
         let mut prev_text_height = 0.0;
         let mut text_height = 0.0;
         let valigned = t.valign.is_some() && t.text_margin > 0.0;
-        let (y0, margin, valign) = (t.y, t.text_margin, t.valign.clone());
+        let (y0, margin, valign) = (t.y, t.text_margin, t.valign.as_deref());
         let yfunc = move |prev: f64, height: f64| -> f64 {
             if !valigned {
                 return y0;
             }
-            match valign.as_deref() {
+            match valign {
                 Some("top" | "start") => (y0 + margin + 0.5).floor(),
                 Some("middle" | "center") => (y0 + (prev + height + margin) / 2.0 + 0.5).floor(),
                 Some("bottom" | "end") => (y0 + (prev + height + 2.0 * margin) - margin + 0.5).floor(),
                 _ => y0,
             }
         };
-        align_anchor(t);
         let mut out = vec![];
         for (i, line) in lines.iter().enumerate() {
             let mut dy = 0.0;
@@ -460,7 +503,7 @@ impl Draw<'_> {
             let text = d.append(elem, "text");
             d.attr_num(text, "x", t.x);
             d.attr_num(text, "y", yfunc(prev_text_height, text_height));
-            text_line_attrs(d, text, t, font_px.as_deref(), dy)?;
+            text_line_attrs(d, text, t, font_px, dy)?;
             let line = crate::text::sanitize::text_value(line);
             let content = if line.is_empty() { ZERO_WIDTH_SPACE } else { line.as_str() };
             // d3's `text()`: markup stays text (escaped on output).
@@ -476,8 +519,8 @@ impl Draw<'_> {
             }
             let mut height = 0.0;
             if valigned || t.class.as_deref() == Some("noteText") || t.class.as_deref() == Some("loopText") {
-                let font = t.font.clone().context("measured text without a font")?;
-                height = self.text_bbox_height(content, &font)?;
+                let font = t.font.context("measured text without a font")?;
+                height = self.text_bbox_height(content, font)?;
             }
             if valigned {
                 text_height += height;
@@ -489,23 +532,20 @@ impl Draw<'_> {
     }
 
     /// `drawLabel(elem, txtObject)`: the label box polygon and its text.
-    fn draw_label(&mut self, elem: NodeId, t: &mut TextData) -> Result<NodeId> {
+    fn draw_label(&mut self, elem: NodeId, t: &mut TextData<'_>) -> Result<NodeId> {
         let (x, y) = (t.x, t.y);
         let (w, h) = (t.width.unwrap_or(f64::NAN), t.height.unwrap_or(f64::NAN));
         let cut = 7.0;
-        let points = format!(
-            "{},{} {},{} {},{} {},{} {},{}",
-            num(x),
-            num(y),
-            num(x + w),
-            num(y),
-            num(x + w),
-            num(y + h - cut),
-            num(x + w - cut * 1.2),
-            num(y + h),
-            num(x),
-            num(y + h)
-        );
+        let corners = [(x, y), (x + w, y), (x + w, y + h - cut), (x + w - cut * 1.2, y + h), (x, y + h)];
+        let mut points = String::with_capacity(64);
+        for (i, (px, py)) in corners.into_iter().enumerate() {
+            if i > 0 {
+                points.push(' ');
+            }
+            push_num(&mut points, px);
+            points.push(',');
+            push_num(&mut points, py);
+        }
         let polygon = self.dom.append(elem, "polygon");
         self.dom.attr(polygon, "points", points);
         self.dom.attr(polygon, "class", "labelBox");
@@ -532,7 +572,7 @@ impl Draw<'_> {
     fn by_tspan(&mut self, content: &str, g: NodeId, x: f64, y: f64, width: f64, height: f64, class: &str) -> Result<()> {
         let (size, px) = self.conf.actor_font.size()?;
         let weight = self.conf.actor_font.weight_css();
-        let family = self.conf.actor_font.family.clone();
+        let family = self.conf.actor_font.family.as_str();
         let lines = split_line_breaks(content);
         let count = lines.len() as f64;
         for (i, line) in lines.iter().enumerate() {
@@ -540,16 +580,17 @@ impl Draw<'_> {
             let d = &mut self.dom;
             let text = d.append(g, "text");
             d.attr_num(text, "x", x + width / 2.0);
-            d.attr_num(text, "y", y);
+            // Set to `y` first, moved to the middle below: the attribute
+            // keeps its place.
+            d.attr_num(text, "y", y + height / 2.0);
             d.style(text, "text-anchor", Some("middle"))?;
-            d.style(text, "font-size", Some(&px))?;
-            d.style(text, "font-weight", Some(&weight))?;
-            d.style(text, "font-family", Some(&family))?;
+            d.style(text, "font-size", Some(px))?;
+            d.style(text, "font-weight", Some(weight))?;
+            d.style(text, "font-family", Some(family))?;
             let span = d.append(text, "tspan");
             d.attr_num(span, "x", x + width / 2.0);
             d.attr_num(span, "dy", dy);
             d.text(span, &crate::text::sanitize::text_value(line));
-            d.attr_num(text, "y", y + height / 2.0);
             d.attr(text, "dominant-baseline", "central");
             d.attr(text, "alignment-baseline", "central");
             d.attr(text, "class", class);
@@ -558,13 +599,22 @@ impl Draw<'_> {
     }
 }
 
+/// [`num`] appended to `out`.
+fn push_num(out: &mut String, value: f64) {
+    if value.is_finite() {
+        zonks_num::number::push_finite(out, value);
+    } else {
+        out.push_str(&num(value));
+    }
+}
+
 /// `drawText`'s anchor handling: moves `x` to the anchor and sets the
 /// middle baselines when the text has an anchor and a width.
-fn align_anchor(t: &mut TextData) {
-    let (Some(anchor), Some(width)) = (t.anchor.clone(), t.width) else {
+fn align_anchor(t: &mut TextData<'_>) {
+    let (Some(anchor), Some(width)) = (t.anchor.as_deref(), t.width) else {
         return;
     };
-    let (x, a) = match anchor.as_str() {
+    let (x, a) = match anchor {
         "left" | "start" => ((t.x + t.text_margin + 0.5).floor(), "start"),
         "middle" | "center" => ((t.x + width / 2.0 + 0.5).floor(), "middle"),
         "right" | "end" => ((t.x + width - t.text_margin + 0.5).floor(), "end"),
@@ -577,14 +627,14 @@ fn align_anchor(t: &mut TextData) {
 }
 
 /// The anchor, font, fill, class and `dy` attributes of one `drawText` line.
-fn text_line_attrs(d: &mut Dom, text: NodeId, t: &TextData, font_px: Option<&str>, dy: f64) -> Result<()> {
+fn text_line_attrs(d: &mut Dom, text: NodeId, t: &TextData<'_>, font_px: Option<&str>, dy: f64) -> Result<()> {
     if let Some(a) = &t.anchor {
-        d.attr(text, "text-anchor", a.as_str());
+        d.attr(text, "text-anchor", a.as_ref());
         if let Some(b) = &t.dominant_baseline {
-            d.attr(text, "dominant-baseline", b.as_str());
+            d.attr(text, "dominant-baseline", b.as_ref());
         }
         if let Some(b) = &t.alignment_baseline {
-            d.attr(text, "alignment-baseline", b.as_str());
+            d.attr(text, "alignment-baseline", b.as_ref());
         }
     }
     if let Some(f) = &t.font {
@@ -594,16 +644,16 @@ fn text_line_attrs(d: &mut Dom, text: NodeId, t: &TextData, font_px: Option<&str
         d.style(text, "font-size", Some(px))?;
     }
     if let Some(f) = &t.font {
-        d.style(text, "font-weight", Some(&f.weight_css()))?;
+        d.style(text, "font-weight", Some(f.weight_css()))?;
     }
     if let Some(fill) = &t.fill {
         d.attr(text, "fill", fill.as_str());
     }
     if let Some(c) = &t.class {
-        d.attr(text, "class", c.as_str());
+        d.attr(text, "class", c.as_ref());
     }
     if let Some(dy_attr) = &t.dy {
-        d.attr(text, "dy", dy_attr.as_str());
+        d.attr(text, "dy", dy_attr.as_ref());
     } else if dy != 0.0 {
         d.attr_num(text, "dy", dy);
     }

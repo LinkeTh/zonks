@@ -27,8 +27,8 @@ pub(crate) struct Host {
 }
 
 /// The database of a Gantt source at the clock `now`.
-fn parse_db_with(code: &crate::config::Preprocessed, cfg: &Value, now: i64) -> Result<Db> {
-    let mut db = Db::new(cfg.clone(), now);
+fn parse_db_with<'c>(code: &crate::config::Preprocessed, cfg: &'c Value, now: i64) -> Result<Db<'c>> {
+    let mut db = Db::new(cfg, now);
     if let Some(t) = &code.title {
         db.set_title(t).map_err(anyhow::Error::msg)?;
     }
@@ -39,13 +39,19 @@ fn parse_db_with(code: &crate::config::Preprocessed, cfg: &Value, now: i64) -> R
 /// [`parse_db_with`] with `source` preprocessed here (tests; a render
 /// passes its own preprocessing).
 #[cfg(test)]
-fn parse_db(source: &str, cfg: &Value, now: i64) -> Result<Db> {
+fn parse_db<'c>(source: &str, cfg: &'c Value, now: i64) -> Result<Db<'c>> {
     let code = crate::config::preprocess_diagram(source).map_err(anyhow::Error::msg)?;
     parse_db_with(&code, cfg, now)
 }
 
 /// Parses `source` and draws it as `ganttRenderer.draw` does.
-pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfig, fonts: &crate::fonts::RenderFonts, host: Host) -> Result<String> {
+pub(crate) fn render(
+    source: &str,
+    id: &str,
+    config: &crate::config::RenderConfig,
+    fonts: &crate::fonts::RenderFonts,
+    host: Host,
+) -> Result<crate::output::Rendered> {
     let cfg = &config.resolved.config;
     let Host { width, now } = host;
     let mut db = parse_db_with(&*config.code_for(source)?, cfg, now)?;
@@ -136,14 +142,14 @@ fn svg_root(id: &str, config: &crate::config::RenderConfig, w: f64, h: f64) -> R
 
 /// `configureSvgSize`, the title, the accessibility attributes and the
 /// serialized document.
-fn finish(mut dom: Dom, conf: &Conf, db: &Db, id: &str, w: f64, h: f64) -> Result<String> {
+fn finish(mut dom: Dom, conf: &Conf, db: &Db, id: &str, w: f64, h: f64) -> Result<crate::output::Rendered> {
     let svg = Dom::ROOT;
     // `configureSvgSize(svg, h, w, useMaxWidth)`.
     crate::diagrams::document::configure_size(&mut dom, svg, conf.use_max_width, w, h);
     let title = dom.append(svg, "text");
     dom.text(title, &db.title);
-    dom.attr(title, "x", num(w / 2.0));
-    dom.attr(title, "y", num(conf.title_top_margin));
+    dom.attr_num(title, "x", w / 2.0);
+    dom.attr_num(title, "y", conf.title_top_margin);
     dom.attr(title, "class", "titleText");
 
     crate::diagrams::document::a11y(&mut dom, svg, id, "gantt", &db.acc_title, &db.acc_description);

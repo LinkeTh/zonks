@@ -210,9 +210,22 @@ fn shape_directional(book: &FontBook, font: Font, text: &str, range: std::ops::R
             }
             continue;
         }
-        let face = book
-            .fallback_face(hint, font.weight, font.italic)?
-            .with_context(|| format!("no supplied font has a glyph for {hint:?} (U+{:04X})", hint as u32))?;
+        let Some(face) = book.fallback_face(hint, font.weight, font.italic)? else {
+            // No supplied face covers it: the primary face's missing glyph.
+            crate::engine::warn(
+                crate::engine::WarningKind::MissingGlyph,
+                format!(
+                    "no supplied font has a glyph for {hint:?} (U+{:04X}); it is drawn as the missing glyph",
+                    hint as u32
+                ),
+            );
+            let next = range.start + hint.len_utf8();
+            runs.push(missing_glyph(book, font.face, range.start..next)?);
+            if next < range.end {
+                pending.push(next..range.end);
+            }
+            continue;
+        };
         let end = stretch_end(book, font, text, range.clone(), face)?;
         let (covered, missing) = shape_split(book, face, font.weight, &text[range.start..end], range.start, rtl)?;
         ensure!(!covered.is_empty(), "no supplied font shapes {:?}", &text[range.start..end]);
@@ -292,14 +305,18 @@ fn missing_glyph(book: &FontBook, face: fontdb::ID, range: std::ops::Range<usize
 /// pass): a boundary's position is the advance of the glyphs of the
 /// clusters before it.
 pub(super) fn char_positions(book: &FontBook, font: Font, text: &str) -> Result<Vec<f64>> {
-    let mut glyphs: Vec<(usize, f64)> = vec![];
-    for run in font_runs(book, font, text)?.iter() {
-        for g in &run.glyphs {
-            glyphs.push((run.range.start + g.cluster as usize, run.advance(g, font.size)));
-        }
+    let runs = font_runs(book, font, text)?;
+    let mut glyphs: Vec<(usize, f64)> = Vec::with_capacity(runs.iter().map(|r| r.glyphs.len()).sum());
+    for run in runs.iter() {
+        glyphs.extend(
+            run.glyphs
+                .iter()
+                .map(|g| (run.range.start + g.cluster as usize, run.advance(g, font.size))),
+        );
     }
     glyphs.sort_by_key(|g| g.0);
-    let mut out = vec![0.0];
+    let mut out = Vec::with_capacity(text.len() + 1);
+    out.push(0.0);
     let (mut x, mut next) = (0.0, 0);
     for (byte, c) in text.char_indices() {
         let end = byte + c.len_utf8();

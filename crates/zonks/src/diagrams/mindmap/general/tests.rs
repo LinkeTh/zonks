@@ -14,6 +14,7 @@ fn render_with(init: Value, source: &str) -> Result<String> {
         &crate::fonts::RenderFonts::new(&crate::fonts::default(), None),
         &crate::engine::NO_ICON_PACKS,
     )
+    .map(crate::output::Rendered::into_string)
 }
 
 #[test]

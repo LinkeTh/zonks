@@ -273,7 +273,7 @@ fn apply(nests: &mut [Nest], scopes: &mut [Option<Scope>], run: &[(usize, Vertex
         let Some(sc) = scopes[c].as_ref() else {
             continue;
         };
-        let mut moved = Vec::new();
+        let (mut moved, mut links) = (Vec::new(), Vec::new());
         for &(v, link, at_source) in &nests[c].outer {
             let width = nests[c].g.layers[LayerIx::new(sc.layer_of[v])].len();
             let at = Some(super::hierarchy::port_fraction(sc.pos[v], width));
@@ -282,6 +282,7 @@ fn apply(nests: &mut [Nest], scopes: &mut [Option<Scope>], run: &[(usize, Vertex
             if *port != at {
                 *port = at;
                 moved.push(if at_source { l.source } else { l.target });
+                links.push(link);
             }
         }
         if moved.is_empty() {
@@ -290,7 +291,7 @@ fn apply(nests: &mut [Nest], scopes: &mut [Option<Scope>], run: &[(usize, Vertex
         let Some(sp) = scopes[p].as_mut() else {
             continue;
         };
-        sp.scorer.reshift(&nests[p].g);
+        sp.scorer.reshift_links(&nests[p].g, &links);
         for v in moved {
             sp.cache.invalidate(&sp.scorer, LayerIx::new(sp.layer_of[v]));
         }

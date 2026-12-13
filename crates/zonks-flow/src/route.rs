@@ -62,7 +62,7 @@ pub(crate) struct RoutingSpace {
     /// Committed tracks set aside (`hide_owned`): every query skips them,
     /// and the index keeps them, so hiding needs no rebuild.
     hidden: Vec<bool>,
-    tracks: RefCell<(usize, Index)>,
+    tracks: RefCell<TrackAxes>,
     /// Every end's dock-to-stub run, the first run of its route (they stay
     /// after that route commits, where its own tracks cover them): a route
     /// through one forces a later route across it (`set_stubs`).
@@ -104,7 +104,7 @@ impl RoutingSpace {
             committed: vec![],
             owners: vec![],
             hidden: vec![],
-            tracks: RefCell::new((0, Index::new(vec![]))),
+            tracks: RefCell::default(),
             stubs: vec![],
             stub_index: Index::new(vec![]),
             pending: vec![],
@@ -222,33 +222,14 @@ impl RoutingSpace {
         self.committed.truncate(mark);
         self.owners.truncate(mark);
         self.hidden.truncate(mark);
-        let cache = self.tracks.get_mut();
-        if mark < cache.0 {
-            *cache = (0, Index::new(vec![]));
-        }
+        self.tracks.get_mut().truncate(mark);
     }
-    /// Re-index committed tracks only when the unindexed tail grows past a
-    /// quarter of the index, so indexing stays amortized while each routed
-    /// edge appends its tracks; the tail is scanned directly.
-    fn sync_tracks(&self) {
-        let mut cache = self.tracks.borrow_mut();
-        let len = self.committed.len();
-        if len - cache.0 > (cache.0 / 4).max(32) {
-            *cache = (len, Index::new(self.committed.iter().map(|&(a, b)| segment_bounds(a, b)).collect()));
-        }
-    }
-    /// Visit committed tracks near `bounds`; stops when `visit` returns true.
+    /// Visit committed tracks near `bounds` (those whose bounds touch it);
+    /// stops when `visit` returns true.
     fn tracks_near(&self, bounds: Rect, mut visit: impl FnMut(usize, Point, Point) -> bool) -> bool {
-        self.sync_tracks();
-        let cache = self.tracks.borrow();
-        let indexed = cache.0;
-        cache.1.query(bounds, |i| {
-            let (a, b) = self.committed[i];
-            !self.hidden[i] && visit(i, a, b)
-        }) || self.committed[indexed..]
-            .iter()
-            .enumerate()
-            .any(|(k, &(a, b))| touches(segment_bounds(a, b), bounds) && !self.hidden[indexed + k] && visit(indexed + k, a, b))
+        let mut axes = self.tracks.borrow_mut();
+        axes.extend(&self.committed);
+        axes.near(bounds, |i, a, b| !self.hidden[i] && visit(i, a, b))
     }
     /// A planned path stays in the region, avoids obstacles and never runs
     /// along one of the first `committed` tracks.
@@ -275,6 +256,33 @@ impl RoutingSpace {
             });
         }
         count
+    }
+    /// The visible committed tracks as they are now, for `crossed` over many
+    /// paths while nothing commits: by orientation and sorted across it, so
+    /// a run finds the tracks it may cross by binary search (long tracks
+    /// make the index's boxes overlap).
+    pub fn crossing_lines(&self) -> CrossingLines<'_> {
+        let mut lines = CrossingLines {
+            owners: &self.owners,
+            horizontal: vec![],
+            vertical: vec![],
+        };
+        for (i, &(a, b)) in self.committed.iter().enumerate() {
+            if self.hidden[i] {
+                continue;
+            }
+            // Only a horizontal run and a vertical one cross properly
+            // (`proper_crossing`).
+            if (a.y - b.y).abs() < EPSILON {
+                lines.horizontal.push((a.y, a, b, i));
+            }
+            if (a.x - b.x).abs() < EPSILON {
+                lines.vertical.push((a.x, a, b, i));
+            }
+        }
+        lines.horizontal.sort_by(|p, q| p.0.total_cmp(&q.0));
+        lines.vertical.sort_by(|p, q| p.0.total_cmp(&q.0));
+        lines
     }
     /// Set the visible committed tracks of `edge` aside (every query
     /// skips them); returns them for `unhide`.
@@ -321,6 +329,96 @@ impl RoutingSpace {
                         i < committed && shared_length(p[0], p[1], a, b) > EPSILON && !within(i, (p[0], p[1]), a, b)
                     })
             })
+    }
+}
+/// A snapshot of a space's visible committed tracks for crossing counts
+/// (`RoutingSpace::crossing_lines`).
+pub(crate) struct CrossingLines<'a> {
+    owners: &'a [Option<EdgeId>],
+    /// Horizontal tracks by y, vertical ones by x, with their track index.
+    horizontal: Vec<(f64, Point, Point, usize)>,
+    vertical: Vec<(f64, Point, Point, usize)>,
+}
+impl CrossingLines<'_> {
+    /// `RoutingSpace::crossed` over the snapshot's tracks.
+    pub fn crossed(&self, path: &[Point]) -> BTreeMap<Option<EdgeId>, usize> {
+        let mut count = BTreeMap::new();
+        for p in path.windows(2) {
+            let (a, b) = (p[0], p[1]);
+            // A proper crossing lies strictly inside the run, across it.
+            let across = if (a.y - b.y).abs() < EPSILON {
+                Some((&self.vertical, a.x.min(b.x), a.x.max(b.x)))
+            } else if (a.x - b.x).abs() < EPSILON {
+                Some((&self.horizontal, a.y.min(b.y), a.y.max(b.y)))
+            } else {
+                None
+            };
+            let Some((lines, low, high)) = across else { continue };
+            let from = lines.partition_point(|l| l.0 <= low);
+            for &(_, c, d, i) in lines[from..].iter().take_while(|l| l.0 < high) {
+                if proper_crossing(a, b, c, d) {
+                    *count.entry(self.owners[i]).or_insert(0) += 1;
+                }
+            }
+        }
+        count
+    }
+}
+/// The committed tracks indexed so far, by orientation: horizontal ones
+/// sorted by y, vertical ones by x (a query finds them by binary search;
+/// long tracks would make a tree's boxes overlap), anything else scanned.
+#[derive(Default)]
+struct TrackAxes {
+    /// How many committed tracks (a prefix) are indexed.
+    len: usize,
+    horizontal: Vec<(f64, Point, Point, usize)>,
+    vertical: Vec<(f64, Point, Point, usize)>,
+    other: Vec<(Point, Point, usize)>,
+}
+impl TrackAxes {
+    /// Index the committed tracks past the indexed prefix.
+    fn extend(&mut self, committed: &[(Point, Point)]) {
+        let insert = |lines: &mut Vec<(f64, Point, Point, usize)>, key: f64, a: Point, b: Point, i: usize| {
+            let at = lines.partition_point(|l| l.0 <= key);
+            lines.insert(at, (key, a, b, i));
+        };
+        for (i, &(a, b)) in committed.iter().enumerate().skip(self.len) {
+            if (a.y - b.y).abs() < EPSILON {
+                insert(&mut self.horizontal, a.y, a, b, i);
+            } else if (a.x - b.x).abs() < EPSILON {
+                insert(&mut self.vertical, a.x, a, b, i);
+            } else {
+                self.other.push((a, b, i));
+            }
+        }
+        self.len = self.len.max(committed.len());
+    }
+    /// Forget the tracks from `mark` on.
+    fn truncate(&mut self, mark: usize) {
+        if mark < self.len {
+            self.horizontal.retain(|l| l.3 < mark);
+            self.vertical.retain(|l| l.3 < mark);
+            self.other.retain(|l| l.2 < mark);
+            self.len = mark;
+        }
+    }
+    /// Visit every indexed track whose bounds touch `bounds`; stops when
+    /// `visit` returns true.
+    fn near(&self, bounds: Rect, mut visit: impl FnMut(usize, Point, Point) -> bool) -> bool {
+        let mut hit = |a: Point, b: Point, i: usize| touches(segment_bounds(a, b), bounds) && visit(i, a, b);
+        // A track's key is its first point's coordinate across it, within
+        // `EPSILON` of both ends': one touching `bounds` lies within twice
+        // that of its extent.
+        let mut scan = |lines: &[(f64, Point, Point, usize)], low: f64, high: f64| {
+            let from = lines.partition_point(|l| l.0 < low - 2.0 * EPSILON);
+            lines[from..]
+                .iter()
+                .take_while(|l| l.0 <= high + 2.0 * EPSILON)
+                .any(|&(_, a, b, i)| hit(a, b, i))
+        };
+        scan(&self.horizontal, bounds.y, bounds.bottom())
+            || scan(&self.vertical, bounds.x, bounds.right())
+            || self.other.iter().any(|&(a, b, i)| hit(a, b, i))
     }
 }
 /// What a crossing costs a search, in clearances: a bit more than a bend

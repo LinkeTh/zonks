@@ -243,9 +243,11 @@ pub(super) fn route(cx: &Component<'_>, repairs: &Repairs, placed: &Placed, rout
         let docks = Docks::build(&attach, &index, &placement.corridors, &placement.orders);
         (index, docks)
     });
+    // The docks stay put from here: their markers are computed once.
+    let markers = crate::attach::marker_envelopes(h, &docks, &facts, request.options.edge_clearance);
     // Grid geometry reserves its carrier at the measured port or on a free shelf.
     if align && request.options.placement == crate::model::Placement::Layered {
-        crate::attach::align_labels(&attach, &mut placement, &docks, &index);
+        crate::attach::align_labels(&attach, &mut placement, &docks, &index, &markers);
     }
     record.with(|r| add_time(&mut r.timings, "ports", start));
     let routes = Recorded::new(|| placement_routes(request.graph, h, &docks, &placement.corridors));
@@ -262,6 +264,7 @@ pub(super) fn route(cx: &Component<'_>, repairs: &Repairs, placed: &Placed, rout
         index: &index,
         facts: &facts,
         border_ports: &border_ports,
+        markers: &markers,
     };
     let routing = crate::routing::route_scene(&inputs, &mut placement.scene, router);
     // Routing has ended: the candidate waits for its judgement without its

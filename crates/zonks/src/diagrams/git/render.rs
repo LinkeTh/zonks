@@ -123,7 +123,7 @@ pub(crate) struct Renderer<'a> {
 }
 
 impl<'a> Renderer<'a> {
-    pub(crate) fn render(db: &GitDb, id: &str, cfg: &'a Value, stylesheet: &str, book: &'a FontBook<'a>) -> Result<String> {
+    pub(crate) fn render(db: &GitDb, id: &str, cfg: &'a Value, stylesheet: &str, book: &'a FontBook<'a>) -> Result<crate::output::Rendered> {
         let conf = GitConfig::from_config(&cfg["gitGraph"])?;
         let theme_vars = &cfg["themeVariables"];
         let family = theme_vars["fontFamily"].as_str().context("themeVariables.fontFamily")?.to_owned();

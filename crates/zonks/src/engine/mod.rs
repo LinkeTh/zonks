@@ -525,8 +525,9 @@ impl EngineSession {
         self.width = width;
         Ok(())
     }
-    /// Paints `color` (a CSS colour: a name, `transparent`, `#` hex or
-    /// `rgb()`/`rgba()`/`hsl()`/`hsla()`) behind every diagram: a
+    /// Paints `color` (a CSS colour as
+    /// [`zonks_html::style_attribute::is_colour`] reads it, not built on
+    /// `currentColor`) behind every diagram: a
     /// `background-color` on the root `<svg>` style. `None` uses the effective theme canvas
     /// (transparent for Mermaid themes).
     pub fn set_background(&mut self, color: Option<String>) -> std::result::Result<(), RenderError> {

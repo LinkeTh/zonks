@@ -24,22 +24,26 @@ pub(super) fn sibling_orders_agree(g: &Layered) -> bool {
 }
 
 /// Reorder one layer to respect hard precedence, keeping the current order
-/// wherever the constraints allow.
+/// wherever the constraints allow. `positions` holds each of the layer's
+/// vertices' places in it.
 pub(super) fn respect_layer(g: &mut Layered, li: LayerIx, positions: &IxVec<VertexIx, usize>) {
+    let layer = &g.layers[li];
+    // A vertex's place in the layer, if it lies in it.
+    let slot = |v: VertexIx| positions.get(v).copied().filter(|&i| layer.get(i) == Some(&v));
+    let pairs: Vec<(usize, usize)> = (g.precedence.iter()).filter_map(|&(a, b)| slot(a).zip(slot(b))).collect();
+    respect_pairs(g, li, positions, &pairs);
+}
+
+/// `respect_layer` with the layer's precedence `pairs` given by place.
+fn respect_pairs(g: &mut Layered, li: LayerIx, positions: &IxVec<VertexIx, usize>, pairs: &[(usize, usize)]) {
     // Each step takes the earliest vertex (by `positions`, distinct within
     // the layer) whose predecessors in the layer are all placed.
     let layer = &g.layers[li];
-    let mut slot = std::collections::BTreeMap::new();
-    for (i, &v) in layer.iter().enumerate() {
-        slot.insert(v, i);
-    }
     let mut pending = vec![0usize; layer.len()];
     let mut after = vec![Vec::new(); layer.len()];
-    for &(a, b) in &g.precedence {
-        if let (Some(&i), Some(&j)) = (slot.get(&a), slot.get(&b)) {
-            pending[j] += 1;
-            after[i].push(j);
-        }
+    for &(i, j) in pairs {
+        pending[j] += 1;
+        after[i].push(j);
     }
     if pending.iter().all(|&p| p == 0) {
         // No constraint inside the layer: the order by `positions`.
@@ -104,9 +108,21 @@ pub(crate) fn lanes_in_order(g: &Layered) -> bool {
         lanes.windows(2).all(|w| w[0] < w[1])
     })
 }
+/// Every layer reordered to respect hard precedence (`respect_layer`); a
+/// layer without a precedence of its own stays as it is.
 pub(super) fn respect_precedence(g: &mut Layered) {
     let positions = g.positions();
+    let layer_of = g.layer_index();
+    let mut pairs: IxVec<LayerIx, Vec<(usize, usize)>> = IxVec::filled(g.layers.len(), Vec::new());
+    for &(a, b) in &g.precedence {
+        let li = layer_of[a];
+        if li == layer_of[b] && li.index() != usize::MAX {
+            pairs[li].push((positions[a], positions[b]));
+        }
+    }
     for li in g.layers.indices() {
-        respect_layer(g, li, &positions);
+        if !pairs[li].is_empty() {
+            respect_pairs(g, li, &positions, &pairs[li]);
+        }
     }
 }

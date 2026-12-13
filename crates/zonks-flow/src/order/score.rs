@@ -22,10 +22,19 @@ pub(super) struct Scorer {
     /// Windows whose crossings depend on a layer's order (window `w` lies
     /// between layers `w` and `w + 1`).
     pub(super) affected: IxVec<LayerIx, std::ops::Range<usize>>,
+    /// Where each link's piece is stored (`reshift_links`).
+    stored: Vec<Stored>,
     /// Hard precedence pairs within each layer.
     pub(super) precedence: IxVec<LayerIx, Vec<(VertexIx, VertexIx)>>,
     pub(super) incoming: IxVec<VertexIx, Vec<usize>>,
     pub(super) outgoing: IxVec<VertexIx, Vec<usize>>,
+    /// Each vertex's links to the next layer (`outgoing` whose targets have
+    /// that layer's rank), then those from the previous layer (`incoming`
+    /// whose sources have its rank), each in their list's order: vertex
+    /// `v`'s lie at `steps[step_at[v].0..step_at[v].1]` and
+    /// `steps[step_at[v].1..step_at[v].2]` (`reduce::port_ranks`).
+    steps: Vec<usize>,
+    step_at: IxVec<VertexIx, (u32, u32, u32)>,
     /// Number of vertices in each vertex's layer.
     width: IxVec<VertexIx, usize>,
     /// Every layer's coordinates by position, layer after layer.
@@ -45,6 +54,14 @@ pub(super) struct Scorer {
     /// Edges with exactly one end (a semantic vertex) inside a cluster: the
     /// only links that may cross its sides.
     pub(super) entering: std::collections::BTreeSet<(EdgeId, ClusterIx)>,
+}
+/// Where a link's piece lives in a `Scorer`: none (a link within one
+/// layer, or upward), a window's `pieces`, or `intervals`.
+#[derive(Clone, Copy)]
+enum Stored {
+    None,
+    Adjacent(u32, u32),
+    Interval(usize),
 }
 /// No vertex (an unpaired border's missing end).
 const NO_VERTEX: VertexIx = VertexIx::new(usize::MAX);
@@ -84,6 +101,23 @@ impl Scorer {
                 let r = &mut affected[LayerIx::new(l)];
                 *r = if r.start == r.end { a..b } else { r.start.min(a)..r.end.max(b) };
             }
+        }
+        // A layer's rank is its first vertex's (`reduce::port_ranks`).
+        let layer_rank = |l: usize| g.layers.get(LayerIx::new(l)).and_then(|layer| layer.first()).map(|&v| g.nodes[v].rank);
+        let mut steps = Vec::new();
+        let mut step_at = IxVec::filled(n, (0, 0, 0));
+        for v in g.nodes.indices() {
+            let l = layer_of[v];
+            let start = steps.len() as u32;
+            if l != usize::MAX {
+                let next = layer_rank(l + 1);
+                steps.extend(outgoing[v].iter().copied().filter(|&i| Some(g.nodes[g.links[i].target].rank) == next));
+            }
+            let mid = steps.len() as u32;
+            if let Some(previous) = l.checked_sub(1).filter(|_| l != usize::MAX).and_then(layer_rank) {
+                steps.extend(incoming[v].iter().copied().filter(|&i| g.nodes[g.links[i].source].rank == previous));
+            }
+            step_at[v] = (start, mid, steps.len() as u32);
         }
         let mut entering = std::collections::BTreeSet::new();
         let mut sides = Vec::new();
@@ -148,6 +182,15 @@ impl Scorer {
             })
             .collect();
         let coverage = Coverage::new(&mut intervals, windows);
+        let mut stored = vec![Stored::None; g.links.len()];
+        for (w, list) in adjacent.iter().enumerate() {
+            for (k, &i) in list.iter().enumerate() {
+                stored[i] = Stored::Adjacent(w as u32, k as u32);
+            }
+        }
+        for (k, link) in intervals.iter().enumerate() {
+            stored[link.link] = Stored::Interval(k);
+        }
         let mut positions = IxVec::filled(n, None);
         for li in g.layers.indices() {
             g.declare_layer(li, &mut positions);
@@ -165,6 +208,7 @@ impl Scorer {
             })
             .collect();
         Ok(Self {
+            stored,
             unit,
             grid,
             declared,
@@ -177,10 +221,19 @@ impl Scorer {
             precedence,
             incoming,
             outgoing,
+            steps,
+            step_at,
             width,
             sides,
             entering,
         })
+    }
+    /// Vertex `v`'s links to the next layer (`downward`) or from the
+    /// previous one.
+    pub(super) fn steps(&self, v: VertexIx, downward: bool) -> &[usize] {
+        let (start, mid, end) = self.step_at[v];
+        let range = if downward { start..mid } else { mid..end };
+        &self.steps[range.start as usize..range.end as usize]
     }
     fn sides(&self, w: usize) -> &[ClusterSide] {
         self.sides.get(w).map_or(&[], Vec::as_slice)
@@ -234,6 +287,21 @@ impl Scorer {
             link.piece.shift = shift(link.link);
         }
     }
+    /// `reshift` of `links` only: the links whose ports moved.
+    pub(super) fn reshift_links(&mut self, g: &Layered, links: &[usize]) {
+        for &i in links {
+            let a = &g.links[i];
+            let shift = (
+                port_shift(a.source_port, self.width[a.source]),
+                port_shift(a.target_port, self.width[a.target]),
+            );
+            match self.stored[i] {
+                Stored::None => {}
+                Stored::Adjacent(w, k) => self.pieces[w as usize][k as usize].shift = shift,
+                Stored::Interval(k) => self.intervals[k].piece.shift = shift,
+            }
+        }
+    }
     /// Crossings between layers `w` and `w + 1`, interpolating long links.
     pub(super) fn window(&self, pos: &IxVec<VertexIx, usize>, w: usize) -> usize {
         SCRATCH.with_borrow_mut(|scratch| {
@@ -261,7 +329,13 @@ impl Scorer {
     /// aside): the crossings are the pairs whose positions invert.
     fn count_unit(&self, pos: &IxVec<VertexIx, usize>, w: usize, scratch: &mut WindowScratch) -> usize {
         debug_assert!(self.unit[w], "a unit window");
-        let WindowScratch { bit, pairs, .. } = scratch;
+        let WindowScratch {
+            unit_bit,
+            pairs,
+            starts,
+            targets_by_source,
+            ..
+        } = scratch;
         pairs.clear();
         pairs.extend((self.pieces[w].iter()).map(|p| (pos[p.source] as u32, pos[p.target] as u32)));
         tally(|c| {
@@ -272,9 +346,10 @@ impl Scorer {
         if pairs.len() <= SMALL_UNIT {
             return opposed(pairs);
         }
-        pairs.sort_unstable();
-        let below = pairs.iter().map(|&(_, t)| t as usize + 1).max().unwrap_or(0);
-        inversions(bit, below, pairs.iter().map(|&(_, target)| target as usize))
+        // All pieces run from layer `w` to layer `w + 1`.
+        let upper = self.width[self.pieces[w][0].source];
+        let lower = self.width[self.pieces[w][0].target];
+        grouped_inversions(unit_bit, starts, targets_by_source, pairs, upper, lower)
     }
     fn count_window(&self, pos: &IxVec<VertexIx, usize>, w: usize, scratch: &mut WindowScratch) -> (usize, usize) {
         if self.unit[w] {
@@ -423,6 +498,69 @@ fn opposed(pairs: &[(u32, u32)]) -> usize {
     }
     total
 }
+/// The pairs of `pairs` whose sources and targets lie in opposite orders
+/// (sources below `upper`, targets below `lower`), as `opposed` counts
+/// them: the pieces bucketed by source (a counting sort), and for each
+/// source, before its own pieces enter the Fenwick tree `bit`, the pieces
+/// of smaller sources with larger targets counted. This is the inversion
+/// count of the targets sorted by (source, target) without the sort.
+fn grouped_inversions(
+    bit: &mut Vec<u32>,
+    starts: &mut Vec<u32>,
+    by_source: &mut Vec<u32>,
+    pairs: &[(u32, u32)],
+    upper: usize,
+    lower: usize,
+) -> usize {
+    starts.clear();
+    starts.resize(upper + 1, 0);
+    for &(s, _) in pairs {
+        starts[s as usize + 1] += 1;
+    }
+    for i in 1..starts.len() {
+        starts[i] += starts[i - 1];
+    }
+    by_source.clear();
+    by_source.resize(pairs.len(), 0);
+    // `starts[s]` advances to the end of bucket `s`; bucket `s` then spans
+    // `starts[s - 1]..starts[s]` (from 0 for the first).
+    for &(s, t) in pairs {
+        let at = &mut starts[s as usize];
+        by_source[*at as usize] = t;
+        *at += 1;
+    }
+    bit.clear();
+    bit.resize(lower + 1, 0);
+    let mut total = 0usize;
+    let mut seen = 0usize;
+    let mut begin = 0usize;
+    for &end in &starts[..upper] {
+        let end = end as usize;
+        if end == begin {
+            continue;
+        }
+        let group = &by_source[begin..end];
+        for &t in group {
+            let mut prefix = 0usize;
+            let mut i = t as usize + 1;
+            while i > 0 {
+                prefix += bit[i] as usize;
+                i &= i - 1;
+            }
+            total += seen - prefix;
+        }
+        for &t in group {
+            let mut i = t as usize + 1;
+            while i < bit.len() {
+                bit[i] += 1;
+                i += i & (!i + 1);
+            }
+        }
+        seen += group.len();
+        begin = end;
+    }
+    total
+}
 /// The inversions of `targets` (each below `bound`): pairs whose later
 /// element is smaller, counted with the Fenwick tree `bit`.
 fn inversions(bit: &mut Vec<usize>, bound: usize, targets: impl Iterator<Item = usize>) -> usize {
@@ -487,6 +625,11 @@ pub(super) struct WindowScratch {
     keyed_ends: Vec<(i64, usize)>,
     /// `count_unit`: the pieces' (source, target) positions.
     pairs: Vec<(u32, u32)>,
+    /// `grouped_inversions`: the Fenwick tree, each source's bucket end and
+    /// the targets bucketed by source.
+    unit_bit: Vec<u32>,
+    starts: Vec<u32>,
+    targets_by_source: Vec<u32>,
 }
 /// Unit windows of at most this many pieces count their crossings pair by
 /// pair (`opposed`), cheaper than sorting at that size.
@@ -495,7 +638,7 @@ const SMALL_UNIT: usize = 64;
 /// than `EPSILON` apart (`Scorer::count_unit`).
 const UNIT_WIDTH: usize = 1 << 20;
 /// An integer ordered as `f64::total_cmp` orders `x` (its own transform).
-fn order_key(x: f64) -> i64 {
+pub(super) fn order_key(x: f64) -> i64 {
     let bits = x.to_bits() as i64;
     bits ^ ((((bits >> 63) as u64) >> 1) as i64)
 }
@@ -515,6 +658,12 @@ fn opposed_pairs_are_the_sorted_inversions() {
     for len in 0..80 {
         let mut pairs: Vec<(u32, u32)> = (0..len).map(|_| (next(12), next(12))).collect();
         let direct = opposed(&pairs);
+        let (mut bit32, mut starts, mut by_source) = (vec![], vec![], vec![]);
+        assert_eq!(
+            direct,
+            grouped_inversions(&mut bit32, &mut starts, &mut by_source, &pairs, 12, 12),
+            "{len}"
+        );
         pairs.sort_unstable();
         let below = pairs.iter().map(|&(_, t)| t as usize + 1).max().unwrap_or(0);
         assert_eq!(direct, inversions(&mut bit, below, pairs.iter().map(|&(_, t)| t as usize)), "{len}");

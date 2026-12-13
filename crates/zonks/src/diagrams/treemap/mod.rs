@@ -149,14 +149,7 @@ pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfi
     let title_height = if common.title.is_empty() { 0.0 } else { 30.0 };
     let mut body = String::new();
     if title_height > 0.0 {
-        let size = match theme.pointer("/treemap/titleFontSize") {
-            None => 14.0,
-            Some(v) => v
-                .as_str()
-                .filter(|s| s.ends_with("px"))
-                .and_then(|_| super::px_size(Some(v)))
-                .context("treemap title font sizes other than px are not implemented")?,
-        };
+        let size = title_font_size(theme)?;
         let font = book.font_or_standard(&family, 400, false, size)?;
         let shift = crate::text::measure::dominant_baseline_shift(book, font, "middle")?;
         let b = crate::text::measure::svg_text_box_at(book, &[(font, common.title.clone())], title_height / 2.0 + shift)?;
@@ -219,6 +212,40 @@ pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfi
         n(vh),
         e(&stylesheet)
     ))
+}
+
+/// The title's computed font size: `.treemapTitle{font-size:…}` from
+/// `themeVariables.treemap.titleFontSize` (default `14px`), relative units
+/// resolved against the SVG's `font-size` (`themeVariables.fontSize`) and
+/// the page root's 16px.
+fn title_font_size(theme: &Value) -> Result<f64> {
+    const UNSUPPORTED: &str = "treemap title font sizes other than px, pt, em, rem and % are not implemented";
+    let Some(value) = theme.pointer("/treemap/titleFontSize") else {
+        return Ok(14.0);
+    };
+    let text = value.as_str().context(UNSUPPORTED)?.trim();
+    let unit_at = text.find(|c: char| !(c.is_ascii_digit() || c == '.')).unwrap_or(text.len());
+    let (number, unit) = text.split_at(unit_at);
+    let valid_number = !number.is_empty() && !number.ends_with('.') && number.matches('.').count() <= 1;
+    let number: f64 = number.parse().ok().filter(|_| valid_number).context(UNSUPPORTED)?;
+    let parent = || -> Result<f64> {
+        theme["fontSize"]
+            .as_str()
+            .and_then(|s| s.strip_suffix("px"))
+            .and_then(|s| s.parse::<f64>().ok())
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .context("relative treemap title font sizes need themeVariables.fontSize in px")
+    };
+    let size = match unit.to_ascii_lowercase().as_str() {
+        "px" => number,
+        "pt" => number * 4.0 / 3.0,
+        "em" => number * parent()?,
+        "%" => number / 100.0 * parent()?,
+        "rem" => number * 16.0,
+        _ => anyhow::bail!(UNSUPPORTED),
+    };
+    ensure!(size.is_finite() && size > 0.0 && size <= 1e4, UNSUPPORTED);
+    Ok(size)
 }
 
 /// `treemapDb.getConfig()`: the treemap defaults and user settings.

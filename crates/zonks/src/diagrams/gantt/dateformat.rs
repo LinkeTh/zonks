@@ -13,6 +13,8 @@
 //! token letters (`YYY`, `DDD`, …) fail explicitly.
 use super::calendar::{self, MS_PER_HOUR, MS_PER_MINUTE, MS_PER_SECOND};
 use anyhow::{Result, bail};
+use std::cell::RefCell;
+use std::rc::Rc;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Token {
@@ -164,6 +166,30 @@ fn tokenize(format: &str) -> Result<Vec<Part>> {
     Ok(parts)
 }
 
+/// A format and its parts.
+type Remembered = (Box<str>, Rc<[Part]>);
+
+/// [`tokenize`] remembered per format: a render formats and parses many
+/// dates in a handful of formats. Failures are not remembered.
+fn parts(format: &str) -> Result<Rc<[Part]>> {
+    /// The formats remembered; more replace the oldest.
+    const KEEP: usize = 16;
+    thread_local! {
+        static PARTS: RefCell<Vec<Remembered>> = const { RefCell::new(Vec::new()) };
+    }
+    if let Some(hit) = PARTS.with_borrow(|m| m.iter().find(|e| &*e.0 == format).map(|e| Rc::clone(&e.1))) {
+        return Ok(hit);
+    }
+    let parts: Rc<[Part]> = tokenize(format)?.into();
+    PARTS.with_borrow_mut(|m| {
+        if m.len() == KEEP {
+            m.remove(0);
+        }
+        m.push((format.into(), Rc::clone(&parts)));
+    });
+    Ok(parts)
+}
+
 const MONTHS: [&str; 12] = [
     "January",
     "February",
@@ -209,13 +235,13 @@ pub(super) fn format(t: i64, format: &str) -> Result<String> {
         h => h,
     };
     let mut out = String::new();
-    for part in tokenize(format)? {
+    for part in parts(format)?.iter() {
         let token = match part {
             Part::Literal(l) | Part::Unparsable(l) => {
-                out.push_str(&l);
+                out.push_str(l);
                 continue;
             }
-            Part::Token(t) => t,
+            Part::Token(t) => *t,
         };
         let text = match token {
             Token::Year4 => pad(year, 4),
@@ -402,7 +428,7 @@ fn parse(input: &str, format_text: &str, now: i64, strict: bool) -> Result<Optio
         calendar::fields(t)?;
         return Ok((!strict || format(t, format_text)? == input).then_some(t));
     }
-    let parts = tokenize(format_text)?;
+    let parts = parts(format_text)?;
     let reads_field = parts.iter().any(|p| matches!(p, Part::Token(t) if t.sets_field()));
     if !reads_field || parts.iter().any(|p| matches!(p, Part::Unparsable(_))) {
         return Ok(None);
@@ -414,7 +440,7 @@ fn parse(input: &str, format_text: &str, now: i64, strict: bool) -> Result<Optio
         lenient: !strict,
     };
     let mut f = Fields::default();
-    for part in &parts {
+    for part in parts.iter() {
         let ok = match part {
             Part::Literal(l) => l.chars().all(|c| s.eat(c)),
             Part::Token(t) => read(*t, &mut s, &mut f).is_some(),

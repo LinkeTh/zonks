@@ -1,9 +1,11 @@
 use super::super::parse_db_with;
 
 fn nodes(source: &str) -> anyhow::Result<Vec<super::super::db::DataNode>> {
-    crate::parse::from_source(parse_db_with, source, &serde_json::json!({}))?
-        .data()
-        .map_err(anyhow::Error::msg)
+    crate::parse::from_source(
+        |code, cfg| parse_db_with(code, cfg)?.data().map_err(anyhow::Error::msg),
+        source,
+        &serde_json::json!({}),
+    )
 }
 
 #[test]

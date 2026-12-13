@@ -29,8 +29,12 @@ fn usecase_renders_well_formed_xml_and_rejects_unrepresentable_input() {
     };
     let ((bx, bw), (px, pw)) = (rect("labelBkg"), rect("labelP"));
     assert!(bx == 0.0 && px == 2.0 && (bw - pw - 4.0).abs() < 1e-9, "{svg}");
-    // Colliding DOM ids fail explicitly.
-    assert!(session.render_svg("usecase-beta\nA(Alpha)\n_A(Other)", "uc").is_err());
+    // Colliding DOM ids (`A`, `_A`) are written twice, and the first
+    // element takes both annotations, as in Mermaid.
+    let svg = session.render_svg("usecase-beta\nA(Alpha)\n_A(Other)", "uc").unwrap();
+    assert_eq!(svg.matches("id=\"uc-usecase-A\"").count(), 2, "{svg}");
+    assert_eq!(svg.matches("data-usecase-id=").count(), 1, "{svg}");
+    assert!(svg.contains("data-usecase-id=\"_A\""), "{svg}");
 }
 
 #[test]
@@ -964,8 +968,6 @@ fn journey_edge_cases_fail_explicitly() {
     render(fallback, "journey\n  title T\n  section S\n    T: 3: Me\n").unwrap();
 }
 
-/// A class `font-family` draws a treemap's labels in that family, and the
-/// label is sized to fit with it.
 /// An ER attribute with angle brackets and a formula draws its text content
 /// (Mermaid sets the div's `textContent`), with a warning.
 #[test]
@@ -978,6 +980,8 @@ fn er_angled_attribute_with_math_draws_its_text() {
     assert_eq!(warnings[0].kind, crate::engine::WarningKind::UnsupportedMarkup);
 }
 
+/// A class `font-family` draws a treemap's labels in that family, and the
+/// label is sized to fit with it.
 #[test]
 fn treemap_class_font_family_measures_the_label() {
     let render = |class: &str| {
@@ -994,6 +998,99 @@ fn treemap_class_font_family_measures_the_label() {
     assert_ne!(size(&plain), size(&courier), "{plain}\n{courier}");
 }
 
+/// Class `font-weight`, `font-style` and `font-size` reach the labels'
+/// inline styles and their fitting (Mermaid 12.4.1 in Chromium, Liberation
+/// Sans): bold fits a smaller size; `style("font-size", …)` replaces a
+/// class's `!important` size in place with `parseInt`'s whole pixels.
+#[test]
+fn treemap_class_font_styles_measure_the_labels() {
+    let render = |class: &str| {
+        let source = format!("treemap-beta\n\"Section\"\n  \"a fairly long leaf name\": 10:::cc\n  \"b\": 30\nclassDef cc {class}\n");
+        let mut s = EngineSession::new(crate::fonts::default());
+        s.initialize(Some(&json!({"fontFamily": "Liberation Sans"})));
+        s.render_svg(&source, "a").unwrap()
+    };
+    for (class, label, value) in [
+        (
+            "color:red",
+            "font-size: 22px; fill: red !important;",
+            "font-size: 13px; fill: red !important;",
+        ),
+        (
+            "font-weight:bold",
+            "font-size: 21px; fill: black; font-weight: bold !important;",
+            "font-size: 13px; fill: black; font-weight: bold !important;",
+        ),
+        (
+            "font-style:italic",
+            "font-size: 22px; fill: black; font-style: italic !important;",
+            "font-size: 13px; fill: black; font-style: italic !important;",
+        ),
+        (
+            "font-weight:bold,font-style:italic,font-size:36.9px",
+            "fill: black; font-weight: bold !important; font-style: italic !important; font-size: 21px;",
+            "fill: black; font-weight: bold !important; font-style: italic !important; font-size: 13px;",
+        ),
+    ] {
+        let svg = render(class);
+        let label = format!("dominant-baseline: middle; {label}\" clip-path=\"url(#clip-a-1)\">a fairly long leaf name<");
+        assert!(svg.contains(&label), "{class}: {svg}");
+        let value = format!("dominant-baseline: hanging; {value}\" clip-path=\"url(#clip-a-1)\">10<");
+        assert!(svg.contains(&value), "{class}: {svg}");
+    }
+    // A section label's class size wins over its 12px: at 12px an ellipsis
+    // fits the narrow section, at 30px nothing does.
+    let section = |class: &str| {
+        let source = format!("treemap-beta\n\"Section\"\n  \"x\": 50\n\"Second section with a long name\":::big\n  \"e\": 2\nclassDef big {class}\n");
+        let mut s = EngineSession::new(crate::fonts::default());
+        s.initialize(Some(&json!({"fontFamily": "Liberation Sans"})));
+        s.render_svg(&source, "a").unwrap()
+    };
+    let svg = section("color:black");
+    assert!(svg.contains("fill:black !important\">...</text>"), "{svg}");
+    let svg = section("font-size:30px");
+    assert!(svg.contains("font-size:30px !important\"></text>"), "{svg}");
+}
+
+/// An empty class definition styles nothing, as in Mermaid (its one empty
+/// style reaches the box as `: !important`).
+#[test]
+fn treemap_empty_class_definitions_are_no_ops() {
+    let render = |source: &str| EngineSession::new(crate::fonts::default()).render_svg(source, "a").unwrap();
+    let plain = render("treemap-beta\n\"S\"\n  \"a\": 10\n");
+    let empty = render("treemap-beta\n\"S\"\n  \"a\": 10:::cc\nclassDef cc\n");
+    assert_eq!(
+        empty.replace("leaf0 ccx", "leaf0x").replace("style=\": !important\"", "style=\"\""),
+        plain,
+        "{empty}"
+    );
+}
+
+/// `treemap.titleFontSize` in em, rem, % and pt resolves as Chromium
+/// computes it: against the SVG's 16px and the page root's 16px.
+#[test]
+fn treemap_title_font_sizes_resolve_relative_units() {
+    let render = |size: Value| {
+        let mut s = EngineSession::new(crate::fonts::default());
+        s.initialize(Some(
+            &json!({"fontFamily": "Liberation Sans", "themeVariables": {"treemap": {"titleFontSize": size}}}),
+        ));
+        let svg = s.render_svg("treemap-beta\ntitle Budget Title\n\"A\"\n  \"e\": 2\n", "a");
+        svg.map(|svg| svg[svg.find("viewBox").unwrap()..].split('"').nth(1).unwrap().to_owned())
+            .map_err(|e| format!("{e:?}"))
+    };
+    let px = |n: f64| render(json!(format!("{n}px"))).unwrap();
+    assert_eq!(render(json!("2em")).unwrap(), px(32.0));
+    assert_eq!(render(json!("1.5rem")).unwrap(), px(24.0));
+    assert_eq!(render(json!("150%")).unwrap(), px(24.0));
+    assert_eq!(render(json!("18pt")).unwrap(), px(24.0));
+    assert_ne!(px(32.0), px(24.0));
+    for unsupported in [json!("1vw"), json!("14"), json!(14), json!("-1em")] {
+        let e = render(unsupported.clone()).unwrap_err();
+        assert!(e.contains("title font sizes other than px"), "{unsupported}: {e}");
+    }
+}
+
 #[test]
 fn treemap_edge_cases_fail_explicitly() {
     let render = |config: Value, source: &str| {
@@ -1004,9 +1101,10 @@ fn treemap_edge_cases_fail_explicitly() {
     let courier = json!({"fontFamily": "courier"});
     for (source, reason) in [
         (
-            "treemap-beta\n\"A\": 1:::big\nclassDef big font-size:30px\n",
+            "treemap-beta\n\"A\": 1:::big\nclassDef big text-decoration:underline\n",
             "label styles other than color",
         ),
+        ("treemap-beta\n\"A\": 1:::big\nclassDef big font-size:2em\n", "font sizes other than px"),
         (&format!("treemap-beta\n\"A\": 1{}\n", "0".repeat(307)), "finite range"),
         (
             "treemap-beta\n\"A\": 1\nclassDef treemapLeafGroup font-size:1000px\n",

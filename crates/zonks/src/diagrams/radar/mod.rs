@@ -136,7 +136,7 @@ fn draw_graticule(dom: &mut Dom, g: NodeId, count: usize, radius: f64, o: &Optio
             dom.attr(p, "class", "radarGraticule");
         } else {
             let c = dom.append(g, "circle");
-            dom.attr(c, "r", num(r));
+            dom.attr_num(c, "r", r);
             dom.attr(c, "class", "radarGraticule");
         }
         i += 1.0;
@@ -151,8 +151,8 @@ fn draw_axes(dom: &mut Dom, g: NodeId, axes: &[Axis], radius: f64, c: &Config) {
         let l = dom.append(g, "line");
         dom.attr(l, "x1", "0");
         dom.attr(l, "y1", "0");
-        dom.attr(l, "x2", num(radius * c.axis_scale_factor * cos_a));
-        dom.attr(l, "y2", num(radius * c.axis_scale_factor * sin_a));
+        dom.attr_num(l, "x2", radius * c.axis_scale_factor * cos_a);
+        dom.attr_num(l, "y2", radius * c.axis_scale_factor * sin_a);
         dom.attr(l, "class", "radarAxisLine");
         let anchor = if cos_a > 0.01 {
             "start"
@@ -171,8 +171,8 @@ fn draw_axes(dom: &mut Dom, g: NodeId, axes: &[Axis], radius: f64, c: &Config) {
         let pad = 4.0;
         let t = dom.append(g, "text");
         dom.text(t, &axis.label);
-        dom.attr(t, "x", num(radius * c.axis_label_factor * cos_a + pad * cos_a));
-        dom.attr(t, "y", num(radius * c.axis_label_factor * sin_a + pad * sin_a));
+        dom.attr_num(t, "x", radius * c.axis_label_factor * cos_a + pad * cos_a);
+        dom.attr_num(t, "y", radius * c.axis_label_factor * sin_a + pad * sin_a);
         dom.attr(t, "text-anchor", anchor);
         dom.attr(t, "dominant-baseline", baseline);
         dom.attr(t, "class", "radarAxisLabel");
@@ -233,7 +233,7 @@ fn draw_legend(dom: &mut Dom, g: NodeId, curves: &[Curve], show: bool, c: &Confi
     }
 }
 
-pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfig) -> Result<String> {
+pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfig) -> Result<crate::output::Rendered> {
     let cfg = &config.resolved.config;
     let db = parser::parse_db_with(&*config.code_for(source)?, cfg)?;
     let (common, axes, curves) = (db.common, db.axes, db.curves);
@@ -278,7 +278,7 @@ pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfi
     dom.attr(t, "class", "radarTitle");
     dom.text(t, &common.title);
     dom.attr(t, "x", "0");
-    dom.attr(t, "y", num(-c.height / 2.0 - c.margin_top));
+    dom.attr_num(t, "y", -c.height / 2.0 - c.margin_top);
 
     // `setA11yDiagramInfo`, `addSVGa11yTitleDescription`.
     crate::diagrams::document::a11y(&mut dom, root, id, "radar", &common.acc_title, &common.acc_description);

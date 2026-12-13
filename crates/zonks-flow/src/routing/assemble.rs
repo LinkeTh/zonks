@@ -94,6 +94,24 @@ pub(super) fn corridors(
             (p.kind == PortalKind::Transit).then(|| (p.group, cx.index.portals[&p.id].side, n))
         })
         .collect();
+    // The siblings by the abscissa of their first and of their last point:
+    // only those starting where a lane's entry piece starts share its
+    // departure, only those ending where its exit piece ends its arrival.
+    let ends_by_x = |end: fn(&[Point]) -> Option<&Point>| {
+        let mut list: Vec<(f64, usize)> = (siblings.iter().enumerate())
+            .filter_map(|(k, (_, path))| end(path).map(|p| (p.x, k)))
+            .collect();
+        list.sort_by(|a, b| a.0.total_cmp(&b.0));
+        list
+    };
+    let (by_first, by_last) = (ends_by_x(<[Point]>::first), ends_by_x(<[Point]>::last));
+    let near = |list: &[(f64, usize)], at: Option<&Point>, into: &mut Vec<usize>| {
+        if let Some(at) = at {
+            let from = list.partition_point(|e| e.0 < at.x - EPSILON);
+            into.extend(list[from..].iter().take_while(|e| e.0 <= at.x + EPSILON).map(|e| e.1));
+        }
+    };
+    let mut candidates = vec![];
     let mut settled = vec![false; plans.len()];
     for (i, plan) in plans.iter().enumerate() {
         let edge = plan.edge;
@@ -123,7 +141,14 @@ pub(super) fn corridors(
         // The exit piece from its port backwards, once it meets a sibling
         // ending there.
         let mut arrival = None;
-        for (owner, other) in siblings.iter().filter(|(e, _)| *e != edge) {
+        // Any other sibling shares neither (`same` holds within `EPSILON`
+        // in each coordinate): visited in their order all the same.
+        candidates.clear();
+        near(&by_first, entry.first(), &mut candidates);
+        near(&by_last, exit.last(), &mut candidates);
+        candidates.sort_unstable();
+        candidates.dedup();
+        for (owner, other) in candidates.iter().map(|&k| &siblings[k]).filter(|(e, _)| *e != edge) {
             let owned = |t: Vec<(Point, Point)>| t.into_iter().map(|t| (*owner, t));
             trunks.extend(owned(common_trunk(entry, other)));
             // Only paths into one port share an arrival (`common_trunk`):
@@ -463,6 +488,9 @@ pub(super) fn routes(
 /// (`reroute_crossed_twice`), in clearances.
 const REROUTE_CROSSING_COST: f64 = 12.0;
 
+/// The expansions a probe of `reroute_crossed_twice` may take.
+const REROUTE_EXPANSIONS: usize = 5_000;
+
 /// A connector's segments as routed: their scope, docks and path.
 type Routed = (EdgeId, Vec<(ScopeId, [route::Dock; 2], Vec<Point>)>);
 
@@ -490,9 +518,10 @@ fn reroute_crossed_twice(
     for (scope, list) in by_scope {
         let space = spaces.get_mut(&scope).unwrap();
         let mut pairs = vec![];
+        let lines = space.crossing_lines();
         for &(i, k) in &list {
             let edge = routed[i].0;
-            for (other, n) in space.crossed(&routed[i].1[k].2) {
+            for (other, n) in lines.crossed(&routed[i].1[k].2) {
                 if let Some(o) = other
                     && n > 1
                     && o > edge
@@ -509,7 +538,14 @@ fn reroute_crossed_twice(
                 (f, REROUTE_CROSSING_COST),
                 (e, REROUTE_CROSSING_COST),
             ];
+            // An edge whose probe found no route at the usual cost is not
+            // searched again at the higher one: dearer crossings only widen
+            // the search, which already found no route within its cap.
+            let mut unrouted = vec![];
             for (x, cost) in attempts {
+                if unrouted.contains(&x) {
+                    continue;
+                }
                 let (i, k) = at[&x];
                 let other = if x == e { f } else { e };
                 let old = routed[i].1[k].2.clone();
@@ -536,9 +572,12 @@ fn reroute_crossed_twice(
                 let exit = Some(route::delta(b.stub, b.point));
                 let usual = std::mem::replace(&mut router.crossing_cost, cost);
                 let searched = router.at_docks([a, b], |r| {
-                    r.capped(general::PROBE_EXPANSIONS, |r| r.path(space, Some(x), a.stub, b.stub, entry, exit))
+                    r.capped(REROUTE_EXPANSIONS, |r| r.path(space, Some(x), a.stub, b.stub, entry, exit))
                 });
                 router.crossing_cost = usual;
+                if searched.is_err() {
+                    unrouted.push(x);
+                }
                 if let Ok(p) = searched {
                     let mut full = vec![a.point, a.stub];
                     full.extend(p);

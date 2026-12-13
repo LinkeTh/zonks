@@ -1222,3 +1222,57 @@ fn lines_near_keeps_every_shared_segment() {
         }
     }
 }
+
+/// `common_run` measures a shared trunk whatever the drift of its corners,
+/// as long as `route::shared_length` still sees the runs as one track (each
+/// coordinate within `EPSILON` of the other route's): random orthogonal
+/// trunks with noise below `EPSILON / 2` per coordinate, then two branches
+/// that part.
+#[test]
+fn the_common_run_holds_under_corner_noise() {
+    let mut seed = 0x2545_f491_4f6c_dd1du64;
+    let mut next = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 11) as f64 / (1u64 << 53) as f64
+    };
+    for case in 0..2000 {
+        let mut trunk = vec![Point::new(0.0, 0.0)];
+        let mut length = 0.0;
+        for k in 0..1 + (next() * 5.0) as usize {
+            let step = (1.0 + next() * 50.0) * if next() < 0.5 { -1.0 } else { 1.0 };
+            let last = *trunk.last().unwrap();
+            trunk.push(if k % 2 == 0 {
+                Point::new(last.x + step, last.y)
+            } else {
+                Point::new(last.x, last.y + step)
+            });
+            length += step.abs();
+        }
+        // The branches part along the trunk's other axis, in opposite directions.
+        let last = *trunk.last().unwrap();
+        let vertical = trunk.len() % 2 == 0;
+        let part = |sign: f64| {
+            if vertical {
+                Point::new(last.x, last.y + sign * 10.0)
+            } else {
+                Point::new(last.x + sign * 10.0, last.y)
+            }
+        };
+        let mut noisy = |end: Point| {
+            let mut route: Vec<Point> = trunk.iter().chain([&end]).copied().collect();
+            for q in &mut route[1..] {
+                q.x += (next() - 0.5) * 0.9 * crate::geometry::EPSILON;
+                q.y += (next() - 0.5) * 0.9 * crate::geometry::EPSILON;
+            }
+            route
+        };
+        let (a, b) = (noisy(part(1.0)), noisy(part(-1.0)));
+        let common = super::routes::common_run(&a, &b);
+        assert!(
+            (common - length).abs() <= crate::geometry::EPSILON * 10.0,
+            "case {case}: {common} != {length}\n{a:?}\n{b:?}"
+        );
+    }
+}

@@ -454,10 +454,10 @@ pub(crate) fn langium_prepared<T>(
 /// A family's `parse_db_with` over `source` preprocessed here (tests; a
 /// render passes its own preprocessing).
 #[cfg(test)]
-pub(crate) fn from_source<T>(
-    parse_db_with: impl FnOnce(&crate::config::Preprocessed, &serde_json::Value) -> anyhow::Result<T>,
+pub(crate) fn from_source<'c, T>(
+    parse_db_with: impl FnOnce(&crate::config::Preprocessed, &'c serde_json::Value) -> anyhow::Result<T>,
     source: &str,
-    config: &serde_json::Value,
+    config: &'c serde_json::Value,
 ) -> anyhow::Result<T> {
     let code = crate::config::preprocess_diagram(source).map_err(anyhow::Error::msg)?;
     parse_db_with(&code, config)

@@ -100,8 +100,8 @@ impl Draw<'_> {
             d.attr_num(text, "x", x);
             d.attr_num(text, "y", y);
             d.style(text, "text-anchor", Some("start"))?;
-            d.style(text, "font-size", Some(&size_css))?;
-            d.style(text, "font-weight", Some(&weight))?;
+            d.style(text, "font-size", Some(size_css))?;
+            d.style(text, "font-weight", Some(weight))?;
             d.style(text, "font-family", Some(&family))?;
             let span = d.append(text, "tspan");
             d.attr_num(span, "x", x);

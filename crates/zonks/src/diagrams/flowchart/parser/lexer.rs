@@ -288,8 +288,13 @@ fn lex(text: &str, dialect: Dialect, look_ahead: bool) -> (Vec<Token<'_, K>>, Op
                 state_rules(dialect, lx.state())
             };
             let directions = !look_ahead || ahead.possible(text, lx.pos);
+            // After leading white space, a rule `\s*X…` needs one of its
+            // first characters next (see `follows_spaces`).
+            let lead = if look_ahead { spaces_len(rest) } else { 0 };
+            let next = rest.as_bytes().get(lead).copied();
             (rules.iter())
                 .filter(|r| directions || !matches!(r, R::DirectionTb | R::DirectionBt | R::DirectionRl | R::DirectionLr | R::DirectionTd))
+                .filter(|&&r| lead == 0 || follows_spaces(r, next))
                 .find_map(|&r| apply(r, lx, rest, &mut first_graph))
         });
         match next {
@@ -444,6 +449,19 @@ fn first(r: R) -> First {
         | R::Unicode
         | R::TextRun
         | R::AfTextRun => First::Any,
+    }
+}
+
+/// Whether rule `r` may match where the input starts with white space
+/// (`\s+`, ASCII or not) followed by the byte `next` (`None` at the end of
+/// the input): a rule whose pattern is `\s*` and then one of its ASCII
+/// first characters ([`First::Of`] with `spaced`) only when `next` is one of
+/// them (every such rule takes its `\s*` with `spaces_len`, so the
+/// character after its white space is `next`); every other rule may.
+fn follows_spaces(r: R, next: Option<u8>) -> bool {
+    match first(r) {
+        First::Of { chars, spaced: true } if !chars.is_empty() => next.is_some_and(|b| chars.as_bytes().contains(&b)),
+        _ => true,
     }
 }
 
@@ -1472,6 +1490,43 @@ mod tests {
             }
         }
         assert!(checked > 100_000, "{checked}");
+    }
+
+    /// A rule does not match after white space where `follows_spaces`
+    /// says it cannot: at each white space run, before each ASCII byte and
+    /// some characters beyond it it leaves out (and the end of the input),
+    /// then texts that would complete any of the rules.
+    #[test]
+    fn rules_follow_white_space_only_as_follows_spaces_says() {
+        let tails = ["", "a", "-->b", "--", "->", "==>", ".->", "~~~", "LR", "TD", "]", "\n", " "];
+        let spaces = [" ", "\t", "\n", "\r\n", "\u{a0}", "  \n\t", "\u{3000} "];
+        let beyond = ["é", "\u{2028}", "中"];
+        let mut checked = 0;
+        for r in all_rules() {
+            let next = (0..0x80u8).filter(|&b| !follows_spaces(r, Some(b))).map(|b| char::from(b).to_string());
+            let next = next.chain(beyond.into_iter().filter(|_| !follows_spaces(r, Some(0x80))).map(str::to_owned));
+            let next: Vec<String> = next.collect();
+            for space in spaces {
+                if !follows_spaces(r, None) {
+                    let mut lx = Lx::new(space);
+                    assert!(apply(r, &mut lx, space, &mut true).is_none(), "{r:?} matched {space:?}");
+                }
+                for c in &next {
+                    // `c` must be what follows the white space.
+                    if spaces_len(c) > 0 {
+                        continue;
+                    }
+                    for tail in tails {
+                        let text = format!("{space}{c}{tail}");
+                        let mut lx = Lx::new(&text);
+                        let matched = apply(r, &mut lx, &text, &mut true);
+                        assert!(matched.is_none(), "{r:?} matched {text:?} ({matched:?})");
+                        checked += 1;
+                    }
+                }
+            }
+        }
+        assert!(checked > 10_000, "{checked}");
     }
 
     /// The candidates lex as every rule does: random texts of the

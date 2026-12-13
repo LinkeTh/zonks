@@ -3,14 +3,13 @@
 use super::style::{
     label_bold, label_font_family, label_font_size, label_italic, label_nowrap, label_text_align, styles_to_strings, warn_unmeasured_label_styles,
 };
-use super::{C4Sections, LabelBox, Measure, Rect};
+use super::{C4Sections, LabelBox, Measure, Overrides, Rect};
 use crate::diagrams::graph::data::{LayoutEdge, LayoutNode};
 use crate::output::dom::Fragment;
 use crate::svg::common::number as n;
 use crate::text::fonts::Font;
 use crate::text::measure::TextStyle;
 use anyhow::{Context, Result, ensure};
-use serde_json::Value;
 
 /// The deterministic shaping charge of a measured set of labels. Layout
 /// and painting each account for their use of a label, even when sharing
@@ -51,12 +50,15 @@ pub(crate) struct MeasuredTerminals<'a> {
 }
 
 impl Measure<'_> {
+    /// `flowchart.wrappingWidth` (a numeric string reads as its number).
+    fn wrapping_width(&self, default: f64) -> f64 {
+        crate::config::number_at(self.config.pointer("/flowchart/wrappingWidth"), default, Some("flowchart.wrappingWidth"))
+    }
     /// The label font: `themeVariables.fontFamily` (`.label`) at
     /// `themeVariables.fontSize` (inherited from the diagram root).
     pub(crate) fn label_font(&self) -> Result<Font> {
-        let theme = &self.config["themeVariables"];
-        let family = theme["fontFamily"].as_str().context("themeVariables.fontFamily")?;
-        let size = theme["fontSize"].as_str().context("themeVariables.fontSize")?;
+        let family = self.font_family()?;
+        let size = self.theme_font_size().context("themeVariables.fontSize")?;
         let size: f64 = size
             .strip_suffix("px")
             .and_then(|s| s.parse().ok())
@@ -74,12 +76,13 @@ impl Measure<'_> {
         ensure!(node.icon.is_none() && node.img.is_none(), "icon and image labels are not implemented");
         // `createText` without its configuration argument: markdown keeps
         // its default `markdownAutoWrap`.
-        let config = self.derived_config("no markdownAutoWrap".to_owned(), |config| {
-            if let Some(object) = config.as_object_mut() {
-                object.remove("markdownAutoWrap");
-            }
-        });
-        let measure = Measure { config: &config, ..*self };
+        let measure = Measure {
+            overrides: Overrides {
+                default_markdown_auto_wrap: true,
+                ..self.overrides
+            },
+            ..*self
+        };
         Ok(Some(measure.create_text(
             &super::markdown::decode_entities(&node.label),
             true,
@@ -97,9 +100,7 @@ impl Measure<'_> {
     pub(crate) fn title_box(&self, title: &str, baseline: f64, size: Option<f64>) -> Result<Rect> {
         ensure!(!title.contains(['<', '>', '&']), "flowchart titles with markup are not implemented");
         // SVG text collapses and trims white space: measured collapsed.
-        let family = self.config["themeVariables"]["fontFamily"]
-            .as_str()
-            .context("themeVariables.fontFamily")?;
+        let family = self.font_family()?;
         let size = match size {
             Some(size) => size,
             None => self.label_font()?.size,
@@ -122,12 +123,16 @@ impl Measure<'_> {
         }
         // A `font-family` label style: the label measures (and draws) with it.
         if let Some(family) = label_font_family(node)
-            && self.config["themeVariables"]["fontFamily"].as_str() != Some(family.as_str())
+            && self.theme_font_family() != Some(family.as_str())
         {
-            let config = self.derived_config(format!("family {family}"), |config| {
-                config["themeVariables"]["fontFamily"] = Value::from(family.as_str());
-            });
-            return Measure { config: &config, ..*self }.label(node, ignore_min_width);
+            let measure = Measure {
+                overrides: Overrides {
+                    font_family: Some(&family),
+                    ..self.overrides
+                },
+                ..*self
+            };
+            return measure.label(node, ignore_min_width);
         }
         ensure!(
             node.img.is_none()
@@ -146,7 +151,7 @@ impl Measure<'_> {
         let min_width = if label.is_empty() || ignore_min_width || icon_width.is_some() || preset_width {
             0.0
         } else {
-            node.min_width.as_ref().and_then(Value::as_f64).unwrap_or(0.0)
+            crate::config::number_or(node.min_width.as_ref(), 0.0)
         };
         let text = self.resolve_label(label)?;
         // `node.width || node.wrappingWidth || flowchart.wrappingWidth`.
@@ -158,13 +163,13 @@ impl Measure<'_> {
             .wrapping_width
             .as_ref()
             .filter(|v| crate::config::js::truthy(v))
-            .and_then(Value::as_f64)
-            .or_else(|| self.config.pointer("/flowchart/wrappingWidth").and_then(Value::as_f64))
-            .unwrap_or(200.0);
+            .map(|v| crate::config::number_or(Some(v), f64::NAN))
+            .filter(|w| !w.is_nan())
+            .unwrap_or_else(|| self.wrapping_width(200.0));
         let wrapping = preset_wrapping.unwrap_or(wrapping);
         let wrapping = match icon_width {
             Some(size) => {
-                let configured = self.config.pointer("/flowchart/wrappingWidth").and_then(Value::as_f64).unwrap_or(0.0);
+                let configured = self.wrapping_width(0.0);
                 size.max(configured)
             }
             None => wrapping,
@@ -279,8 +284,8 @@ impl Measure<'_> {
         let markdown = node.label_type == "markdown";
         let text = self.resolve_label(&node.label)?;
         let (width, min_width) = if markdown {
-            let wrapping = self.config.pointer("/flowchart/wrappingWidth").and_then(Value::as_f64).unwrap_or(200.0);
-            (wrapping, node.min_width.as_ref().and_then(Value::as_f64).unwrap_or(0.0))
+            let wrapping = self.wrapping_width(200.0);
+            (wrapping, crate::config::number_or(node.min_width.as_ref(), 0.0))
         } else {
             (f64::INFINITY, 0.0)
         };
@@ -357,11 +362,11 @@ impl Measure<'_> {
     /// are removed), stacked and centred.
     fn c4_label(&self, node: &LayoutNode, c4: &crate::diagrams::graph::data::C4Node) -> Result<LabelBox> {
         const SECTION_GAP: f64 = 3.0;
-        let padding = node.padding.as_f64().unwrap_or(0.0);
+        let padding = node.padding(0.0);
         let preset_width = node.preset.as_ref().and_then(|p| p.width).filter(|w| *w != 0.0 && !w.is_nan());
         let wrap_width = match preset_width {
             Some(w) => (w - 2.0 * padding).max(32.0),
-            None => self.config.pointer("/flowchart/wrappingWidth").and_then(Value::as_f64).unwrap_or(200.0),
+            None => self.wrapping_width(200.0),
         };
         let width = if c4.wrap { wrap_width } else { f64::INFINITY };
         let mut sections: Vec<(&str, &'static str, f64, u16)> = vec![
@@ -372,10 +377,13 @@ impl Measure<'_> {
             sections.push((line.as_str(), "c4-descr", c4.font_size * 0.82, c4.font_weight));
         }
         sections.retain(|(text, ..)| !text.is_empty());
-        let config = self.derived_config(format!("family {}", c4.font_family), |config| {
-            config["themeVariables"]["fontFamily"] = Value::from(c4.font_family.as_str());
-        });
-        let measure = Measure { config: &config, ..*self };
+        let measure = Measure {
+            overrides: Overrides {
+                font_family: Some(&c4.font_family),
+                ..self.overrides
+            },
+            ..*self
+        };
         let (label_styles, _) = styles_to_strings(node);
         let text_style = crate::diagrams::graph::paint::node_label_text_style(&label_styles);
         let mut rendered = vec![];

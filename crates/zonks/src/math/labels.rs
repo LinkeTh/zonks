@@ -9,7 +9,7 @@ const MATHML: &str = "http://www.w3.org/1998/Math/MathML";
 
 /// Writes `el` as XML; an element without written children self-closes.
 fn element(el: ElementRef<'_>, parent_ns: &str, xml: &mut String, depth: usize) -> Result<()> {
-    if depth > 64 {
+    if depth > MAX_MATHML_DEPTH {
         return Err(crate::diagnostics::input_limit(
             "math labels",
             "math label tree depth exceeds native bound",
@@ -63,6 +63,13 @@ fn element(el: ElementRef<'_>, parent_ns: &str, xml: &mut String, depth: usize) 
 /// macro expansions included. A nested group takes two levels, so about 64
 /// groups (or `\sqrt{…}`, `\left…\right`, environments) nest.
 pub(crate) const MAX_MATH_NESTING: usize = 128;
+
+/// The deepest MathML tree the labels serialize and lay out. Within the
+/// parser's bound KaTeX's trees reach about two levels per parser level
+/// (nested `matrix` environments: 257), so this bound only guards the
+/// recursion; it never rejects a formula the parser accepts. The parser
+/// needs the most stack for such formulas, not the tree walks.
+pub(crate) const MAX_MATHML_DEPTH: usize = 4 * MAX_MATH_NESTING;
 
 pub(crate) fn render(tex: &str) -> Result<String> {
     ensure!(!tex.is_empty() && !tex.contains('\0'), "nonempty math expression without NUL required");

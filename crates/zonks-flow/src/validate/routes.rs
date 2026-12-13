@@ -130,19 +130,12 @@ impl<'a> Boxes<'a> {
         // group endpoint. An open group that contains neither end may be
         // crossed freely (as ELK draws such connectors). Only a box that a
         // segment's bounds touch can be met.
-        let parent_of = |g: GroupId| self.semantic_groups.get(&g).and_then(|x| x.parent);
-        // The groups around each end.
-        let around = |end: Endpoint| {
-            let mut current = match end {
-                Endpoint::Node(n) => self.semantic_nodes.get(&n).and_then(|x| x.parent),
-                Endpoint::Group(x) => parent_of(x),
-            };
-            let mut groups = BTreeSet::new();
-            while let Some(c) = current {
-                groups.insert(c);
-                current = parent_of(c);
-            }
-            groups
+        let around = |end| {
+            crate::border::around(
+                end,
+                |n| self.semantic_nodes.get(&n).and_then(|x| x.parent),
+                |g| self.semantic_groups.get(&g).and_then(|x| x.parent),
+            )
         };
         let (source_in, target_in) = (around(edge.source), around(edge.target));
         let mut met = BTreeSet::new();
@@ -151,11 +144,7 @@ impl<'a> Boxes<'a> {
         }
         for k in met {
             let group = &scene.groups[k];
-            let ends = crate::border::Ends {
-                source: source_in.contains(&group.id),
-                target: target_in.contains(&group.id),
-                docked: edge.source == Endpoint::Group(group.id) || edge.target == Endpoint::Group(group.id),
-            };
+            let ends = crate::border::Ends::new(group.id, (edge.source, edge.target), (&source_in, &target_in));
             let unrelated = ends.relation() == crate::border::Relation::Unrelated && !ends.docked;
             if unrelated && open(group.id) {
                 continue;
@@ -403,19 +392,22 @@ pub(super) fn common_run(a: &[crate::geometry::Point], b: &[crate::geometry::Poi
         let (dx, dy) = (to.x - from.x, to.y - from.y);
         if dx.abs() > EPSILON { (dx.signum(), 0.0) } else { (0.0, dy.signum()) }
     };
+    // Reached within `EPSILON` per axis, as `route::shared_length` sees one
+    // track: two corners of a shared trunk may lie further apart than that.
+    let reached = |p: Point, q: Point| (p.x - q.x).abs() <= EPSILON && (p.y - q.y).abs() <= EPSILON;
     let (mut i, mut j) = (1, 1);
     let mut at = a[0];
     let mut total = 0.0;
     while i < a.len() && j < b.len() {
-        let (la, lb) = (at.distance(a[i]), at.distance(b[j]));
-        if la <= EPSILON {
+        if reached(at, a[i]) {
             i += 1;
             continue;
         }
-        if lb <= EPSILON {
+        if reached(at, b[j]) {
             j += 1;
             continue;
         }
+        let (la, lb) = (at.distance(a[i]), at.distance(b[j]));
         if direction(at, a[i]) != direction(at, b[j]) {
             break;
         }

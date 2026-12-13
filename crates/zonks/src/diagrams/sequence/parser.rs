@@ -665,7 +665,10 @@ impl<'a> Parser<'a, '_> {
                         }
                         _ => {
                             self.expect(K::End, "`end`")?;
-                            doc.push(Statement::BlockEnd { line: block.end });
+                            doc.push(Statement::BlockEnd {
+                                line: block.end,
+                                anchor: None,
+                            });
                             open.pop();
                         }
                     }

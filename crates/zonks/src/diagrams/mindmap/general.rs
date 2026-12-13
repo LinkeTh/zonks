@@ -12,7 +12,7 @@ pub(crate) fn render(
     config: &RenderConfig,
     fonts: &crate::fonts::RenderFonts,
     icons: &crate::engine::IconPacks,
-) -> Result<String> {
+) -> Result<crate::output::Rendered> {
     let cfg = &config.resolved.config;
     // The tidy tree, also for Mermaid's layout names (`graph::data::layout_algorithm`).
     let (src, settings) = general::source(config, source, id, &["mindmap"], "mindmap")?;

@@ -395,8 +395,8 @@ fn mermaid_layout_names_are_aliases() {
     assert_eq!(e.category, ErrorCategory::Unsupported);
 }
 
-/// Emoji, CJK and Hangul render with the `noto` feature's bundled fallbacks
-/// and fail explicitly without them.
+/// Emoji, CJK and Hangul render with the `noto` feature's bundled fallbacks;
+/// without them they draw as the missing glyph, with a warning.
 #[test]
 fn emoji_cjk_and_hangul_need_the_noto_feature() {
     let source = "flowchart LR\n A[Go 🚀] --> B[日本語] --> C[한국어 ひらがな]";
@@ -414,9 +414,14 @@ fn emoji_cjk_and_hangul_need_the_noto_feature() {
         };
         assert_eq!(view_box("🚀↖↖↖↖↖↖↖↖"), view_box("↖↖↖↖↖↖↖↖🚀"));
     } else {
-        let error = result.unwrap_err();
-        assert_eq!(error.category, ErrorCategory::Unsupported);
-        assert!(error.message.contains("no supplied font has a glyph"), "{error}");
+        let (svg, warnings) = Options::default().render_with_warnings(source);
+        assert!(svg.unwrap().contains("日本語"));
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.kind == WarningKind::MissingGlyph && w.message.contains("U+1F680")),
+            "{warnings:?}"
+        );
     }
 }
 #[test]
@@ -609,6 +614,33 @@ fn kanban_items_start_below_the_section_title_and_its_margin() {
     let item_top = number(&item[item.find("translate(").unwrap()..], ", ") + number(item, " y=\"");
     // The title's line (24 px with these fonts) ends above the item.
     assert!(title_y + 24.0 <= item_top, "title at {title_y}, item at {item_top}");
+}
+
+#[test]
+fn numeric_string_title_margin_and_padding_read_as_their_numbers() {
+    // `Number("30")` is 30, as in the spacing settings; these were dropped.
+    let src = |v: &str| {
+        format!(
+            "%%{{init: {{\"flowchart\": {{\"padding\": {v}, \"subGraphTitleMargin\": {{\"top\": {v}}}}}}}}}%%\n\
+             flowchart TD\n  subgraph S[Title]\n    a --> b\n  end"
+        )
+    };
+    let number = render(&src("30"), "n").unwrap();
+    assert_eq!(render(&src("\"30\""), "n").unwrap(), number);
+    assert_ne!(render(&src("0"), "n").unwrap(), number);
+}
+
+#[test]
+fn a_numeric_string_wrapping_width_reads_as_its_number() {
+    let src = |v: &str| {
+        format!(
+            "%%{{init: {{\"flowchart\": {{\"wrappingWidth\": {v}}}}}}}%%\n\
+             flowchart TD\n  a[\"a label long enough to wrap at a narrow width\"]"
+        )
+    };
+    let number = render(&src("80"), "w").unwrap();
+    assert_eq!(render(&src("\"80\""), "w").unwrap(), number);
+    assert_ne!(render(&src("400"), "w").unwrap(), number);
 }
 
 #[test]

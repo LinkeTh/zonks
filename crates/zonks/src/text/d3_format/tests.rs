@@ -1,5 +1,9 @@
 use super::*;
 
+/// 2^70 and 2^64.
+const P70: f64 = 1_180_591_620_717_411_303_424.0;
+const P64: f64 = 18_446_744_073_709_551_616.0;
+
 /// Values from the pinned d3-format 3.1.0 (`node`).
 #[test]
 fn formats_like_d3() {
@@ -51,7 +55,13 @@ fn formats_like_d3() {
         (".12", 1.5e22, "1.5e+22"),
         ("n", 1234.5, "1,234.50"),
         (".25f", 0.5, "0.50000000000000000000"),
-        (",d", 3e300, "x"),
+        (",d", P70, "1,180,591,620,717,411,300,000"),
+        ("d", 1e21, "1000000000000000000000"),
+        ("d", -(P70), "\u{2212}1180591620717411300000"),
+        ("x", P70, "400000000000000000"),
+        ("X", P70 + 1_048_576.0, "400000000000100000"),
+        ("o", P64 + 4096.0, "2000000000000000010000"),
+        ("x", 9_007_199_254_740_991.0, "1fffffffffffff"),
     ] {
         let got = Format::new(spec).and_then(|f| f.format(value));
         if want == "x" {
@@ -61,4 +71,24 @@ fn formats_like_d3() {
         }
     }
     assert!(Format::new("%%").is_err());
+}
+
+/// Integers of any size: `toLocaleString` digits from 1e21, exact radix
+/// digits (d3-format 3.1, `node`).
+#[test]
+fn formats_large_integers_like_d3() {
+    let f = |spec: &str, value: f64| Format::new(spec).unwrap().format(value).unwrap();
+    assert_eq!(f(",d", 3e300), format!("3{}", ",000".repeat(100)));
+    assert_eq!(f("b", P64), format!("1{}", "0".repeat(64)));
+    assert_eq!(f("#x", f64::MAX), format!("0xfffffffffffff8{}", "0".repeat(242)));
+}
+
+/// The specifier pattern has no `u` flag: an astral character, two UTF-16
+/// units, matches no part of it.
+#[test]
+fn astral_characters_make_invalid_formats() {
+    for spec in ["\u{1f600}>8,", "x\u{1f600}"] {
+        let e = Format::new(spec).unwrap_err();
+        assert!(e.to_string().starts_with("invalid format:"), "{e}");
+    }
 }

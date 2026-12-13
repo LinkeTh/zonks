@@ -35,3 +35,18 @@ fn errors_have_positions() {
         assert_eq!(failure.position, Some((line, column)), "{source:?}: {e}");
     }
 }
+
+/// A `$alias=...` pair renames the bag: later statements find it under the
+/// new alias, and the old one makes a new bag (Mermaid's lookups by alias).
+#[test]
+fn alias_pairs_rename_bags() {
+    let d = db("C4Context\nPerson(p, \"P\", $alias=\"q\")\nPerson(q, \"Q\")\nPerson(p, \"P2\")\n\
+         Boundary(b, \"B\", \"t\", $alias=\"c\") {\nPerson(x, \"X\")\n}\nBoundary(c, \"C\") {\nPerson(y, \"Y\")\n}\n\
+         Boundary(b, \"B2\") {\nPerson(z, \"Z\")\n}\n")
+    .unwrap();
+    let aliases = |bags: &[super::super::db::Bag]| bags.iter().map(|b| b.str("alias").unwrap().to_owned()).collect::<Vec<_>>();
+    assert_eq!(aliases(&d.shapes), ["q", "p", "x", "y", "z"]);
+    assert_eq!(d.shapes[0].text("label"), Some("Q"));
+    assert_eq!(aliases(&d.boundaries), ["global", "c", "b"]);
+    assert_eq!(d.boundaries[1].text("label"), Some("C"));
+}

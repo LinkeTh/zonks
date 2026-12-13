@@ -147,10 +147,10 @@ impl Chart<'_> {
             let (r0, r1) = (scale.r0.min(scale.r1), scale.r0.max(scale.r1));
             let x0 = scale.scale(calendar::start_of_day(*start)).max(r0);
             let x1 = scale.scale(calendar::end_of_day(*end)).min(r1);
-            dom.attr(r, "x", num(x0 + side_pad));
-            dom.attr(r, "y", num(conf.grid_line_start_padding));
-            dom.attr(r, "width", num(x1 - x0));
-            dom.attr(r, "height", num(self.page_height - top_pad - conf.grid_line_start_padding));
+            dom.attr_num(r, "x", x0 + side_pad);
+            dom.attr_num(r, "y", conf.grid_line_start_padding);
+            dom.attr_num(r, "width", x1 - x0);
+            dom.attr_num(r, "height", self.page_height - top_pad - conf.grid_line_start_padding);
             let (sx, ex) = (scale.scale(*start), scale.scale(*end));
             dom.attr(
                 r,
@@ -236,9 +236,9 @@ impl Chart<'_> {
             seen_orders.push(t.order);
             let r = dom.append(sections_g, "rect");
             dom.attr(r, "x", "0");
-            dom.attr(r, "y", num(t.order * gap + top_pad - 2.0));
-            dom.attr(r, "width", num(self.page_width - self.conf.right_padding / 2.0));
-            dom.attr(r, "height", num(gap));
+            dom.attr_num(r, "y", t.order * gap + top_pad - 2.0);
+            dom.attr_num(r, "width", self.page_width - self.conf.right_padding / 2.0);
+            dom.attr_num(r, "height", gap);
             let class = match self.section_of(&t.section) {
                 Some(n) => format!("section section{}", num(n)),
                 None => "section section0".into(),
@@ -267,9 +267,9 @@ impl Chart<'_> {
             } else {
                 s + side_pad
             };
-            dom.attr(r, "x", num(x));
+            dom.attr_num(r, "x", x);
             let y = if t.vert { conf.grid_line_start_padding } else { t.order * gap + top_pad };
-            dom.attr(r, "y", num(y));
+            dom.attr_num(r, "y", y);
             let width = if t.milestone {
                 bar
             } else if t.vert {
@@ -277,8 +277,8 @@ impl Chart<'_> {
             } else {
                 render_end - s
             };
-            dom.attr(r, "width", num(width));
-            dom.attr(r, "height", num(if t.vert { vert_height } else { bar }));
+            dom.attr_num(r, "width", width);
+            dom.attr_num(r, "height", if t.vert { vert_height } else { bar });
             dom.attr(
                 r,
                 "transform-origin",
@@ -319,7 +319,7 @@ impl Chart<'_> {
             let text = dom.append(tasks_g, "text");
             dom.attr(text, "id", self.task_ids[i].1.as_str());
             dom.text(text, &t.task);
-            dom.attr(text, "font-size", num(conf.font_size));
+            dom.attr_num(text, "font-size", conf.font_size);
             let (s, e) = (scale.scale(t.start_time.unwrap()), scale.scale(t.end_time.unwrap()));
             let text_width = if t.vert { 0.0 } else { measure(&t.task)? };
             let x = if t.vert {
@@ -341,13 +341,13 @@ impl Chart<'_> {
                     (end_x - start_x) / 2.0 + start_x + side_pad
                 }
             };
-            dom.attr(text, "x", num(x));
+            dom.attr_num(text, "x", x);
             let y = if t.vert {
                 conf.grid_line_start_padding + rows * gap + 60.0
             } else {
                 t.order * gap + conf.bar_height / 2.0 + (conf.font_size / 2.0 - 2.0) + top_pad
             };
-            dom.attr(text, "y", num(y));
+            dom.attr_num(text, "y", y);
             // The class: the end without `renderEndTime`, milestones unshifted.
             let text_width = if t.vert { measure(&t.task)? } else { text_width };
             let start_x = s;
@@ -396,7 +396,7 @@ impl Chart<'_> {
             } else {
                 height * gap / 2.0 + top_pad
             };
-            dom.attr(text, "y", num(y));
+            dom.attr_num(text, "y", y);
             dom.attr(text, "font-size", &conf.section_font_size);
             let class = match self.categories.iter().position(|c| c == category) {
                 Some(n) => format!("sectionTitle sectionTitle{}", num(js_rem(n as f64, conf.number_section_styles))),
@@ -419,10 +419,10 @@ impl Chart<'_> {
         dom.attr(g, "class", "today");
         let line = dom.append(g, "line");
         let x = self.scale.scale(now) + conf.left_padding;
-        dom.attr(line, "x1", num(x));
-        dom.attr(line, "x2", num(x));
-        dom.attr(line, "y1", num(conf.title_top_margin));
-        dom.attr(line, "y2", num(self.page_height - conf.title_top_margin));
+        dom.attr_num(line, "x1", x);
+        dom.attr_num(line, "x2", x);
+        dom.attr_num(line, "y1", conf.title_top_margin);
+        dom.attr_num(line, "y2", self.page_height - conf.title_top_margin);
         dom.attr(line, "class", "today");
         if !db.today_marker.is_empty() {
             dom.attr(line, "style", db.today_marker.replace(',', ";"));

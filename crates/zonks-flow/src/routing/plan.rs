@@ -253,6 +253,9 @@ pub(super) fn scope(
     // Each item with its loops' room beyond its sides: their stubs and the
     // turn past them (`spacing::EndSides::loop_reach`). Lanes keep off it.
     let mut looped = BTreeMap::<Endpoint, Rect>::new();
+    // The items' boxes (with their loops' room) by rank, built for the
+    // first lane that asks.
+    let boxes = std::cell::OnceCell::new();
     for segment in scope.segments.iter().filter(|s| cx.facts.visible(s.edge)) {
         let (Some(a), Some(b)) = (docks.get(segment, true), docks.get(segment, false)) else {
             continue;
@@ -375,7 +378,7 @@ pub(super) fn scope(
             &bands,
             &spaces[&scope.id],
             &corridors,
-            &looped,
+            &|| boxes.get_or_init(|| ranked_boxes(scope, cx.index, &looped)),
             &mut moved,
             &span,
             first,
@@ -411,6 +414,11 @@ pub(super) fn scope(
         .map(|r| r.envelope.inflate(c))
         .chain(titled)
         .collect();
+    // Each edge's first segment here.
+    let mut segment_of = rustc_hash::FxHashMap::<EdgeId, &ScopeSegment>::default();
+    for segment in scope.segments.iter().rev() {
+        segment_of.insert(segment.edge, segment);
+    }
     for (upper_rank, (connectors, carriers)) in channels {
         let Some(lower_rank) = bands.next(upper_rank) else {
             continue;
@@ -447,7 +455,7 @@ pub(super) fn scope(
                 router.probe.flag(edge, scope.id, "channel_rejected");
                 continue;
             }
-            let segment = scope.segments.iter().find(|s| s.edge == edge).unwrap();
+            let segment = segment_of[&edge];
             let mut full = vec![docks.dock(segment, true).point];
             full.extend(path);
             full.push(docks.dock(segment, false).point);
@@ -809,6 +817,16 @@ impl CorridorBoxes {
     }
 }
 
+/// Each item of `scope` with its box, grown by its loops' room
+/// (`looped`), by rank.
+fn ranked_boxes(scope: &ScopePlan, index: &crate::docks::SceneIndex, looped: &BTreeMap<Endpoint, Rect>) -> Vec<(i64, Rect)> {
+    let mut boxes: Vec<(i64, Rect)> = (scope.items.iter())
+        .map(|&i| (index.items[&i].rank, looped.get(&i).copied().unwrap_or_else(|| index.rect(i))))
+        .collect();
+    boxes.sort_by_key(|b| b.0);
+    boxes
+}
+
 /// A lane: the corridor's dummies straight across the flow in column
 /// `dummy`. It may move onto a port's line (one jog fewer) when that line is
 /// clear across the layers between and nothing lies between it and the
@@ -817,20 +835,19 @@ impl CorridorBoxes {
 /// their order): the connector then keeps its order against everything
 /// placed there.
 #[expect(clippy::too_many_arguments, reason = "the scope's planning state")]
-fn straight_lane(
+fn straight_lane<'b>(
     cx: &Inputs<'_>,
     scope: &ScopePlan,
     bands: &Bands,
     space: &RoutingSpace,
     corridors: &std::cell::OnceCell<CorridorBoxes>,
-    looped: &BTreeMap<Endpoint, Rect>,
+    boxes: &dyn Fn() -> &'b [(i64, Rect)],
     moved: &mut Vec<Rect>,
     span: &Span,
     dummy: f64,
 ) -> Option<CorridorPlan> {
     let c = cx.request.options.edge_clearance;
-    let (d, index) = (scope.direction, cx.index);
-    let rank = |item: Endpoint| index.items[&item].rank;
+    let d = scope.direction;
     let (top, bottom) = (span.top, span.bottom);
     let exit = bands.previous(bottom)?;
     let entry_band = bands.band(top, bands.next(top)?)?;
@@ -845,11 +862,9 @@ fn straight_lane(
             p.0.max(q.0) > lo && p.0.min(q.0) < hi && p.1.max(q.1) > along.0 && p.1.min(q.1) < along.1
         };
         let crosses = |r: Rect| crosses_in(r, along);
-        scope
-            .items
-            .iter()
-            .filter(|&&i| rank(i) > top && rank(i) < bottom)
-            .any(|&i| crosses(looped.get(&i).copied().unwrap_or_else(|| index.rect(i))))
+        let boxes = boxes();
+        let first = boxes.partition_point(|b| b.0 <= top);
+        boxes[first..].iter().take_while(|b| b.0 < bottom).any(|b| crosses(b.1))
             // A label in the entry or exit gap too: the moved lane's piece
             // there passes it on the other side than the dummies do, so the
             // label's connector would cross it out to the label and back.

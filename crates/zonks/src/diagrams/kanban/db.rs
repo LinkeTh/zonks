@@ -39,15 +39,15 @@ pub(crate) struct DataNode {
 }
 
 #[derive(Debug)]
-pub(crate) struct KanbanDb {
-    config: Value,
+pub(crate) struct KanbanDb<'a> {
+    config: &'a Value,
     pub(crate) nodes: Vec<KanbanNode>,
     sections: Vec<usize>,
     cnt: usize,
 }
 
-impl KanbanDb {
-    pub(crate) fn new(config: Value) -> Self {
+impl<'a> KanbanDb<'a> {
+    pub(crate) fn new(config: &'a Value) -> Self {
         Self {
             config,
             nodes: vec![],
@@ -57,7 +57,7 @@ impl KanbanDb {
     }
 
     fn sanitize(&self, text: &str) -> Res<String> {
-        sanitize_text(text, &self.config)
+        sanitize_text(text, self.config)
     }
 
     /// `getSection(level)`: the last section, or `None` at section level.

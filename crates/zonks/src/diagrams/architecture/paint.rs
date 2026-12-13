@@ -428,7 +428,7 @@ pub(crate) fn svg(
         icons,
         merged_svg: false,
         stylesheet: None,
-        derived: None,
+        overrides: Default::default(),
     };
     // The labels' font, as `createText` measures it.
     let root_font = measure.label_font()?;

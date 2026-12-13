@@ -19,10 +19,6 @@ pub(super) fn class_defs(db: &parser::Db) -> Result<Vec<Class>> {
     // match generated classes (or `:::name` plus the renderer's `x`) and
     // `display` styles would change measured or visible elements.
     for class in &db.classes {
-        ensure!(
-            class.styles.iter().all(|s| !s.trim().is_empty()),
-            "treemap classDef statements with empty styles are not implemented"
-        );
         let generated = [
             "treemapContainer",
             "treemapSection",

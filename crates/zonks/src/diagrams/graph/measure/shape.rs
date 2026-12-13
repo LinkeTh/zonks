@@ -67,8 +67,8 @@ impl Measure<'_> {
     /// A [`relaid`] shape laid out `grow` (width, height) larger than its
     /// text needs: the size the layout grew it to.
     pub(crate) fn text_box(&self, node: &LayoutNode, grow: (f64, f64)) -> Result<MeasuredNode> {
-        if let Some(config) = self.usecase_font(node) {
-            return Measure { config: &config, ..*self }.text_box(node, grow);
+        if let Some((family, size)) = self.usecase_font(node) {
+            return self.with_font(family, &size).text_box(node, grow);
         }
         match node.shape.as_str() {
             "classBox" => self.class_box(node, grow),
@@ -78,19 +78,25 @@ impl Measure<'_> {
         }
     }
 
-    /// The configuration with a use-case label's font from the
-    /// stylesheet's custom properties (`applyUsecaseFonts`), where it
-    /// differs from the theme's.
-    fn usecase_font(&self, node: &LayoutNode) -> Option<std::rc::Rc<Value>> {
+    /// A use-case label's font (family, `<size>px`) from the stylesheet's
+    /// custom properties (`applyUsecaseFonts`), where it differs from the
+    /// theme's.
+    fn usecase_font<'n>(&self, node: &'n LayoutNode) -> Option<(&'n str, String)> {
         let (family, size, _) = node.usecase.as_ref()?.font.as_ref()?;
-        let theme = &self.config["themeVariables"];
         let size = format!("{}px", crate::svg::common::number(*size));
-        (theme["fontFamily"].as_str() != Some(family) || theme["fontSize"].as_str() != Some(&size)).then(|| {
-            self.derived_config(format!("font {size} {family}"), |config| {
-                config["themeVariables"]["fontFamily"] = Value::from(family.as_str());
-                config["themeVariables"]["fontSize"] = Value::from(size.as_str());
-            })
-        })
+        (self.theme_font_family() != Some(family) || self.theme_font_size() != Some(&size)).then_some((family.as_str(), size))
+    }
+
+    /// This measurer with `family` at `size` in place of the theme's font.
+    fn with_font<'b>(&'b self, family: &'b str, size: &'b str) -> Measure<'b> {
+        Measure {
+            overrides: super::Overrides {
+                font_family: Some(family),
+                font_size: Some(size),
+                ..self.overrides
+            },
+            ..*self
+        }
     }
 
     /// `insertMeasuredNode`: the node's `getBBox()` size, and the outline
@@ -99,8 +105,8 @@ impl Measure<'_> {
     /// it).
     pub(crate) fn shape(&self, node: &LayoutNode, dir: Option<&str>) -> Result<MeasuredNode> {
         ensure!(!node.is_group, "groups are measured separately");
-        if let Some(config) = self.usecase_font(node) {
-            return Measure { config: &config, ..*self }.shape(node, dir);
+        if let Some((family, size)) = self.usecase_font(node) {
+            return self.with_font(family, &size).shape(node, dir);
         }
         if node.shape == "labelRect" {
             return self.label_rect(node);
@@ -111,7 +117,7 @@ impl Measure<'_> {
         if node.shape == "rectWithTitle" {
             return self.rect_with_title(node);
         }
-        let padding = node.padding.as_f64().unwrap_or(0.0);
+        let padding = node.padding(0.0);
         let handler = resolve_handler(node)?;
         // Block nodes (`getNodeFromBlock`) carry the sizes of the layout.
         let preset = node.preset.as_deref();

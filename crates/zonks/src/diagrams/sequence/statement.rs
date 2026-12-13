@@ -134,6 +134,8 @@ pub(crate) enum Statement {
     /// `criticalStart`, `option`) with its text.
     BlockStart { line: LineType, text: Text },
     /// The end of a block (`loopEnd`, `rectEnd`, `optEnd`, `breakEnd`,
-    /// `altEnd`, `parEnd`, `criticalEnd`).
-    BlockEnd { line: LineType },
+    /// `altEnd`, `parEnd`, `criticalEnd`). `anchor` (ZenUML only; the
+    /// sequence grammar has none) is the participant an empty block is
+    /// drawn around, the end message's `from`.
+    BlockEnd { line: LineType, anchor: Option<String> },
 }

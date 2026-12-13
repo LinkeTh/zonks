@@ -51,17 +51,18 @@ pub(super) fn cluster(dom: &mut Dom, parent: NodeId, bbox: &mut Option<Rect>, p:
         }
         None => bail!("untitled clusters are not painted yet"),
     };
-    let padding = node.padding.as_f64().unwrap_or(0.0);
+    let padding = node.padding(0.0);
     let (bw, bh) = (label.width, label.height);
     // The frame widens to the title.
     let width = if placed.width <= bw + padding { bw + padding } else { placed.width };
     let height = placed.height;
     let (x, y) = (placed.x - width / 2.0, placed.y - height / 2.0);
     let color = color_slot_id(p.config, node.color_index);
-    let top_margin = p
-        .config
-        .pointer("/flowchart/subGraphTitleMargin/top")
-        .map_or(Ok(0.0), |v| v.as_f64().context("numeric subGraphTitleMargin"))?;
+    let top_margin = crate::config::number_at(
+        p.config.pointer("/flowchart/subGraphTitleMargin/top"),
+        0.0,
+        Some("flowchart.subGraphTitleMargin.top"),
+    );
     let top_margin = if matches!(p.settings.layout_algorithm.as_str(), "zonks-flow" | "grid") {
         top_margin.max(padding)
     } else {
@@ -214,7 +215,7 @@ fn state_cluster(dom: &mut Dom, parent: NodeId, bbox: &mut Option<Rect>, p: &Pai
             // plain text, unbounded.
             let label = p.measure.plain_title(node)?;
             let (bw, bh) = (label.width, label.height);
-            let padding = node.padding.as_f64().unwrap_or(0.0);
+            let padding = node.padding(0.0);
             let width = if placed.width <= bw + padding { bw + padding } else { placed.width };
             let height = placed.height;
             let inner_height = placed.height - bh - 6.0;

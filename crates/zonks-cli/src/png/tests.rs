@@ -55,7 +55,7 @@ fn a_raster_above_the_pixel_limit_fails() {
 
 #[test]
 fn a_filter_referencing_no_element_is_dropped() {
-    let strip = |svg: &str| for_usvg(svg, &Document::parse(svg).unwrap());
+    let strip = |svg: &str| for_usvg(svg, &Document::parse(svg).unwrap()).unwrap();
     let svg = r#"<svg><filter id="real"/><g style="filter: url(#gone); fill: red"/><g style="filter: url(#real)"/><g filter="url(#gone)"/></svg>"#;
     assert_eq!(
         strip(svg),
@@ -96,7 +96,15 @@ fn css_color_4_backgrounds_paint_as_in_browsers() {
     assert_eq!(rgba("rgba(100%, 0%, 0%, 0.5)"), (255, 0, 0, 128));
     assert_eq!(rgba("RebeccaPurple"), (102, 51, 153, 255));
     // Colours browsers drop fail instead of painting something else.
-    for value in ["hsl(120, 50, 50)", "rgb(10, 20%, 30)", "lab(1 2 3)"] {
+    for value in [
+        "hsl(120, 50, 50)",
+        "rgb(10, 20%, 30)",
+        "lab(1 2 3)",
+        "hwb(1 2% 3%)",
+        "rgb(none 2 3)",
+        "rgb(from red r g b)",
+        "color-mix(in srgb, red, blue)",
+    ] {
         assert!(background(&format!("background-color: {value}")).is_err(), "{value}");
     }
     // The raster gets the colour once (usvg would paint the root's
@@ -106,6 +114,30 @@ fn css_color_4_backgrounds_paint_as_in_browsers() {
         let png = rasterize(&svg, &zonks::fonts::default(), 1.0).unwrap();
         let p = tiny_skia::Pixmap::decode_png(&png).unwrap().pixel(0, 0).unwrap();
         assert_eq!([p.red(), p.green(), p.blue(), p.alpha()], pixel, "{value}");
+    }
+}
+
+#[test]
+fn paints_are_read_as_browsers_read_them_or_fail() {
+    let pixel = |paint: &str| {
+        let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><rect width="4" height="4" {paint}/></svg>"#);
+        rasterize(&svg, &zonks::fonts::default(), 1.0).map(|png| {
+            let p = tiny_skia::Pixmap::decode_png(&png).unwrap().pixel(1, 1).unwrap();
+            [p.red(), p.green(), p.blue(), p.alpha()]
+        })
+    };
+    assert_eq!(pixel(r#"style="fill: rgb(10 20% 30)""#).unwrap(), [10, 51, 30, 255]);
+    assert_eq!(pixel(r#"style="fill: hsl(120 50 50) !important""#).unwrap(), [64, 191, 64, 255]);
+    assert_eq!(pixel(r#"fill="RebeccaPurple""#).unwrap(), [102, 51, 153, 255]);
+    assert_eq!(pixel(r#"fill="rgb(255, 0, 0)""#).unwrap(), [255, 0, 0, 255]);
+    for paint in [
+        r#"style="fill: oklch(0.6 0.1 120)""#,
+        r#"style="stroke: color-mix(in srgb, red, blue); fill: red""#,
+        r#"fill="rgb(from red r g b)""#,
+        r#"style="fill: rgb(none 0 0)""#,
+    ] {
+        let e = pixel(paint).unwrap_err();
+        assert!(e.to_string().contains("cannot paint the colour"), "{paint}: {e}");
     }
 }
 

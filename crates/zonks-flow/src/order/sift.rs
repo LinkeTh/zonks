@@ -60,7 +60,9 @@ pub(super) fn sift(g: &mut Layered, scorer: &Scorer, budget: WorkBudget) -> Resu
     }
     let mut pos = g.positions();
     let mut ends: Vec<[Vec<f64>; 2]> = Vec::new();
-    let mut cost: Vec<usize> = Vec::new();
+    let mut cost: Vec<(usize, usize)> = Vec::new();
+    let mut row: Vec<usize> = Vec::new();
+    let mut single: Vec<Option<[f64; 2]>> = Vec::new();
     // The sifted layers reading each layer's order (their links' far
     // ends): a layer is weighed again only after it or one it reads moved,
     // since otherwise it would move nothing again.
@@ -101,36 +103,73 @@ pub(super) fn sift(g: &mut Layered, scorer: &Scorer, budget: WorkBudget) -> Resu
                 };
                 [side(&scorer.incoming[v], true), side(&scorer.outgoing[v], false)]
             }));
+            // The ends of vertices with one link on each side, inline.
+            single.clear();
+            single.extend(ends.iter().map(|[up, down]| match (up.as_slice(), down.as_slice()) {
+                ([x], [y]) => Some([*x, *y]),
+                _ => None,
+            }));
             // `cost[a * k + b]`: the crossings of `a`'s and `b`'s links with
-            // `a` before `b`.
+            // `a` before `b`, and with `b` before `a` (row `a` holds both
+            // costs of each pair with `a`); `row[a]`: the sum of the first
+            // over row `a`, `a` before all others.
             cost.clear();
-            cost.resize(k * k, 0);
+            cost.resize(k * k, (0, 0));
+            row.clear();
+            row.resize(k, 0);
             for a in 0..k {
                 for b in a + 1..k {
-                    for (x, y) in ends[a].iter().zip(&ends[b]) {
-                        let (ab, ba) = pairs(x, y);
-                        cost[a * k + b] += ab;
-                        cost[b * k + a] += ba;
+                    let (mut ab, mut ba) = (0, 0);
+                    if let (Some(x), Some(y)) = (&single[a], &single[b]) {
+                        for side in 0..2 {
+                            let (keep, swap) = pairs(&x[side..=side], &y[side..=side]);
+                            ab += keep;
+                            ba += swap;
+                        }
+                    } else {
+                        for (x, y) in ends[a].iter().zip(&ends[b]) {
+                            let (keep, swap) = pairs(x, y);
+                            ab += keep;
+                            ba += swap;
+                        }
                     }
+                    cost[a * k + b] = (ab, ba);
+                    cost[b * k + a] = (ba, ab);
+                    row[a] += ab;
+                    row[b] += ba;
                 }
             }
             // Each vertex to its cheapest place among the others (the
             // first on ties, its own place unless another is cheaper).
+            // Its cost at place `p` among the others in `order`: its
+            // crossings with those before it as the later one and with
+            // those after it as the earlier one; at place 0 its row sum,
+            // and each step past a vertex `w` trades `u`-before-`w` for
+            // `w`-before-`u`.
             let mut order: Vec<usize> = (0..k).collect();
-            let (mut before, mut after) = (vec![0; k], vec![0; k]);
             let mut moved = false;
             for u in 0..k {
                 let i = order.iter().position(|&x| x == u).unwrap_or(0);
                 order.remove(i);
-                for (j, &w) in order.iter().enumerate() {
-                    before[j + 1] = before[j] + cost[w * k + u];
+                let costs = &cost[u * k..(u + 1) * k];
+                let mut at = row[u] as i64;
+                // The cost at `i`, then the first place of the least cost
+                // below it (`i` itself where none is).
+                let mut at_i = 0;
+                let mut least = (i64::MAX, 0);
+                for p in 0..k {
+                    if p == i {
+                        at_i = at;
+                    }
+                    if at < least.0 {
+                        least = (at, p);
+                    }
+                    if let Some(&w) = order.get(p) {
+                        let (before, after) = costs[w];
+                        at += after as i64 - before as i64;
+                    }
                 }
-                after[k - 1] = 0;
-                for j in (0..k - 1).rev() {
-                    after[j] = after[j + 1] + cost[u * k + order[j]];
-                }
-                let at = |p: usize| before[p] + after[p];
-                let best = (0..k).fold(i, |best, p| if at(p) < at(best) { p } else { best });
+                let best = if at_i <= least.0 { i } else { least.1 };
                 moved |= best != i;
                 order.insert(best, u);
             }

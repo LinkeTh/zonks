@@ -408,6 +408,20 @@ impl Renderer<'_> {
                     loops.insert(id.clone(), current.1);
                 }
             } else if kind.end_label().is_some() {
+                // An empty ZenUML fragment spans its anchor's participant
+                // box (see `layout_messages`), as a note there would.
+                if let Some(anchor) = msg.from.as_deref()
+                    && stack.last().is_some_and(|(_, e)| entries[*e].from > entries[*e].to)
+                {
+                    let a = self.actor_req(Some(anchor))?;
+                    let (from, to) = (a.x, a.x + a.width);
+                    for (_, e) in &stack {
+                        let cur = &mut entries[*e];
+                        cur.from = get_min(&[cur.from, from]);
+                        cur.to = get_max(&[cur.to, to]);
+                        cur.width = get_max(&[cur.width, (cur.from - cur.to).abs()]) - c.label_box_width;
+                    }
+                }
                 let current = stack.pop().context("block end without a start")?;
                 loops.insert(current.0, current.1);
             } else if kind == L::ActiveStart {

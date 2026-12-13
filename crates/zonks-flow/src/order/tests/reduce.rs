@@ -68,9 +68,13 @@ fn larger_layerings_may_sweep_longer() {
     // A layering keeps another one's starts and adds to them.
     assert!(seeds(5007).starts_with(&seeds(128)));
     assert!(seeds(0).starts_with(&seeds(5007)));
-    // A hierarchy sweep takes `HIERARCHY_RESTARTS` restarts at any size, from the same seeds.
-    assert_eq!(hierarchy_seeds().len(), 7);
-    assert!(hierarchy_seeds().starts_with(&seeds(128)));
+    // A hierarchy sweep takes `HIERARCHY_RESTARTS` restarts, `LARGE_HIERARCHY_RESTARTS` from
+    // `LARGE_HIERARCHY` vertices on, from the same seeds.
+    assert_eq!(hierarchy_seeds(0).len(), 7);
+    assert!(hierarchy_seeds(0).starts_with(&seeds(128)));
+    assert_eq!(hierarchy_seeds(1023).len(), 7);
+    assert_eq!(hierarchy_seeds(1024).len(), 4);
+    assert!(hierarchy_seeds(0).starts_with(&hierarchy_seeds(1024)));
     assert_eq!(sweep_limit(budget(u32::MAX), 5007), u32::MAX);
 }
 
@@ -142,7 +146,9 @@ fn larger_layerings_take_their_longer_sweep_limit() {
     let per_sweep = (g.nodes.len() + g.links.len()) as u64;
     let scorer = Scorer::new(&g).unwrap();
     let mut swept = g.clone();
-    let sweeps = units_of(|| sweep(&mut swept, &scorer, budget, Ranks::Plain, None).unwrap()) / per_sweep;
+    let sweeps = units_of(|| {
+        sweep(&mut swept, &scorer, budget, Ranks::Plain, None).unwrap();
+    }) / per_sweep;
     assert!(sweeps > 2, "{sweeps} sweeps");
     let mut switched = g.clone();
     let passes = units_of(|| finish(&mut switched, &scorer, budget).unwrap()) / per_sweep;

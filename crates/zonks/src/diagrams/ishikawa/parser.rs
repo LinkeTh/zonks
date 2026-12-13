@@ -73,7 +73,7 @@ impl<'a> Lexer<'a> {
 }
 
 /// Parses the parser input into `db`.
-pub(super) fn parse(input: &str, db: &mut Db) -> Result<(), ParseFailure> {
+pub(super) fn parse(input: &str, db: &mut Db<'_>) -> Result<(), ParseFailure> {
     let mut lx = Lexer {
         text: input,
         pos: 0,
@@ -94,7 +94,7 @@ pub(super) fn parse(input: &str, db: &mut Db) -> Result<(), ParseFailure> {
         (at, token) = lx.next();
     }
     let add =
-        |db: &mut Db, level: usize, text: &str, at: usize| db.add_node(level as f64, text.trim_matches(js_space)).map_err(|m| failure_at(at, m));
+        |db: &mut Db<'_>, level: usize, text: &str, at: usize| db.add_node(level as f64, text.trim_matches(js_space)).map_err(|m| failure_at(at, m));
     loop {
         // A statement; a lone `SPACELIST` leaves its lookahead as the stop.
         let mut lookahead = None;

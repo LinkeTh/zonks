@@ -410,6 +410,11 @@ fn checks_colour_function_arguments() {
         "hsl(0.5turn 50% 50%)",
         "hsl(1rad 50 50 / 1)",
         "hsl(100grad 5% 5%)",
+        "rgb(none 2 3)",
+        "rgb(from red r g b)",
+        "lab(1 2 3)",
+        "color(srgb 1 2 3)",
+        "color-mix(in oklch, red 30%, oklch(0.5 0.1 200))",
     ] {
         assert!(style(good).is_ok(), "{good}: {:?}", style(good));
     }
@@ -425,8 +430,6 @@ fn checks_colour_function_arguments() {
         "rgb(1, 2, 3 / 4)",
         "rgb(1 2 / 3)",
         "rgb(1px 2 3)",
-        "rgb(none 2 3)",
-        "rgb(from red r g b)",
         "rgb(var(--x) 2 3)",
         "rgb(url(x) 2 3)",
         "rgb(url(javascript:x))",
@@ -437,12 +440,12 @@ fn checks_colour_function_arguments() {
         "rgb(rgb(1 2 3) 2 3)",
         "rgb(1 2 3 / \"a\")",
         "rgb(1 2 3) )",
+        "rgb(from foo r g b)",
+        "color-mix(in srgb, red, url(x))",
         "hsl(1, 2, 3)",
         "hsl(1px 50% 50%)",
         "hsl(1% 50% 50%)",
         "hsl(1deg 50% 50% / 1deg)",
-        "lab(1 2 3)",
-        "color(srgb 1 2 3)",
     ] {
         assert!(style(bad).is_err(), "{bad}: {:?}", style(bad));
     }
@@ -495,4 +498,132 @@ fn the_markup_memo_returns_what_the_sanitizer_does() {
     assert_eq!(memoized, plain);
     // The memo ends with its render.
     MEMO.with(|memo| assert!(memo.borrow().is_none()));
+}
+
+#[test]
+fn plain_breaks_serialize_as_the_parser_does() {
+    let inputs = [
+        "<br>",
+        "<br/>",
+        "a<br>b",
+        "a<br/>b<br/>c",
+        " \n\ta<br/> b ",
+        "  <br>b",
+        "a<br><br/>",
+        "\u{1f464} ZOVUWJV<br/>(Jggmc Oinhselb)",
+        "YAS /wplokopf<br/>vrfjf: vqns, smlwl<br/>200: yaklm \u{2265} tvtk",
+        "a\nb<br>c\td",
+    ];
+    for input in inputs {
+        let fast = plain_breaks(input).expect("plain breaks");
+        assert_eq!(Ok(fast), parsed_markup(input), "{input:?}");
+    }
+    let many = "a<br>".repeat(MAX_TAGS + 1);
+    for other in [
+        "a<br />b",
+        "a<BR>b",
+        "a</br>b",
+        "a<br>&amp;",
+        "a<br>b>c",
+        "a<b>b</b>",
+        "a<br>\u{a0}",
+        "a\r<br>b",
+        many.as_str(),
+    ] {
+        assert_eq!(plain_breaks(other), None, "{other:?}");
+    }
+}
+
+/// [`parsed_markup`] as it was before the gate read the parse's tokens:
+/// the whole gate first, then the parse.
+fn parsed_markup_gate_first(dirty: &str) -> Result<String, String> {
+    let fail = |why: String| format!("unsupported markup ({why}) in label {dirty:?}");
+    gate(dirty).map_err(fail)?;
+    let leading = dirty.find(|c| !matches!(c, '\r' | '\n' | '\t' | ' ')).unwrap_or(dirty.len());
+    let mut tree = Tree::parse_document_bounded(dirty, MAX_NODES).map_err(fail)?;
+    let body = tree.body().ok_or_else(|| fail("a document without a body".into()))?;
+    clean(&mut tree, body).map_err(fail)?;
+    Ok(format!("{}{}", &dirty[..leading], tree.inner_html(body)))
+}
+
+/// The gate reading the parse's tokens decides (and fails with the same
+/// message) as the gate before the parse: random markup of the subset,
+/// raw-text and foreign elements (which change the tokenizer's state in a
+/// parse), comments, references and NULs, and markup at the bounds.
+#[test]
+fn the_gate_on_the_parse_tokens_decides_as_the_gate_before_it() {
+    let pieces = [
+        "<b>",
+        "</b>",
+        "<p>",
+        "</p>",
+        "<span style=\"color: red\">",
+        "</span>",
+        "<br>",
+        "<a href=\"x\">",
+        "</a>",
+        "<x-y>",
+        "</foo>",
+        "<script>",
+        "</script>",
+        "<style>",
+        "</style>",
+        "<textarea>",
+        "<title>",
+        "<plaintext>",
+        "<xmp>",
+        "<noscript>",
+        "<iframe>",
+        "<svg>",
+        "<math>",
+        "<mi>",
+        "<![CDATA[",
+        "]]>",
+        "<!--",
+        "-->",
+        "<!doctype html>",
+        "<?x>",
+        "\0",
+        "&amp;",
+        "&notin",
+        "&notanentity;",
+        "&lt",
+        "a",
+        " ",
+        "\n",
+        "<",
+        ">",
+        "\"",
+        "'",
+        "=",
+        "<img src=\"data:x\" onclick=\"&notin\">",
+        "<b title='&amp'>",
+        "<div>",
+        "<table>",
+        "<td>",
+    ];
+    let mut state = 0x51_7cc1_b727_220au64;
+    let mut next = |n: usize| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state % n as u64) as usize
+    };
+    let mut texts: Vec<String> = (0..20_000)
+        .map(|_| {
+            let len = 1 + next(12);
+            (0..len).map(|_| pieces[next(pieces.len())]).collect()
+        })
+        .collect();
+    for n in [MAX_TAGS - 1, MAX_TAGS, MAX_TAGS + 1] {
+        texts.push("<b>".repeat(n));
+        texts.push(format!("<script>{}", "<b>".repeat(n)));
+        texts.push(format!("{}<style>", "<i>".repeat(n)));
+        texts.push(format!("<textarea>{}</textarea><svg>", "</b>".repeat(n)));
+    }
+    texts.push("<b><i>".repeat(MAX_NODES));
+    texts.push(format!("{}<script>", "<b><i>x</b>".repeat(MAX_NODES / 2)));
+    for text in texts {
+        assert_eq!(parsed_markup(&text), parsed_markup_gate_first(&text), "{text:?}");
+    }
 }

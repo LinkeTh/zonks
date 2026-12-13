@@ -788,7 +788,7 @@ fn portal_anchor(request: &LayoutRequest<'_>, h: &Hierarchy, scene: &LayoutScene
         h.project(scope, other).map(|item| item_rect(scene, item).center())
     }
 }
-pub(crate) fn align_labels(attach: &Attach<'_>, placement: &mut Placement, docks: &Docks, index: &SceneIndex) {
+pub(crate) fn align_labels(attach: &Attach<'_>, placement: &mut Placement, docks: &Docks, index: &SceneIndex, markers: &[(EdgeId, Rect)]) {
     let Attach { request, h, facts, .. } = *attach;
     let Placement {
         scene,
@@ -798,7 +798,6 @@ pub(crate) fn align_labels(attach: &Attach<'_>, placement: &mut Placement, docks
         ..
     } = placement;
     let c = request.options.edge_clearance;
-    let markers = marker_envelopes(h, docks, facts, c);
     // Declaration order keeps conflicts between nearby labels deterministic.
     let order: Vec<_> = scene.labels.iter().map(|l| l.edge).collect();
     // Each label scope's connector stubs in its frame (`forced_in_front`),
@@ -807,18 +806,20 @@ pub(crate) fn align_labels(attach: &Attach<'_>, placement: &mut Placement, docks
     // And its connectors' sketches (`sketch`), each kept up to date as its
     // label moves.
     let mut sketches: BTreeMap<ScopeId, Sketches> = BTreeMap::new();
+    // And its items' boxes, in item order: the items do not move here.
+    let mut item_rects: BTreeMap<ScopeId, Vec<(Endpoint, Rect)>> = BTreeMap::new();
+    // The markers' boxes, indexed: they do not move here.
+    let marker_index = crate::spatial::Index::new(markers.iter().map(|&(_, r)| r).collect());
+    // Every label's envelope grown by a clearance, in `reservations`'
+    // order, kept up to date as labels move.
+    let mut envelopes: Vec<(EdgeId, Rect)> = reservations.values().map(|r| (r.edge, r.envelope.inflate(c))).collect();
     for edge in order {
         // An invisible edge's label keeps its label vertex: it has no docks.
         if !facts.visible(edge) {
             continue;
         }
         let label = reservations[&edge].clone();
-        let Some(segment) = h
-            .edges
-            .iter()
-            .find(|e| e.edge == edge)
-            .and_then(|e| e.segments.iter().find(|s| s.scope == label.scope))
-        else {
+        let Some(segment) = h.edge_plan(edge).and_then(|e| e.segments.iter().find(|s| s.scope == label.scope)) else {
             continue;
         };
         // A loop's label stays beside its node rather than on a dock line.
@@ -831,8 +832,11 @@ pub(crate) fn align_labels(attach: &Attach<'_>, placement: &mut Placement, docks
         let mut best = (label.clone(), vec![], None);
         let stubs = stubs.entry(label.scope).or_insert_with(|| scope_stubs(h, docks, label.scope));
         let blocked = |l: &LabelReservation| forced_in_front(h, stubs, segment, l, c);
+        let items = &*item_rects
+            .entry(label.scope)
+            .or_insert_with(|| h[label.scope].items.iter().map(|&item| (item, index.rect(item))).collect());
         let sketches = sketches.entry(label.scope).or_insert_with(|| {
-            let mut all = Sketches::default();
+            let mut all = Sketches::new(h[label.scope].direction, c);
             for s in h[label.scope].segments.iter().filter(|s| s.source != s.target) {
                 let carrier = reservations.get(&s.edge).filter(|r| r.scope == label.scope);
                 let corridor = corridors.get(&(label.scope, s.edge));
@@ -848,8 +852,7 @@ pub(crate) fn align_labels(attach: &Attach<'_>, placement: &mut Placement, docks
         // The crossings where the label stands are counted once a move
         // is weighed against them.
         let mut score = (None, blocked(&label), crate::alignment::label_cost(&label, a, b, c));
-        let d = h[label.scope].direction;
-        let conflicts = |own: Option<&[Point]>| own.map_or(0, |own| sketches.bend_conflicts(own, edge, d, c));
+        let conflicts = |own: Option<&[Point]>| own.map_or(0, |own| sketches.bend_conflicts(own, edge));
         let conflicting = conflicts(sketch(docks, segment, corridor, Some(&label)).as_deref());
         // The label stays in its owner's box and out of other boxes.
         let owner = h.edge_plan(edge).unwrap().owner;
@@ -862,50 +865,34 @@ pub(crate) fn align_labels(attach: &Attach<'_>, placement: &mut Placement, docks
             };
             let proposal = label.translated(delta);
             let rect = proposal.envelope.inflate(c);
-            let scope = &h[label.scope];
             if !regions[&owner].contains_rect(rect)
                 || scene
                     .groups
                     .iter()
                     .any(|g| hosts.excludes(g.id, g.bounds, proposal.envelope, c))
                 // Closed child groups are boxes too: `excludes` above.
-                || scope
-                    .items
+                || items
                     .iter()
-                    .filter(|item| matches!(item, Endpoint::Node(_)))
-                    .any(|&item| index.rect(item).inflate(c).overlaps(rect))
+                    .filter(|(item, _)| matches!(item, Endpoint::Node(_)))
+                    .any(|(_, r)| r.inflate(c).overlaps(rect))
                 || scene
                     .groups
                     .iter()
                     .any(|g| g.title_band(c).is_some_and(|t| t.overlaps(rect)))
-                || reservations
-                    .values()
-                    .any(|other| other.edge != edge && other.envelope.inflate(c).overlaps(rect))
-                || markers.iter().any(|(_, r)| r.overlaps(rect))
+                || envelopes.iter().any(|&(other, r)| other != edge && r.overlaps(rect))
+                || marker_index.query(rect, |i| markers[i].1.overlaps(rect))
                 // Labels share their item rank with the dummies passing
                 // them: nor onto another connector's dummy, which its lane
                 // would have to leave.
-                || corridors.iter().any(|(&(s, e), points)| {
-                    s == label.scope
-                        && e != edge
-                        && points.iter().any(|&p| rect.contains(p))
-                })
+                || corridors
+                    .range((label.scope, EdgeId(0))..)
+                    .take_while(|((s, _), _)| *s == label.scope)
+                    .any(|(&(_, e), points)| e != edge && points.iter().any(|&p| rect.contains(p)))
             {
                 continue;
             }
             // The corridor between the dock and the label moves with it.
-            let follow = corridor_follows(
-                h,
-                scene,
-                index,
-                reservations,
-                corridors,
-                &markers,
-                (segment.scope, edge),
-                &label,
-                delta,
-                c,
-            );
+            let follow = corridor_follows(h, scene, items, reservations, corridors, markers, (segment.scope, edge), &label, delta, c);
             // A label whose corridor cannot follow stays: moved without
             // it, its connector would be planned as a chain through the
             // carrier or searched through it, which costs crossings and
@@ -946,6 +933,7 @@ pub(crate) fn align_labels(attach: &Attach<'_>, placement: &mut Placement, docks
         let (best, follow, own) = best;
         if let Some(own) = own {
             sketches.0.retain(|piece| piece.edge != edge);
+            sketches.3.retain(|bend| bend.1 != edge);
             sketches.add(edge, &own);
             sketches.sort();
         }
@@ -955,6 +943,9 @@ pub(crate) fn align_labels(attach: &Attach<'_>, placement: &mut Placement, docks
             }
         }
         scene.labels.iter_mut().find(|l| l.edge == edge).unwrap().bounds = best.envelope;
+        for entry in envelopes.iter_mut().filter(|e| e.0 == edge) {
+            entry.1 = best.envelope.inflate(c);
+        }
         reservations.insert(edge, best);
     }
 }
@@ -990,9 +981,10 @@ fn sketch(docks: &Docks, s: &ScopeSegment, corridor: Option<&Vec<Point>>, label:
     Some(points)
 }
 
-/// The segments of a scope's sketches, by their left end.
-#[derive(Default)]
-struct Sketches(Vec<Piece>);
+/// The segments of a scope's sketches, by their left end, with the
+/// scope's direction and the clearance, and the bending ones' spans by
+/// their start across the flow (`bend_conflicts`).
+struct Sketches(Vec<Piece>, Direction, f64, Vec<(Spans, EdgeId)>);
 
 struct Piece {
     edge: EdgeId,
@@ -1002,21 +994,41 @@ struct Piece {
     bounds: [f64; 4],
 }
 
+/// A piece's span across the flow and its span along it, in the scope's frame.
+type Spans = ((f64, f64), (f64, f64));
+
 fn bounds(p: Point, q: Point) -> [f64; 4] {
     [p.x.min(q.x), p.y.min(q.y), p.x.max(q.x), p.y.max(q.y)]
 }
 
 impl Sketches {
+    fn new(d: Direction, c: f64) -> Self {
+        Self(vec![], d, c, vec![])
+    }
     fn add(&mut self, edge: EdgeId, points: &[Point]) {
-        self.0.extend(points.windows(2).map(|w| Piece {
-            edge,
-            from: w[0],
-            to: w[1],
-            bounds: bounds(w[0], w[1]),
-        }));
+        let (d, c) = (self.1, self.2);
+        for w in points.windows(2) {
+            self.0.push(Piece {
+                edge,
+                from: w[0],
+                to: w[1],
+                bounds: bounds(w[0], w[1]),
+            });
+            if let Some(spans) = Self::bending(d, c, w[0], w[1]) {
+                self.3.push((spans, edge));
+            }
+        }
+    }
+    /// The spans of the piece `p`-`q` across and along the flow when it
+    /// runs more than a clearance across it.
+    fn bending(d: Direction, c: f64, p: Point, q: Point) -> Option<Spans> {
+        let (a, b) = (crate::channel::to_frame(d, p), crate::channel::to_frame(d, q));
+        let (x, along) = ((a.0.min(b.0), a.0.max(b.0)), (a.1.min(b.1), a.1.max(b.1)));
+        (x.1 - x.0 > c).then_some((x, along))
     }
     fn sort(&mut self) {
         self.0.sort_by(|a, b| a.bounds[0].total_cmp(&b.bounds[0]));
+        self.3.sort_by(|a, b| a.0.0.0.total_cmp(&b.0.0.0));
     }
     /// Crossings of `own` with the other connectors' sketches.
     fn crossings(&self, own: &[Point], edge: EdgeId) -> usize {
@@ -1037,20 +1049,15 @@ impl Sketches {
     /// bending piece of `own` and overlap it across the flow: each pair
     /// needs a track of its own there, which the gap was sized without
     /// when a moved label shifts the bend into it.
-    fn bend_conflicts(&self, own: &[Point], edge: EdgeId, d: Direction, c: f64) -> usize {
-        let span = |p: Point, q: Point| {
-            let (a, b) = (crate::channel::to_frame(d, p), crate::channel::to_frame(d, q));
-            ((a.0.min(b.0), a.0.max(b.0)), (a.1.min(b.1), a.1.max(b.1)))
-        };
-        let bending = |p: Point, q: Point| {
-            let (x, along) = span(p, q);
-            (x.1 - x.0 > c).then_some((x, along))
-        };
+    fn bend_conflicts(&self, own: &[Point], edge: EdgeId) -> usize {
         let mut count = 0;
         for w in own.windows(2) {
-            let Some((x, along)) = bending(w[0], w[1]) else { continue };
-            for piece in self.0.iter().filter(|piece| piece.edge != edge) {
-                let Some((y, other)) = bending(piece.from, piece.to) else { continue };
+            let Some((x, along)) = Self::bending(self.1, self.2, w[0], w[1]) else {
+                continue;
+            };
+            // An overlap across the flow starts before `x` ends.
+            let end = self.3.partition_point(|bend| bend.0.0.0 < x.1);
+            for &((y, other), _) in self.3[..end].iter().filter(|bend| bend.1 != edge) {
                 let overlap = |a: (f64, f64), b: (f64, f64)| a.0.max(b.0) < a.1.min(b.1);
                 count += usize::from(overlap(x, y) && overlap(along, other));
             }
@@ -1111,7 +1118,7 @@ fn scope_stubs(h: &Hierarchy, docks: &Docks, scope: ScopeId) -> Vec<Stubs> {
 fn corridor_follows(
     h: &Hierarchy,
     scene: &LayoutScene,
-    index: &SceneIndex,
+    items: &[(Endpoint, Rect)],
     reservations: &BTreeMap<EdgeId, LabelReservation>,
     corridors: &BTreeMap<(ScopeId, EdgeId), Vec<Point>>,
     markers: &[(EdgeId, Rect)],
@@ -1164,7 +1171,7 @@ fn corridor_follows(
         p.0.min(q.0) <= left && p.0.max(q.0) >= right && p.1.min(q.1) <= first && p.1.max(q.1) >= last
     };
     let segment = |a: Point, b: Point| Rect::new(a.x.min(b.x), a.y.min(b.y), (a.x - b.x).abs(), (a.y - b.y).abs());
-    let blocked = scope.items.iter().any(|&item| crosses(index.rect(item)))
+    let blocked = items.iter().any(|&(_, r)| crosses(r))
         || reservations
             .values()
             .any(|r| r.edge != label.edge && r.scope == key.0 && crosses(r.envelope))
@@ -1199,16 +1206,23 @@ pub(crate) fn marker_envelopes(h: &Hierarchy, docks: &Docks, facts: &EdgeFacts<'
             }
         }
     }
+    // The ends on each item's side, in their order above.
+    let mut sides = BTreeMap::<(Endpoint, Side), Vec<usize>>::new();
+    for (i, (_, _, end)) in ends.iter().enumerate() {
+        if let Some(item) = end.item {
+            sides.entry((item, end.side)).or_default().push(i);
+        }
+    }
     let mut markers = Vec::new();
-    for &(edge, source, end) in &ends {
+    for (i, &(edge, source, end)) in ends.iter().enumerate() {
         let marker = facts.marker(edge, source);
         let Some(bounds) = route::marker_bounds(end.dock.point, end.dock.stub, marker) else {
             continue;
         };
-        let others: Vec<Point> = ends
-            .iter()
-            .filter(|(e, s, o)| (*e, *s) != (edge, source) && o.item.is_some() && o.item == end.item && o.side == end.side)
-            .map(|(_, _, o)| o.dock.point)
+        let peers = end.item.and_then(|item| sides.get(&(item, end.side)));
+        let others: Vec<Point> = (peers.into_iter().flatten())
+            .filter(|&&j| j != i && (ends[j].0, ends[j].1) != (edge, source))
+            .map(|&j| ends[j].2.dock.point)
             .collect();
         let across_x = matches!(end.side, Side::Top | Side::Bottom);
         let crowded = crate::docks::crowded(end.dock.point, marker.width, &others, clearance, across_x);

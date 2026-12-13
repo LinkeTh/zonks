@@ -33,7 +33,7 @@ impl Measure<'_> {
         } = *input;
         let console = handler == "consoleWindow";
         let ink = self.device_ink();
-        let m = node.padding.as_f64().unwrap_or(12.0);
+        let m = node.padding(12.0);
         let (bar, r) = (if console { 20.0 } else { 18.0 }, 12.0);
         let w = (bw + m * 2.0).max(pw).max(90.0);
         let h = (bh + m * 2.0 + bar).max(ph);
@@ -122,7 +122,7 @@ impl Measure<'_> {
     pub(super) fn bucket(&self, input: &ShapeInput<'_>, state: &mut ShapeState) -> Result<(Outline, Painted)> {
         let ShapeInput { node, bw, bh, pw, ph, .. } = *input;
         let ink = self.device_ink();
-        let m = node.padding.as_f64().unwrap_or(12.0);
+        let m = node.padding(12.0);
         let w = (bw + m * 2.0).max(pw).max(80.0);
         let ry = (w * 0.08).clamp(5.0, 12.0);
         let h = (bh + m * 2.0 + ry).max(ph);

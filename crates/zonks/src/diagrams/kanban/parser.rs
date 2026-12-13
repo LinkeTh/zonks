@@ -246,7 +246,7 @@ fn node_rule<'a>(p: &mut P<'a>) -> Result<(&'a str, &'a str), ParseFailure> {
     Ok((id.unwrap_or(descr.text), descr.text))
 }
 
-fn statement(p: &mut P<'_>, db: &mut KanbanDb) -> Result<(), ParseFailure> {
+fn statement(p: &mut P<'_>, db: &mut KanbanDb<'_>) -> Result<(), ParseFailure> {
     let first = p.peek()?;
     let db_error = |m: String| failure_at(first.at, m);
     let level = if first.kind == K::SpaceList {
@@ -284,7 +284,7 @@ fn statement(p: &mut P<'_>, db: &mut KanbanDb) -> Result<(), ParseFailure> {
 }
 
 /// Parses the parser input into `db`.
-pub(super) fn parse(input: &str, db: &mut KanbanDb) -> Result<(), ParseFailure> {
+pub(super) fn parse(input: &str, db: &mut KanbanDb<'_>) -> Result<(), ParseFailure> {
     let mut p = Tokens::new(input, rules, K::End, "kanban diagram");
     let first = p.bump()?;
     let header = if first.kind == K::SpaceLine {

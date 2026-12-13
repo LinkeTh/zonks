@@ -77,6 +77,14 @@ pub(crate) enum RequirementBox {
     },
 }
 
+impl LayoutNode {
+    /// `padding` as a number (a numeric string reads as its number), or
+    /// `default` when unset or invalid (a warning when invalid).
+    pub(crate) fn padding(&self, default: f64) -> f64 {
+        crate::config::number_at(Some(&self.padding), default, Some("padding"))
+    }
+}
+
 /// A node of the layout data (`getData().nodes[i]`); `None` fields are
 /// `undefined` in the original.
 #[derive(Clone, Debug, PartialEq, Default)]

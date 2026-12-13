@@ -206,3 +206,21 @@ fn a_solidus_operator_is_spaced_four_eighteenths_on_each_side() {
     // `a/b` keeps the identifier's width.
     assert!((w("a/b") - w("ab") - w(r"\text{/}")).abs() < 1e-6);
 }
+
+#[test]
+fn scripts_shrink_below_one_pixel_and_deep_trees_lay_out() {
+    let bytes = crate::math::fixture_fonts();
+    let faces = crate::text::fonts::FaceSet::new(&bytes).unwrap();
+    let book = crate::text::fonts::FontBook::new(&faces, None);
+    let fonts = MathFonts::new(&book).unwrap();
+    // 42 nested scripts end at 14 * 0.71^42 px, far below 1 px, as in
+    // Chromium; their widths form a geometric series (`x` is 7.9 px wide).
+    let scripts = measure(&format!("{}y{}", "x^{".repeat(42), "}".repeat(42)), &fonts).unwrap();
+    let two = measure("x^{x^{y}}", &fonts).unwrap();
+    assert!(scripts.width > two.width && scripts.width < 7.9 / (1.0 - 0.71) + 7.0, "{}", scripts.width);
+    // The deepest trees the parser accepts: 63 nested matrices (257 levels)
+    // and 126 combining accents.
+    let matrices = format!("{}x{}", r"\begin{matrix}".repeat(63), r"\end{matrix}".repeat(63));
+    measure(&matrices, &fonts).unwrap();
+    measure(&format!("a{}", "\u{301}".repeat(126)), &fonts).unwrap();
+}

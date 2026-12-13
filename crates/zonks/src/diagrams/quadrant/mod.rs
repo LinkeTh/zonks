@@ -28,8 +28,8 @@ struct Point {
 }
 
 #[derive(Debug)]
-pub(super) struct Db {
-    config: Value,
+pub(super) struct Db<'c> {
+    config: &'c Value,
     title: String,
     acc_title: String,
     acc_description: String,
@@ -47,9 +47,9 @@ fn invalid(style: &str, value: &str, kind: &str) -> String {
     format!("value for {style} {value} is invalid, please use a valid {kind}")
 }
 
-impl Db {
+impl Db<'_> {
     fn sanitize(&self, t: &str) -> Result<String, String> {
-        crate::text::sanitize::sanitize_text(t, &self.config).map(|t| crate::text::sanitize::text_value(&t))
+        crate::text::sanitize::sanitize_text(t, self.config).map(|t| crate::text::sanitize::text_value(&t))
     }
 
     /// `textSanitizer`: trimmed, then sanitized.
@@ -187,7 +187,7 @@ fn text_node(dom: &mut Dom, parent: NodeId, l: &Label, text_first: bool) {
         dom.text(t, &l.text);
     }
     dom.attr(t, "fill", l.fill.as_str());
-    dom.attr(t, "font-size", num(l.font_size));
+    dom.attr_num(t, "font-size", l.font_size);
     dom.attr(t, "dominant-baseline", if l.top { "hanging" } else { "middle" });
     dom.attr(t, "text-anchor", if l.left { "start" } else { "middle" });
     dom.attr(
@@ -207,9 +207,9 @@ fn text_node(dom: &mut Dom, parent: NodeId, l: &Label, text_first: bool) {
 }
 
 /// The database of a quadrant chart source.
-pub(super) fn parse_db_with(code: &crate::config::Preprocessed, cfg: &Value) -> Result<Db> {
+pub(super) fn parse_db_with<'c>(code: &crate::config::Preprocessed, cfg: &'c Value) -> Result<Db<'c>> {
     let mut db = Db {
-        config: cfg.clone(),
+        config: cfg,
         title: String::new(),
         acc_title: String::new(),
         acc_description: String::new(),
@@ -229,7 +229,7 @@ pub(super) fn parse_db_with(code: &crate::config::Preprocessed, cfg: &Value) -> 
     Ok(db)
 }
 
-pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfig) -> Result<String> {
+pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfig) -> Result<crate::output::Rendered> {
     let cfg = &config.resolved.config;
     let db = parse_db_with(&*config.code_for(source)?, cfg)?;
 
@@ -282,10 +282,10 @@ pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfi
     }
     for (fill, w, x1, y1, x2, y2) in borders {
         let l = dom.append(border_g, "line");
-        dom.attr(l, "x1", num(x1));
-        dom.attr(l, "y1", num(y1));
-        dom.attr(l, "x2", num(x2));
-        dom.attr(l, "y2", num(y2));
+        dom.attr_num(l, "x1", x1);
+        dom.attr_num(l, "y1", y1);
+        dom.attr_num(l, "x2", x2);
+        dom.attr_num(l, "y2", y2);
         dom.style(l, "stroke", Some(fill))?;
         dom.style(l, "stroke-width", Some(&num(w)))?;
     }
@@ -293,10 +293,10 @@ pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfi
         let g = dom.append(quadrants_g, "g");
         dom.attr(g, "class", "quadrant");
         let r = dom.append(g, "rect");
-        dom.attr(r, "x", num(*x));
-        dom.attr(r, "y", num(*y));
-        dom.attr(r, "width", num(l.q_half_w));
-        dom.attr(r, "height", num(l.q_half_h));
+        dom.attr_num(r, "x", *x);
+        dom.attr_num(r, "y", *y);
+        dom.attr_num(r, "width", l.q_half_w);
+        dom.attr_num(r, "height", l.q_half_h);
         dom.attr(r, "fill", fill.as_str());
     }
     for (i, (_, _, _, label)) in quadrants.iter().enumerate() {
@@ -312,9 +312,9 @@ pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfi
         let g = dom.append(points_g, "g");
         dom.attr(g, "class", "data-point");
         let ci = dom.append(g, "circle");
-        dom.attr(ci, "cx", num(*x));
-        dom.attr(ci, "cy", num(*y));
-        dom.attr(ci, "r", num(*radius));
+        dom.attr_num(ci, "cx", *x);
+        dom.attr_num(ci, "cy", *y);
+        dom.attr_num(ci, "r", *radius);
         dom.attr(ci, "fill", fill.as_str());
         dom.attr(ci, "stroke", stroke.as_str());
         dom.attr(ci, "stroke-width", stroke_width.as_str());

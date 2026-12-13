@@ -38,10 +38,10 @@ impl<'a> Renderer<'a> {
             self.open_boundary(i, b, &enclosing, &mut level.current)?;
             level.open = Some(b);
             let alias = self.db.boundaries[b].str("alias").unwrap_or("").to_owned();
-            let nested = self.db.boundaries_in(&alias);
+            let nested = self.children.boundaries_in(&alias);
             if !nested.is_empty() {
                 let width_limit = level.current.width_limit;
-                levels.push(Level::new(self, width_limit, nested));
+                levels.push(Level::new(self, width_limit, nested.to_vec()));
             }
         }
         Ok(())
@@ -99,8 +99,8 @@ impl<'a> Renderer<'a> {
             let y0 = current.data.starty.context("bounds")?;
             current.set_data(x, x, y0, y0);
         }
-        let alias = bag.str("alias").unwrap_or("").to_owned();
-        let shapes = self.db.shapes_in(&alias);
+        let alias = bag.str("alias").unwrap_or("");
+        let shapes = self.children.shapes_in(alias).to_vec();
         if !shapes.is_empty() {
             let in_row = self.db.shape_in_row;
             self.draw_shapes(current, &shapes, in_row)?;

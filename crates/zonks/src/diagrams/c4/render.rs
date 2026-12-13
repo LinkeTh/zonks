@@ -2,7 +2,7 @@
 //! layout of boundaries and elements, elements drawn through the shared
 //! shapes (`buildC4Node`, `c4LabelHelper`), relationships as lines and
 //! quadratic curves.
-use super::db::C4Db;
+use super::db::{C4Db, Children};
 use crate::diagrams::graph::measure::{Measure, Outline};
 use crate::output::dom::{Dom, num};
 use crate::text::fonts::FontBook;
@@ -158,11 +158,15 @@ struct Text {
     y: f64,
 }
 
+/// A text, its font (family, size bits, weight), wrap and width limit bits.
+type TextKey = (String, String, u64, u16, bool, u64);
+
 /// A boundary's label, `[type]` and description.
 type BoundaryTexts = (Text, Option<Text>, Option<Text>);
 
 struct Renderer<'a> {
     db: &'a C4Db,
+    children: Children<'a>,
     conf: Conf,
     cfg: &'a Value,
     zonks: Option<&'a Value>,
@@ -175,6 +179,8 @@ struct Renderer<'a> {
     shape_outline: Vec<Option<(Outline, f64, f64)>>,
     boundary_geom: Vec<Option<Geom>>,
     boundary_texts: Vec<Option<BoundaryTexts>>,
+    /// [`Renderer::text`]'s measures by text, font, wrap and width limit.
+    text_memo: std::cell::RefCell<rustc_hash::FxHashMap<TextKey, Text>>,
     global_max_x: f64,
     global_max_y: f64,
 }
@@ -187,7 +193,7 @@ pub(crate) fn draw(
     stylesheet: &str,
     book: &FontBook,
     screen_width: f64,
-) -> Result<String> {
+) -> Result<crate::output::Rendered> {
     let cfg = &config.resolved.config;
     let mut conf = Conf::new(cfg)?;
     let zonks = crate::theme::native_variables(cfg);
@@ -209,9 +215,9 @@ pub(crate) fn draw(
             }
         }
     }
-    let derived = Default::default();
     let mut r = Renderer {
         db,
+        children: Children::new(db),
         conf,
         cfg,
         zonks,
@@ -221,7 +227,7 @@ pub(crate) fn draw(
             icons: &crate::engine::NO_ICON_PACKS,
             merged_svg: true,
             stylesheet: None,
-            derived: Some(&derived),
+            overrides: Default::default(),
         },
         book,
         dom: Dom::new("svg"),
@@ -230,6 +236,7 @@ pub(crate) fn draw(
         shape_outline: vec![None; db.shapes.len()],
         boundary_geom: vec![None; db.boundaries.len()],
         boundary_texts: vec![None; db.boundaries.len()],
+        text_memo: Default::default(),
         global_max_x: 0.0,
         global_max_y: 0.0,
     };
@@ -250,7 +257,7 @@ pub(crate) fn draw(
     screen.width_limit = screen_width;
     r.global_max_x = mx;
     r.global_max_y = my;
-    let top = db.boundaries_in("");
+    let top = r.children.boundaries_in("").to_vec();
     r.draw_inside(&mut screen, &top)?;
     r.insert_markers()?;
     r.draw_rels()?;
@@ -289,7 +296,5 @@ pub(crate) fn draw(
         r.dom.attr(desc, "id", format!("chart-desc-{id}"));
         r.dom.text(desc, &db.acc_description);
     }
-    let mut out = String::new();
-    r.dom.serialize(root, &mut out);
-    Ok(out)
+    Ok(crate::diagrams::document::finish(&r.dom, root))
 }

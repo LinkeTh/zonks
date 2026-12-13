@@ -1,5 +1,5 @@
 //! `draw`: the message loop, the drawing passes and the final svg size.
-use super::{L, LoopWidth, Msg, MsgModel, Renderer, round};
+use super::{L, LoopWidth, Msg, MsgModel, Renderer, get_max, round};
 use crate::diagrams::sequence::conf::Conf;
 use crate::diagrams::sequence::svg_draw::LoopModel;
 use crate::output::dom::num;
@@ -119,6 +119,19 @@ impl Renderer<'_> {
                 let vp = self.vertical_pos;
                 self.bump_vertical_pos(stopy - vp);
             } else if let Some(label) = k.end_label() {
+                // An empty ZenUML fragment has no bounds of its own: it
+                // spans its anchor's participant box (Mermaid's blocks have
+                // no anchor, and fail below when empty).
+                if let Some(starty) = self.sequence_items.last().filter(|l| l.startx.is_none()).map(|l| l.starty)
+                    && let Some(anchor) = msg.from.as_deref()
+                {
+                    let a = self.actor_req(Some(anchor))?;
+                    let (x, width) = (a.x, a.width);
+                    // Tall enough for `drawLoop`'s label box.
+                    let vp = self.vertical_pos;
+                    let bottom = get_max(&[vp, starty + c.label_box_height + 15.0 - bm]);
+                    self.insert(x, vp, x + width, bottom);
+                }
                 let mut l = self.sequence_items.pop().context("block end without a start")?;
                 self.draw.draw_loop(&mut l, label, &msg.id)?;
                 let stopy = l.stopy.unwrap_or(f64::NAN);

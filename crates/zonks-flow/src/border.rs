@@ -5,7 +5,7 @@
 use crate::{
     geometry::*,
     hierarchy::Hierarchy,
-    model::{GroupId, ScopeId, Side},
+    model::{Endpoint, GroupId, NodeId, ScopeId, Side},
 };
 use std::collections::BTreeSet;
 
@@ -77,6 +77,36 @@ impl Ends {
             (false, false) => Relation::Unrelated,
             (true, true) => Relation::Inside,
             (leaving, _) => Relation::OneEnd { leaving },
+        }
+    }
+}
+
+/// The groups an edge end lies strictly inside: an end on a group lies
+/// inside its ancestors, not inside the group.
+pub(crate) fn around(
+    end: Endpoint,
+    node_parent: impl Fn(NodeId) -> Option<GroupId>,
+    group_parent: impl Fn(GroupId) -> Option<GroupId>,
+) -> BTreeSet<GroupId> {
+    let mut current = match end {
+        Endpoint::Node(n) => node_parent(n),
+        Endpoint::Group(g) => group_parent(g),
+    };
+    let mut groups = BTreeSet::new();
+    while let Some(g) = current {
+        groups.insert(g);
+        current = group_parent(g);
+    }
+    groups
+}
+impl Ends {
+    /// The ends of the edge `source -> target` inside group `g`, given the
+    /// groups `around` each end.
+    pub fn new(g: GroupId, (source, target): (Endpoint, Endpoint), (source_in, target_in): (&BTreeSet<GroupId>, &BTreeSet<GroupId>)) -> Self {
+        Self {
+            source: source_in.contains(&g),
+            target: target_in.contains(&g),
+            docked: source == Endpoint::Group(g) || target == Endpoint::Group(g),
         }
     }
 }

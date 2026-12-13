@@ -27,7 +27,12 @@ fn client_width(book: &FontBook, family: &str, size: f64, text: &str) -> Result<
 }
 
 /// The SVG for `source` rendered as `id`.
-pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfig, fonts: &crate::fonts::RenderFonts) -> Result<String> {
+pub(crate) fn render(
+    source: &str,
+    id: &str,
+    config: &crate::config::RenderConfig,
+    fonts: &crate::fonts::RenderFonts,
+) -> Result<crate::output::Rendered> {
     let cfg = &config.resolved.config;
     let parser::Db {
         common: crate::parse::common::CommonDb {
@@ -97,13 +102,13 @@ pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfi
     let circle = dom.append(pie, "circle");
     dom.attr(circle, "cx", "0");
     dom.attr(circle, "cy", "0");
-    dom.attr(circle, "r", num(radius + outer_stroke / 2.0));
+    dom.attr_num(circle, "r", radius + outer_stroke / 2.0);
     dom.attr(circle, "class", "pieOuterCircle");
     for &(label, _, s, e) in &shown {
         let p = dom.append(pie, "path");
         dom.attr(p, "d", crate::svg::d3_arc::arc_path(inner_hole * radius, radius, s, e));
         if let Some(c) = color(label) {
-            dom.attr(p, "fill", c.to_owned());
+            dom.attr(p, "fill", c);
         }
         let mut class = "pieCircle".to_owned();
         if highlight == Some("hover") {
@@ -130,7 +135,7 @@ pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfi
     let title_text = dom.append(group, "text");
     dom.text(title_text, &title);
     dom.attr(title_text, "x", "0");
-    dom.attr(title_text, "y", num(-(HEIGHT - 50.0) / 2.0));
+    dom.attr_num(title_text, "y", -(HEIGHT - 50.0) / 2.0);
     dom.attr(title_text, "class", "pieTitleText");
     let legend_size = font_size(theme, "pieLegendTextSize", 17.0);
     let mut legends = vec![];
@@ -143,16 +148,16 @@ pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfi
         let g = dom.append(group, "g");
         dom.attr(g, "class", "legend");
         let rect = dom.append(g, "rect");
-        dom.attr(rect, "width", num(LEGEND_RECT_SIZE));
-        dom.attr(rect, "height", num(LEGEND_RECT_SIZE));
+        dom.attr_num(rect, "width", LEGEND_RECT_SIZE);
+        dom.attr_num(rect, "height", LEGEND_RECT_SIZE);
         // An invalid colour leaves the swatch unstyled.
         if let Some(c) = color(label).and_then(crate::theme::classes::css_color) {
             dom.style(rect, "fill", Some(&c))?;
             dom.style(rect, "stroke", Some(&c))?;
         }
         let t = dom.append(g, "text");
-        dom.attr(t, "x", num(LEGEND_RECT_SIZE + LEGEND_SPACING));
-        dom.attr(t, "y", num(LEGEND_RECT_SIZE - LEGEND_SPACING));
+        dom.attr_num(t, "x", LEGEND_RECT_SIZE + LEGEND_SPACING);
+        dom.attr_num(t, "y", LEGEND_RECT_SIZE - LEGEND_SPACING);
         dom.text(t, &labels[i]);
         legends.push(g);
     }

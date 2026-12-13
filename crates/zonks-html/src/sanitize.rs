@@ -86,6 +86,99 @@ pub fn purified_attribute_value(name: &str, value: &str) -> Result<Option<String
     Ok(Some(value))
 }
 
+/// Whether the final `DOMPurify.sanitize` of the SVG keeps the attribute
+/// `name` with the value `value` (its characters, references decoded) on a
+/// `tag` element as far as DOMPurify's URI check decides
+/// (`_isValidAttribute` past its name checks; names it does not allow, the
+/// value checks of [`purified_attribute_value`] and the link policy are
+/// separate). `data-*` and `aria-*` names and `URI_SAFE_ATTRIBUTES` (`alt`,
+/// `class`, `for`, `id`, `label`, `name`, `pattern`, `placeholder`,
+/// `role`, `summary`, `title`, `value`, `style`, `xmlns`) are not checked.
+/// Any other value, trimmed and with `ATTR_WHITESPACE` removed, must match
+/// `ALLOWED_URI_REGEXP` ([`allowed_uri`]); a `data:` value of `src`, `href`
+/// or `xlink:href` on `audio`, `video`, `img`, `source`, `image` or `track`
+/// (`DATA_URI_TAGS`) and an empty value pass as well. DOMPurify removes the
+/// attribute, never the element.
+pub fn uri_check_keeps(tag: &str, name: &str, value: &str) -> bool {
+    if uri_check_skips(name) {
+        return true;
+    }
+    let value = value.trim_matches(js_space);
+    if allowed_uri(value) {
+        return true;
+    }
+    const DATA_URI_TAGS: &[&str] = &["audio", "video", "img", "source", "image", "track"];
+    let data_uri = ["src", "xlink:href", "href"].iter().any(|n| name.eq_ignore_ascii_case(n))
+        && DATA_URI_TAGS.iter().any(|t| tag.eq_ignore_ascii_case(t))
+        && value.starts_with("data:");
+    data_uri || value.is_empty()
+}
+
+/// Whether DOMPurify's URI check leaves attribute `name` alone, whatever
+/// its value: `data-*` and `aria-*` names and `URI_SAFE_ATTRIBUTES`
+/// ([`uri_check_keeps`] keeps every value of such a name).
+pub fn uri_check_skips(name: &str) -> bool {
+    const URI_SAFE: &[&str] = &[
+        "alt",
+        "class",
+        "for",
+        "id",
+        "label",
+        "name",
+        "pattern",
+        "placeholder",
+        "role",
+        "summary",
+        "title",
+        "value",
+        "style",
+        "xmlns",
+    ];
+    // `DATA_ATTR` (`^data-[\-\w.·-￿]+$`, astral characters
+    // included through their surrogates) and `ARIA_ATTR`
+    // (`^aria-[\-\w]+$`), on the lower-cased name.
+    let word = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-');
+    let after = |prefix: &str| {
+        name.get(..prefix.len())
+            .filter(|p| p.eq_ignore_ascii_case(prefix))
+            .map(|_| &name[prefix.len()..])
+            .filter(|rest| !rest.is_empty())
+    };
+    after("data-").is_some_and(|rest| rest.chars().all(|c| word(c) || c == '.' || c >= '\u{b7}'))
+        || after("aria-").is_some_and(|rest| rest.chars().all(word))
+        || URI_SAFE.iter().any(|safe| name.eq_ignore_ascii_case(safe))
+}
+
+/// DOMPurify's `ALLOWED_URI_REGEXP`,
+/// `/^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|matrix):|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i`,
+/// on `value` with `ATTR_WHITESPACE`
+/// (`[\u0000-   ᠎ -  　]`) removed:
+/// a value that starts with no ASCII letter, or whose leading run of
+/// letters, `+`, `.` and `-` is not followed by `:` or is one of the
+/// allowed schemes. So `red`, `#f00`, `rgb(1,2,3)` and `url(#m)` pass,
+/// `foo:bar` and `java script:x` do not; an empty value does not match.
+pub fn allowed_uri(value: &str) -> bool {
+    let attr_whitespace = |c: char| matches!(c, '\0'..=' ' | '\u{a0}' | '\u{1680}' | '\u{180e}' | '\u{2000}'..='\u{2029}' | '\u{205f}' | '\u{3000}');
+    let mut chars = value.chars().filter(|&c| !attr_whitespace(c)).peekable();
+    if !chars.peek().is_some_and(char::is_ascii_alphabetic) {
+        return chars.peek().is_some();
+    }
+    // The run's first bytes: no scheme is longer than six.
+    let (mut run, mut len) = ([0u8; 6], 0);
+    while let Some(&c) = chars.peek().filter(|c| c.is_ascii_alphabetic() || matches!(c, '+' | '.' | '-')) {
+        if let Some(slot) = run.get_mut(len) {
+            *slot = c as u8;
+        }
+        len += 1;
+        chars.next();
+    }
+    const SCHEMES: &[&str] = &["ftp", "ftps", "http", "https", "mailto", "tel", "callto", "sms", "cid", "xmpp", "matrix"];
+    chars.peek() != Some(&':')
+        || run
+            .get(..len)
+            .is_some_and(|run| SCHEMES.iter().any(|s| run.eq_ignore_ascii_case(s.as_bytes())))
+}
+
 /// DOMPurify's `_isUnsafeAttributeValue`: a value that could close a
 /// comment or a raw-text element if the SVG were parsed as HTML.
 fn unsafe_value(name: &str, value: &str) -> bool {

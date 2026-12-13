@@ -1,9 +1,12 @@
 use super::super::parse_db_with;
 
 fn tree(source: &str) -> Result<serde_json::Value, String> {
-    crate::parse::from_source(parse_db_with, source, &serde_json::json!({}))
-        .map(|db| serde_json::to_value(db).unwrap()["root"].clone())
-        .map_err(|e| format!("{e:#}"))
+    crate::parse::from_source(
+        |code, cfg| parse_db_with(code, cfg).map(|db| serde_json::to_value(db).unwrap()["root"].clone()),
+        source,
+        &serde_json::json!({}),
+    )
+    .map_err(|e| format!("{e:#}"))
 }
 
 /// The cases probed against Mermaid 12.2.0.

@@ -146,8 +146,12 @@ impl<'a> Renderer<'a> {
         // The stylesheet's `.c4-shape.c4-<type> .label` font.
         let family = c4[format!("{kind}FontFamily")].as_str().filter(|s| !s.is_empty()).map(str::to_owned);
         let size = match &c4[format!("{kind}FontSize")] {
-            // The stylesheet sets only truthy numbers; others inherit.
-            Value::Number(n) => n.as_f64().filter(|v| *v != 0.0 && !v.is_nan()),
+            // The stylesheet sets only truthy numbers; others inherit, as
+            // does a negative size (an invalid CSS `font-size`).
+            Value::Number(n) => n
+                .as_f64()
+                .filter(|v| *v != 0.0 && !v.is_nan())
+                .filter(|&v| crate::config::warn_negative(v, &format!("c4.{kind}FontSize"), "the theme's font size is used") > 0.0),
             _ => None,
         };
         let weight = js_string(&c4[format!("{kind}FontWeight")]).filter(|w| !w.is_empty() && w != "0");
@@ -212,16 +216,16 @@ impl<'a> Renderer<'a> {
     /// `drawC4ShapeArray(currentBounds, diagram, c4ShapeArray, keys)`.
     pub(super) fn draw_shapes(&mut self, bounds: &mut Bounds, shapes: &[usize], shape_in_row: i64) -> Result<()> {
         // Pass 1: the shapes' own sizes.
-        let mut measured = vec![];
+        let mut measured = Vec::with_capacity(shapes.len());
         for &i in shapes {
-            let (_, m) = self.measure_shape(i)?;
+            let (node, m) = self.measure_shape(i)?;
             self.shape_geom[i] = Some(Geom {
                 x: 0.0,
                 y: 0.0,
                 width: m.width,
                 height: m.height,
             });
-            measured.push(m);
+            measured.push((node, m));
         }
         for &i in shapes {
             let mut g = self.shape_geom[i].expect("measured");
@@ -229,10 +233,10 @@ impl<'a> Renderer<'a> {
             self.shape_geom[i] = Some(g);
         }
         // Pass 2: each shape drawn into a group at its centre.
-        for (k, &i) in shapes.iter().enumerate() {
+        // A shape's measure depends on its bag and the configuration only,
+        // not on its position: pass 1's is the one Mermaid takes again.
+        for (&i, (node, m)) in shapes.iter().zip(measured) {
             let g = self.shape_geom[i].expect("placed");
-            let (node, m) = self.measure_shape(i)?;
-            ensure!(m == measured[k], "C4 shapes measured differently at their position are not implemented");
             let (cx, cy) = (g.x + g.width / 2.0, g.y + g.height / 2.0);
             let group = self.dom.append(Dom::ROOT, "g");
             self.dom.attr(group, "transform", format!("translate({}, {})", num(cx), num(cy)));
@@ -268,8 +272,27 @@ impl<'a> Renderer<'a> {
         Ok(())
     }
 
-    /// `calcC4ShapeTextWH(textType, c4Shape, wrap, textConf, textLimitWidth)`.
+    /// `calcC4ShapeTextWH(textType, c4Shape, wrap, textConf, textLimitWidth)`,
+    /// measured once per render for the same arguments (boundaries repeat
+    /// their `[type]` and often their labels).
     pub(super) fn text(&self, text: &str, font: &Font, wrap: bool, limit: f64) -> Result<Text> {
+        let key = (
+            text.to_owned(),
+            font.family.clone(),
+            font.size.to_bits(),
+            font.weight_number(),
+            wrap,
+            limit.to_bits(),
+        );
+        if let Some(found) = self.text_memo.borrow().get(&key) {
+            return Ok(found.clone());
+        }
+        let measured = self.measure_text(text, font, wrap, limit)?;
+        self.text_memo.borrow_mut().insert(key, measured.clone());
+        Ok(measured)
+    }
+
+    fn measure_text(&self, text: &str, font: &Font, wrap: bool, limit: f64) -> Result<Text> {
         if wrap {
             let weight = font.weight_number();
             let measure =

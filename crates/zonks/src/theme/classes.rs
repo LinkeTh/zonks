@@ -62,7 +62,8 @@ fn is_plain_ident(name: &str) -> bool {
 /// `cssImportantStyles`' declarations (`a !important; b !important;`, after
 /// `sanitizeCss`), the values as written.
 fn declaration_block(styles: &[String]) -> Result<String, String> {
-    if styles.iter().any(|s| s.contains(['{', '}', '"', '\'', '/', '\\'])) {
+    // `/` is no such character: only a colour's `/ alpha` passes the value checks.
+    if styles.iter().any(|s| s.contains(['{', '}', '"', '\'', '\\'])) {
         return Err("unsupported characters in class styles".into());
     }
     let block = format!("{} !important;", styles.join(" !important; "));
@@ -75,7 +76,7 @@ fn declaration_block(styles: &[String]) -> Result<String, String> {
 /// An inline `style` attribute as declarations (`property: value;`, the
 /// values as written): the bounded declaration subset of [`declaration_block`].
 pub(crate) fn serialize_inline_style(text: &str) -> Result<String, String> {
-    if text.contains(['{', '}', '"', '\'', '/', '\\']) {
+    if text.contains(['{', '}', '"', '\'', '\\']) {
         return Err("unsupported characters in an inline style".into());
     }
     Ok(declarations(text)?
@@ -205,44 +206,28 @@ fn dasharray(value: &str) -> bool {
 
 /// The `border` shorthand with width, style and color, in that order.
 fn border(value: &str) -> bool {
-    let parts: Vec<&str> = value.split_ascii_whitespace().collect();
-    let [width, style, paint] = parts[..] else {
+    // The colour may hold spaces itself (`rgb(1 2 3)`).
+    fn word(s: &str) -> Option<(&str, &str)> {
+        s.trim_ascii_start().split_once(|c: char| c.is_ascii_whitespace())
+    }
+    let Some((width, rest)) = word(value) else {
+        return false;
+    };
+    let Some((style, paint)) = word(rest) else {
         return false;
     };
     length(width, false) && ["solid", "dashed", "dotted", "double"].contains(&style.to_ascii_lowercase().as_str()) && color(paint)
 }
 
-/// A hex (3 or 6 digits) or named colour.
-fn color(value: &str) -> bool {
-    match value.strip_prefix('#') {
-        Some(hex) => [3, 6].contains(&hex.len()) && hex.bytes().all(|c| c.is_ascii_hexdigit()),
-        None => zonks_html::style_attribute::is_named_colour(&value.to_ascii_lowercase()),
-    }
+/// A colour ([`zonks_html::style_attribute::is_colour`]).
+pub(crate) fn color(value: &str) -> bool {
+    zonks_html::style_attribute::is_colour(value)
 }
 
-/// A colour for an inline style, as written: hex, a named colour,
-/// `rgb()`/`rgba()` with integer channels (alpha below 1) or `hsl()`.
-/// `None` for other forms.
+/// A colour ([`zonks_html::style_attribute::is_colour`]) for an inline
+/// style or a pie slice, trimmed; `None` for other values.
 pub(crate) fn css_color(value: &str) -> Option<String> {
-    let valid = color(value) || {
-        let lower = value.to_ascii_lowercase();
-        let (name, rest) = lower.split_once('(')?;
-        let inner = rest.strip_suffix(')')?;
-        let parts: Vec<&str> = inner.split(',').map(str::trim).collect();
-        let channel = |p: &str| p.parse::<u8>().is_ok();
-        let pct = |p: &str| {
-            p.strip_suffix('%')
-                .and_then(|v| v.parse::<f64>().ok())
-                .is_some_and(|v| (0.0..=100.0).contains(&v))
-        };
-        match (name.trim(), parts.as_slice()) {
-            ("rgb", [r, g, b]) => channel(r) && channel(g) && channel(b),
-            ("rgba", [r, g, b, a]) => channel(r) && channel(g) && channel(b) && a.parse::<f64>().is_ok_and(|v| (0.0..1.0).contains(&v)),
-            ("hsl", [h, s, l]) => h.strip_suffix("deg").unwrap_or(h).parse::<f64>().is_ok_and(f64::is_finite) && pct(s) && pct(l),
-            _ => false,
-        }
-    };
-    valid.then(|| value.to_owned())
+    color(value).then(|| value.trim_ascii().to_owned())
 }
 
 #[cfg(test)]

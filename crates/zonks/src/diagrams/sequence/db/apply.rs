@@ -118,8 +118,8 @@ impl SequenceDb {
             Statement::BlockStart { line, text } => {
                 self.add_signal(None, None, Some(&text), line, false, 0)?;
             }
-            Statement::BlockEnd { line } => {
-                self.add_signal(None, None, None, line, false, 0)?;
+            Statement::BlockEnd { line, anchor } => {
+                self.add_signal(anchor, None, None, line, false, 0)?;
             }
         }
         Ok(())

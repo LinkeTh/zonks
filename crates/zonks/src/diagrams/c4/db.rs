@@ -2,6 +2,7 @@
 //! attribute bags the parser fills.
 use crate::parse::parse_int;
 use anyhow::{Result, bail};
+use rustc_hash::FxHashMap;
 use serde_json::Value;
 
 /// A bag value: `{ text }` (the text fields), a plain string, or a number
@@ -90,6 +91,48 @@ pub(crate) struct C4Db {
     pub(crate) c4_type: String,
     /// The render's configuration, shared.
     config: std::sync::Arc<Value>,
+    /// The first element and boundary per alias, valid while no bag's alias
+    /// was rewritten (see `aliases_rewritten`).
+    shape_index: FxHashMap<String, usize>,
+    boundary_index: FxHashMap<String, usize>,
+    /// A `$alias=...` pair may have rewritten a bag's alias: the indexes no
+    /// longer tell the first bag of an alias, so lookups scan as Mermaid's.
+    aliases_rewritten: bool,
+}
+
+/// The bags of each parent boundary, in creation order: `getC4ShapeArray`
+/// and `getBoundaries` without a scan per boundary.
+pub(crate) struct Children<'a> {
+    shapes: FxHashMap<&'a str, Vec<usize>>,
+    boundaries: FxHashMap<&'a str, Vec<usize>>,
+}
+
+impl<'a> Children<'a> {
+    pub(crate) fn new(db: &'a C4Db) -> Self {
+        fn group(bags: &[Bag]) -> FxHashMap<&str, Vec<usize>> {
+            let mut map: FxHashMap<&str, Vec<usize>> = FxHashMap::default();
+            for (i, bag) in bags.iter().enumerate() {
+                if let Some(parent) = bag.str("parentBoundary") {
+                    map.entry(parent).or_default().push(i);
+                }
+            }
+            map
+        }
+        Self {
+            shapes: group(&db.shapes),
+            boundaries: group(&db.boundaries),
+        }
+    }
+
+    /// `getC4ShapeArray(parentBoundary)`.
+    pub(crate) fn shapes_in(&self, parent: &str) -> &[usize] {
+        self.shapes.get(parent).map_or(&[], Vec::as_slice)
+    }
+
+    /// `getBoundaries(parentBoundary)`.
+    pub(crate) fn boundaries_in(&self, parent: &str) -> &[usize] {
+        self.boundaries.get(parent).map_or(&[], Vec::as_slice)
+    }
 }
 
 impl C4Db {
@@ -104,6 +147,7 @@ impl C4Db {
         let wrap = config.get("wrap").map(crate::config::js::truthy);
         Self {
             boundaries: vec![global],
+            boundary_index: FxHashMap::from_iter([("global".to_owned(), 0)]),
             boundary_stack: vec![String::new()],
             current_boundary: "global".into(),
             parent_boundary: String::new(),
@@ -230,14 +274,25 @@ impl C4Db {
     }
 
     fn element(&mut self, alias: &str) -> usize {
-        match self.shapes.iter().position(|s| s.str("alias") == Some(alias)) {
-            Some(i) => i,
-            None => {
-                let mut bag = Bag::default();
-                bag.set("alias", Val::Str(alias.to_owned()));
-                self.shapes.push(bag);
-                self.shapes.len() - 1
-            }
+        let found = if self.aliases_rewritten {
+            self.shapes.iter().position(|s| s.str("alias") == Some(alias))
+        } else {
+            self.shape_index.get(alias).copied()
+        };
+        found.unwrap_or_else(|| {
+            let mut bag = Bag::default();
+            bag.set("alias", Val::Str(alias.to_owned()));
+            self.shapes.push(bag);
+            let i = self.shapes.len() - 1;
+            self.shape_index.entry(alias.to_owned()).or_insert(i);
+            i
+        })
+    }
+
+    /// Notes a `$alias=...` pair among `a`, which rewrites a bag's alias.
+    fn note_alias_pairs(&mut self, a: &[Attr]) {
+        if a.iter().any(|v| matches!(v, Attr::Kv(k, _) if k == "alias")) {
+            self.aliases_rewritten = true;
         }
     }
 
@@ -256,6 +311,7 @@ impl C4Db {
         };
         let label = Self::label(a.get(1))?;
         let i = self.element(&alias);
+        self.note_alias_pairs(a);
         let (wrap, parent) = (self.auto_wrap(), self.current_boundary.clone());
         let bag = &mut self.shapes[i];
         bag.set("label", Val::Text(label));
@@ -277,6 +333,7 @@ impl C4Db {
         };
         let label = Self::label(a.get(1))?;
         let i = self.element(&alias);
+        self.note_alias_pairs(a);
         let (wrap, parent) = (self.auto_wrap(), self.current_boundary.clone());
         let bag = &mut self.shapes[i];
         bag.set("label", Val::Text(label));
@@ -292,15 +349,19 @@ impl C4Db {
     }
 
     fn boundary(&mut self, alias: &str) -> usize {
-        match self.boundaries.iter().position(|s| s.str("alias") == Some(alias)) {
-            Some(i) => i,
-            None => {
-                let mut bag = Bag::default();
-                bag.set("alias", Val::Str(alias.to_owned()));
-                self.boundaries.push(bag);
-                self.boundaries.len() - 1
-            }
-        }
+        let found = if self.aliases_rewritten {
+            self.boundaries.iter().position(|s| s.str("alias") == Some(alias))
+        } else {
+            self.boundary_index.get(alias).copied()
+        };
+        found.unwrap_or_else(|| {
+            let mut bag = Bag::default();
+            bag.set("alias", Val::Str(alias.to_owned()));
+            self.boundaries.push(bag);
+            let i = self.boundaries.len() - 1;
+            self.boundary_index.entry(alias.to_owned()).or_insert(i);
+            i
+        })
     }
 
     fn push_boundary(&mut self, alias: String) {
@@ -317,6 +378,7 @@ impl C4Db {
         };
         let label = Self::label(a.get(1))?;
         let i = self.boundary(&alias);
+        self.note_alias_pairs(a);
         let (wrap, parent) = (self.auto_wrap(), self.current_boundary.clone());
         let bag = &mut self.boundaries[i];
         bag.set("label", Val::Text(label));
@@ -340,6 +402,7 @@ impl C4Db {
         };
         let label = Self::label(a.get(1))?;
         let i = self.boundary(&alias);
+        self.note_alias_pairs(a);
         let (wrap, parent) = (self.auto_wrap(), self.current_boundary.clone());
         let bag = &mut self.boundaries[i];
         bag.set("label", Val::Text(label));
@@ -373,6 +436,7 @@ impl C4Db {
         let Some(name) = Self::ident(a.first())? else {
             return Ok(());
         };
+        self.note_alias_pairs(&a[1..]);
         let bag = if let Some(i) = self.shapes.iter().position(|s| s.str("alias") == Some(&name)) {
             &mut self.shapes[i]
         } else if let Some(i) = self.boundaries.iter().position(|s| s.str("alias") == Some(&name)) {
@@ -442,19 +506,5 @@ impl C4Db {
         if boundaries >= 1.0 {
             self.boundary_in_row = boundaries as i64;
         }
-    }
-
-    /// `getC4ShapeArray(parentBoundary)`.
-    pub(crate) fn shapes_in(&self, parent: &str) -> Vec<usize> {
-        (0..self.shapes.len())
-            .filter(|&i| self.shapes[i].str("parentBoundary") == Some(parent))
-            .collect()
-    }
-
-    /// `getBoundaries(parentBoundary)`.
-    pub(crate) fn boundaries_in(&self, parent: &str) -> Vec<usize> {
-        (0..self.boundaries.len())
-            .filter(|&i| self.boundaries[i].str("parentBoundary") == Some(parent))
-            .collect()
     }
 }

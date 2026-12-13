@@ -152,7 +152,7 @@ impl Env<'_, '_> {
 
 /// The box of `el` and its descendants.
 fn layout(el: ElementRef<'_>, mut style: Style, inherited_form: Form, fonts: &MathFonts<'_>, depth: usize) -> Result<Box> {
-    if depth > 64 {
+    if depth > math_labels::MAX_MATHML_DEPTH {
         return Err(crate::diagnostics::input_limit("math layout", "math layout depth exceeds native bound"));
     }
     let tag = el.name();

@@ -450,7 +450,7 @@ impl Measure<'_> {
     pub(super) fn folder(&self, input: &ShapeInput<'_>, state: &mut ShapeState) -> Result<(Outline, Painted)> {
         let ShapeInput { node, label, bw, bh, .. } = *input;
         let ShapeState { bounds, label_translate, .. } = state;
-        let padding = node.padding.as_f64().unwrap_or(12.0);
+        let padding = node.padding(12.0);
         let w = f64::max(bw + padding * 2.0, 90.0);
         let content = bh + padding * 2.0;
         let tab_h = (content * 0.16).clamp(8.0, 14.0);

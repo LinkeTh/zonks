@@ -60,20 +60,79 @@ impl Tree {
     /// error once tree construction has created more than `max_nodes`
     /// nodes. The input is fed in chunks that each end before a `<`, and
     /// the budget is checked after every chunk.
+    #[cfg(test)]
     pub(crate) fn parse_document_bounded(html: &str, max_nodes: usize) -> Result<Tree, String> {
-        let mut parser = html5ever::parse_document(Sink::new(), options());
+        Self::parse_document_tallied(html, max_nodes, |_| true).0
+    }
+
+    /// [`Tree::parse_document_bounded`], also tallying the tokens the
+    /// tokenizer passes the tree builder: `None` when the parse stopped
+    /// early, else the number of tags (start and end) and whether every
+    /// token was a tag whose name `allowed` accepts or text (no comment,
+    /// doctype or NUL). Until the first token `allowed` refuses (or a
+    /// comment, doctype or NUL), the tree builder has not changed the
+    /// tokenizer's state if `allowed` refuses every name it treats so
+    /// (raw text, foreign content): the tokens are then those [`tokens`]
+    /// finds.
+    pub(crate) fn parse_document_tallied(html: &str, max_nodes: usize, allowed: impl Fn(&str) -> bool) -> (Result<Tree, String>, Option<Tally>) {
+        use html5ever::TokenizerResult;
+        use html5ever::tokenizer::{BufferQueue, Token as T, TokenSink, TokenSinkResult, Tokenizer};
+        use html5ever::tree_builder::TreeBuilder;
+        struct Tallying<F> {
+            builder: TreeBuilder<NodeId, Sink>,
+            tally: std::cell::Cell<Tally>,
+            allowed: F,
+        }
+        impl<F: Fn(&str) -> bool> TokenSink for Tallying<F> {
+            type Handle = NodeId;
+            fn process_token(&self, token: T, line: u64) -> TokenSinkResult<NodeId> {
+                let mut tally = self.tally.get();
+                match &token {
+                    T::TagToken(tag) => {
+                        tally.tags += 1;
+                        tally.clean &= (self.allowed)(&tag.name);
+                    }
+                    T::CommentToken(_) | T::DoctypeToken(_) | T::NullCharacterToken => tally.clean = false,
+                    _ => {}
+                }
+                self.tally.set(tally);
+                self.builder.process_token(token, line)
+            }
+            fn end(&self) {
+                self.builder.end();
+            }
+            fn adjusted_current_node_present_but_not_in_html_namespace(&self) -> bool {
+                self.builder.adjusted_current_node_present_but_not_in_html_namespace()
+            }
+        }
+        let opts = options();
+        let tokenizer = Tokenizer::new(
+            Tallying {
+                builder: TreeBuilder::new(Sink::new(), opts.tree_builder),
+                tally: std::cell::Cell::new(Tally { tags: 0, clean: true }),
+                allowed,
+            },
+            opts.tokenizer,
+        );
+        let queue = BufferQueue::default();
+        // As html5ever's `Parser` feeds its tokenizer.
+        let run = || while !matches!(tokenizer.feed(&queue), TokenizerResult::Done) {};
         let mut rest = html;
         while !rest.is_empty() {
             let first = rest.chars().next().map_or(0, char::len_utf8);
             let end = rest[first..].find('<').map_or(rest.len(), |i| i + first);
-            parser.process(StrTendril::from(&rest[..end]));
+            queue.push_back(StrTendril::from(&rest[..end]));
+            run();
             rest = &rest[end..];
-            let created = parser.tokenizer.sink.sink.nodes.borrow().len();
+            let created = tokenizer.sink.builder.sink.nodes.borrow().len();
             if created > max_nodes {
-                return Err(format!("a tree of more than {max_nodes} nodes"));
+                return (Err(format!("a tree of more than {max_nodes} nodes")), None);
             }
         }
-        Ok(parser.finish())
+        run();
+        tokenizer.end();
+        let tally = tokenizer.sink.tally.get();
+        (Ok(tokenizer.sink.builder.sink.finish()), Some(tally))
     }
 
     /// The document's `<body>`.
@@ -496,6 +555,16 @@ impl TreeSink for Sink {
     }
 }
 
+/// What [`Tree::parse_document_tallied`] counted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Tally {
+    /// Start and end tags.
+    pub(crate) tags: usize,
+    /// Whether every tag's name was allowed and no comment, doctype or NUL
+    /// came.
+    pub(crate) clean: bool,
+}
+
 /// A token of the HTML tokenizer in its data state (no tree builder, so
 /// raw-text elements are not special: callers reject them).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -667,14 +736,19 @@ pub fn start_tag(e: &Element) -> String {
 /// Chromium serializes them (`<`/`>` escaped in attribute values too).
 pub(crate) fn inner_html(tree: &Tree, id: NodeId) -> String {
     let mut out = String::new();
+    push_inner_html(tree, id, &mut out);
+    out
+}
+
+/// [`inner_html`], written to `out`.
+fn push_inner_html(tree: &Tree, id: NodeId, out: &mut String) {
     let children = match &tree.nodes[id].kind {
         Kind::Element(Element { template: Some(t), .. }) => &tree.nodes[*t].children,
         _ => &tree.nodes[id].children,
     };
     for &c in children {
-        serialize(tree, c, id, &mut out);
+        serialize(tree, c, id, out);
     }
-    out
 }
 
 const VOID: &[&str] = &[
@@ -710,7 +784,7 @@ fn serialize(tree: &Tree, id: NodeId, parent: NodeId, out: &mut String) {
             if e.html && VOID.contains(&e.name.as_str()) {
                 return;
             }
-            out.push_str(&inner_html(tree, id));
+            push_inner_html(tree, id, out);
             out.push_str("</");
             out.push_str(&e.name);
             out.push('>');

@@ -203,7 +203,7 @@ impl Measure<'_> {
             ..
         } = state;
         let mut painted;
-        let pad = node.padding.as_f64().unwrap_or(0.0);
+        let pad = node.padding(0.0);
         let (w, h) = (bw + pad * 2.0, bh + pad * 2.0);
         let (x, y) = (-w / 2.0, -h / 2.0);
         let points = vec![(x, y), (x + w, y), (x + w, y + h), (x, y + h)];

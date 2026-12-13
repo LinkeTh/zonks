@@ -56,13 +56,13 @@ fn data_labels(
     for (r, label) in &items {
         let e = dom.append(group, "text");
         if horizontal {
-            dom.attr(e, "x", num(if outside { r.x + r.width + 10.0 } else { r.x + r.width - 10.0 }));
-            dom.attr(e, "y", num(r.y + r.height / 2.0));
+            dom.attr_num(e, "x", if outside { r.x + r.width + 10.0 } else { r.x + r.width - 10.0 });
+            dom.attr_num(e, "y", r.y + r.height / 2.0);
             dom.attr(e, "text-anchor", if outside { "start" } else { "end" });
             dom.attr(e, "dominant-baseline", "middle");
         } else {
-            dom.attr(e, "x", num(r.x + r.width / 2.0));
-            dom.attr(e, "y", num(if outside { r.y - 10.0 } else { r.y + 10.0 }));
+            dom.attr_num(e, "x", r.x + r.width / 2.0);
+            dom.attr_num(e, "y", if outside { r.y - 10.0 } else { r.y + 10.0 });
             dom.attr(e, "text-anchor", "middle");
             dom.attr(e, "dominant-baseline", if outside { "auto" } else { "hanging" });
         }
@@ -98,13 +98,13 @@ pub(super) fn draw_elements(
             Shapes::Rect(rects) => {
                 for r in rects {
                     let e = dom.append(elem, "rect");
-                    dom.attr(e, "x", num(r.x));
-                    dom.attr(e, "y", num(r.y));
-                    dom.attr(e, "width", num(r.width));
-                    dom.attr(e, "height", num(r.height));
+                    dom.attr_num(e, "x", r.x);
+                    dom.attr_num(e, "y", r.y);
+                    dom.attr_num(e, "width", r.width);
+                    dom.attr_num(e, "height", r.height);
                     dom.attr(e, "fill", r.fill.clone());
                     dom.attr(e, "stroke", r.stroke_fill.clone());
-                    dom.attr(e, "stroke-width", num(r.stroke_width));
+                    dom.attr_num(e, "stroke-width", r.stroke_width);
                 }
                 if chart.show_data_label {
                     data_labels(dom, elem, rects, label_data, chart, theme, horizontal)?;
@@ -116,7 +116,7 @@ pub(super) fn draw_elements(
                     dom.attr(e, "x", "0");
                     dom.attr(e, "y", "0");
                     dom.attr(e, "fill", t.fill.clone());
-                    dom.attr(e, "font-size", num(t.font_size));
+                    dom.attr_num(e, "font-size", t.font_size);
                     dom.attr(e, "dominant-baseline", if t.top { "text-before-edge" } else { "middle" });
                     dom.attr(e, "text-anchor", t.anchor);
                     dom.attr(
@@ -133,7 +133,7 @@ pub(super) fn draw_elements(
                     dom.attr(e, "d", p.path.clone());
                     dom.attr(e, "fill", "none");
                     dom.attr(e, "stroke", p.stroke_fill.clone());
-                    dom.attr(e, "stroke-width", num(p.stroke_width));
+                    dom.attr_num(e, "stroke-width", p.stroke_width);
                 }
             }
         }

@@ -259,7 +259,7 @@ pub(crate) fn render(
     config: &crate::config::RenderConfig,
     fonts: &crate::fonts::RenderFonts,
     icons: &crate::engine::IconPacks,
-) -> Result<String> {
+) -> Result<crate::output::Rendered> {
     let cfg = &config.resolved.config;
     let nodes = parse(&*config.code_for(source)?, cfg)?;
     let measure = Measure {
@@ -268,7 +268,7 @@ pub(crate) fn render(
         icons,
         merged_svg: false,
         stylesheet: None,
-        derived: None,
+        overrides: Default::default(),
     };
     // `conf?.kanban?.sectionWidth || 200`.
     let section_width = match cfg.pointer("/kanban/sectionWidth") {
@@ -282,12 +282,11 @@ pub(crate) fn render(
     let subgraph_top = crate::config::number_or(cfg.pointer("/flowchart/subGraphTitleMargin/top"), 0.0);
     // `createText` without its configuration argument keeps the default
     // `markdownAutoWrap`.
-    let mut title_config = Value::clone(cfg);
-    if let Some(object) = title_config.as_object_mut() {
-        object.remove("markdownAutoWrap");
-    }
     let title_measure = Measure {
-        config: &title_config,
+        overrides: crate::diagrams::graph::measure::Overrides {
+            default_markdown_auto_wrap: true,
+            ..measure.overrides
+        },
         ..measure
     };
     let sections: Vec<&DataNode> = nodes.iter().filter(|n| n.is_group).collect();
@@ -340,8 +339,8 @@ pub(crate) fn render(
 }
 
 /// The database of a kanban source.
-pub(crate) fn parse_db_with(code: &crate::config::Preprocessed, cfg: &Value) -> Result<KanbanDb> {
-    let mut db = KanbanDb::new(cfg.clone());
+pub(crate) fn parse_db_with<'a>(code: &crate::config::Preprocessed, cfg: &'a Value) -> Result<KanbanDb<'a>> {
+    let mut db = KanbanDb::new(cfg);
     crate::parse::langium_input_with(code, cfg, |input| parser::parse(input, &mut db))?;
     Ok(db)
 }
@@ -473,7 +472,7 @@ impl Board<'_> {
 
     /// The document: `setupGraphViewbox(undefined, svg, mindmap.padding ??
     /// kanban.padding, mindmap.useMaxWidth ?? kanban.useMaxWidth)`.
-    fn svg(self, config: &crate::config::RenderConfig) -> Result<String> {
+    fn svg(self, config: &crate::config::RenderConfig) -> Result<crate::output::Rendered> {
         let (cfg, id) = (self.cfg, self.id);
         let mut bounds = self.sections_box;
         if let Some(b) = self.items_box {

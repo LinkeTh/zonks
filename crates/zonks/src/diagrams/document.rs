@@ -25,8 +25,8 @@ pub(crate) fn configure_size(dom: &mut Dom, root: NodeId, use_max_width: bool, w
         dom.attr(root, "style", format!("max-width: {}px;", num(w)));
     } else {
         dom.remove_attr(root, "width");
-        dom.attr(root, "height", num(h));
-        dom.attr(root, "width", num(w));
+        dom.attr_num(root, "height", h);
+        dom.attr_num(root, "width", w);
     }
 }
 
@@ -50,9 +50,8 @@ pub(crate) fn a11y(dom: &mut Dom, root: NodeId, id: &str, kind: &str, title: &st
     }
 }
 
-/// The serialized document, as the final DOMPurify pass leaves it.
-pub(crate) fn finish(dom: &Dom, root: NodeId) -> String {
-    let mut out = String::new();
-    dom.serialize(root, &mut out);
-    out
+/// The serialized document, as the final DOMPurify pass leaves it
+/// ([`Dom::document`], trimmed).
+pub(crate) fn finish(dom: &Dom, root: NodeId) -> crate::output::Rendered {
+    dom.document(root, true)
 }

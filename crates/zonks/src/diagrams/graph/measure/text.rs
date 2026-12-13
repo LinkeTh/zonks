@@ -9,7 +9,7 @@ use super::{HtmlMarkup, LabelBox, Measure, Rect};
 use crate::output::svg_text::{Paint, TextLabel};
 use crate::text::fonts::Font;
 use crate::text::measure::{HtmlBlock, HtmlLayout, HtmlLine, LineHeight, TextStyle, html_blocks_text, html_text_label};
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, ensure};
 use serde_json::Value;
 
 impl Measure<'_> {
@@ -17,9 +17,7 @@ impl Measure<'_> {
     /// a box widened to `min_width`; with markup or entities beside them
     /// (outside `math::row`'s subset) its raw text, one row like the formula row.
     fn math_label(&self, text: &str, base: TextStyle, fonts: &dyn Fn(TextStyle) -> Result<Font>, min_width: f64) -> Result<Option<LabelBox>> {
-        let family = self.config["themeVariables"]["fontFamily"]
-            .as_str()
-            .context("themeVariables.fontFamily")?;
+        let family = self.font_family()?;
         if crate::math::row::split(text).is_some() && !crate::math::row::supported(text) {
             crate::engine::warn(
                 crate::engine::WarningKind::UnsupportedMarkup,
@@ -63,7 +61,7 @@ impl Measure<'_> {
     /// `replaceIconSubstring`, then `addHtmlSpan`'s `sanitizeText` and
     /// `innerHTML` parsing.
     pub(crate) fn markdown_text_content(&self, text: &str) -> Result<String> {
-        let html = decode_entities(&markdown_to_html(text, self.config)?);
+        let html = decode_entities(&markdown_to_html(text, self.markdown_auto_wrap())?);
         let html = replace_icons(&html);
         if crate::math::row::split(&html).is_some() {
             crate::engine::warn(
@@ -108,9 +106,7 @@ impl Measure<'_> {
         let mut font = self.label_font()?;
         ensure!(!base.italic || html, "italic SVG labels are not implemented");
         if base.italic || base.bold {
-            let family = self.config["themeVariables"]["fontFamily"]
-                .as_str()
-                .context("themeVariables.fontFamily")?;
+            let family = self.font_family()?;
             let weight = if base.bold { 700 } else { 400 };
             font = self.fonts.font_or_standard(family, weight, base.italic, font.size)?;
         }
@@ -121,13 +117,7 @@ impl Measure<'_> {
             if style == TextStyle::default() {
                 return Ok(font);
             }
-            let family = if style.mono {
-                "monospace"
-            } else {
-                self.config["themeVariables"]["fontFamily"]
-                    .as_str()
-                    .context("themeVariables.fontFamily")?
-            };
+            let family = if style.mono { "monospace" } else { self.font_family()? };
             let weight = if base.bold { style.weight().max(700) } else { style.weight() };
             self.fonts.font_or_standard(family, weight, style.italic, font.size)
         };
@@ -136,16 +126,14 @@ impl Measure<'_> {
         }
         if html {
             let html = if markdown {
-                markdown_to_html(text, self.config)?
+                markdown_to_html(text, self.markdown_auto_wrap())?
             } else {
                 non_markdown_to_html(text)
             };
             let (inner, blocks) = html_lines(&html, self.config, self.icons, base, self.stylesheet, font.size, paragraph_padding)?;
             let (measured, text) = html_blocks_text(self.fonts, &fonts, &blocks, width, min_width)?;
             let (w, h, layout) = measured;
-            let family = self.config["themeVariables"]["fontFamily"]
-                .as_str()
-                .context("themeVariables.fontFamily")?;
+            let family = self.font_family()?;
             let text = html_text_label(self.fonts, &fonts, text, measured, family)?;
             return Ok(html_box(w, h, layout, inner, text));
         }

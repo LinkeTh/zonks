@@ -15,9 +15,9 @@ use crate::diagrams::graph::data::{LayoutData, LayoutEdge, LayoutNode, would_cre
 use crate::parse::common::collapse_newline_space;
 use crate::parse::load_yaml;
 use crate::text::sanitize::{format_url, sanitize_text};
+use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use serde_json::{Map, Value};
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
 use zonks_num::string::trim;
 
 const DOM_ID_PREFIX: &str = "flowchart-";
@@ -269,19 +269,19 @@ impl<'c> FlowDb<'c> {
         Self {
             config,
             offset: 0,
-            declared: HashMap::new(),
+            declared: HashMap::default(),
             vertex_counter: 0,
             vertices: vec![],
-            vertex_index: HashMap::new(),
+            vertex_index: HashMap::default(),
             edges: vec![],
-            edge_ids: HashSet::new(),
-            edge_pairs: HashMap::new(),
+            edge_ids: HashSet::default(),
+            edge_pairs: HashMap::default(),
             default_interpolate: None,
             default_style: None,
             classes: vec![],
             sub_graphs: vec![],
-            sub_graph_lookup: HashMap::new(),
-            tooltips: HashMap::new(),
+            sub_graph_lookup: HashMap::default(),
+            tooltips: HashMap::default(),
             sub_count: 0,
             direction: None,
             acc_title: String::new(),
@@ -673,7 +673,7 @@ impl<'c> FlowDb<'c> {
         }
         // `uniq(list.flat())`.
         let mut node_list: Vec<String> = vec![];
-        let mut seen = HashSet::new();
+        let mut seen = HashSet::default();
         let mut dir = None;
         for item in list {
             let item = match item {
@@ -780,9 +780,9 @@ impl<'c> FlowDb<'c> {
         let flowchart = config.get("flowchart");
         let look = config.get("look").filter(|v| !v.is_null()).cloned();
         let sgs = &self.sub_graphs;
-        let mut parent_db: HashMap<String, String> = HashMap::new();
-        let mut sub_graph_db: HashSet<String> = HashSet::new();
-        let mut sub_graph_parent: HashMap<String, String> = HashMap::new();
+        let mut parent_db: HashMap<String, String> = HashMap::default();
+        let mut sub_graph_db: HashSet<String> = HashSet::default();
+        let mut sub_graph_parent: HashMap<String, String> = HashMap::default();
         for sg in sgs.iter().rev() {
             for child in &sg.nodes {
                 if self.sub_graph_lookup.contains_key(child)
@@ -802,7 +802,7 @@ impl<'c> FlowDb<'c> {
                 }
             }
         }
-        let mut declaration: HashMap<String, usize> = HashMap::new();
+        let mut declaration: HashMap<String, usize> = HashMap::default();
         let mut stack: Vec<(String, usize)> = vec![];
         let mut next = 0;
         for sg in sgs.iter().filter(|sg| !sub_graph_parent.contains_key(&sg.id)) {
@@ -829,7 +829,7 @@ impl<'c> FlowDb<'c> {
         };
         let outermost_collapsed = |id: &str| {
             let mut result = None;
-            let mut seen = HashSet::new();
+            let mut seen = HashSet::default();
             let mut current = Some(id.to_owned());
             while let Some(c) = current {
                 if !seen.insert(c.clone()) {
@@ -842,8 +842,8 @@ impl<'c> FlowDb<'c> {
             }
             result
         };
-        let mut hidden: HashSet<String> = HashSet::new();
-        let mut collapsed_ancestor: HashMap<String, String> = HashMap::new();
+        let mut hidden: HashSet<String> = HashSet::default();
+        let mut collapsed_ancestor: HashMap<String, String> = HashMap::default();
         for sg in sgs {
             let Some(ancestor) = outermost_collapsed(&sg.id) else {
                 continue;

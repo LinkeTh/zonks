@@ -166,6 +166,10 @@ fn backgrounds_are_css_colors() {
         "rgb(10 20 30 / 50%)",
         "hsl(120 50 50)",
         "hsl(1turn, 2%, 3%)",
+        "lab(1 2 3)",
+        "oklch(0.7 0.1 200 / 50%)",
+        "rgb(from red r g none)",
+        "color-mix(in srgb, red, blue 20%)",
     ] {
         assert!(super::check_background(color).is_ok(), "{color:?}");
     }
@@ -178,9 +182,11 @@ fn backgrounds_are_css_colors() {
         "rgb(a, b, c)",
         "rgb(1 2 3 4)",
         "rgb(1deg, 2, 3)",
-        "lab(1 2 3)",
+        "lab(1 2 3deg)",
         "rgb(1, 2, 3",
         "currentColor",
+        "color-mix(in srgb, CurrentColor, red)",
+        "rgb(from currentcolor r g b)",
         // Forms browsers drop: mixed legacy `rgb`, unitless legacy `hsl`
         // saturation and lightness, a percentage hue, `5.`.
         "rgb(10,20%,30)",
@@ -195,17 +201,34 @@ fn backgrounds_are_css_colors() {
 
 #[test]
 fn attribute_names_xml_cannot_hold_fail_the_render() {
-    assert!(super::xml_output("<svg data-\u{d7}=\"x\"></svg>".into()).is_err());
-    let svg = super::xml_output("<svg a=\"\u{1}\"></svg>".into()).unwrap();
+    assert!(super::xml_output(super::Rendered::text("<svg data-\u{d7}=\"x\"></svg>".into())).is_err());
+    let svg = super::xml_output(super::Rendered::text("<svg a=\"\u{1}\"></svg>".into())).unwrap();
     assert_eq!(svg, "<svg a=\"\u{fffd}\"></svg>");
 }
 
 #[test]
+fn values_dompurify_removes_drop_the_attribute_only() {
+    let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:q=\"urn:x\"><path fill=\"foo:bar\" stroke=\"st&#10;roke:x\" d=\"M0,0\" class=\"a:b\" data-x=\"a:b\" style=\"stroke:foo:bar\"/><image href=\"data:image/png;base64,AA\"/><a href=\"data:x\"/><!--<g fill=\"a:b\">--></svg>";
+    assert_eq!(
+        super::xml_output(super::Rendered::text(svg.into())).unwrap(),
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:q=\"urn:x\"><path d=\"M0,0\" class=\"a:b\" data-x=\"a:b\" style=\"stroke:foo:bar\"/><image href=\"data:image/png;base64,AA\"/><a/><!--<g fill=\"a:b\">--></svg>"
+    );
+    let plain = "<svg fill=\"red\"><g stroke=\"#f00\"/></svg>";
+    assert_eq!(super::xml_output(super::Rendered::text(plain.into())).unwrap(), plain);
+    // A marker clone coloured by a link style keeps its element.
+    let mut session = crate::engine::EngineSession::new(crate::fonts::default());
+    session.initialize(None);
+    let svg = session.render_svg("flowchart LR\n a-->b\n linkStyle 0 stroke:foo:bar\n", "p").unwrap();
+    assert!(!svg.contains("=\"foo:bar\""), "{svg}");
+    assert!(svg.contains("stroke:foo:bar"), "{svg}");
+}
+
+#[test]
 fn restoring_the_native_scope_id_only_changes_a_missing_root_id() {
-    let mut svg = String::from(r#"<svg title="a > b"><g id="a"/></svg>"#);
+    let mut svg = super::Rendered::text(r#"<svg title="a > b"><g id="a"/></svg>"#.into());
     super::restore_scope_id(&mut svg).unwrap();
     super::restore_scope_id(&mut svg).unwrap();
-    assert_eq!(svg, r#"<svg id="id" title="a > b"><g id="a"/></svg>"#);
+    assert_eq!(svg.into_string(), r#"<svg id="id" title="a > b"><g id="a"/></svg>"#);
 }
 
 #[test]
@@ -248,4 +271,138 @@ fn ascii_names_follow_the_name_production() {
     }
     assert!(!super::xml_name(""));
     assert!(super::xml_name("é-x"));
+}
+
+#[test]
+fn purify_keeps_agrees_with_the_uri_check() {
+    let values = [
+        "red",
+        "currentColor",
+        "url(#m)",
+        "translate(1, 2)",
+        "rgb(1,2,3)",
+        "javascript:x",
+        "java script:x",
+        "foo:bar",
+        "a&#58;b",
+        "a&amp;b",
+        "http://x",
+        "mailto:x",
+        "a b:c",
+        "abc\u{a0}:x",
+        "abc-",
+        "a.b+c:d",
+        "a\t:b",
+        "abc\u{e9}:d",
+        "x\u{7f}",
+        "ab",
+        "a:",
+        "&lt;a",
+    ];
+    for name in ["fill", "href", "class"] {
+        for value in values {
+            assert_eq!(
+                super::purify_keeps("path", name, value),
+                zonks_html::sanitize::uri_check_keeps("path", name, &super::xml_unescape(value)),
+                "{name}={value:?}"
+            );
+        }
+    }
+}
+
+/// A small deterministic generator of strings from `pieces`.
+fn pieces_strings(pieces: &[&str], count: usize, max_len: usize) -> Vec<String> {
+    let mut state = 0x9e37_79b9_7f4a_7c15u64;
+    let mut next = move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    (0..count)
+        .map(|_| {
+            let len = (next() % max_len as u64) as usize;
+            (0..len).map(|_| pieces[(next() % pieces.len() as u64) as usize]).collect()
+        })
+        .collect()
+}
+
+#[test]
+fn purify_keeps_agrees_with_the_uri_check_on_generated_values() {
+    let pieces = [
+        "a",
+        "Z",
+        "+",
+        ".",
+        "-",
+        ":",
+        "&",
+        "&#58;",
+        "&amp;",
+        " ",
+        "\t",
+        "\n",
+        "\r",
+        "\u{a0}",
+        "\u{2000}",
+        "é",
+        "0",
+        "(",
+        "#",
+        "\u{7f}",
+        "http",
+        "javascript",
+        ";",
+    ];
+    for value in pieces_strings(&pieces, 20_000, 8) {
+        for name in ["fill", "href", "class", "style", "data-x", "aria-y", "d"] {
+            assert_eq!(
+                super::purify_keeps("path", name, &value),
+                zonks_html::sanitize::uri_check_keeps("path", name, &super::xml_unescape(&value)),
+                "{name}={value:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn tag_names_end_where_characters_end_them() {
+    let by_chars = |tag: &str| {
+        let t = tag[1..].strip_prefix('/').unwrap_or(&tag[1..]);
+        let len = t.find(|c: char| c.is_whitespace() || c == '>' || c == '/').unwrap_or(t.len());
+        t[..len].to_owned()
+    };
+    let mut tags: Vec<String> = (0..128u8).map(|b| format!("<a{}b>", char::from(b))).collect();
+    tags.extend((0..128u8).map(|b| format!("</{}x", char::from(b))));
+    tags.extend(["<a\u{85}b>", "<a\u{a0}b>", "<é\u{2000}x", "<aé b>", "<a\u{3000}", "<", "</"].map(str::to_owned));
+    for tag in tags {
+        assert_eq!(super::tag_name(&tag).1, by_chars(&tag), "{tag:?}");
+    }
+}
+
+#[test]
+fn simple_start_tags_read_as_the_general_scan_reads_them() {
+    let pieces = [
+        "<", "g", "a", "x:y", "data-q", " ", "\t", "\n", "\u{b}", "=", "\"", "'", ">", "/", "é", "1", "&amp;", "<!--", "]]>",
+    ];
+    let mut checked = 0;
+    for body in pieces_strings(&pieces, 50_000, 14) {
+        let svg = format!("<{body}");
+        let mut fast = vec![];
+        let Some(end) = super::simple_start_tag(&svg, 0, &mut fast) else {
+            continue;
+        };
+        checked += 1;
+        assert_eq!(end, super::tag_end(svg.as_bytes(), 0), "{svg:?}");
+        let tag = &svg[..end];
+        let mut general = vec![];
+        assert!(super::read_attributes(tag, super::tag_name(tag).1, &mut general).is_some(), "{svg:?}");
+        assert_eq!(fast, general, "{svg:?}");
+    }
+    assert!(checked > 500, "{checked}");
+    // The tree's own form.
+    let svg = r#"<path d="M 0 0" class='x' style="a: &quot;b&quot;" data-x="1>2"/>"#;
+    assert!(super::simple_start_tag(svg, 0, &mut vec![]).is_none());
+    let svg = r#"<path d="M 0 0" style="a: &quot;b&quot;" data-x="1>2'"/>tail"#;
+    assert_eq!(super::simple_start_tag(svg, 0, &mut vec![]), Some(svg.len() - 4));
 }

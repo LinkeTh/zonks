@@ -78,10 +78,11 @@ pub(crate) fn place(data: &LayoutData, settings: &LayoutSettings, direction: Opt
     let table = markers::table(diagram_type).with_context(|| format!("zonks-flow does not lay out {diagram_type} diagrams"))?;
     let index: std::collections::BTreeMap<&str, usize> = data.nodes.iter().enumerate().map(|(i, n)| (n.id.as_str(), i)).collect();
     ensure!(index.len() == data.nodes.len(), "duplicate node identities");
-    let title_margin = config
-        .pointer("/flowchart/subGraphTitleMargin/top")
-        .and_then(Value::as_f64)
-        .unwrap_or(0.0);
+    let title_margin = crate::config::number_at(
+        config.pointer("/flowchart/subGraphTitleMargin/top"),
+        0.0,
+        Some("flowchart.subGraphTitleMargin.top"),
+    );
     // Mermaid's `layout: grid`: authored cells instead of layers.
     let grid = (settings.layout_algorithm == "grid").then(|| grid::settings(config));
     if grid.is_some() {
@@ -103,7 +104,7 @@ pub(crate) fn place(data: &LayoutData, settings: &LayoutSettings, direction: Opt
         let kind = if n.is_group {
             // Groups keep at least 24px around their members, the title
             // band at least the configured title margin.
-            let padding = n.padding.as_f64().unwrap_or(8.0);
+            let padding = n.padding(8.0);
             // The grid keeps Mermaid's padding (at least `grid.containerPadding`).
             let mut insets = Insets::uniform(if grid.is_some() { padding } else { padding.max(24.0) });
             insets.top = title_margin.max(padding);

@@ -14,8 +14,8 @@ zonks detect diagram.mmd                  # prints e.g. flowchart-v2
 
 The bundled fonts are Liberation Sans, Serif and Mono. Built with `--features noto`, the binary also bundles Noto
 coverage fallbacks (math symbols, emoji, symbols, wider Latin/Greek/Cyrillic and a CJK subset; 5.2 MiB, see
-`crates/zonks/assets/fonts/noto/README.md`); without them such characters fail explicitly unless `--font`
-supplies a font covering them.
+`crates/zonks/assets/fonts/noto/README.md`); without them such characters draw as the missing glyph with a
+`missing-glyph` warning unless `--font` supplies a font covering them.
 
 ## `zonks render [INPUT]`
 
@@ -29,7 +29,7 @@ Mermaid.
 | `--scale FACTOR`          | PNG pixels per SVG pixel, above 0 and at most 16 (default 1); PNG output only                                                                                                                                                                                                                                                                                                                           |
 | `-c, --config FILE`       | Mermaid configuration, a JSON object as `mermaid.initialize` takes it                                                                                                                                                                                                                                                                                                                                   |
 | `-t, --theme NAME`        | Native palettes include `zonks`, `yeti`, `nord`, `dracula`, `tokyo-night`, and `catppuccin`. Append `-dark` for the dark variant. Overrides the configuration file's `theme`                                                                                                                                                                                                                            |
-| `-b, --background COLOR`  | Background colour (a CSS colour: name, `transparent`, `#` hex, `rgb()`/`rgba()`/`hsl()`/`hsla()`); defaults to the palette canvas for native themes and transparent for Mermaid themes                                                                                                                                                                                                                  |
+| `-b, --background COLOR`  | Background colour (a CSS Color 4/5 colour: name, `transparent`, `#` hex, `rgb()`, `hsl()`, `oklch()`, `color-mix()`, …; PNG output paints `rgb()`/`hsl()` only); defaults to the palette canvas for native themes and transparent for Mermaid themes                                                                                                                                                                                                                  |
 | `--font FILE`             | TrueType/OpenType font file, repeatable; replaces the bundled fonts entirely                                                                                                                                                                                                                                                                                                                            |
 | `--id ID`                 | The SVG's `id` and the prefix of its generated ids (default `mermaid`): an XML name of ASCII letters, digits, `_-.:`                                                                                                                                                                                                                                                                                    |
 | `--width PX`              | Layout width where a diagram needs one: gantt charts without `gantt.useWidth` (default 1200), C4 wrapping (default 1440)                                                                                                                                                                                                                                                                                |
@@ -51,7 +51,8 @@ rasterizing, the stylesheet is resolved into each element's `style` attribute (`
 matches only part of CSS's selectors), and a filter that references no `<filter>` element is dropped, as browsers
 ignore it. Images embedded as `data:` URIs (PNG, JPEG, GIF, WebP) are drawn; linked images are not loaded: a diagram with one (an `<img>` in a label or an image shape with a URL) fails for PNG output. The root's
 background colour (`--background`, or the native palette's canvas) fills the image; without one it is
-transparent. Images above 67,108,864 pixels (256 MiB in memory) fail: lower `--scale`.
+transparent. A colour usvg cannot paint exactly (`hwb()`, `lab()`, `lch()`, `oklab()`, `oklch()`, `color()`,
+`color-mix()`, relative colours, `none` channels) fails for PNG output. Images above 67,108,864 pixels (256 MiB in memory) fail: lower `--scale`.
 
 ## `zonks detect [INPUT]`
 

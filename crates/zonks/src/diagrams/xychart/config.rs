@@ -57,7 +57,11 @@ pub(super) struct AxisTheme {
 
 pub(super) fn number(v: &Value, key: &str) -> Result<f64> {
     // A number or numeric string; otherwise the default (the axes share
-    // theirs).
+    // theirs). A finite number needs no default.
+    if let Some(n) = v.get(key).and_then(Value::as_f64).filter(|n| n.is_finite()) {
+        ensure!(n.abs() <= 1e6, "xyChart.{key} outside the supported range");
+        return Ok(n);
+    }
     let default = crate::config::default_value(&format!("xyChart.{key}"))
         .or_else(|| crate::config::default_value(&format!("xyChart.xAxis.{key}")))
         .map_or(f64::NAN, crate::config::js::number);

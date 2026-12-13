@@ -36,6 +36,8 @@ pub(crate) struct Inputs<'a> {
     /// layering (`ScopeGeometry::border_ports`): their corridors are
     /// planned (`plan::border_end`).
     pub border_ports: &'a BTreeSet<PortalId>,
+    /// Every semantic endpoint's marker envelope (`attach::marker_envelopes`).
+    pub markers: &'a [(EdgeId, Rect)],
 }
 
 /// Segments routed before the general router, dock to dock, and how.
@@ -56,12 +58,10 @@ struct LabelParts {
 /// Route every visible connector of a placed candidate into `scene`.
 pub(crate) fn route_scene(cx: &Inputs<'_>, scene: &mut LayoutScene, router: &mut Router) -> Result<RoutingMethods, LayoutError> {
     let h = cx.h;
-    let c = cx.request.options.edge_clearance;
     let mut methods = RoutingMethods::default();
     // Reserve *all* marker envelopes before routing the first connector, so
     // an early route cannot steal clearance from a later edge's arrowhead.
-    let markers = attach::marker_envelopes(h, cx.docks, cx.facts, c);
-    let mut spaces = space::build(cx, &markers);
+    let mut spaces = space::build(cx, cx.markers);
     let mut planned = PlannedRoutes::new();
     let mut label_lanes = BTreeMap::<(EdgeId, ScopeId), LabelParts>::new();
     for scope in h.scopes.iter().filter(|s| !s.open) {

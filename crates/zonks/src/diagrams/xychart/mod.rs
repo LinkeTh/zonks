@@ -123,11 +123,11 @@ impl Drawable {
 }
 
 /// The database of an XY chart source.
-pub(crate) fn parse_db_with(code: &crate::config::Preprocessed, cfg: &Value) -> Result<XyDb> {
+pub(crate) fn parse_db_with<'c>(code: &crate::config::Preprocessed, cfg: &'c Value) -> Result<XyDb<'c>> {
     let xc = &cfg["xyChart"];
     let tc = &cfg["themeVariables"]["xyChart"];
     let horizontal = xc.get("chartOrientation").and_then(Value::as_str) == Some("horizontal");
-    let mut db = XyDb::new(cfg.clone(), horizontal, &string(tc, "plotColorPalette")?);
+    let mut db = XyDb::new(cfg, horizontal, &string(tc, "plotColorPalette")?);
     // `Diagram.fromText`: the frontmatter title before parsing.
     if let Some(t) = &code.title {
         db.set_diagram_title(t).map_err(anyhow::Error::msg)?;
@@ -137,7 +137,12 @@ pub(crate) fn parse_db_with(code: &crate::config::Preprocessed, cfg: &Value) -> 
 }
 
 /// The SVG for `source` rendered as `id`.
-pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfig, fonts: &crate::fonts::RenderFonts) -> Result<String> {
+pub(crate) fn render(
+    source: &str,
+    id: &str,
+    config: &crate::config::RenderConfig,
+    fonts: &crate::fonts::RenderFonts,
+) -> Result<crate::output::Rendered> {
     let cfg = &config.resolved.config;
     let db = parse_db_with(&*config.code_for(source)?, cfg)?;
     db.check()?;
@@ -177,8 +182,8 @@ pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfi
     let main = dom.append(root, "g");
     dom.attr(main, "class", "main");
     let background = dom.append(main, "rect");
-    dom.attr(background, "width", num(chart.width));
-    dom.attr(background, "height", num(chart.height));
+    dom.attr_num(background, "width", chart.width);
+    dom.attr_num(background, "height", chart.height);
     dom.attr(background, "class", "background");
     // `configureSvgSize(svg, height, width, true)`.
     dom.attr(root, "style", format!("max-width: {}px;", num(chart.width)));

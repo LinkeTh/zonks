@@ -167,17 +167,16 @@ fn fragments_map_to_sequence_blocks() {
 fn unsupported_input_fails_at_its_position() {
     for (source, line, column) in [
         ("zenuml\n@EC2 Server\n", 2, 1),
-        ("zenuml\n@Starter(Alice)\n", 2, 1),
         ("zenuml\nreturn x\n", 2, 1),
         // At the end of the input.
         ("zenuml\nA.m() {\n  B.n()\n", 3, 8),
         ("zenuml\nA.m(\n", 2, 4),
         ("zenuml\nA.m() {\n  #color\n}\n", 3, 3),
-        ("zenuml\nString x = A.m()\n", 2, 8),
+        ("zenuml\nString x y = A.m()\n", 2, 8),
         ("zenuml\nA.\n", 2, 3),
         ("zenuml\nif {\n}\n", 2, 4),
         ("zenuml\nA.m()\nx = new A()\n", 3, 5),
-        ("zenuml\n\"A B\".m()\n", 2, 1),
+        ("zenuml\n\"A B\"(x)\n", 2, 6),
         ("zenuml\nA as \"open\n", 2, 6),
     ] {
         let Err(e) = db(source) else { panic!("{source:?} parsed") };
@@ -294,4 +293,99 @@ fn a_semicolon_ends_a_message_only_before_another_statement() {
     // A quoted message text must close and end its statement.
     assert_eq!(failure("zenuml\nA->B: \"open\n"), Some((2, 7)));
     assert_eq!(failure("zenuml\nA->B: \"a\" b\n"), Some((2, 11)));
+}
+
+#[test]
+fn starter_annotator_names_the_caller_of_top_level_calls() {
+    let solid = LineType::Solid as i64;
+    let d = db("zenuml\n@Actor Bob\n@Starter(Alice)\nBob.hi()\nm()\n").unwrap();
+    // `@Starter`'s participant is drawn first; there is no implicit starter.
+    assert_eq!(kinds(&d), [("Alice", "participant", "Alice"), ("Bob", "actor", "Bob")]);
+    assert_eq!(messages(&d), [format!("Alice Bob {solid} hi()"), format!("Alice Alice {solid} m()")]);
+    // It keeps the figure of its declaration; a quoted name and `@starter`.
+    let d = db("zenuml\nB\n@Actor A\n@starter(A)\nB.m()\n").unwrap();
+    assert_eq!(kinds(&d), [("A", "actor", "A"), ("B", "participant", "B")]);
+    let d = db("zenuml\n@Starter(\"Big A\")\nB.m()\n").unwrap();
+    assert_eq!(messages(&d), [format!("Big A B {solid} m()")]);
+    // Without a name the implicit starter stays.
+    let d = db("zenuml\n@Starter()\nB.m()\n").unwrap();
+    assert_eq!(kinds(&d)[0], ("_STARTER_", "actor", ""));
+    // Once, outside blocks, before the messages.
+    for (source, line, column) in [
+        ("zenuml\nA.m()\n@Starter(B)\n", 3, 1),
+        ("zenuml\n@Starter(A)\n@Starter(B)\n", 3, 1),
+        ("zenuml\nA.m() {\n  @Starter(B)\n}\n", 3, 3),
+        ("zenuml\n@Starter(A\n", 2, 11),
+    ] {
+        assert_eq!(failure(source), Some((line, column)), "{source:?}");
+    }
+}
+
+#[test]
+fn quoted_participant_names_are_their_content() {
+    let (solid, point) = (LineType::Solid as i64, LineType::SolidPoint as i64);
+    let d = db("zenuml\n@Actor \"Big A\" as Alpha\n\"Big A\"->\"Big B\".m() {\n  \"Big B\"->C: hi\n}\nx = \"Big B\".get()\n").unwrap();
+    assert_eq!(
+        kinds(&d),
+        [
+            ("_STARTER_", "actor", ""),
+            ("Big A", "actor", "Alpha"),
+            ("Big B", "participant", "Big B"),
+            ("C", "participant", "C"),
+        ]
+    );
+    let m = messages(&d);
+    assert!(m.contains(&format!("Big A Big B {solid} m()")), "{m:?}");
+    assert!(m.contains(&format!("Big B C {point} hi")), "{m:?}");
+    assert!(m.contains(&format!("_STARTER_ Big B {solid} get()")), "{m:?}");
+    // Empty, unclosed and reserved names fail.
+    assert_eq!(failure("zenuml\n\"\".m()\n"), Some((2, 1)));
+    assert_eq!(failure("zenuml\nA->\"B.m()\n"), Some((2, 4)));
+    assert_eq!(failure("zenuml\n\"_STARTER_\".m()\n"), Some((2, 1)));
+}
+
+#[test]
+fn empty_blocks_and_fragments_render() {
+    let (on, off) = (LineType::ActiveStart as i64, LineType::ActiveEnd as i64);
+    // An empty call block activates the callee.
+    let d = db("zenuml\nA.m() {}\n").unwrap();
+    assert_eq!(messages(&d)[1..], [format!("A - {on}"), format!("A - {off}")]);
+    // An empty fragment ends anchored to the participant it runs at; one
+    // with messages, and Mermaid's blocks, have no anchor.
+    let d = db("zenuml\nA.m() { if(x) {} else {} opt { B.n() } }\nloop {}\n").unwrap();
+    let ends: Vec<Option<&str>> = d
+        .messages
+        .iter()
+        .filter(|m| matches!(m.kind, LineType::AltEnd | LineType::OptEnd | LineType::LoopEnd))
+        .map(|m| m.from.as_deref())
+        .collect();
+    assert_eq!(ends, [Some("A"), None, Some("_STARTER_")]);
+    // A nested empty fragment anchors the outer one too (it has no
+    // messages); the renderer draws both.
+    for source in [
+        "zenuml\nA.m() { if(x) {} }\n",
+        "zenuml\nif(x) {}\n",
+        "zenuml\nA.m() { par { opt {} } try {} catch(e) {} finally {} }\nB.n()\n",
+        "zenuml\nwhile(x) { for(y) {} }\n",
+    ] {
+        let svg = crate::render(source, "t").unwrap_or_else(|e| panic!("{source:?}: {e}"));
+        assert!(svg.contains("loopLine"), "{source:?}");
+    }
+}
+
+#[test]
+fn typed_assignments_drop_the_type() {
+    let (solid, dotted) = (LineType::Solid as i64, LineType::Dotted as i64);
+    // A type is a name: generics are not read.
+    assert_eq!(failure("zenuml\nList<B> b = new B()\n"), Some((2, 5)));
+    let d = db("zenuml\nint x = A.get()\nB b = new B()\nA->C: hi; String s = C.n()\n").unwrap();
+    let m = messages(&d);
+    assert!(
+        m.contains(&format!("_STARTER_ A {solid} get()")) && m.contains(&format!("A _STARTER_ {dotted} x")),
+        "{m:?}"
+    );
+    assert!(m.contains(&format!("B _STARTER_ {dotted} b")), "{m:?}");
+    assert!(m.contains(&format!("A C {} hi", LineType::SolidPoint as i64)), "{m:?}");
+    assert!(m.contains(&format!("C _STARTER_ {dotted} s")), "{m:?}");
+    assert!(d.actor("int").is_none() && d.actor("String").is_none());
 }

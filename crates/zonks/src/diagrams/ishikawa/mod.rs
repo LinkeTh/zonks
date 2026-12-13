@@ -28,9 +28,9 @@ pub(crate) struct Node {
 /// `IshikawaDB`.
 #[derive(Debug)]
 #[cfg_attr(test, derive(Serialize))]
-pub(crate) struct Db {
+pub(crate) struct Db<'a> {
     #[cfg_attr(test, serde(skip))]
-    config: Value,
+    config: &'a Value,
     /// The effect's label is the diagram title (not drawn).
     #[cfg_attr(test, serde(flatten))]
     common: crate::parse::common::CommonDb,
@@ -42,8 +42,8 @@ pub(crate) struct Db {
     base_level: Option<f64>,
 }
 
-impl Db {
-    pub(crate) fn new(config: Value) -> Self {
+impl<'a> Db<'a> {
+    pub(crate) fn new(config: &'a Value) -> Self {
         Self {
             config,
             common: Default::default(),
@@ -63,14 +63,14 @@ impl Db {
 
     /// `addNode(rawLevel, text)`.
     pub(super) fn add_node(&mut self, raw_level: f64, text: &str) -> Result<(), String> {
-        let label = crate::text::sanitize::sanitize_text(text, &self.config)?;
+        let label = crate::text::sanitize::sanitize_text(text, self.config)?;
         if self.root.is_none() {
             self.root = Some(Node {
                 text: label.clone(),
                 children: vec![],
             });
             // `setDiagramTitle(label)`: not drawn.
-            self.common.title = crate::text::sanitize::sanitize_text(&label, &self.config)?;
+            self.common.title = crate::text::sanitize::sanitize_text(&label, self.config)?;
             self.stack = vec![(0.0, vec![])];
             return Ok(());
         }
@@ -208,10 +208,10 @@ impl Drawer<'_> {
     fn line(&mut self, g: NodeId, x1: f64, y1: f64, x2: f64, y2: f64, class: &str) -> NodeId {
         let l = self.dom.append(g, "line");
         self.dom.attr(l, "class", class);
-        self.dom.attr(l, "x1", num(x1));
-        self.dom.attr(l, "y1", num(y1));
-        self.dom.attr(l, "x2", num(x2));
-        self.dom.attr(l, "y2", num(y2));
+        self.dom.attr_num(l, "x1", x1);
+        self.dom.attr_num(l, "y1", y1);
+        self.dom.attr_num(l, "x2", x2);
+        self.dom.attr_num(l, "y2", y2);
         l
     }
 
@@ -223,12 +223,12 @@ impl Drawer<'_> {
         let el = self.dom.append(g, "text");
         self.dom.attr(el, "class", style.class);
         self.dom.attr(el, "text-anchor", style.anchor);
-        self.dom.attr(el, "x", num(x));
-        self.dom.attr(el, "y", num(top));
+        self.dom.attr_num(el, "x", x);
+        self.dom.attr_num(el, "y", top);
         for (i, line) in lines.iter().enumerate() {
             let t = self.dom.append(el, "tspan");
-            self.dom.attr(t, "x", num(x));
-            self.dom.attr(t, "dy", num(if i == 0 { 0.0 } else { lh }));
+            self.dom.attr_num(t, "x", x);
+            self.dom.attr_num(t, "dy", if i == 0 { 0.0 } else { lh });
             self.dom.text(t, line);
         }
         let bbox = self
@@ -334,10 +334,10 @@ impl Drawer<'_> {
         let r = {
             let rect = self.dom.insert_first(lg, "rect");
             self.dom.attr(rect, "class", "ishikawa-label-box");
-            self.dom.attr(rect, "x", num(bx - 20.0));
-            self.dom.attr(rect, "y", num(by - 2.0));
-            self.dom.attr(rect, "width", num(bw + 40.0));
-            self.dom.attr(rect, "height", num(bh + 4.0));
+            self.dom.attr_num(rect, "x", bx - 20.0);
+            self.dom.attr_num(rect, "y", by - 2.0);
+            self.dom.attr_num(rect, "width", bw + 40.0);
+            self.dom.attr_num(rect, "height", bh + 4.0);
             Rect {
                 x: bx - 20.0,
                 y: by - 2.0,
@@ -437,19 +437,29 @@ impl Drawer<'_> {
 }
 
 /// The database of an Ishikawa source.
-pub(crate) fn parse_db_with(code: &crate::config::Preprocessed, cfg: &Value) -> Result<Db> {
-    let mut db = Db::new(cfg.clone());
+pub(crate) fn parse_db_with<'a>(code: &crate::config::Preprocessed, cfg: &'a Value) -> Result<Db<'a>> {
+    let mut db = Db::new(cfg);
     crate::parse::langium_input_with(code, cfg, |input| parser::parse(input, &mut db))?;
     Ok(db)
 }
 
 /// The SVG for `source` rendered as `id`.
-pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfig, fonts: &crate::fonts::RenderFonts) -> Result<String> {
+pub(crate) fn render(
+    source: &str,
+    id: &str,
+    config: &crate::config::RenderConfig,
+    fonts: &crate::fonts::RenderFonts,
+) -> Result<crate::output::Rendered> {
     draw(source, id, config, fonts).map(|(svg, _)| svg)
 }
 
 /// The SVG for `source` rendered as `id`, and its labels' boxes.
-fn draw(source: &str, id: &str, config: &crate::config::RenderConfig, fonts: &crate::fonts::RenderFonts) -> Result<(String, Vec<Rect>)> {
+fn draw(
+    source: &str,
+    id: &str,
+    config: &crate::config::RenderConfig,
+    fonts: &crate::fonts::RenderFonts,
+) -> Result<(crate::output::Rendered, Vec<Rect>)> {
     let cfg = &config.resolved.config;
     let db = parse_db_with(&*config.code_for(source)?, cfg)?;
     let root = db.root.clone().context("Ishikawa diagrams without an effect are not implemented")?;
@@ -505,8 +515,8 @@ fn draw(source: &str, id: &str, config: &crate::config::RenderConfig, fonts: &cr
     if use_max_width {
         d.dom.attr(svg, "style", format!("max-width: {}px;", num(bw)));
     } else {
-        d.dom.attr(svg, "height", num(bh));
-        d.dom.attr(svg, "width", num(bw));
+        d.dom.attr_num(svg, "height", bh);
+        d.dom.attr_num(svg, "width", bw);
     }
     d.dom.attr(
         svg,
@@ -622,8 +632,8 @@ fn draw_causes(
     upper_len = upper_len.max(um * min_spacing);
     lower_len = lower_len.max(lm * min_spacing);
     let spine_y = upper_len.max(SPINE_BASE_LENGTH);
-    d.dom.attr(spine, "y1", num(spine_y));
-    d.dom.attr(spine, "y2", num(spine_y));
+    d.dom.attr_num(spine, "y1", spine_y);
+    d.dom.attr_num(spine, "y2", spine_y);
     let pairs = causes.len().div_ceil(2);
     pair_boxes.reserve(pairs);
     for p in 0..pairs {
@@ -655,7 +665,7 @@ fn draw_causes(
         // The leftmost text `getBBox().x` (empty texts count as 0).
         spine_x = texts.iter().map(|b| b.x).fold(f64::INFINITY, f64::min);
     }
-    d.dom.attr(spine, "x1", num(spine_x));
+    d.dom.attr_num(spine, "x1", spine_x);
     let url = format!("url(#{marker_id})");
     for l in d.branch_lines.clone() {
         d.dom.attr(l, "marker-start", url.clone());

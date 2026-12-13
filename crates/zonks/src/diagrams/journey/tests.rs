@@ -1,5 +1,5 @@
-fn db(source: &str) -> anyhow::Result<super::Db> {
-    crate::parse::from_source(super::parse_db_with, source, &serde_json::json!({}))
+fn db(source: &str) -> anyhow::Result<super::Db<'static>> {
+    crate::parse::from_source(super::parse_db_with, source, Box::leak(Box::new(serde_json::json!({}))))
 }
 
 #[test]

@@ -13,10 +13,29 @@ use anyhow::{Context, Result, ensure};
 use std::fmt::Write;
 use zonks_num::math::round as js_round;
 
+/// The font of a node's labels: the theme's or its classes' family, and
+/// its classes' `font-weight`, `font-style` and `font-size`, which the
+/// inline label styles carry (`!important`) over the renderer's own.
+struct Face {
+    family: String,
+    weight: Option<u16>,
+    italic: Option<bool>,
+    /// The declared pixel size.
+    size: Option<f64>,
+}
+
+impl Face {
+    /// The weight and style over the element's own (`font-weight` and
+    /// `font-style` of its attributes or inline style).
+    fn over(&self, weight: u16, italic: bool) -> (u16, bool) {
+        (self.weight.unwrap_or(weight), self.italic.unwrap_or(italic))
+    }
+}
+
 /// `textNode.getComputedTextLength()` of `text`: its advance, white
 /// space collapsed as SVG text collapses it.
-fn text_length(book: &FontBook, family: &str, bold: bool, size: f64, text: &str) -> Result<f64> {
-    let font = book.font_or_standard(family, if bold { 700 } else { 400 }, false, size)?;
+fn text_length(book: &FontBook, family: &str, (weight, italic): (u16, bool), size: f64, text: &str) -> Result<f64> {
+    let font = book.font_or_standard(family, weight, italic, size)?;
     let collapsed: String = crate::text::measure::svg_collapse(&[text.to_owned()])?
         .into_iter()
         .map(|(_, run)| run)
@@ -27,9 +46,9 @@ fn text_length(book: &FontBook, family: &str, bold: bool, size: f64, text: &str)
 /// The box of a section header's `dominant-baseline: middle` text at
 /// (`x`, 12.5), ending at `x` when `end` (`text-anchor: end`); `None` when
 /// empty.
-fn header_text_box(book: &FontBook, family: &str, bold: bool, size: f64, text: &str, x: f64, end: bool) -> Result<Option<Rect>> {
+fn header_text_box(book: &FontBook, family: &str, (weight, italic): (u16, bool), size: f64, text: &str, x: f64, end: bool) -> Result<Option<Rect>> {
     use crate::text::measure::{dominant_baseline_shift, svg_text_box_at};
-    let font = book.font_or_standard(family, if bold { 700 } else { 400 }, false, size)?;
+    let font = book.font_or_standard(family, weight, italic, size)?;
     let b = svg_text_box_at(book, &[(font, text.to_owned())], 12.5 + dominant_baseline_shift(book, font, "middle")?)?;
     Ok((b.width > 0.0).then(|| rect(if end { x - b.width } else { x }, b.y, b.width, b.height)))
 }
@@ -45,22 +64,47 @@ fn grow_drawn(bounds: &mut Option<Rect>, b: Rect) {
 /// until `font-size` changes or `display: none` is set.
 struct InlineStyle {
     original: String,
-    base_size: f64,
-    size: f64,
+    /// The `font-size` the original declares: its last one, a class's
+    /// `!important` one when `important`.
+    declared: f64,
+    important: bool,
+    /// The `font-size` `style("font-size", …)` set, if it did.
+    size: Option<f64>,
     hidden: bool,
 }
 
 impl InlineStyle {
+    fn new(original: String, base: f64, class_size: Option<f64>) -> Self {
+        Self {
+            original,
+            declared: class_size.unwrap_or(base),
+            important: class_size.is_some(),
+            size: None,
+            hidden: false,
+        }
+    }
+
+    /// The pixel size the text draws in.
+    fn size(&self) -> f64 {
+        self.size.unwrap_or(self.declared)
+    }
+
     fn text(&self) -> Result<String> {
-        if self.size == self.base_size && !self.hidden {
+        // Setting the same value changes nothing; a plain value replaces an
+        // `!important` one.
+        let resized = self.size.filter(|&s| s != self.declared || self.important);
+        if resized.is_none() && !self.hidden {
             return Ok(self.original.clone());
         }
-        let size = format!("font-size: {}px;", n(self.base_size));
-        ensure!(
-            self.original.matches("font-size").count() == 1,
-            "treemap label font sizes from class styles are not implemented"
-        );
-        let edited = self.original.replacen(&size, &format!("font-size: {}px;", n(self.size)), 1);
+        let edited = match resized {
+            // The last `font-size` declaration is the one the block keeps.
+            Some(size) => {
+                let at = self.original.rfind("font-size").context("a label font size")?;
+                let end = self.original[at..].find(';').map_or(self.original.len(), |k| at + k);
+                format!("{}font-size: {}px{}", &self.original[..at], n(size), &self.original[end..])
+            }
+            None => self.original.clone(),
+        };
         let mut out = crate::theme::classes::serialize_inline_style(&edited).map_err(anyhow::Error::msg)?;
         if self.hidden {
             out.push_str(" display: none;");
@@ -89,15 +133,57 @@ impl Draw<'_> {
         self.h[i].item.map(|k| self.items[k].css.clone()).unwrap_or_default()
     }
 
-    /// The family a node's labels draw (and measure) in: its classes'
-    /// `font-family`, else the theme's.
-    fn family(&self, i: usize) -> String {
-        let declared = self.css(i).iter().rev().find_map(|s| {
-            let (key, value) = s.split_once(':')?;
-            let value = value.trim().trim_end_matches("!important").trim();
-            (key.trim() == "font-family" && !value.is_empty()).then(|| value.to_owned())
-        });
-        declared.unwrap_or_else(|| self.family.to_owned())
+    /// The font a node's labels draw (and measure) in: its classes'
+    /// `font-family` (else the theme's), `font-weight`, `font-style` and
+    /// `font-size`, each its last declaration.
+    fn face(&self, i: usize) -> Result<Face> {
+        let css = self.css(i);
+        let declared = |property: &str| {
+            css.iter().rev().find_map(|s| {
+                let (key, value) = s.split_once(':')?;
+                let value = value.trim().trim_end_matches("!important").trim();
+                (key.trim() == property).then_some(value)
+            })
+        };
+        let family = declared("font-family")
+            .filter(|v| !v.is_empty())
+            .map_or_else(|| self.family.to_owned(), str::to_owned);
+        // `bolder` and `lighter` are relative to the inherited normal weight.
+        let weight = match declared("font-weight").map(str::to_ascii_lowercase).as_deref() {
+            None => None,
+            Some("normal") => Some(400),
+            Some("bold" | "bolder") => Some(700),
+            Some("lighter") => Some(100),
+            Some(v) => Some(
+                v.parse::<u16>()
+                    .ok()
+                    .filter(|w| (100..=900).contains(w) && w % 100 == 0)
+                    .with_context(|| format!("treemap class font-weight {v:?} is not implemented"))?,
+            ),
+        };
+        let italic = match declared("font-style").map(str::to_ascii_lowercase).as_deref() {
+            None => None,
+            Some("normal") => Some(false),
+            Some("italic" | "oblique") => Some(true),
+            Some(v) => anyhow::bail!("treemap class font-style {v:?} is not implemented"),
+        };
+        // Plain `<digits>[.<digits>]px`: `parseInt` reads its integer part.
+        let size = match declared("font-size") {
+            None => None,
+            Some(v) => Some(
+                v.strip_suffix("px")
+                    .filter(|d| d.split('.').count() <= 2 && d.split('.').all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit())))
+                    .and_then(|d| d.parse::<f64>().ok())
+                    .filter(|s| s.is_finite() && *s <= 1e4)
+                    .with_context(|| format!("treemap class font sizes other than px are not implemented: {v:?}"))?,
+            ),
+        };
+        Ok(Face {
+            family,
+            weight,
+            italic,
+            size,
+        })
     }
 
     /// The label, shape and border styles of a node's classes.
@@ -108,13 +194,13 @@ impl Draw<'_> {
         };
         let (label, shape) = styles_to_strings(&node);
         let (border, _) = border_and_background_styles(&node);
-        // Other label styles would change the measured text (`font-family`
-        // is measured: `Draw::family`).
+        // Other label styles would change the measured text (the font is
+        // measured: `Draw::face`).
         for s in self.css(i) {
             let key = s.split(':').next().unwrap_or("").trim().to_owned();
             ensure!(
-                !is_label_style(&key) || matches!(key.as_str(), "color" | "font-family"),
-                "treemap class label styles other than color and font-family are not implemented"
+                !is_label_style(&key) || matches!(key.as_str(), "color" | "font-family" | "font-weight" | "font-style" | "font-size"),
+                "treemap class label styles other than color, font-family, font-weight, font-style and font-size are not implemented"
             );
         }
         Ok((label, shape, border))
@@ -136,7 +222,11 @@ impl Draw<'_> {
             let (w, hh) = (node.x1 - node.x0, node.y1 - node.y0);
             let root = node.depth == 0;
             let (label_styles, node_styles, border) = self.styles(i)?;
-            let family = self.family(i);
+            let face = self.face(i)?;
+            let family = &face.family;
+            // The label's `font-weight="bold"` and the value's
+            // `font-style="italic"` attributes yield to class styles.
+            let (label_size, value_size) = (face.size.unwrap_or(12.0), face.size.unwrap_or(10.0));
             let hidden = "display: none;";
             let rect_style = if root {
                 hidden.to_owned()
@@ -162,7 +252,7 @@ impl Draw<'_> {
                     w - 6.0 - 6.0
                 };
                 let available = js_max(15.0, space);
-                let measure = |t: &str| text_length(self.book, &family, true, 12.0, t);
+                let measure = |t: &str| text_length(self.book, family, face.over(700, false), label_size, t);
                 label = original.clone();
                 if measure(&original)? > available {
                     let units: Vec<u16> = original.encode_utf16().collect();
@@ -186,7 +276,7 @@ impl Draw<'_> {
                 // `getBBox` ignores the clip: the label and the header (25 px
                 // even over a lower section) count in full.
                 grow_drawn(bounds, rect(node.x0, node.y0, w, SECTION_HEADER_HEIGHT));
-                if let Some(b) = header_text_box(self.book, &family, true, 12.0, &label, 6.0, false)? {
+                if let Some(b) = header_text_box(self.book, family, face.over(700, false), label_size, &label, 6.0, false)? {
                     grow_drawn(bounds, rect(node.x0 + b.x, node.y0 + b.y, b.w, b.h));
                 }
             }
@@ -217,7 +307,7 @@ impl Draw<'_> {
                 } else {
                     // Anchored at its end, `w - 10`; it may reach out of the
                     // section to the left.
-                    if let Some(b) = header_text_box(self.book, &family, false, 10.0, &value_text, w - 10.0, true)? {
+                    if let Some(b) = header_text_box(self.book, family, face.over(400, true), value_size, &value_text, w - 10.0, true)? {
                         grow_drawn(bounds, rect(node.x0 + b.x, node.y0 + b.y, b.w, b.h));
                     }
                     format!(
@@ -263,7 +353,8 @@ impl Draw<'_> {
             let node = &self.h[i];
             let (w, hh) = (node.x1 - node.x0, node.y1 - node.y0);
             let (label_styles, node_styles, _) = self.styles(i)?;
-            let family = self.family(i);
+            let face = self.face(i)?;
+            let (family, style) = (&face.family, face.over(400, false));
             let class_selector = node
                 .item
                 .and_then(|k| self.items[k].class_selector.clone())
@@ -272,25 +363,28 @@ impl Draw<'_> {
             let leaf_name = self.name(i).to_owned();
             let fill = &leaf_fills[k];
             let extra = label_styles.replacen("color:", "fill:", 1);
-            let mut label = InlineStyle {
-                original: format!(
+            let mut label = InlineStyle::new(
+                format!(
                     "text-anchor: middle; dominant-baseline: middle; font-size: {}px;fill:{};{extra}",
                     n(base_label),
                     leaf_labels[k]
                 ),
-                base_size: base_label,
-                size: base_label,
-                hidden: false,
-            };
+                base_label,
+                face.size,
+            );
             let (aw, ah) = (w - 2.0 * label_padding, hh - 2.0 * label_padding);
             let mut overflow: Option<f64> = None;
-            let measure = |size: f64| text_length(self.book, &family, false, size, &leaf_name);
+            let measure = |size: f64| text_length(self.book, family, style, size, &leaf_name);
             if aw < threshold || ah < threshold {
                 label.hidden = true;
             } else {
-                let mut fs = base_label;
-                while measure(fs)? > aw && fs > min_label {
+                // `parseInt(style("font-size"))`; the first measure is at the
+                // declared size.
+                let mut fs = label.declared.trunc();
+                let mut current = label.declared;
+                while measure(current)? > aw && fs > min_label {
                     fs -= 1.0;
+                    current = fs;
                 }
                 let mut prospective = value_of(fs);
                 let mut combined = fs + spacing + prospective;
@@ -302,7 +396,7 @@ impl Draw<'_> {
                     }
                     combined = fs + spacing + prospective;
                 }
-                label.size = fs;
+                label.size = Some(fs);
                 label.hidden = if complex {
                     fs < min_label || ah < min_label
                 } else {
@@ -340,24 +434,23 @@ impl Draw<'_> {
                 } else {
                     String::new()
                 };
-                let mut value = InlineStyle {
-                    original: format!(
+                let mut value = InlineStyle::new(
+                    format!(
                         "text-anchor: middle; dominant-baseline: hanging; font-size: {}px;fill:{};{extra}",
                         n(base_value),
                         leaf_labels[k]
                     ),
-                    base_size: base_value,
-                    size: base_value,
-                    hidden: false,
-                };
+                    base_value,
+                    face.size,
+                );
                 let mut y = hh / 2.0;
                 if label.hidden {
                     value.hidden = true;
                 } else {
-                    let actual = value_of(label.size);
-                    value.size = actual;
-                    y = hh / 2.0 + label.size / 2.0 + spacing;
-                    let width = text_length(self.book, &family, false, actual, &value_text)?;
+                    let actual = value_of(label.size());
+                    value.size = Some(actual);
+                    y = hh / 2.0 + label.size() / 2.0 + spacing;
+                    let width = text_length(self.book, family, style, actual, &value_text)?;
                     value.hidden = width > aw || y + actual > hh - 4.0 || actual < min_value;
                 }
                 write!(

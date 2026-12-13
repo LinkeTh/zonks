@@ -37,7 +37,12 @@ struct Draw<'a> {
     /// The first `<defs>` and whether the drop shadow exists.
     defs: NodeId,
     drop_shadow: bool,
+    /// [`Draw::measured`]'s memo: per text and width (bits), the fonts'
+    /// lines and boxes.
+    measured: Measured,
 }
+
+type Measured = rustc_hash::FxHashMap<(String, u64), Vec<(Font, std::rc::Rc<[String]>, Option<Rect>)>>;
 
 /// A `Block` node: what `drawNode` reads and writes.
 struct Node {
@@ -49,15 +54,20 @@ struct Node {
 
 /// The SVG for `source` rendered as `id`.
 /// The database of a timeline source.
-pub(crate) fn parse_db_with(code: &crate::config::Preprocessed, cfg: &Value) -> Result<Db> {
-    let mut db = Db::new(cfg.clone());
+pub(crate) fn parse_db_with<'c>(code: &crate::config::Preprocessed, cfg: &'c Value) -> Result<Db<'c>> {
+    let mut db = Db::new(cfg);
     // `db.setDiagramTitle?.(title)`: the timeline db has none, so a
     // frontmatter title is ignored.
     crate::parse::langium_input_with(code, cfg, |input| parser::parse(input, &mut db))?;
     Ok(db)
 }
 
-pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfig, fonts: &crate::fonts::RenderFonts) -> Result<String> {
+pub(crate) fn render(
+    source: &str,
+    id: &str,
+    config: &crate::config::RenderConfig,
+    fonts: &crate::fonts::RenderFonts,
+) -> Result<crate::output::Rendered> {
     let cfg = &config.resolved.config;
     let db = parse_db_with(&*config.code_for(source)?, cfg)?;
     let theme = cfg.get("theme").and_then(Value::as_str).unwrap_or("").to_owned();
@@ -93,6 +103,7 @@ pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfi
         id: id.to_owned(),
         defs: 0,
         drop_shadow: false,
+        measured: Measured::default(),
     };
     let root = Dom::ROOT;
     d.dom.append(root, "g");
@@ -214,8 +225,8 @@ fn setup_viewbox(d: &mut Draw, cfg: &Value) -> Result<()> {
     if use_max_width {
         d.dom.attr(root, "style", format!("max-width: {}px;", num(w)));
     } else {
-        d.dom.attr(root, "height", num(h));
-        d.dom.attr(root, "width", num(w));
+        d.dom.attr_num(root, "height", h);
+        d.dom.attr_num(root, "width", w);
     }
     d.dom.attr(
         root,

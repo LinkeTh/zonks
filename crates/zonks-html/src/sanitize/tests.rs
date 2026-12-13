@@ -337,3 +337,71 @@ fn checks_deeply_nested_urls_in_linear_time() {
 fn strips_control_characters_from_attribute_values() {
     assert_eq!(purified_attribute_value("title", "a\u{1}b\u{7f}\tc").unwrap().as_deref(), Some("ab\tc"));
 }
+
+#[test]
+fn allowed_uri_mirrors_dompurify_regexp() {
+    for kept in [
+        "red",
+        "#f00",
+        "rgb(1, 2, 3)",
+        "url(#m)",
+        "translate(1, 2)",
+        "M0,0 L1,1",
+        "1:2",
+        "-x:y",
+        "a1:b",
+        "a_b:c",
+        "https://x",
+        "HTTP:x",
+        "ftps:x",
+        "mailto:a",
+        "tel:1",
+        "callto:x",
+        "sms:x",
+        "cid:x",
+        "xmpp:x",
+        "matrix:x",
+        "a b",
+    ] {
+        assert!(allowed_uri(kept), "{kept:?}");
+    }
+    for removed in [
+        "foo:bar",
+        "stroke:x",
+        "javascript:x",
+        "java script:x",
+        "java\u{a0}script:x",
+        "a+b.c-d:x",
+        "data:x",
+        "",
+        " \t",
+    ] {
+        assert!(!allowed_uri(removed), "{removed:?}");
+    }
+}
+
+#[test]
+fn uri_check_skips_safe_names_and_keeps_data_uris_on_media() {
+    // Checked attributes lose a value outside the regexp.
+    assert!(!uri_check_keeps("path", "stroke", "foo:bar"));
+    assert!(!uri_check_keeps("path", "fill", " foo : bar "));
+    assert!(uri_check_keeps("path", "fill", "  "));
+    assert!(uri_check_keeps("path", "fill", ""));
+    // `URI_SAFE_ATTRIBUTES`, `data-*` and `aria-*` names are not checked.
+    for name in ["style", "class", "id", "title", "Alt", "xmlns", "data-x", "data-a.b\u{d7}", "aria-label"] {
+        assert!(uri_check_keeps("g", name, "foo:bar"), "{name}");
+    }
+    // Names outside `DATA_ATTR` and `ARIA_ATTR` are checked.
+    for name in ["data-", "aria-", "aria-a.b", "aria-\u{d7}"] {
+        assert!(!uri_check_keeps("g", name, "foo:bar"), "{name}");
+    }
+    // `data:` only on `src`/`href`/`xlink:href` of `DATA_URI_TAGS`, as
+    // written (no white space removed inside, case-sensitive).
+    assert!(uri_check_keeps("image", "href", "data:image/png;base64,AA"));
+    assert!(uri_check_keeps("IMG", "src", " data:x"));
+    assert!(uri_check_keeps("image", "xlink:href", "data:x"));
+    assert!(!uri_check_keeps("image", "href", "DATA:x"));
+    assert!(!uri_check_keeps("image", "href", "da ta:x"));
+    assert!(!uri_check_keeps("a", "href", "data:x"));
+    assert!(!uri_check_keeps("image", "fill", "data:x"));
+}

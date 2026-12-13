@@ -7,8 +7,9 @@ use super::{EngineError, EngineSession, ErrorCategory};
 use crate::config::RenderConfig;
 use crate::diagrams;
 use crate::fonts::RenderFonts;
+use crate::output::Rendered;
 
-type Svg = std::result::Result<String, EngineError>;
+type Svg = std::result::Result<Rendered, EngineError>;
 
 /// A gantt chart's width without `gantt.useWidth` or a session width
 /// (Mermaid's fallback without a host element).
@@ -18,7 +19,7 @@ const C4_WIDTH: f64 = 1440.0;
 
 impl EngineSession {
     /// Preprocesses, detects and renders one diagram.
-    pub(super) fn render_diagram(&self, source: &str, render_id: &str) -> Svg {
+    pub(super) fn render_diagram(&self, source: &str, render_id: &str) -> std::result::Result<String, EngineError> {
         if let Some(message) = &self.initialization_error {
             return Err(error(ErrorCategory::Configuration, message));
         }
@@ -61,7 +62,13 @@ impl EngineSession {
             .map_err(|e| unsupported_context(e, &processed, &config.user))
     }
 
-    fn render_configured(&self, source: &str, render_id: &str, processed: &str, config: &RenderConfig<'_>) -> Svg {
+    fn render_configured(
+        &self,
+        source: &str,
+        render_id: &str,
+        processed: &str,
+        config: &RenderConfig<'_>,
+    ) -> std::result::Result<String, EngineError> {
         if let Some(message) = config.resolved.magnitude_error() {
             return Err(error(ErrorCategory::Configuration, message));
         }
@@ -111,7 +118,7 @@ impl EngineSession {
                 .map_err(|e| failure(ErrorCategory::Configuration, &e))?;
         }
         if let Some(color) = self.background.as_deref().or(theme_background) {
-            svg = crate::output::background(&svg, color).map_err(|e| failure(ErrorCategory::Render, &e))?;
+            svg = crate::output::paint_background(svg, color).map_err(|e| failure(ErrorCategory::Render, &e))?;
         }
         // Characters XML rejects become U+FFFD; attribute names must be
         // ones XML can hold.
@@ -142,15 +149,17 @@ struct Render<'a> {
 
 /// A document a renderer wrote as text, not through the SVG tree: its
 /// attribute white space as references ([`crate::output::attribute_whitespace`]).
-fn text(result: anyhow::Result<String>) -> anyhow::Result<String> {
-    result.map(|svg| match crate::output::attribute_whitespace(&svg) {
-        std::borrow::Cow::Borrowed(_) => svg,
-        std::borrow::Cow::Owned(written) => written,
+fn text(result: anyhow::Result<String>) -> anyhow::Result<Rendered> {
+    result.map(|svg| {
+        Rendered::text(match crate::output::attribute_whitespace(&svg) {
+            std::borrow::Cow::Borrowed(_) => svg,
+            std::borrow::Cow::Owned(written) => written,
+        })
     })
 }
 
 /// A renderer's failure as an unsupported input.
-fn unsupported(result: anyhow::Result<String>) -> Svg {
+fn unsupported(result: anyhow::Result<Rendered>) -> Svg {
     result.map_err(|e| failure(ErrorCategory::Unsupported, &e))
 }
 
@@ -254,7 +263,7 @@ const FAMILIES: &[Family] = &[
     },
     Family {
         heads: Heads::List(&["treemap", "treemap-beta"]),
-        render: |r, _| unsupported(diagrams::treemap::render(r.source, r.render_id, r.config, r.fonts)),
+        render: |r, _| unsupported(diagrams::treemap::render(r.source, r.render_id, r.config, r.fonts).map(Rendered::text)),
     },
     Family {
         heads: Heads::List(&["eventmodeling"]),

@@ -44,7 +44,7 @@
 //! `MAX_NODES` nodes (misnested formatting elements are reconstructed
 //! in every later paragraph, so a tree can outgrow its source).
 use super::html_tree::{Ampersand, Kind, NodeId, Token, Tree, ampersand_contexts, tokens};
-use super::style_attribute::{Component, colour_function, declarations};
+use super::style_attribute::{Component, declarations, functions_are_colours};
 use zonks_num::string::trim as js_trim;
 
 /// The elements of the label subset.
@@ -442,6 +442,9 @@ pub(crate) fn sanitize_markup(dirty: &str) -> Result<String, String> {
         // and serialized as written.
         return Ok(dirty.to_owned());
     }
+    if let Some(lines) = plain_breaks(dirty) {
+        return Ok(lines);
+    }
     // A render meets the same markup again (a label measured more than
     // once, a stage that leaves it as it was, repeated labels): within a
     // render (`markup_memo`) the results of this pure function are kept by
@@ -508,13 +511,23 @@ thread_local! {
 /// [`sanitize_markup`] through the parser.
 fn parsed_markup(dirty: &str) -> Result<String, String> {
     let fail = |why: String| format!("unsupported markup ({why}) in label {dirty:?}");
-    gate(dirty).map_err(fail)?;
     // Parsed as a document, as Mermaid's DOMPurify call parses it: a stray
     // `</p>` before any content is ignored there (a fragment would get an
     // empty paragraph). The leading `[\r\n\t ]+` the parser drops before
     // `<body>` is kept, as DOMPurify keeps it.
     let leading = dirty.find(|c| !matches!(c, '\r' | '\n' | '\t' | ' ')).unwrap_or(dirty.len());
-    let mut tree = Tree::parse_document_bounded(dirty, MAX_NODES).map_err(fail)?;
+    // The gate's tag checks read the parse's own tokens: with every tag of
+    // the subset or unknown, and no comment, doctype or NUL, the tree
+    // builder changed no tokenizer state (every name it treats so is
+    // known and outside the subset), so they are the gate's tokens. Any
+    // other tally, or a parse stopped early, runs the gate on its own,
+    // before the parse's error, as the checks always ran first.
+    let (parsed, tally) = Tree::parse_document_tallied(dirty, MAX_NODES, |name| ELEMENTS.contains(&name) || is_unknown_element(name));
+    if !tally.is_some_and(|t| t.clean && t.tags <= MAX_TAGS) {
+        gate_tags(dirty).map_err(fail)?;
+    }
+    gate_references(dirty).map_err(fail)?;
+    let mut tree = parsed.map_err(fail)?;
     let body = tree.body().ok_or_else(|| fail("a document without a body".into()))?;
     clean(&mut tree, body).map_err(fail)?;
     Ok(format!("{}{}", &dirty[..leading], tree.inner_html(body)))
@@ -524,6 +537,31 @@ fn parsed_markup(dirty: &str) -> Result<String, String> {
 /// parser reads and serializes unchanged.
 pub fn plain_paragraph(markup: &str) -> Option<&str> {
     markup.strip_prefix("<p>")?.strip_suffix("</p>").filter(|text| plain_text(text))
+}
+
+/// Plain text lines ([`plain_text`]) separated by `<br>` or `<br/>`
+/// (what a label with line breaks becomes), serialized as the parser and
+/// `innerHTML` would: each break as `<br>`, the text unchanged (the white
+/// space the document parser drops before the body is put back, as
+/// [`parsed_markup`] does). `None` for anything else, also beyond
+/// `MAX_TAGS` breaks.
+fn plain_breaks(markup: &str) -> Option<String> {
+    let mut pieces = markup.split('<');
+    let first = pieces.next()?;
+    if !plain_text(first) {
+        return None;
+    }
+    let mut out = String::with_capacity(markup.len());
+    out.push_str(first);
+    for (count, piece) in pieces.enumerate() {
+        let text = piece.strip_prefix("br>").or_else(|| piece.strip_prefix("br/>"))?;
+        if count >= MAX_TAGS || !plain_text(text) {
+            return None;
+        }
+        out.push_str("<br>");
+        out.push_str(text);
+    }
+    Some(out)
 }
 
 /// Text that the HTML parser reads as one text node, [`clean`] accepts
@@ -544,7 +582,14 @@ fn plain_text(text: &str) -> bool {
 /// (`&name;`) or plain text (a prefix match such as `&notanentity;` or a
 /// legacy reference without `;` decodes differently in text and in
 /// attribute values).
+#[cfg(test)]
 fn gate(dirty: &str) -> Result<(), String> {
+    gate_tags(dirty)?;
+    gate_references(dirty)
+}
+
+/// [`gate`]'s checks of the tags, comments, doctypes and NULs.
+fn gate_tags(dirty: &str) -> Result<(), String> {
     let tokens = tokens(dirty);
     let tags = tokens.iter().filter(|t| matches!(t, Token::Start(_) | Token::End(_))).count();
     if tags > MAX_TAGS {
@@ -561,6 +606,11 @@ fn gate(dirty: &str) -> Result<(), String> {
             _ => {}
         }
     }
+    Ok(())
+}
+
+/// [`gate`]'s checks of the character references.
+fn gate_references(dirty: &str) -> Result<(), String> {
     // Only references in text and in the attribute values of elements that
     // remain must pass (`onclick` included, though it is removed later); a
     // name, an end tag's attribute, a dropped duplicate or an unwrapped
@@ -757,9 +807,10 @@ fn dimension(s: &str) -> bool {
 
 /// An inline `style`: declarations of `STYLE_PROPERTIES` (or custom
 /// properties; empty values are skipped) whose values hold only numbers, lengths, percentages,
-/// identifiers, hash colours and the colour functions `rgb`, `rgba`,
-/// `hsl`, `hsla`. `url()`, `expression()`, `image-set()`, `var()`, strings,
-/// at-rules and blocks fail.
+/// identifiers, hash colours and colour functions
+/// ([`is_colour`](super::style_attribute::is_colour)). `url()`,
+/// `expression()`, `image-set()`, `var()`, strings, at-rules and blocks
+/// fail.
 fn check_style(style: &str) -> Result<(), String> {
     for d in declarations(style)? {
         // An empty value is invalid CSS: dropped, it sets nothing.
@@ -771,9 +822,9 @@ fn check_style(style: &str) -> Result<(), String> {
         }
         let plain = d.value.iter().all(|c| match c {
             Component::Number(_) | Component::Dimension(..) | Component::Percentage(_) | Component::Ident(_) | Component::Hash(_) => true,
-            Component::Function(f, arguments) => colour_function(f, arguments),
+            Component::Function(..) => true,
             Component::Comma | Component::Delim(_) | Component::Other => false,
-        });
+        }) && functions_are_colours(&d.source);
         if !plain {
             return Err(format!("style value {}: {}", d.name, d.source));
         }

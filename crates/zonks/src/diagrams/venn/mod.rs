@@ -26,8 +26,8 @@ struct Subset {
 }
 
 #[derive(Debug)]
-pub(super) struct Db {
-    config: Value,
+pub(super) struct Db<'c> {
+    config: &'c Value,
     title: String,
     subsets: Vec<Subset>,
     texts: Vec<TextNode>,
@@ -46,9 +46,9 @@ fn normalize_text(t: &str) -> String {
     }
 }
 
-impl Db {
+impl Db<'_> {
     fn sanitize(&self, t: &str) -> Result<String, String> {
-        crate::text::sanitize::sanitize_text(t, &self.config).map(|t| crate::text::sanitize::text_value(&t))
+        crate::text::sanitize::sanitize_text(t, self.config).map(|t| crate::text::sanitize::text_value(&t))
     }
 
     /// `normalizeIdentifierList`.
@@ -182,9 +182,9 @@ fn theme(tv: &Value, key: &str) -> Option<String> {
 }
 
 /// The database of a venn source.
-pub(super) fn parse_db_with(code: &crate::config::Preprocessed, cfg: &Value) -> Result<Db> {
+pub(super) fn parse_db_with<'c>(code: &crate::config::Preprocessed, cfg: &'c Value) -> Result<Db<'c>> {
     let mut db = Db {
-        config: cfg.clone(),
+        config: cfg,
         title: String::new(),
         subsets: vec![],
         texts: vec![],
@@ -199,7 +199,12 @@ pub(super) fn parse_db_with(code: &crate::config::Preprocessed, cfg: &Value) -> 
     Ok(db)
 }
 
-pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfig, fonts: &crate::fonts::RenderFonts) -> Result<String> {
+pub(crate) fn render(
+    source: &str,
+    id: &str,
+    config: &crate::config::RenderConfig,
+    fonts: &crate::fonts::RenderFonts,
+) -> Result<crate::output::Rendered> {
     let cfg = &config.resolved.config;
     let db = parse_db_with(&*config.code_for(source)?, cfg)?;
     let tv = &cfg["themeVariables"];
@@ -267,7 +272,7 @@ pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfi
         dom.attr(t, "text-anchor", "middle");
         dom.attr(t, "dominant-baseline", "middle");
         dom.attr(t, "x", "50%");
-        dom.attr(t, "y", num(32.0 * scale));
+        dom.attr_num(t, "y", 32.0 * scale);
         let fill = theme(tv, "vennTitleTextColor").or_else(|| theme(tv, "titleColor"));
         dom.style(t, "fill", fill.as_deref())?;
     }

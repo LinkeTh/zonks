@@ -12,7 +12,12 @@ pub(crate) fn parse_db_with(code: &crate::config::Preprocessed, config: &serde_j
 }
 
 /// Mermaid's git graph: the parse, `gitGraphAst` and `gitGraphRenderer`.
-pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfig, fonts: &crate::fonts::RenderFonts) -> Result<String> {
+pub(crate) fn render(
+    source: &str,
+    id: &str,
+    config: &crate::config::RenderConfig,
+    fonts: &crate::fonts::RenderFonts,
+) -> Result<crate::output::Rendered> {
     let cfg = &config.resolved.config;
     let db = parse_db_with(&*config.code_for(source)?, cfg)?;
     let book = fonts.book()?;

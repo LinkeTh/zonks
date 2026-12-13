@@ -4,6 +4,49 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.5] - 2026-12-13
+
+### Added
+
+- CSS Color 4/5 colour grammar for every colour check: `hwb`, `lab`, `lch`, `oklab`, `oklch`, `color()` (predefined RGB
+  and XYZ spaces), `color-mix()`, relative colours (`from <color>`) and `none` channels, numeric arguments only (no
+  `calc()`/`var()`). Class definitions, inline styles, pie legends, renderer-set paints and the HTML label sanitizer use
+  it; the canvas background rejects colours built on `currentColor`. PNG output rewrites space-separated `rgb()`/`hsl()`
+  to the form the rasterizer reads and fails for paints it cannot evaluate exactly.
+- A character no supplied font covers (also in math) draws as the font's missing glyph with the new `missing-glyph`
+  warning (`WarningKind::MissingGlyph`) instead of failing the render; the SVG keeps the character.
+- ZenUML: `@Starter(name)`, quoted participant names, typed assignments (`Type x = A.m()`) and empty fragments, drawn
+  around the participant their statements run at.
+- Treemap: `titleFontSize` in em, rem, % and pt; class `font-weight`, `font-style` and `font-size` are measured and drawn
+  as Mermaid does in Chromium; an empty `classDef` is a no-op.
+- d3-format: `d` formats integers from 1e21 and the binary, octal and hex types any integer exactly; a specifier with a
+  character outside the BMP is invalid (as in d3).
+
+### Changed
+
+- Rendering is much faster, with byte-identical output: the base layout of large flowcharts (100 nodes and more about a quarter
+  faster; ordering, routing, label alignment, the flowchart lexer and HTML labels), and the other
+  families about 2x faster (sequence, C4, gantt, kanban, timeline, xychart and others: no copies of the configuration per
+  render, C4 lookups linear in its boundaries instead of quadratic, a cheaper SVG tree, and the final XML check made
+  while the SVG is written instead of by re-reading it).
+- Layered layout: hierarchies of 1,024 or more vertices try three seeded orderings instead of six (no suite output
+  changes).
+- The final SVG check removes attributes whose values Mermaid's DOMPurify URI check removes (e.g. a link style
+  `stroke:foo:bar` no longer reaches a marker clone), keeping the element.
+- `flowchart.wrappingWidth`, node wrapping and minimum widths, `flowchart.subGraphTitleMargin.top` and node padding
+  given as numeric strings (`"80"`) are read as numbers. A negative C4 per-kind font size warns
+  `out-of-range-setting` and falls back to the theme size.
+
+### Fixed
+
+- Math labels lay out every formula the parser accepts: the MathML tree is no longer cut at 64 levels (63 nested
+  scripts, fractions or `\left` pairs, 120 combining accents), and deep scripts and fractions shrink below 1 px as in
+  Chromium instead of failing.
+- Use cases with colliding DOM ids (`A` and `_A`) render as in Mermaid (the id written twice, the first element
+  annotated) instead of failing.
+- Treemap: a one-character `classDef` name fails with an error that says so (Mermaid needs two or more characters).
+- Layered routing: shared trunks whose corners drift by less than the tolerance no longer count as separate tracks.
+
 ## [0.2.4] - 2026-12-12
 
 ### Added

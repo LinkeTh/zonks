@@ -258,7 +258,7 @@ pub(super) fn place(
             }
         }
         for fraction in [0.5, 0.0, 1.0, 0.25, 0.75] {
-            if found.is_some() || grid.repairs.shelved_labels {
+            if found.is_some() {
                 break;
             }
             for leg in &approaches {

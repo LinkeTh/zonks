@@ -44,8 +44,8 @@ pub(super) struct Task {
 
 /// `ganttDb` for one render.
 #[derive(Debug)]
-pub(crate) struct Db {
-    config: Value,
+pub(crate) struct Db<'c> {
+    config: &'c Value,
     now: i64,
     pub(super) date_format: String,
     pub(super) axis_format: String,
@@ -55,6 +55,9 @@ pub(crate) struct Db {
     pub(super) excludes: Vec<String>,
     /// Task days `excludes` has checked in this compile pass, against `EXCLUDES_SPAN_LIMIT_DAYS`.
     excludes_checked_days: i64,
+    /// [`Self::is_invalid_date`] by date: the settings it reads are fixed
+    /// once the source is parsed, and tasks overlapping a day ask again.
+    invalid_dates: std::cell::RefCell<rustc_hash::FxHashMap<i64, bool>>,
     pub(super) sections: Vec<String>,
     pub(super) current_section: String,
     pub(super) inclusive_end_dates: bool,
@@ -109,8 +112,8 @@ fn parse_duration(text: &str) -> Option<(f64, &str)> {
     }
 }
 
-impl Db {
-    pub(super) fn new(config: Value, now: i64) -> Self {
+impl<'c> Db<'c> {
+    pub(super) fn new(config: &'c Value, now: i64) -> Self {
         Db {
             config,
             now,
@@ -121,6 +124,7 @@ impl Db {
             includes: vec![],
             excludes: vec![],
             excludes_checked_days: 0,
+            invalid_dates: Default::default(),
             sections: vec![],
             current_section: String::new(),
             inclusive_end_dates: false,
@@ -138,7 +142,7 @@ impl Db {
     }
 
     pub(super) fn sanitize(&self, t: &str) -> Result<String, String> {
-        crate::text::sanitize::sanitize_text(t, &self.config).map(|t| crate::text::sanitize::text_value(&t))
+        crate::text::sanitize::sanitize_text(t, self.config).map(|t| crate::text::sanitize::text_value(&t))
     }
 
     pub(super) fn set_title(&mut self, t: &str) -> Result<(), String> {
@@ -360,6 +364,16 @@ impl Db {
 
     /// `isInvalidDate(date, dateFormat, excludes, includes)`.
     pub(super) fn is_invalid_date(&self, date: i64) -> Result<bool> {
+        if let Some(&invalid) = self.invalid_dates.borrow().get(&date) {
+            return Ok(invalid);
+        }
+        let invalid = self.check_invalid_date(date)?;
+        self.invalid_dates.borrow_mut().insert(date, invalid);
+        Ok(invalid)
+    }
+
+    /// [`Self::is_invalid_date`] computed.
+    fn check_invalid_date(&self, date: i64) -> Result<bool> {
         let formatted = dateformat::format(date, js_trim(&self.date_format))?;
         let date_only = dateformat::format(date, "YYYY-MM-DD")?;
         let has = |list: &[String], s: &str| list.iter().any(|x| x == s);

@@ -116,31 +116,18 @@ pub(super) fn build(cx: &Inputs<'_>, markers: &[(EdgeId, Rect)]) -> BTreeMap<Sco
 /// ending on a group lies inside its ancestors, not inside the group).
 fn open_ends(graph: &MeasuredGraph, h: &Hierarchy) -> BTreeMap<(EdgeId, GroupId), route::Ends> {
     let parent: BTreeMap<GroupId, Option<GroupId>> = graph.semantic.groups.iter().map(|g| (g.id, g.parent)).collect();
+    let node_parent: BTreeMap<NodeId, Option<GroupId>> = graph.semantic.nodes.iter().map(|n| (n.id, n.parent)).collect();
     let open = |g: GroupId| h[h.scope(Some(g))].open;
-    let mut result = BTreeMap::<_, route::Ends>::new();
+    let mut result = BTreeMap::new();
     for edge in &graph.semantic.edges {
-        for (end, source) in [(edge.source, true), (edge.target, false)] {
-            if let Endpoint::Group(id) = end
-                && open(id)
-            {
-                result.entry((edge.id, id)).or_default().docked = true;
-            }
-            let mut current = match end {
-                Endpoint::Node(id) => graph.semantic.nodes.iter().find(|n| n.id == id).unwrap().parent,
-                // An edge to an open group docks on its box from outside.
-                Endpoint::Group(id) => parent[&id],
-            };
-            while let Some(g) = current {
-                if open(g) {
-                    let ends = result.entry((edge.id, g)).or_default();
-                    if source {
-                        ends.source = true;
-                    } else {
-                        ends.target = true;
-                    }
-                }
-                current = parent[&g];
-            }
+        let around = |end| crate::border::around(end, |n| node_parent[&n], |g| parent[&g]);
+        let (source_in, target_in) = (around(edge.source), around(edge.target));
+        let docked = [edge.source, edge.target].into_iter().filter_map(|end| match end {
+            Endpoint::Group(g) => Some(g),
+            Endpoint::Node(_) => None,
+        });
+        for g in source_in.iter().chain(&target_in).copied().chain(docked).filter(|&g| open(g)) {
+            result.insert((edge.id, g), route::Ends::new(g, (edge.source, edge.target), (&source_in, &target_in)));
         }
     }
     result

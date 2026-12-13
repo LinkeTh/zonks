@@ -46,11 +46,12 @@ pub(crate) mod scan {
 }
 
 /// Rejects background colours other than a CSS colour
-/// ([`zonks_html::style_attribute::is_colour`]) and `currentColor`, which
+/// ([`zonks_html::style_attribute::is_colour`]) and those built on
+/// `currentColor` (alone, mixed or as a relative colour's origin), which
 /// has no colour of its own on the canvas.
 pub(crate) fn check_background(color: &str) -> Result<()> {
     ensure!(
-        !color.trim().eq_ignore_ascii_case("currentcolor") && zonks_html::style_attribute::is_colour(color),
+        !color.to_ascii_lowercase().contains("currentcolor") && zonks_html::style_attribute::is_colour(color),
         "unsupported background color {color:?}"
     );
     Ok(())
@@ -64,15 +65,54 @@ fn root_tag(svg: &str) -> Result<std::ops::Range<usize>> {
     Ok(start..end - 1)
 }
 
+/// A renderer's finished SVG: written by the SVG tree, which may have made
+/// [`xml_output`]'s attribute checks while writing it
+/// ([`dom::Dom::document`]), or written as text.
+#[derive(Debug)]
+pub(crate) struct Rendered {
+    svg: String,
+    /// The tree's writer found that [`scan_attributes`] (with the URI
+    /// check) keeps every attribute of `svg` as it is. Only the writer sets
+    /// it; every change to `svg` clears it.
+    checked: bool,
+}
+
+impl Rendered {
+    /// A document written as text: [`xml_output`] checks all of it.
+    pub(crate) fn text(svg: String) -> Self {
+        Self { svg, checked: false }
+    }
+
+    /// The markup, unchecked from here on.
+    #[cfg(test)]
+    pub(crate) fn into_string(self) -> String {
+        self.svg
+    }
+}
+
+impl std::ops::Deref for Rendered {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &self.svg
+    }
+}
+
 /// Some Mermaid renderers omit the literal id `id` from their root.
 /// The native stylesheet needs its matching ID even for that spelling.
-pub(crate) fn restore_scope_id(svg: &mut String) -> Result<()> {
-    let root = root_tag(svg)?;
+pub(crate) fn restore_scope_id(svg: &mut Rendered) -> Result<()> {
+    let root = root_tag(&svg.svg)?;
     // All family writers serialize attributes with double quotes.
-    if !svg[root.clone()].contains(" id=\"") {
-        svg.insert_str(root.start + "<svg".len(), " id=\"id\"");
+    if !svg.svg[root.clone()].contains(" id=\"") {
+        svg.svg.insert_str(root.start + "<svg".len(), " id=\"id\"");
+        svg.checked = false;
     }
     Ok(())
+}
+
+/// Paints `color` behind the diagram: `background-color` appended to the
+/// root `<svg>` style ([`background`]).
+pub(crate) fn paint_background(svg: Rendered, color: &str) -> Result<Rendered> {
+    Ok(Rendered::text(background(&svg.svg, color)?))
 }
 
 /// Paints `color` behind the diagram: `background-color` appended to the
@@ -110,43 +150,63 @@ pub(crate) fn background(svg: &str, color: &str) -> Result<String> {
 /// input had one.
 pub(crate) fn xml_chars(svg: String) -> String {
     let invalid = |c: char| matches!(c, '\0'..='\u{8}' | '\u{b}' | '\u{c}' | '\u{e}'..='\u{1f}' | '\u{fffe}' | '\u{ffff}');
-    // The same test over bytes: the controls are single bytes, U+FFFE and
-    // U+FFFF are `EF BF BE` and `EF BF BF` (`EF` only ever leads a
-    // character).
-    let bytes = svg.as_bytes();
-    let mut from = 0;
-    let found = loop {
-        let Some(at) = scan::find(bytes, from, |w| scan::has_below(w, 0x20) || scan::has(w, 0xEF), |b| b < 0x20 || b == 0xEF) else {
-            break false;
-        };
-        let b = bytes[at];
-        if (b < 0x20 && !matches!(b, b'\t' | b'\n' | b'\r'))
-            || (b == 0xEF && bytes.get(at + 1) == Some(&0xBF) && matches!(bytes.get(at + 2), Some(0xBE | 0xBF)))
-        {
-            break true;
-        }
-        from = at + 1;
-    };
-    if !found {
+    if !has_invalid_xml_chars(&svg) {
         return svg;
     }
     svg.replace(invalid, "\u{fffd}")
 }
 
+/// Whether `svg` holds a character [`xml_chars`] replaces.
+fn has_invalid_xml_chars(svg: &str) -> bool {
+    // The test over bytes: the controls are single bytes, U+FFFE and
+    // U+FFFF are `EF BF BE` and `EF BF BF` (`EF` only ever leads a
+    // character).
+    let bytes = svg.as_bytes();
+    let mut from = 0;
+    loop {
+        let Some(at) = scan::find(bytes, from, |w| scan::has_below(w, 0x20) || scan::has(w, 0xEF), |b| b < 0x20 || b == 0xEF) else {
+            return false;
+        };
+        let b = bytes[at];
+        if (b < 0x20 && !matches!(b, b'\t' | b'\n' | b'\r'))
+            || (b == 0xEF && bytes.get(at + 1) == Some(&0xBF) && matches!(bytes.get(at + 2), Some(0xBE | 0xBF)))
+        {
+            return true;
+        }
+        from = at + 1;
+    }
+}
+
 /// Every engine SVG: [`xml_chars`], then the check that every attribute
-/// name is one XML can hold ([`xml_attribute_names`] drops none). No
-/// producer writes such names: the tree's attribute names are the
+/// name is one XML can hold ([`xml_attribute_names`] drops none), and the
+/// attributes Mermaid's final DOMPurify pass removes for their value
+/// ([`zonks_html::sanitize::uri_check_keeps`]: a user's `stroke:foo:bar`
+/// colour on a marker) dropped, the element kept. No
+/// producer writes names XML cannot hold: the tree's attribute names are the
 /// renderers' own, labels are SVG text laid out from the parsed label (its
 /// HTML attributes stay in the input), and the verbatim markup left (static
 /// definitions, tree-view icons, registered icon bodies) is owned or
 /// validated; a violation is an internal error, not a repair.
-pub(crate) fn xml_output(svg: String) -> anyhow::Result<String> {
+///
+/// A document the tree's writer checked ([`Rendered`]) and [`xml_chars`]
+/// leaves as it is is not scanned again: the writer found that the scan
+/// keeps it as it is.
+pub(crate) fn xml_output(svg: Rendered) -> anyhow::Result<String> {
+    let Rendered { svg, checked } = svg;
+    if checked && !has_invalid_xml_chars(&svg) {
+        debug_assert!(
+            matches!(scan_attributes(&svg, true), (std::borrow::Cow::Borrowed(_), false)),
+            "the tree's writer passed an SVG the scan changes: {svg}"
+        );
+        return Ok(svg);
+    }
     let svg = xml_chars(svg);
-    anyhow::ensure!(
-        matches!(xml_attribute_names(&svg), std::borrow::Cow::Borrowed(_)),
-        "the SVG holds an attribute XML cannot hold (an internal error)"
-    );
-    Ok(svg)
+    let (out, xml_dropped) = scan_attributes(&svg, true);
+    anyhow::ensure!(!xml_dropped, "the SVG holds an attribute XML cannot hold (an internal error)");
+    Ok(match out {
+        std::borrow::Cow::Borrowed(_) => svg,
+        std::borrow::Cow::Owned(out) => out,
+    })
 }
 
 /// The SVG with the attributes XML cannot hold dropped from its start
@@ -160,20 +220,73 @@ pub(crate) fn xml_output(svg: String) -> anyhow::Result<String> {
 /// stays, as an HTML parser keeps it); [`xml_output`] requires that it drops
 /// none. Text, comments and CDATA sections are copied unchanged, and
 /// declarations are only read from attributes.
+#[cfg(test)]
 pub(crate) fn xml_attribute_names(svg: &str) -> std::borrow::Cow<'_, str> {
+    scan_attributes(svg, false).0
+}
+
+/// [`xml_attribute_names`]; `purify`: also without the attributes
+/// DOMPurify's URI check removes (namespace declarations aside). The flag
+/// tells whether an attribute XML cannot hold was dropped.
+fn scan_attributes(svg: &str, purify: bool) -> (std::borrow::Cow<'_, str>, bool) {
     let mut out = String::new();
     let mut copied = 0;
+    let report = scan_tags(svg, &mut vec![], &mut TagScratch::default(), purify, |tag, fixed| {
+        out.push_str(&svg[copied..tag.start]);
+        out.push_str(&fixed);
+        copied = tag.end;
+    });
+    if copied == 0 {
+        return (std::borrow::Cow::Borrowed(svg), report.xml_dropped);
+    }
+    out.push_str(&svg[copied..]);
+    (std::borrow::Cow::Owned(out), report.xml_dropped)
+}
+
+/// An open element and the prefixes it binds (prefix, namespace).
+pub(crate) type Scope<'s> = (&'s str, Vec<(String, String)>);
+
+/// What [`scan_tags`] met besides the tags it fixed.
+pub(crate) struct ScanReport {
+    /// An attribute XML cannot hold was dropped.
+    pub(crate) xml_dropped: bool,
+    /// A tag, comment, CDATA section or processing instruction ran to the
+    /// end of the input without its close.
+    pub(crate) unclosed: bool,
+}
+
+/// [`scan_attributes`]' walk over the tags of `svg`, with `scopes` the
+/// elements open where `svg` starts (innermost last, left as open where it
+/// ends): `fixed` gets each start tag's range in `svg` and the tag without
+/// the attributes the scan drops, for the tags it drops some from.
+pub(crate) fn scan_tags<'s>(
+    svg: &'s str,
+    scopes: &mut Vec<Scope<'s>>,
+    scratch: &mut TagScratch,
+    purify: bool,
+    mut fixed: impl FnMut(std::ops::Range<usize>, String),
+) -> ScanReport {
+    let mut report = ScanReport {
+        xml_dropped: false,
+        unclosed: false,
+    };
     let mut i = 0;
     let bytes = svg.as_bytes();
-    // The open elements with the prefixes they bind, innermost last.
-    let mut scopes: Vec<(&str, Vec<(String, String)>)> = vec![];
-    let mut scratch = TagScratch::default();
     while let Some(lt) = svg[i..].find('<').map(|j| i + j) {
-        if let Some(end) = skip_verbatim(svg, lt) {
+        if let Some((end, closed)) = verbatim(svg, lt) {
+            report.unclosed |= !closed;
             i = end;
             continue;
         }
-        let end = tag_end(bytes, lt);
+        let simple = simple_start_tag(svg, lt, &mut scratch.attributes);
+        let end = match simple {
+            Some(end) => end,
+            None => {
+                let (end, closed) = tag_end_closed(bytes, lt);
+                report.unclosed |= !closed;
+                end
+            }
+        };
         let tag = &svg[lt..end];
         i = end;
         let (closing, name) = tag_name(tag);
@@ -190,53 +303,114 @@ pub(crate) fn xml_attribute_names(svg: &str) -> std::borrow::Cow<'_, str> {
         }
         // HTML void elements (`<br>` from `outerHTML`) have no content.
         let open = !tag.ends_with("/>") && !VOID.contains(&name);
-        let Some((fixed, bindings)) = tag_attribute_names(tag, &scopes, &mut scratch) else {
+        let Some((fix, bindings, xml)) = tag_attribute_names(tag, name, scopes, scratch, simple.is_some(), purify) else {
             // Not a tag this scanner understands: kept, binding nothing.
             if open {
                 scopes.push((name, vec![]));
             }
             continue;
         };
+        report.xml_dropped |= xml;
         if open {
             scopes.push((name, bindings));
         }
-        if let Some(fixed) = fixed {
-            out.push_str(&svg[copied..lt]);
-            out.push_str(&fixed);
-            copied = end;
+        if let Some(fix) = fix {
+            fixed(lt..end, fix);
         }
     }
-    if copied == 0 {
-        return std::borrow::Cow::Borrowed(svg);
-    }
-    out.push_str(&svg[copied..]);
-    std::borrow::Cow::Owned(out)
+    report
 }
 
 const XML_NAMESPACE: &str = "http://www.w3.org/XML/1998/namespace";
 const XMLNS_NAMESPACE: &str = "http://www.w3.org/2000/xmlns/";
 const XLINK_NAMESPACE: &str = "http://www.w3.org/1999/xlink";
 
+/// An attribute of a start tag, as offsets into the tag: from the white
+/// space before it to its end, its name and its value as written.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Attribute {
+    pub(crate) start: usize,
+    pub(crate) end: usize,
+    pub(crate) name: (usize, usize),
+    pub(crate) value: (usize, usize),
+}
+
 /// Buffers [`tag_attribute_names`] reuses from tag to tag.
 #[derive(Default)]
-struct TagScratch<'s> {
-    attributes: Vec<(usize, usize, &'s str, &'s str)>,
+pub(crate) struct TagScratch {
+    pub(crate) attributes: Vec<Attribute>,
     declarations: Vec<bool>,
 }
 
-/// The start tag without the attributes [`xml_attribute_names`] drops
-/// (`None` when it keeps them all) and the prefixes it binds, given the
-/// bindings of its ancestors; `None` for a tag the scanner cannot read.
-#[expect(clippy::type_complexity)]
-fn tag_attribute_names<'s>(
-    tag: &'s str,
-    scopes: &[(&str, Vec<(String, String)>)],
-    scratch: &mut TagScratch<'s>,
-) -> Option<(Option<String>, Vec<(String, String)>)> {
-    let (_, name) = tag_name(tag);
+/// The end of the start tag at `lt` of `svg` when it has the form the
+/// tree's serializer writes, with its attributes in `attributes` as
+/// [`read_attributes`] reads them: an ASCII name of no quotes, then
+/// attributes `name="value"` each after ASCII white space (names of no
+/// quotes, values of no `"`), optional white space, an optional `/`, and
+/// `>`; [`tag_end`] ends such a tag at the same `>`. `None` (and
+/// `attributes` undefined) for any other tag.
+pub(crate) fn simple_start_tag(svg: &str, lt: usize, attributes: &mut Vec<Attribute>) -> Option<usize> {
+    let b = svg.as_bytes();
+    if !b.get(lt + 1).is_some_and(u8::is_ascii_alphabetic) {
+        return None;
+    }
+    let mut j = lt + 2;
+    while j < b.len() && simple_name_byte(b[j]) {
+        j += 1;
+    }
+    attributes.clear();
+    loop {
+        let start = j;
+        while j < b.len() && b[j].is_ascii_whitespace() {
+            j += 1;
+        }
+        match b.get(j)? {
+            b'>' => return Some(j + 1),
+            b'/' => return (b.get(j + 1) == Some(&b'>')).then_some(j + 2),
+            _ if j == start => return None,
+            _ => {}
+        }
+        let name_start = j;
+        while j < b.len() && simple_name_byte(b[j]) {
+            j += 1;
+        }
+        if j == name_start || b.get(j) != Some(&b'=') || b.get(j + 1) != Some(&b'"') {
+            return None;
+        }
+        let close = scan::find(b, j + 2, |w| scan::has(w, b'"'), |c| c == b'"')?;
+        attributes.push(Attribute {
+            start: start - lt,
+            end: close + 1 - lt,
+            name: (name_start - lt, j - lt),
+            value: (j + 2 - lt, close - lt),
+        });
+        j = close + 1;
+    }
+}
+
+/// A byte of an element or attribute name in the form
+/// [`simple_start_tag`] reads.
+fn simple_name_byte(c: u8) -> bool {
+    c.is_ascii() && !c.is_ascii_whitespace() && !matches!(c, b'\x0b' | b'>' | b'/' | b'"' | b'\'' | b'=')
+}
+
+/// Whether `tag`, written as `<tag`, starts a tag [`simple_start_tag`]
+/// reads with this element name.
+pub(crate) fn simple_tag_name(tag: &str) -> bool {
+    tag.as_bytes().first().is_some_and(u8::is_ascii_alphabetic) && tag.bytes().all(simple_name_byte)
+}
+
+/// Whether `name`, written as ` name="…"`, is an attribute
+/// [`simple_start_tag`] reads with this name.
+pub(crate) fn simple_attribute_name(name: &str) -> bool {
+    !name.is_empty() && name.bytes().all(simple_name_byte)
+}
+
+/// The attributes of start tag `tag` (its element name `name`): (start of
+/// the leading white space, end, name, value); `None` for a tag the scanner
+/// cannot read.
+fn read_attributes(tag: &str, name: &str, attributes: &mut Vec<Attribute>) -> Option<()> {
     let body_start = 1 + name.len();
-    // The attributes: (start of the leading white space, end, name, value).
-    let TagScratch { attributes, declarations } = scratch;
     attributes.clear();
     let mut j = body_start;
     let b = tag.as_bytes();
@@ -252,33 +426,62 @@ fn tag_attribute_names<'s>(
         while j < b.len() && !b[j].is_ascii_whitespace() && !matches!(b[j], b'=' | b'>' | b'/') {
             j += 1;
         }
-        let name = &tag[name_start..j];
-        let mut value = "";
+        let name = (name_start, j);
+        let mut value = (j, j);
         if j < b.len() && b[j] == b'=' {
             j += 1;
             if let Some(&q) = b.get(j).filter(|q| matches!(q, b'"' | b'\'')) {
-                let close = tag[j + 1..].find(q as char).map_or(tag.len(), |k| j + 1 + k);
-                value = &tag[j + 1..close];
+                let close = scan::find(b, j + 1, |w| scan::has(w, q), |c| c == q).unwrap_or(tag.len());
+                value = (j + 1, close);
                 j = (close + 1).min(tag.len());
             } else {
                 let value_start = j;
                 while j < b.len() && !b[j].is_ascii_whitespace() && b[j] != b'>' {
                     j += 1;
                 }
-                value = &tag[value_start..j];
+                value = (value_start, j);
             }
         }
-        if name.is_empty() {
+        if name.0 == name.1 {
             // A stray `=`: not an attribute this scanner understands.
             return None;
         }
-        attributes.push((start, j.min(tag.len()), name, value));
+        attributes.push(Attribute {
+            start,
+            end: j.min(tag.len()),
+            name,
+            value,
+        });
     }
+    Some(())
+}
+
+/// The start tag without the attributes [`scan_attributes`] drops
+/// (`None` when it keeps them all), the prefixes it binds, given the
+/// bindings of its ancestors, and whether it dropped one XML cannot hold;
+/// `None` for a tag the scanner cannot read. `element`: the tag's name
+/// ([`tag_name`]); `read`: the scratch already holds the tag's attributes
+/// ([`simple_start_tag`]).
+#[expect(clippy::type_complexity)]
+pub(crate) fn tag_attribute_names(
+    tag: &str,
+    element: &str,
+    scopes: &[Scope<'_>],
+    scratch: &mut TagScratch,
+    read: bool,
+    purify: bool,
+) -> Option<(Option<String>, Vec<(String, String)>, bool)> {
+    let TagScratch { attributes, declarations } = scratch;
+    if !read {
+        read_attributes(tag, element, attributes)?;
+    }
+    let name_value = |a: &Attribute| (&tag[a.name.0..a.name.1], &tag[a.value.0..a.value.1]);
     // The element's own declarations (they apply to all its attributes).
     let mut bindings: Vec<(String, String)> = vec![];
     declarations.clear();
     declarations.resize(attributes.len(), false);
-    for (k, &(_, _, name, value)) in attributes.iter().enumerate() {
+    for (k, a) in attributes.iter().enumerate() {
+        let (name, value) = name_value(a);
         let Some(prefix) = name.strip_prefix("xmlns:") else {
             continue;
         };
@@ -291,7 +494,7 @@ fn tag_attribute_names<'s>(
             && ((prefix == "xml") == (uri == XML_NAMESPACE))
             && !bindings.iter().any(|(p, _)| p == prefix);
         if valid {
-            bindings.push((prefix.to_owned(), uri));
+            bindings.push((prefix.to_owned(), uri.into_owned()));
             declarations[k] = true;
         }
     }
@@ -311,10 +514,12 @@ fn tag_attribute_names<'s>(
     // stack for the usual few attributes, a set beyond.
     let mut seen: [(&str, &str); 16] = [("", ""); 16];
     let mut seen_len = 0;
-    let mut seen_set: std::collections::HashSet<(&str, &str)> = std::collections::HashSet::new();
     let many = attributes.len() > 16;
+    let mut seen_set: Option<std::collections::HashSet<(&str, &str)>> = many.then(std::collections::HashSet::new);
     let mut dropped = vec![];
-    for (k, &(_, _, name, value)) in attributes.iter().enumerate() {
+    let mut xml_dropped = false;
+    for (k, a) in attributes.iter().enumerate() {
+        let (name, value) = name_value(a);
         let expanded = if !xml_name(name) {
             None
         } else if name == "xmlns" {
@@ -323,14 +528,14 @@ fn tag_attribute_names<'s>(
         } else if name.starts_with("xmlns:") {
             declarations[k].then(|| (XMLNS_NAMESPACE, &name[6..]))
         } else {
-            match name.split_once(':') {
+            match name.bytes().position(|c| c == b':').map(|at| (&name[..at], &name[at + 1..])) {
                 None => Some(("", name)),
                 Some((prefix, local)) if nc_name(prefix) && nc_name(local) => resolve(prefix).map(|uri| (uri, local)),
                 Some(_) => None,
             }
         };
         let new = expanded.is_some_and(|e| {
-            if many {
+            if let Some(seen_set) = &mut seen_set {
                 seen_set.insert(e)
             } else if seen[..seen_len].contains(&e) {
                 false
@@ -341,28 +546,53 @@ fn tag_attribute_names<'s>(
             }
         });
         if !new {
+            xml_dropped = true;
+            dropped.push(k);
+        } else if purify && !declarations[k] && name != "xmlns" && !purify_keeps(element, name, value) {
             dropped.push(k);
         }
     }
     if dropped.is_empty() {
-        return Some((None, bindings));
+        return Some((None, bindings, false));
     }
     let mut out = String::with_capacity(tag.len());
     let mut at = 0;
     for k in dropped {
-        let (start, end, _, _) = attributes[k];
+        let Attribute { start, end, .. } = attributes[k];
         out.push_str(&tag[at..start]);
         at = end;
     }
     out.push_str(&tag[at..]);
-    Some((Some(out), bindings))
+    Some((Some(out), bindings, xml_dropped))
+}
+
+/// [`zonks_html::sanitize::uri_check_keeps`] of an attribute as written
+/// (references decoded first); a value that starts with an ASCII character
+/// other than a letter, white space or `&` passes without the check, and so
+/// does every value of a name the check skips.
+fn purify_keeps(element: &str, name: &str, value: &str) -> bool {
+    let bytes = value.as_bytes();
+    let fast = match bytes.first() {
+        None => true,
+        Some(&b) if b.is_ascii() && !b.is_ascii_alphabetic() && b > b' ' && b != b'&' => true,
+        // A run of letters, `+`, `.` and `-` (ASCII white space between
+        // them is `ATTR_WHITESPACE`, which the check removes) up to the end
+        // or to an ASCII character other than `:` or `&` (no reference can
+        // change the run): `allowed_uri` matches, as the check would.
+        Some(&b) if b.is_ascii_alphabetic() => bytes
+            .iter()
+            .find(|&&c| !(c.is_ascii_alphabetic() || matches!(c, b'+' | b'.' | b'-') || c <= b' '))
+            .is_none_or(|&c| c.is_ascii() && !matches!(c, b':' | b'&')),
+        Some(_) => false,
+    };
+    fast || zonks_html::sanitize::uri_check_skips(name) || zonks_html::sanitize::uri_check_keeps(element, name, &xml_unescape(value))
 }
 
 /// An attribute value's characters: XML's predefined entities and
 /// character references decoded (anything else is kept as written).
-fn xml_unescape(value: &str) -> String {
+fn xml_unescape(value: &str) -> std::borrow::Cow<'_, str> {
     if !value.contains('&') {
-        return value.to_owned();
+        return std::borrow::Cow::Borrowed(value);
     }
     let mut out = String::with_capacity(value.len());
     let mut rest = value;
@@ -398,7 +628,7 @@ fn xml_unescape(value: &str) -> String {
         }
     }
     out.push_str(rest);
-    out
+    std::borrow::Cow::Owned(out)
 }
 
 /// Namespaces in XML 1.0 `NCName`: a `Name` without colons. Both parts of a
@@ -436,7 +666,7 @@ fn xml_name(name: &str) -> bool {
 /// `&#13;`), as `XMLSerializer` writes them and XML parsers keep them (a
 /// literal one normalizes to a space). Text, comments and CDATA sections
 /// are copied unchanged. The tree's serializer writes its own attributes so
-/// ([`dom::Dom::serialize`]); this is for markup it cannot see into (its
+/// ([`dom::Dom::document`]); this is for markup it cannot see into (its
 /// verbatim fragments) and the renderers that write their document as
 /// text.
 pub(crate) fn attribute_whitespace(s: &str) -> std::borrow::Cow<'_, str> {
@@ -484,7 +714,7 @@ pub(crate) fn attribute_whitespace(s: &str) -> std::borrow::Cow<'_, str> {
 }
 
 /// HTML void elements: `outerHTML` writes them without a closing slash.
-const VOID: &[&str] = &[
+pub(crate) const VOID: &[&str] = &[
     "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr",
 ];
 
@@ -492,22 +722,43 @@ const VOID: &[&str] = &[
 /// starting at `at` in `s`: after its close, or the end of the input;
 /// `None` when none starts there.
 fn skip_verbatim(s: &str, at: usize) -> Option<usize> {
+    verbatim(s, at).map(|(end, _)| end)
+}
+
+/// [`skip_verbatim`], and whether its close was found.
+fn verbatim(s: &str, at: usize) -> Option<(usize, bool)> {
     let rest = &s[at..];
     let (open, close) = [("<![CDATA[", "]]>"), ("<!--", "-->"), ("<?", "?>")]
         .into_iter()
         .find(|(open, _)| rest.starts_with(open))?;
-    Some(rest[open.len()..].find(close).map_or(s.len(), |j| at + open.len() + j + close.len()))
+    Some(
+        rest[open.len()..]
+            .find(close)
+            .map_or((s.len(), false), |j| (at + open.len() + j + close.len(), true)),
+    )
 }
 
 /// The end of the tag starting at `i`: after its `>` (skipping quoted
 /// attribute values), or the end of the input.
 fn tag_end(bytes: &[u8], i: usize) -> usize {
-    tag_end_spans(bytes, i, |_| {})
+    tag_end_closed(bytes, i).0
+}
+
+/// [`tag_end`], and whether the tag's `>` was found.
+fn tag_end_closed(bytes: &[u8], i: usize) -> (usize, bool) {
+    let mut closed = false;
+    let end = tag_end_spans_inner(bytes, i, |_| {}, &mut closed);
+    (end, closed)
 }
 
 /// [`tag_end`], passing `unquoted` each span of the tag outside its quoted
 /// values (quotes, `<` and `>` left out).
-fn tag_end_spans(bytes: &[u8], i: usize, mut unquoted: impl FnMut(std::ops::Range<usize>)) -> usize {
+fn tag_end_spans(bytes: &[u8], i: usize, unquoted: impl FnMut(std::ops::Range<usize>)) -> usize {
+    tag_end_spans_inner(bytes, i, unquoted, &mut false)
+}
+
+/// [`tag_end_spans`]; `closed`: set when the tag's `>` was found.
+fn tag_end_spans_inner(bytes: &[u8], i: usize, mut unquoted: impl FnMut(std::ops::Range<usize>), closed: &mut bool) -> usize {
     let mut j = i + 1;
     loop {
         let found = scan::find(
@@ -523,6 +774,7 @@ fn tag_end_spans(bytes: &[u8], i: usize, mut unquoted: impl FnMut(std::ops::Rang
         unquoted(j..at);
         let q = bytes[at];
         if q == b'>' {
+            *closed = true;
             return at + 1;
         }
         // Up to the closing quote.
@@ -540,7 +792,14 @@ fn tag_name(tag: &str) -> (bool, &str) {
         Some(t) => (true, t),
         None => (false, t),
     };
-    let len = t.find(|c: char| c.is_whitespace() || c == '>' || c == '/').unwrap_or(t.len());
+    // ASCII bytes end the name or not by themselves (`char::is_whitespace`
+    // holds for `\t` to `\r` and the space); from the first other byte on,
+    // characters decide.
+    let len = match t.bytes().position(|b| !b.is_ascii() || matches!(b, b'\t'..=b'\r' | b' ' | b'>' | b'/')) {
+        Some(at) if !t.as_bytes()[at].is_ascii() => at + t[at..].find(|c: char| c.is_whitespace() || c == '>' || c == '/').unwrap_or(t.len() - at),
+        Some(at) => at,
+        None => t.len(),
+    };
     (closing, &t[..len])
 }
 

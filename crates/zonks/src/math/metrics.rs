@@ -4,7 +4,7 @@
 //! Math text is set in the generic `serif` family (Liberation Serif in the
 //! bundled set). A character its face lacks takes the supplied face that
 //! covers it ([`FontBook::fallback_face`]); one no supplied face covers
-//! fails explicitly, naming the character. Identifiers (`mi`) use the
+//! draws as the serif face's missing glyph, with a `missing-glyph` warning. Identifiers (`mi`) use the
 //! Mathematical Alphanumeric italic letter when the serif face covers it,
 //! else the letter in the italic face of the serif family, else the
 //! Mathematical Alphanumeric letter of a supplied face that covers it.
@@ -67,12 +67,17 @@ impl<'a> MathFonts<'a> {
         if self.covers(self.upright, ch)? {
             return Ok(self.upright);
         }
-        self.book.fallback_face(ch, 400, false)?.with_context(|| {
-            format!(
-                "no supplied font has the math glyph {ch:?} (U+{:04X}); supply a font that covers it (e.g. DejaVu Sans or Noto Sans Math)",
-                ch as u32
-            )
-        })
+        Ok(self.book.fallback_face(ch, 400, false)?.unwrap_or_else(|| {
+            // The serif face's missing glyph, as text labels draw it.
+            crate::engine::warn(
+                crate::engine::WarningKind::MissingGlyph,
+                format!(
+                    "no supplied font has the math glyph {ch:?} (U+{:04X}); it is drawn as the missing glyph (a font that covers it: e.g. DejaVu Sans or Noto Sans Math)",
+                    ch as u32
+                ),
+            );
+            self.upright
+        }))
     }
 
     /// The family, weight and style a face is drawn with.
@@ -86,8 +91,11 @@ impl<'a> MathFonts<'a> {
         Ok((family, info.weight.0, info.style != fontdb::Style::Normal))
     }
 
+    /// A positive size of at most 128 px. Scripts and nested fractions shrink
+    /// by 0.71 per level without a minimum, as MathML Core's `font-size:
+    /// math` (Chromium) does, so deep ones go below 1 px.
     fn checked_size(size: f64) -> Result<f64> {
-        ensure!(size.is_finite() && (1.0..=128.0).contains(&size), "bounded math font size required");
+        ensure!(size.is_finite() && size > 0.0 && size <= 128.0, "bounded math font size required");
         Ok(size)
     }
 
@@ -167,7 +175,7 @@ impl<'a> MathFonts<'a> {
             }
             let id = self.face(ch)?;
             let face = self.book.face(id).context("invalid font data")?;
-            let glyph = face.glyph_index(ch).context("missing math ink glyph")?;
+            let glyph = face.glyph_index(ch).unwrap_or(harfrust::GlyphId::NOTDEF);
             let mut bounds = ControlBoundsSink::new();
             if let Some(outline) = face.font.outline_glyphs().get(glyph)
                 && outline.draw(&DrawOptions::default(), DrawMemory::Scratch, &mut bounds).is_ok()

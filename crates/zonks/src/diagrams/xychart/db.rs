@@ -51,8 +51,8 @@ pub(crate) struct Plot {
 }
 
 #[derive(Debug)]
-pub(crate) struct XyDb {
-    config: Value,
+pub(crate) struct XyDb<'c> {
+    config: &'c Value,
     pub(crate) horizontal: bool,
     pub(crate) x_axis: Axis,
     pub(crate) y_axis: Axis,
@@ -65,9 +65,9 @@ pub(crate) struct XyDb {
     has_set_y_axis: bool,
 }
 
-impl XyDb {
+impl<'c> XyDb<'c> {
     /// `clear()` with the configuration's orientation and palette.
-    pub(crate) fn new(config: Value, horizontal: bool, palette: &str) -> Self {
+    pub(crate) fn new(config: &'c Value, horizontal: bool, palette: &str) -> Self {
         Self {
             config,
             horizontal,
@@ -91,7 +91,7 @@ impl XyDb {
     }
 
     fn sanitize(&self, text: &str) -> Result<String, String> {
-        sanitize_text(text, &self.config)
+        sanitize_text(text, self.config)
     }
 
     /// `textSanitizer(text)`: trimmed, then sanitized.

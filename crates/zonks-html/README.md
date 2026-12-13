@@ -16,8 +16,8 @@ It owns:
   html5ever tree is walked iteratively (at most 32 levels deep). Resources are bounded before and during parsing: at
   most 8 MiB of markup and 2048 tags (gate), and tree construction (fed per tag) stops at 8192 nodes, since misnested
   formatting elements are reconstructed in every later paragraph. Global attributes `title`, `class`/`id` (identifiers),
-  `style` (per-property allowlist, no `url()`/`expression()`/strings/`var()`/blocks; `rgb`/`rgba`/`hsl`/`hsla` arguments
-  checked against their grammar), `dir`, `lang`, `data-*`, `aria-*`; `a href` and `img src` through
+  `style` (per-property allowlist, no `url()`/`expression()`/strings/`var()`/blocks; colour functions
+  checked against the CSS Color 4/5 grammar of `is_colour`), `dir`, `lang`, `data-*`, `aria-*`; `a href` and `img src` through
   `sanitize::checked_link` (refused links removed; a raster `data:image/…` `img src` (an allowlist of raster types, no
   SVG) is kept as DOMPurify keeps `data:` URIs on images, with its value checks only), `a target`, `img
   alt/width/height`. Presentational attributes (`hidden`, `align`, `width`, …) fail; other attributes (event handlers,

@@ -35,7 +35,9 @@ fn independent_mathml_token_metrics() {
     assert!(fonts.token("mo", "+", false, 14.0).is_err());
     assert!(fonts.token("mi", "", false, 14.0).is_err());
     assert!(fonts.token("mi", "x", false, f64::NAN).is_err());
-    assert!(fonts.token("mi", "\u{10ffff}", false, 14.0).is_err());
+    // No supplied face covers it: the serif face's missing glyph.
+    let missing = fonts.token("mi", "\u{10ffff}", false, 14.0).unwrap();
+    assert!(missing.width > 0.0 && missing.runs[0].face == fonts.upright, "{missing:?}");
     let rest = crate::text::fonts::FaceSet::new(&bytes[1..]).unwrap();
     assert!(MathFonts::new(&crate::text::fonts::FontBook::new(&rest, None)).is_err());
 }

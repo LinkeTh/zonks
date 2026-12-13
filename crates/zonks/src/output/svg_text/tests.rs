@@ -156,7 +156,11 @@ fn label_paint_values_stay_plain() {
     assert_eq!(css_color("rgba(1 2 3 / 50%)").unwrap(), "rgba(1 2 3 / 50%)");
     assert_eq!(css_color("hsl(120deg, 50%, 25%)").unwrap(), "hsl(120deg, 50%, 25%)");
     assert_eq!(css_color("Tomato").unwrap(), "Tomato");
+    assert_eq!(css_color("oklch(60% 0.1 120 / none)").unwrap(), "oklch(60% 0.1 120 / none)");
+    assert_eq!(css_color("color-mix(in lch, red 40%, blue)").unwrap(), "color-mix(in lch, red 40%, blue)");
     for bad in [
+        // Valid, but above 64 bytes.
+        "color-mix(in srgb, rgb(from red r g b / alpha), color(srgb 1 1 1 / 1))",
         "url(#x)",
         "red; fill: blue",
         "\"x\"",
@@ -353,8 +357,8 @@ fn math_labels_are_positioned_glyphs_and_rules() {
         1,
         "{svg}"
     );
-    // Glyphs no supplied font has fail; the `noto` feature's Noto Sans Math
-    // covers them.
+    // Glyphs no supplied font has draw as the missing glyph, with a warning;
+    // the `noto` feature's Noto Sans Math covers them.
     let source = "flowchart LR\n  A[\"$$x \\in A$$\"]\n";
     if cfg!(feature = "noto") {
         let svg = render(source, serde_json::json!({}));
@@ -369,8 +373,14 @@ fn math_labels_are_positioned_glyphs_and_rules() {
         let x = doc.descendants().find(|n| n.has_tag_name("text") && n.text() == Some("x")).unwrap();
         assert!(x.attribute("style").unwrap().contains("\"Liberation Serif\""));
     } else {
-        let e = render_err(source);
-        assert!(e.contains("no supplied font has the math glyph"), "{e}");
+        let (svg, warnings) = crate::Options::default().render_with_warnings(source);
+        assert!(svg.unwrap().contains("\u{2208}"));
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.kind == crate::WarningKind::MissingGlyph && w.message.contains("U+2208")),
+            "{warnings:?}"
+        );
     }
 }
 

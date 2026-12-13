@@ -1,7 +1,7 @@
 //! Participant boxes, activations and loops (`drawBox`, `drawActivation`,
 //! `drawLoop`).
 use super::{Draw, LoopModel, Rect, TextData, palette_color};
-use crate::output::dom::{Dom, NodeId};
+use crate::output::dom::{Dom, NodeId, num};
 use crate::output::svg_text::TextLabel;
 use anyhow::{Result, bail, ensure};
 
@@ -74,31 +74,34 @@ impl Draw<'_> {
             bail!("sequence blocks without content are not implemented");
         };
         let sy = l.starty;
-        let line = |d: &mut Dom, x1: f64, y1: f64, x2: f64, y2: f64| -> NodeId {
+        // Each corner coordinate is written four times: format it once.
+        let [left, right, top, bottom] = [sx, ex, sy, ey].map(num);
+        let line = |d: &mut Dom, x1: &str, y1: &str, x2: &str, y2: &str| -> NodeId {
             let n = d.append(g, "line");
-            d.attr_num(n, "x1", x1);
-            d.attr_num(n, "y1", y1);
-            d.attr_num(n, "x2", x2);
-            d.attr_num(n, "y2", y2);
+            d.attr(n, "x1", x1);
+            d.attr(n, "y1", y1);
+            d.attr(n, "x2", x2);
+            d.attr(n, "y2", y2);
             d.attr(n, "class", "loopLine");
             n
         };
-        line(&mut self.dom, sx, sy, ex, sy);
-        line(&mut self.dom, ex, sy, ex, ey);
-        line(&mut self.dom, sx, ey, ex, ey);
-        line(&mut self.dom, sx, sy, sx, ey);
+        line(&mut self.dom, &left, &top, &right, &top);
+        line(&mut self.dom, &right, &top, &right, &bottom);
+        line(&mut self.dom, &left, &bottom, &right, &bottom);
+        line(&mut self.dom, &left, &top, &left, &bottom);
         if let Some(sections) = &l.sections {
             for s in sections {
-                let n = line(&mut self.dom, sx, s.y, ex, s.y);
+                let y = num(s.y);
+                let n = line(&mut self.dom, &left, &y, &right, &y);
                 self.dom.style(n, "stroke-dasharray", Some("3, 3"))?;
             }
         }
-        let font = c.message_font.clone();
+        let font = &c.message_font;
         let mut txt = TextData {
             text: label.to_owned(),
             x: sx,
             y: sy,
-            font: Some(font.clone()),
+            font: Some(font),
             anchor: Some("middle".into()),
             valign: Some("middle".into()),
             tspan: false,
@@ -121,7 +124,7 @@ impl Draw<'_> {
             valign: Some("middle".into()),
             text_margin: c.box_text_margin,
             class: Some("loopText".into()),
-            font: Some(font.clone()),
+            font: Some(font),
             tspan: true,
             ..TextData::default()
         };

@@ -3,11 +3,11 @@ use super::super::{Db, parse_db};
 /// 2024-01-01T00:00:00Z.
 const NOW: i64 = 1_704_067_200_000;
 
-fn db(source: &str) -> anyhow::Result<Db> {
+fn db(source: &str) -> anyhow::Result<Db<'static>> {
     let cfg = crate::config::Resolved::render(&crate::config::ConfigState::new(), source)
         .map_err(anyhow::Error::msg)?
         .config;
-    parse_db(source, &cfg, NOW)
+    parse_db(source, Box::leak(Box::new(cfg)), NOW)
 }
 
 #[test]

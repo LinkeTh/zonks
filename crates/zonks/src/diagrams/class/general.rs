@@ -14,7 +14,7 @@ pub(crate) fn render(
     config: &RenderConfig,
     fonts: &crate::fonts::RenderFonts,
     icons: &crate::engine::IconPacks,
-) -> Result<String> {
+) -> Result<crate::output::Rendered> {
     let cfg = &config.resolved.config;
     let (src, settings) = general::source(config, source, id, &["classDiagram"], "general class")?;
     let (code, text) = (&src.code, src.text());

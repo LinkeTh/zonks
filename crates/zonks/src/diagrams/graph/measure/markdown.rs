@@ -2,7 +2,6 @@
 //! line-break tags, entities and icon substitution.
 use crate::text::measure::TextStyle;
 use anyhow::{Result, ensure};
-use serde_json::Value;
 
 /// `decodeEntities`: reverts `encodeEntities`' placeholders.
 pub(crate) fn decode_entities(text: &str) -> String {
@@ -307,10 +306,10 @@ pub(super) fn non_markdown_to_html(text: &str) -> String {
 /// `markdownToHTML(markdown, config)`: the markdown tokens with Mermaid's
 /// output (text with `\n *` as `<br/>` and, without `markdownAutoWrap`,
 /// spaces as `&nbsp;`; strong, em and paragraph elements; HTML and escapes
-/// as their text; any other token as its source text).
-pub(super) fn markdown_to_html(text: &str, config: &Value) -> Result<String> {
+/// as their text; any other token as its source text). `auto_wrap` is
+/// `markdownAutoWrap` ([`super::Measure::markdown_auto_wrap`]).
+pub(super) fn markdown_to_html(text: &str, auto_wrap: bool) -> Result<String> {
     use crate::text::markdown::{self, Block, Inline};
-    let auto_wrap = config.get("markdownAutoWrap") != Some(&Value::Bool(false));
     fn output(node: &Inline, auto_wrap: bool) -> String {
         let children = |tag: &str, nodes: &[Inline]| {
             let inner: String = nodes.iter().map(|t| output(t, auto_wrap)).collect();

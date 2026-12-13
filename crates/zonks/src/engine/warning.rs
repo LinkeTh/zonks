@@ -44,6 +44,10 @@ pub enum WarningKind {
     /// negative size or spacing); the message says whether it is clamped
     /// or used as given, as Mermaid uses it.
     OutOfRangeSetting,
+    /// A character no supplied font covers (without the `noto` feature:
+    /// emoji, CJK, many symbols, math glyphs), measured as the primary
+    /// face's missing glyph; the SVG keeps the character.
+    MissingGlyph,
 }
 
 impl WarningKind {
@@ -51,7 +55,7 @@ impl WarningKind {
     /// `unsupported-markup`, `unsupported-style`, `collapsed-white-space`,
     /// `ignored-title`, `unknown-key`,
     /// `unknown-target`, `extra-entry`, `non-text-value`,
-    /// `out-of-range-setting`).
+    /// `out-of-range-setting`, `missing-glyph`).
     pub fn as_str(self) -> &'static str {
         match self {
             WarningKind::InvalidSetting => "invalid-setting",
@@ -65,6 +69,7 @@ impl WarningKind {
             WarningKind::ExtraEntry => "extra-entry",
             WarningKind::NonTextValue => "non-text-value",
             WarningKind::OutOfRangeSetting => "out-of-range-setting",
+            WarningKind::MissingGlyph => "missing-glyph",
         }
     }
 }

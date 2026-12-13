@@ -63,6 +63,28 @@ fn unsupported_class_styles_fail_explicitly() {
 }
 
 #[test]
+fn class_colours_are_css_colours() {
+    let styles = [
+        "fill:rgb(1 2 3 / 50%)",
+        "stroke:oklch(0.5 0.1 20)",
+        "color:hsl(from red h s 20%)",
+        "border:1px  solid color-mix(in srgb, red, #00f 20%)",
+    ]
+    .map(String::from);
+    assert_eq!(
+        declaration_block(&styles).unwrap(),
+        "fill:rgb(1 2 3 / 50%)!important;stroke:oklch(0.5 0.1 20)!important;color:hsl(from red h s 20%)!important;\
+         border:1px  solid color-mix(in srgb, red, #00f 20%)!important;"
+    );
+    assert_eq!(serialize_inline_style("fill: lab(50% 1 2)").unwrap(), "fill: lab(50% 1 2);");
+    for styles in ["fill:rgb(1 2 / 3)", "fill:red/**/", "stroke:color(srgb 1 2)", "border:1px solid"] {
+        assert!(declaration_block(&[styles.to_string()]).is_err(), "{styles:?}");
+    }
+    assert_eq!(css_color(" hwb(1 2% 3%) ").as_deref(), Some("hwb(1 2% 3%)"));
+    assert_eq!(css_color("rgb(1 2 3 4)"), None);
+}
+
+#[test]
 fn semicolons_end_the_important_declaration() {
     let styles = ["fill:red".to_string(), "stroke:#FFD600;".into()];
     assert_eq!(declaration_block(&styles).unwrap(), "fill:red!important;stroke:#FFD600;");

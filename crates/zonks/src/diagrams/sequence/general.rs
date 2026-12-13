@@ -10,7 +10,7 @@ use crate::output::dom::Dom;
 use anyhow::{Context, Result, ensure};
 
 /// The SVG for `source` rendered as `id`.
-pub(crate) fn render(source: &str, id: &str, config: &RenderConfig, fonts: &crate::fonts::RenderFonts) -> Result<String> {
+pub(crate) fn render(source: &str, id: &str, config: &RenderConfig, fonts: &crate::fonts::RenderFonts) -> Result<crate::output::Rendered> {
     let cfg = &config.resolved.config;
     let code = config.code_for(source)?;
     let text = crate::config::render_text(&code.cleaned, cfg).map_err(anyhow::Error::msg)?;
@@ -33,7 +33,7 @@ pub(crate) fn parse_db_with(code: &crate::config::Preprocessed, cfg: &std::sync:
 }
 
 /// `source`: the normalized source, to place warnings.
-fn draw(mut db: SequenceDb, id: &str, config: &RenderConfig, fonts: &crate::fonts::RenderFonts, source: &str) -> Result<String> {
+fn draw(mut db: SequenceDb, id: &str, config: &RenderConfig, fonts: &crate::fonts::RenderFonts, source: &str) -> Result<crate::output::Rendered> {
     let cfg = &config.resolved.config;
     let conf = Conf::new(cfg)?;
     let book = fonts.book()?;
@@ -54,7 +54,7 @@ fn draw(mut db: SequenceDb, id: &str, config: &RenderConfig, fonts: &crate::font
         dom,
         conf: &conf,
         book,
-        dims_memo: Default::default(),
+        font_memo: Default::default(),
         math_memo: Default::default(),
         id: id.to_owned(),
         actor_cnt: -1,

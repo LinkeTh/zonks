@@ -123,7 +123,12 @@ fn confusion(cx: f64, cy: f64, rx: f64, ry: f64) -> String {
     .join(" ")
 }
 
-pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfig, fonts: &crate::fonts::RenderFonts) -> Result<String> {
+pub(crate) fn render(
+    source: &str,
+    id: &str,
+    config: &crate::config::RenderConfig,
+    fonts: &crate::fonts::RenderFonts,
+) -> Result<crate::output::Rendered> {
     let cfg = &config.resolved.config;
     let db = parser::parse_db_with(&*config.code_for(source)?, cfg)?;
     let common = db.common;
@@ -183,8 +188,8 @@ pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfi
     let text = |dom: &mut Dom, parent, class: &str, x: f64, y: f64, value: &str| {
         let t = dom.append(parent, "text");
         dom.attr(t, "class", class);
-        dom.attr(t, "x", num(x));
-        dom.attr(t, "y", num(y));
+        dom.attr_num(t, "x", x);
+        dom.attr_num(t, "y", y);
         dom.attr(t, "text-anchor", "middle");
         dom.attr(t, "dominant-baseline", "middle");
         dom.text(t, value);
@@ -287,8 +292,8 @@ pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfi
         }
         let t = dom.append(item, "text");
         dom.attr(t, "class", "cynefinItemText");
-        dom.attr(t, "x", num(badge_width / 2.0));
-        dom.attr(t, "y", num(ITEM_HEIGHT / 2.0));
+        dom.attr_num(t, "x", badge_width / 2.0);
+        dom.attr_num(t, "y", ITEM_HEIGHT / 2.0);
         dom.attr(t, "text-anchor", "middle");
         dom.attr(t, "dominant-baseline", "central");
         dom.text(t, label);
@@ -371,8 +376,8 @@ pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfi
             if let Some(label) = label {
                 let t = dom.append(arrows, "text");
                 dom.attr(t, "class", "cynefinArrowLabel");
-                dom.attr(t, "x", num(cpx));
-                dom.attr(t, "y", num(cpy - 6.0));
+                dom.attr_num(t, "x", cpx);
+                dom.attr_num(t, "y", cpy - 6.0);
                 dom.attr(t, "text-anchor", "middle");
                 dom.attr(t, "dominant-baseline", "auto");
                 dom.text(t, label);

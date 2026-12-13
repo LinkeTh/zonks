@@ -1,11 +1,11 @@
 use super::super::db::{Axis, XyDb};
 use super::super::parse_db_with;
 
-fn db(source: &str) -> anyhow::Result<XyDb> {
+fn db(source: &str) -> anyhow::Result<XyDb<'static>> {
     let cfg = crate::config::Resolved::render(&crate::config::ConfigState::new(), source)
         .map_err(anyhow::Error::msg)?
         .config;
-    crate::parse::from_source(parse_db_with, source, &cfg)
+    crate::parse::from_source(parse_db_with, source, Box::leak(Box::new(cfg)))
 }
 
 #[test]

@@ -2,8 +2,8 @@ use super::super::db::BlockDb;
 use super::super::parse_db;
 use serde_json::json;
 
-fn db(source: &str) -> anyhow::Result<BlockDb> {
-    parse_db(source, &json!({}))
+fn db(source: &str) -> anyhow::Result<BlockDb<'static>> {
+    parse_db(source, Box::leak(Box::new(json!({}))))
 }
 
 #[test]

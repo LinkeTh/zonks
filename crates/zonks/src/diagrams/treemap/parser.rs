@@ -176,6 +176,14 @@ pub(crate) fn parse(input: &str) -> Result<Ast, ParseFailure> {
             });
             continue;
         }
+        // `classDef` without a `CLASS_DEF` name (one character, say) lexes
+        // as an `ID2`, which no row starts with: Mermaid fails there too.
+        if let Some(t) = p.tokens.get(p.i).filter(|t| t.kind == Kind::Id && t.text == "classDef") {
+            return Err(crate::parse::failure_at(
+                t.at,
+                "treemap classDef names need at least two characters (`[a-zA-Z_][a-zA-Z0-9_]+`)",
+            ));
+        }
         let name = crate::text::sanitize::text_value(&unquote(p.expect(Kind::String, "a quoted name or `classDef`")?.text));
         // `Leaf` when a separator follows (after optional blanks).
         let blank = usize::from(p.is(Kind::Indentation));

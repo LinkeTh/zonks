@@ -198,7 +198,9 @@ pub(crate) struct SequenceDb {
     pub(crate) boxes: Vec<SeqBox>,
     pub(crate) messages: Vec<Message>,
     pub(crate) notes: Vec<Note>,
-    wrap_enabled: Option<bool>,
+    /// `autoWrap()`: `wrap` when set, else `sequence.wrap` (the
+    /// configuration does not change while the diagram is parsed).
+    auto_wrap: bool,
     current_box: Option<usize>,
     last_created: Option<String>,
     last_destroyed: Option<String>,
@@ -211,6 +213,7 @@ impl SequenceDb {
     pub(crate) fn new(config: std::sync::Arc<Value>) -> Self {
         // `this.setWrap(getConfig().wrap)`.
         let wrap_enabled = config.get("wrap").filter(|v| !v.is_null()).map(crate::config::js::truthy);
+        let auto_wrap = wrap_enabled.unwrap_or_else(|| crate::config::js::truthy_opt(config.pointer("/sequence/wrap")));
         Self {
             config,
             prev_actor: None,
@@ -220,7 +223,7 @@ impl SequenceDb {
             boxes: vec![],
             messages: vec![],
             notes: vec![],
-            wrap_enabled,
+            auto_wrap,
             current_box: None,
             last_created: None,
             last_destroyed: None,
@@ -263,10 +266,7 @@ impl SequenceDb {
 
     /// `autoWrap()`: `setWrap`'s value, else `sequence.wrap ?? false`.
     pub(crate) fn auto_wrap(&self) -> bool {
-        if let Some(w) = self.wrap_enabled {
-            return w;
-        }
-        crate::config::js::truthy_opt(self.config.pointer("/sequence/wrap"))
+        self.auto_wrap
     }
 
     pub(crate) fn actor(&self, id: &str) -> Option<&Actor> {

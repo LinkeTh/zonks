@@ -25,7 +25,8 @@ pub(crate) struct End {
 
 /// Scene lookups keyed by identity, built once instead of scanning vectors.
 pub(crate) struct SceneIndex {
-    pub items: BTreeMap<Endpoint, Item>,
+    /// Looked up only, never iterated: hashed.
+    pub items: rustc_hash::FxHashMap<Endpoint, Item>,
     pub portals: BTreeMap<PortalId, PortalPlacement>,
 }
 #[derive(Clone, Copy, Debug)]
@@ -37,7 +38,8 @@ pub(crate) struct Item {
 }
 impl SceneIndex {
     pub fn new(scene: &LayoutScene) -> Self {
-        let mut items = BTreeMap::new();
+        let mut items = rustc_hash::FxHashMap::default();
+        items.reserve(scene.nodes.len() + scene.groups.len());
         for n in &scene.nodes {
             items.insert(
                 Endpoint::Node(n.id),
@@ -95,7 +97,10 @@ impl<'a> EdgeFacts<'a> {
 /// aligned (`ScopeGeometry::port_order`).
 pub(crate) type PortOrders = BTreeMap<(ScopeId, Endpoint, Side), Vec<(EdgeId, bool)>>;
 pub(crate) struct Docks {
-    ends: BTreeMap<(EdgeId, ScopeId, bool), End>,
+    /// Every end by key, in key order (`in_scope`).
+    ends: Vec<((EdgeId, ScopeId, bool), End)>,
+    /// Where each key's end is in `ends`: routing looks ends up throughout.
+    at: rustc_hash::FxHashMap<(EdgeId, ScopeId, bool), usize>,
 }
 impl Docks {
     /// Attach every visible segment end. Ends on unplaced portals are omitted,
@@ -254,10 +259,13 @@ impl Docks {
         // `node_spacing` (a flat edge).
         meet_facing_stubs(&mut ends, c);
         part_facing_stubs(&mut ends, c);
-        Self { ends }
+        let ends: Vec<_> = ends.into_iter().collect();
+        let at = ends.iter().enumerate().map(|(i, &(key, _))| (key, i)).collect();
+        Self { ends, at }
     }
     pub fn get(&self, segment: &ScopeSegment, source: bool) -> Option<&End> {
-        self.ends.get(&(segment.edge, segment.scope, source))
+        let &i = self.at.get(&(segment.edge, segment.scope, source))?;
+        Some(&self.ends[i].1)
     }
     pub fn dock(&self, segment: &ScopeSegment, source: bool) -> Dock {
         self.get(segment, source).expect("visible segment end is docked").dock

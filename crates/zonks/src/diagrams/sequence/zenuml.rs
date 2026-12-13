@@ -6,14 +6,17 @@
 //! ```text
 //! document: "zenuml" (statement ";"?)*
 //! statement: "title" restOfLine                                     (a text required)
-//!          | annotator? ID ("as" (ID | STRING))?              (alone on its line, outside blocks)
-//!          | "@return"? ID "->" ID (":" restOfLine)?
-//!          | (ID "=")? call block? | (ID "=")? "new" ID args? block?
+//!          | annotator? name ("as" (ID | STRING))?            (alone on its line, outside blocks)
+//!          | "@Starter" ("(" name? ")")?                (once, outside blocks, before any message)
+//!          | "@return"? name "->" name (":" restOfLine)?
+//!          | assign? call block? | assign? "new" ID args? block?
 //!          | "return" expression
 //!          | "if" cond block ("else" "if" cond block)* ("else" block)?
 //!          | ("opt" | "par" | "while" | "for" | "forEach" | "loop") cond? block
 //!          | "try" block ("catch" cond? block)* ("finally" block)?
-//! call: ID "->" ID "." ID args | ID "." ID args | ID args
+//! assign: ID? ID "="                                         (the type, if any, is not drawn)
+//! call: name "->" name "." ID args | name "." ID args | ID args
+//! name: ID | STRING                                                 (a participant: the content)
 //! annotator: "@Actor" | "@Database" | "@Boundary" | "@Control" | "@Entity"
 //!          | "@Collections" | "@Queue"
 //! ```
@@ -28,11 +31,14 @@
 //! block's reply;
 //! `new A()` creates `A` with a dotted `«create»` message. Calls outside
 //! any block come from ZenUML's starter, an unnamed actor drawn first (its
-//! key `_STARTER_` is reserved). A participant takes its figure and label
+//! key `_STARTER_` is reserved), or from `@Starter`'s participant, then
+//! drawn first. A participant takes its figure and label
 //! from its first declaration or use; a later one may not change them.
 //! `if`/`else` is `alt`, `opt` is `opt`, `while`/`for`/`forEach`/`loop`
 //! are `loop`, `par` is `par`, `try`/`catch`/`finally` is `critical` with
-//! an option per `catch` and `finally`. `//` comments are skipped. Anything
+//! an option per `catch` and `finally`; a fragment without messages is
+//! drawn around the participant its statements run at (its end's anchor).
+//! `//` comments are skipped. Anything
 //! else fails at its position.
 use super::db::{LineType, SequenceDb};
 use super::statement::{Draw, Participant, Statement, Text};
@@ -66,7 +72,11 @@ struct Parser<'a> {
     at: usize,
     /// The participants named so far (a creation must introduce its own).
     known: Vec<String>,
+    /// Whether a call came from the implicit starter.
     starter: bool,
+    /// The participant `@Starter(…)` names: the caller of calls outside
+    /// any block in the implicit starter's stead.
+    explicit_starter: Option<String>,
     title: Option<(usize, String)>,
 }
 
@@ -81,20 +91,22 @@ fn statement_ends(rest: &str, depth: usize) -> bool {
 }
 
 /// Whether `rest`, after a `;`, starts another statement (a call, a
-/// message, an assignment, an annotated or keyword statement) or nothing
-/// does on the line.
+/// message, an assignment, a typed one, an annotated or keyword statement)
+/// or nothing does on the line.
 fn starts_statement(rest: &str, depth: usize) -> bool {
     let rest = rest.trim_start_matches([' ', '\t']);
     let len = rest.find(|c: char| !ident(c)).unwrap_or(rest.len());
     let (word, after) = rest.split_at(len);
     let after = after.trim_start_matches([' ', '\t']);
+    let assignee = after.find(|c: char| !ident(c)).unwrap_or(after.len());
+    let typed = assignee > 0 && after[assignee..].trim_start_matches([' ', '\t']).starts_with('=');
     statement_ends(rest, depth)
         || rest.starts_with('@')
         || matches!(
             word,
             "title" | "return" | "new" | "if" | "try" | "opt" | "par" | "while" | "for" | "forEach" | "loop"
         )
-        || (!word.is_empty() && (after.starts_with(['.', '(', '=']) || after.starts_with("->")))
+        || (!word.is_empty() && (typed || after.starts_with(['.', '(', '=']) || after.starts_with("->")))
 }
 
 fn annotator(name: &str) -> Option<Draw> {
@@ -161,6 +173,31 @@ impl Parser<'_> {
         }
         self.pos += len;
         Ok(word)
+    }
+
+    /// A participant's name: a word or a `"…"` (its content, not empty).
+    fn name(&mut self, what: &str) -> Res<String> {
+        if !self.rest().starts_with('"') {
+            return self.word(what);
+        }
+        let at = self.pos;
+        let name = self.quoted()?;
+        if name.trim().is_empty() {
+            return Err(failure_at(at, format!("Expecting {what}, got an empty name")));
+        }
+        if name == STARTER {
+            return Err(failure_at(at, format!("the name {STARTER} is reserved for ZenUML's starter")));
+        }
+        Ok(name)
+    }
+
+    /// The caller of calls outside any block: `@Starter`'s participant,
+    /// else the implicit starter.
+    fn starter(&mut self) -> String {
+        self.explicit_starter.clone().unwrap_or_else(|| {
+            self.starter = true;
+            STARTER.into()
+        })
     }
 
     /// `kw` as a whole word after white space.
@@ -290,12 +327,16 @@ impl Parser<'_> {
         if self.rest().starts_with('@') {
             self.pos += 1;
             let name = self.word("an annotator")?;
+            if matches!(name.as_str(), "Starter" | "starter") {
+                self.starter_exp(scope, at)?;
+                return Ok(false);
+            }
             let draw = match name.as_str() {
                 "return" => None,
                 _ => Some(annotator(&name).ok_or_else(|| failure_at(at, format!("the ZenUML annotator @{name} is not implemented")))?),
             };
             self.skip_inline();
-            let participant = self.word("a participant")?;
+            let participant = self.name("a participant")?;
             let Some(draw) = draw else {
                 self.skip_inline();
                 if !self.rest().starts_with("->") {
@@ -308,6 +349,10 @@ impl Parser<'_> {
             };
             self.declaration(participant, draw, scope, at)?;
             return Ok(false);
+        }
+        if self.rest().starts_with('"') {
+            let name = self.name("a statement")?;
+            return self.after_name(name, true, scope, at);
         }
         let word = self.word("a statement")?;
         let (start, end) = match word.as_str() {
@@ -327,20 +372,62 @@ impl Parser<'_> {
             "opt" => (LineType::OptStart, LineType::OptEnd),
             "par" => (LineType::ParStart, LineType::ParEnd),
             "while" | "for" | "forEach" | "loop" => (LineType::LoopStart, LineType::LoopEnd),
-            _ => return self.after_name(word, scope, at),
+            _ => return self.after_name(word, false, scope, at),
         };
         let label = self.condition()?.unwrap_or_default();
+        let first = self.out.len();
         self.push(Statement::BlockStart {
             line: start,
             text: text(label),
         });
         let returned = self.block(scope.clone())?;
-        self.push(Statement::BlockEnd { line: end });
+        self.end_fragment(end, first, scope);
         Ok(returned)
+    }
+
+    /// `@Starter(name)` (the name optional), before the diagram's first
+    /// message: the caller of the calls outside any block.
+    fn starter_exp(&mut self, scope: &Scope, at: usize) -> Res<()> {
+        let messages = self.out.iter().any(|(_, s)| matches!(s, Statement::AddMessage { .. }));
+        if scope.depth > 0 || messages || self.starter || self.explicit_starter.is_some() {
+            return Err(failure_at(at, "Expecting `@Starter` once, before the diagram's messages"));
+        }
+        self.skip_inline();
+        if !self.rest().starts_with('(') {
+            return Ok(());
+        }
+        self.pos += 1;
+        self.skip_inline();
+        if self.rest().starts_with(')') {
+            self.pos += 1;
+            return Ok(());
+        }
+        let name = self.name("a participant")?;
+        self.skip_inline();
+        if !self.rest().starts_with(')') {
+            return Err(self.fail("`)`"));
+        }
+        self.pos += 1;
+        if !self.known.contains(&name) {
+            self.known.push(name.clone());
+        }
+        self.explicit_starter = Some(name);
+        Ok(())
+    }
+
+    /// A fragment's end (`first`: the index of its start). An empty one is
+    /// drawn around the participant its statements run at.
+    fn end_fragment(&mut self, line: LineType, first: usize, scope: &Scope) {
+        let empty = !self.out[first..]
+            .iter()
+            .any(|(_, s)| matches!(s, Statement::AddMessage { .. } | Statement::AddNote { .. }));
+        let anchor = empty.then(|| self.from(scope.current.clone()));
+        self.push(Statement::BlockEnd { line, anchor });
     }
 
     fn alt(&mut self, scope: &Scope) -> Res<bool> {
         let condition = self.condition()?.ok_or_else(|| self.fail("`(`"))?;
+        let first = self.out.len();
         self.push(Statement::BlockStart {
             line: LineType::AltStart,
             text: text(condition),
@@ -362,11 +449,12 @@ impl Parser<'_> {
                 break;
             }
         }
-        self.push(Statement::BlockEnd { line: LineType::AltEnd });
+        self.end_fragment(LineType::AltEnd, first, scope);
         Ok(returned)
     }
 
     fn critical(&mut self, scope: &Scope) -> Res<bool> {
+        let first = self.out.len();
         self.push(Statement::BlockStart {
             line: LineType::CriticalStart,
             text: text("try"),
@@ -387,7 +475,7 @@ impl Parser<'_> {
             });
             returned |= self.block(scope.clone())?;
         }
-        self.push(Statement::BlockEnd { line: LineType::CriticalEnd });
+        self.end_fragment(LineType::CriticalEnd, first, scope);
         Ok(returned)
     }
 
@@ -410,25 +498,39 @@ impl Parser<'_> {
         Ok(true)
     }
 
-    /// What follows a statement's first name: an assignment, a call, an
-    /// asynchronous message or a declaration.
-    fn after_name(&mut self, name: String, scope: &Scope, at: usize) -> Res<bool> {
+    /// What follows a statement's first name (`quoted`: a `"…"`, which
+    /// only a participant can be): an assignment, a call, an asynchronous
+    /// message or a declaration.
+    fn after_name(&mut self, mut name: String, quoted: bool, scope: &Scope, at: usize) -> Res<bool> {
         self.skip_inline();
-        if self.rest().starts_with('=') {
+        if !quoted && self.rest().starts_with(ident) {
+            // A typed assignment, `Type x = …`: the type is not drawn.
+            let save = self.pos;
+            let assignee = self.word("an assignee")?;
+            self.skip_inline();
+            if self.rest().starts_with('=') {
+                name = assignee;
+            } else {
+                self.pos = save;
+            }
+        }
+        if !quoted && self.rest().starts_with('=') {
             self.pos += 1;
             self.skip_space();
             let at = self.pos;
-            let first = self.word("a call")?;
-            if first == "new" {
+            let quoted = self.rest().starts_with('"');
+            let first = self.name("a call")?;
+            if first == "new" && !quoted {
                 return self.creation(scope, Some(name), at);
             }
             self.skip_inline();
-            if !self.rest().starts_with(['.', '(']) && !self.rest().starts_with("->") {
+            let call = self.rest().starts_with('.') || self.rest().starts_with("->") || (!quoted && self.rest().starts_with('('));
+            if !call {
                 return Err(self.fail("a call"));
             }
             return self.call(first, scope, Some(name));
         }
-        if self.rest().starts_with(['.', '(']) || self.rest().starts_with("->") {
+        if self.rest().starts_with('.') || self.rest().starts_with("->") || !quoted && self.rest().starts_with('(') {
             return self.call(name, scope, None);
         }
         self.declaration(name, Draw::Participant, scope, at)?;
@@ -441,13 +543,13 @@ impl Parser<'_> {
         let current = scope.current.clone();
         let (from, to, method) = if self.rest().starts_with('(') {
             // A self call: the name is the method.
-            let to = current.clone().unwrap_or_else(|| STARTER.into());
+            let to = current.clone().unwrap_or_else(|| self.starter());
             (current, to, name)
         } else {
             let (from, to) = if self.rest().starts_with("->") {
                 self.pos += 2;
                 self.skip_space();
-                let to = self.word("a participant")?;
+                let to = self.name("a participant")?;
                 self.skip_inline();
                 if !self.rest().starts_with('.') {
                     if assign.is_some() {
@@ -476,10 +578,7 @@ impl Parser<'_> {
 
     /// The sender: the named one, else the starter.
     fn from(&mut self, from: Option<String>) -> String {
-        let from = from.unwrap_or_else(|| {
-            self.starter = true;
-            STARTER.into()
-        });
+        let from = from.unwrap_or_else(|| self.starter());
         self.participant(&from);
         from
     }
@@ -547,7 +646,7 @@ impl Parser<'_> {
     /// `A->B` after the arrow: the receiver and the optional `: text`.
     fn asynchronous(&mut self, from: String, line: LineType, scope: &Scope) -> Res<()> {
         self.skip_space();
-        let to = self.word("a participant")?;
+        let to = self.name("a participant")?;
         self.asynchronous_to(from, to, line, scope)
     }
 
@@ -656,6 +755,7 @@ pub(super) fn parse(input: &str, db: &mut SequenceDb) -> Result<(), ParseFailure
         at: 0,
         known: vec![],
         starter: false,
+        explicit_starter: None,
         title: None,
     };
     p.skip_space();
@@ -668,7 +768,17 @@ pub(super) fn parse(input: &str, db: &mut SequenceDb) -> Result<(), ParseFailure
         caller: None,
         depth: 0,
     })?;
-    if p.starter {
+    if let Some(name) = &p.explicit_starter {
+        // `@Starter`'s participant is drawn first, as it is declared.
+        let declared = p.out.iter().find_map(|(at, s)| match s {
+            Statement::AddParticipant(d) if &d.actor == name => Some((*at, Statement::AddParticipant(d.clone()))),
+            _ => None,
+        });
+        p.out.insert(
+            0,
+            declared.unwrap_or_else(|| (0, Statement::AddParticipant(Participant::named(name.clone())))),
+        );
+    } else if p.starter {
         // The starter is drawn first, as an actor without a name.
         p.out.insert(
             0,

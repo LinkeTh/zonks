@@ -4,6 +4,7 @@ use super::{Draw, Node, Rect};
 use crate::output::dom::bbox;
 use crate::output::dom::{Dom, NodeId, num};
 use anyhow::Result;
+use std::rc::Rc;
 
 /// `text.split(/(\s+|<br>)/)`: the words with the separators (runs of
 /// JavaScript white space, `<br>`) kept between them.
@@ -36,55 +37,66 @@ fn split_keeping_separators(text: &str) -> Vec<String> {
 impl Draw<'_> {
     /// `getComputedTextLength()` of `text` (white space collapsed).
     fn text_length(&self, text: &str) -> Result<f64> {
-        let collapsed = text
-            .split([' ', '\t', '\n', '\r'])
-            .filter(|w| !w.is_empty())
-            .collect::<Vec<_>>()
-            .join(" ");
-        crate::text::measure::advance(self.book, self.font, &collapsed)
+        let spaces = [' ', '\t', '\n', '\r'];
+        let collapsed = !text.starts_with(' ') && !text.ends_with(' ') && !text.contains(['\t', '\n', '\r']) && !text.contains("  ");
+        if collapsed {
+            return crate::text::measure::advance(self.book, self.font, text);
+        }
+        let joined = text.split(spaces).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ");
+        crate::text::measure::advance(self.book, self.font, &joined)
     }
 
     /// `wrap(text, width)`: the tspans' texts (each line's `line.join(' ')`
     /// trimmed), the words' entities decoded.
     fn wrap(&self, text: &str, width: f64) -> Result<Vec<String>> {
-        let words = split_keeping_separators(text);
-        let trim = |s: String| s.trim_matches(crate::parse::js_space).to_owned();
-        let mut lines: Vec<String> = vec![String::new()];
-        let mut line: Vec<String> = vec![];
+        let trim = |s: &str| s.trim_matches(crate::parse::js_space).to_owned();
+        // The finished lines; the last one is `line.join(' ')` (`joined`,
+        // `count` words), or `last` as pushed when the final word broke.
+        let mut lines: Vec<String> = vec![];
+        let mut joined = String::new();
+        let mut count = 0_usize;
+        let mut last: Option<String> = None;
         // Words and separators alternate.
-        for (i, word) in words.into_iter().enumerate() {
+        for (i, word) in split_keeping_separators(text).into_iter().enumerate() {
             let br = i % 2 == 1 && word == "<br>";
             let word = if i % 2 == 0 { crate::text::sanitize::text_value(&word) } else { word };
-            line.push(word.clone());
-            *lines.last_mut().expect("line") = trim(line.join(" "));
-            let current = lines.last().expect("line").clone();
-            if self.text_length(&current)? > width || br {
-                line.pop();
-                *lines.last_mut().expect("line") = trim(line.join(" "));
-                line = if br { vec![String::new()] } else { vec![word.clone()] };
-                lines.push(word);
+            last = None;
+            let before = joined.len();
+            if count > 0 {
+                joined.push(' ');
+            }
+            joined.push_str(&word);
+            count += 1;
+            if self.text_length(joined.trim_matches(crate::parse::js_space))? > width || br {
+                joined.truncate(before);
+                lines.push(trim(&joined));
+                if br {
+                    joined.clear();
+                } else {
+                    joined.clone_from(&word);
+                }
+                count = 1;
+                last = Some(word);
             }
         }
+        lines.push(last.unwrap_or_else(|| trim(&joined)));
         Ok(lines)
     }
 
-    /// The `<text>` with its wrapped tspans and its box (`getBBox()`).
-    fn text(&mut self, parent: NodeId, node: &Node) -> Result<(NodeId, Option<Rect>)> {
-        let lines = self.wrap(&node.descr, node.width)?;
-        let t = self.dom.append(parent, "text");
-        self.dom.attr(t, "dy", "1em");
-        self.dom.attr(t, "alignment-baseline", "middle");
-        self.dom.attr(t, "dominant-baseline", "middle");
-        self.dom.attr(t, "text-anchor", "middle");
+    /// The wrapped lines of `node` in the current font and their box
+    /// (`getBBox()` of the `<text>`), measured once per font, text and
+    /// width: the virtual measurement and the drawing share it.
+    fn measured(&mut self, node: &Node) -> Result<(Rc<[String]>, Option<Rect>)> {
+        let key = (node.descr.clone(), node.width.to_bits());
+        if let Some(hit) = self.measured.get(&key).and_then(|m| m.iter().find(|m| m.0 == self.font)) {
+            return Ok((Rc::clone(&hit.1), hit.2));
+        }
+        let lines: Rc<[String]> = self.wrap(&node.descr, node.width)?.into();
         let shift = crate::text::measure::dominant_baseline_shift(self.book, self.font, "middle")?;
         let size = self.font.size;
         let mut y = 0.0_f64;
         let mut out: Option<Rect> = None;
         for (i, line) in lines.iter().enumerate() {
-            let s = self.dom.append(t, "tspan");
-            self.dom.attr(s, "x", "0");
-            self.dom.attr(s, "dy", if i == 0 { "1em" } else { "1.1em" });
-            self.dom.text(s, line);
             // The `dy`s accumulate; a tspan without characters has none to
             // move.
             if !line.is_empty() {
@@ -94,18 +106,35 @@ impl Draw<'_> {
                 crate::output::dom::bbox::grow(&mut out, e.bounds(0.0, y, "middle"));
             }
         }
+        self.measured.entry(key).or_default().push((self.font, Rc::clone(&lines), out));
+        Ok((lines, out))
+    }
+
+    /// The `<text>` with its wrapped tspans and its box (`getBBox()`).
+    fn text(&mut self, parent: NodeId, node: &Node) -> Result<(NodeId, Option<Rect>)> {
+        let (lines, out) = self.measured(node)?;
+        let t = self.dom.append(parent, "text");
+        self.dom.attr(t, "dy", "1em");
+        self.dom.attr(t, "alignment-baseline", "middle");
+        self.dom.attr(t, "dominant-baseline", "middle");
+        self.dom.attr(t, "text-anchor", "middle");
+        for (i, line) in lines.iter().enumerate() {
+            let s = self.dom.append(t, "tspan");
+            self.dom.attr(s, "x", "0");
+            self.dom.attr(s, "dy", if i == 0 { "1em" } else { "1.1em" });
+            self.dom.text(s, line);
+        }
         Ok((t, out))
     }
 
-    /// `getVirtualNodeHeight(elem, node, conf)`.
+    /// `getVirtualNodeHeight(elem, node, conf)`: the box of the node's
+    /// text, drawn below the SVG and removed again (nothing of it stays).
     pub(super) fn virtual_height(&mut self, node: &Node) -> Result<f64> {
         // Measured below the SVG, outside `.section-*`: the root's weight.
         let styled = std::mem::replace(&mut self.font, self.root_font);
-        let g = self.dom.append(Dom::ROOT, "g");
-        let measured = self.text(g, node);
+        let measured = self.measured(node);
         self.font = styled;
         let (_, b) = measured?;
-        self.dom.remove(g);
         let h = b.map_or(0.0, |b| b.h);
         Ok(h + self.font_size * 1.1 * 0.5 + node.padding)
     }
@@ -162,9 +191,9 @@ impl Draw<'_> {
             let l = self.dom.append(bkg, "line");
             self.dom.attr(l, "class", format!("node-line-{section}"));
             self.dom.attr(l, "x1", "0");
-            self.dom.attr(l, "y1", num(height));
-            self.dom.attr(l, "x2", num(width));
-            self.dom.attr(l, "y2", num(height));
+            self.dom.attr_num(l, "y1", height);
+            self.dom.attr_num(l, "x2", width);
+            self.dom.attr_num(l, "y2", height);
             self.boxes.leaf(l, bbox::line(0.0, height, width, height));
         }
         self.dom.attr(g, "data-look", "default");
@@ -189,10 +218,10 @@ impl Draw<'_> {
 
     pub(super) fn line(&mut self, parent: NodeId, x1: f64, y1: f64, x2: f64, y2: f64) -> NodeId {
         let l = self.dom.append(parent, "line");
-        self.dom.attr(l, "x1", num(x1));
-        self.dom.attr(l, "y1", num(y1));
-        self.dom.attr(l, "x2", num(x2));
-        self.dom.attr(l, "y2", num(y2));
+        self.dom.attr_num(l, "x1", x1);
+        self.dom.attr_num(l, "y1", y1);
+        self.dom.attr_num(l, "x2", x2);
+        self.dom.attr_num(l, "y2", y2);
         self.boxes.leaf(l, bbox::line(x1, y1, x2, y2));
         l
     }
@@ -258,7 +287,7 @@ fn path_box(height: f64, width: f64, r: f64, rd: f64) -> Rect {
 pub(super) fn title(d: &mut Draw, text: &str, x: f64) -> Result<()> {
     let t = d.dom.append(Dom::ROOT, "text");
     d.dom.text(t, text);
-    d.dom.attr(t, "x", num(x));
+    d.dom.attr_num(t, "x", x);
     d.dom.attr(t, "font-size", "4ex");
     d.dom.attr(t, "font-weight", "bold");
     d.dom.attr(t, "y", "20");

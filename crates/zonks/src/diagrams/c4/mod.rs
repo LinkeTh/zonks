@@ -12,7 +12,7 @@ pub(crate) fn render(
     config: &crate::config::RenderConfig,
     fonts: &crate::fonts::RenderFonts,
     screen_width: f64,
-) -> Result<String> {
+) -> Result<crate::output::Rendered> {
     let cfg = &config.resolved.config;
     let db = parse_db_with(&*config.code_for(source)?, cfg)?;
     let book = fonts.book()?;

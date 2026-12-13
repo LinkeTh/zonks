@@ -25,9 +25,9 @@ struct Task {
 #[derive(Debug)]
 #[cfg_attr(test, derive(Serialize))]
 #[cfg_attr(test, serde(rename_all = "camelCase"))]
-pub(crate) struct Db {
+pub(crate) struct Db<'c> {
     #[cfg_attr(test, serde(skip))]
-    config: Value,
+    config: &'c Value,
     #[cfg_attr(test, serde(skip))]
     current_section: String,
     sections: Vec<String>,
@@ -39,8 +39,8 @@ pub(crate) struct Db {
 
 use crate::config::js::number_text as js_number;
 
-impl Db {
-    fn new(config: Value) -> Self {
+impl<'c> Db<'c> {
+    fn new(config: &'c Value) -> Self {
         Self {
             config,
             current_section: String::new(),
@@ -53,7 +53,7 @@ impl Db {
     }
 
     fn sanitize(&self, t: &str) -> Result<String, String> {
-        crate::text::sanitize::sanitize_text(t, &self.config).map(|t| crate::text::sanitize::text_value(&t))
+        crate::text::sanitize::sanitize_text(t, self.config).map(|t| crate::text::sanitize::text_value(&t))
     }
 
     fn set_title(&mut self, t: &str) -> Result<(), String> {
@@ -123,8 +123,8 @@ impl Db {
 
 /// The database of a journey source: the front matter title, then the
 /// parse.
-pub(crate) fn parse_db_with(code: &crate::config::Preprocessed, cfg: &Value) -> Result<Db> {
-    let mut db = Db::new(cfg.clone());
+pub(crate) fn parse_db_with<'c>(code: &crate::config::Preprocessed, cfg: &'c Value) -> Result<Db<'c>> {
+    let mut db = Db::new(cfg);
     if let Some(t) = &code.title {
         db.set_title(t).map_err(anyhow::Error::msg)?;
     }
@@ -161,7 +161,12 @@ struct Draw<'a> {
 }
 
 /// The SVG for `source` rendered as `id`.
-pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfig, fonts: &crate::fonts::RenderFonts) -> Result<String> {
+pub(crate) fn render(
+    source: &str,
+    id: &str,
+    config: &crate::config::RenderConfig,
+    fonts: &crate::fonts::RenderFonts,
+) -> Result<crate::output::Rendered> {
     let cfg = &config.resolved.config;
     let db = parse_db_with(&*config.code_for(source)?, cfg)?;
     let jc = &cfg["journey"];
@@ -218,7 +223,7 @@ pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfi
     if !db.title.is_empty() {
         let t = d.dom.append(root, "text");
         d.dom.text(t, &db.title);
-        d.dom.attr(t, "x", num(left_margin));
+        d.dom.attr_num(t, "x", left_margin);
         d.dom.attr(t, "font-size", js_attr(jc, "titleFontSize"));
         d.dom.attr(t, "font-weight", "bold");
         d.dom.attr(t, "y", "25");
@@ -232,14 +237,14 @@ pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfi
     if d.conf.use_max_width {
         d.dom.attr(root, "style", format!("max-width: {}px;", num(width)));
     } else {
-        d.dom.attr(root, "height", num(height));
-        d.dom.attr(root, "width", num(width));
+        d.dom.attr_num(root, "height", height);
+        d.dom.attr_num(root, "width", width);
     }
     let l = d.dom.append(root, "line");
-    d.dom.attr(l, "x1", num(left_margin));
-    d.dom.attr(l, "y1", num(ch * 4.0));
-    d.dom.attr(l, "x2", num(width - left_margin - 4.0));
-    d.dom.attr(l, "y2", num(ch * 4.0));
+    d.dom.attr_num(l, "x1", left_margin);
+    d.dom.attr_num(l, "y1", ch * 4.0);
+    d.dom.attr_num(l, "x2", width - left_margin - 4.0);
+    d.dom.attr_num(l, "y2", ch * 4.0);
     d.dom.attr(l, "stroke-width", "4");
     d.dom.attr(l, "stroke", "black");
     d.dom.attr(l, "marker-end", format!("url(#{id}-arrowhead)"));
@@ -251,7 +256,7 @@ pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfi
     d.dom
         .attr(root, "viewBox", format!("{} -25 {} {}", num(box_[0]), num(width), num(view_height)));
     d.dom.attr(root, "preserveAspectRatio", "xMinYMin meet");
-    d.dom.attr(root, "height", num(view_height + 25.0));
+    d.dom.attr_num(root, "height", view_height + 25.0);
     crate::diagrams::document::a11y(&mut d.dom, root, id, "journey", &db.acc_title, &db.acc_description);
     Ok(crate::diagrams::document::finish(&d.dom, root))
 }

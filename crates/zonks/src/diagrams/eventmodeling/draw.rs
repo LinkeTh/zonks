@@ -42,7 +42,7 @@ pub(super) fn draw_swimlanes(dom: &mut Dom, boxes: &mut Boxes, state: &State, tv
         let t = dom.append(g, "text");
         dom.attr(t, "font-weight", "bold");
         dom.attr(t, "x", "30");
-        dom.attr(t, "y", num(lane.y + 30.0));
+        dom.attr_num(t, "y", lane.y + 30.0);
         dom.text(t, &lane.label);
         if let Some(e) = crate::text::measure::svg_line_edges(book, lane_font, &lane.label, 0.0)? {
             boxes.leaf(t, e.bounds(30.0, lane.y + 30.0, "start"));

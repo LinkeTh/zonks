@@ -19,6 +19,7 @@ fn render_with(source: &str, options: &Options) -> anyhow::Result<String> {
         &crate::fonts::RenderFonts::new(&options.fonts, None),
         &crate::engine::NO_ICON_PACKS,
     )
+    .map(crate::output::Rendered::into_string)
 }
 /// What a zonks-flow render of `source` recorded, with shared layers
 /// (linked subgraphs open; the default nests).
