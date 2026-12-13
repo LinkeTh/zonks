@@ -147,9 +147,6 @@ const failure = (message: string): Failure => ({ message, details: [], report: m
 /** The engine's error with its sites and context as separate details. */
 function fromError(error: ErrorDetail, settings: Settings): Failure {
   const details: string[] = [];
-  if (!settings.fallbackFonts && error.message.startsWith("no supplied font has a glyph")) {
-    details.push("Settings → Fallback fonts (Noto) may cover it");
-  }
   if (/needs a registered icon pack: .*fa7-/.test(error.message)) {
     details.push(settings.fontAwesome
       ? `Font Awesome Free icons are not registered${fontAwesomeError ? ` (${fontAwesomeError})` : ""}; the next render tries again`

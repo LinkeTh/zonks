@@ -408,11 +408,11 @@ test('the Noto fallback fonts cover characters Liberation lacks', async ({ page 
   await expect.poll(() => previewSvg(page)).toContain('x ∈ S');
   await openSettings(page);
   await page.getByLabel(/Fallback fonts/).uncheck();
-  await expect(page.locator('#error-message')).toContainText("no supplied font has a glyph for '∈'");
-  await expect(page.locator('#error-details')).toContainText('Fallback fonts (Noto)');
+  // Without them '∈' draws as the missing glyph, with a warning.
+  await expect(page.locator('#warning-message')).toContainText("no supplied font has a glyph for '∈'");
   await expect(page.locator('#engine-info')).toContainText(/fonts 3\.9 MiB \(12 files/);
   await page.getByLabel(/Fallback fonts/).check();
-  await expect(page.locator('#error')).toBeHidden();
+  await expect(page.locator('#warnings')).toBeHidden();
 });
 
 test("lifting Mermaid's size limits", async ({ page }) => {
