@@ -476,19 +476,13 @@ fn the_work_budget_fails_runaway_renders_and_never_changes_output() {
         (e.category, e.sites.stage.as_deref()),
         (ErrorCategory::LimitExceeded, Some("text shaping"))
     );
-    // Nested blocks (exponential in Mermaid's sizing) stop at the default
-    // budget in bounded time.
+    // Nested blocks (exponential in Mermaid's sizing) render at the
+    // default budget: sizings are reused (jdi #65).
     s.set_work_budget(WorkBudget::Default);
-    let blocks = format!("block-beta\n{}a\n{}", "block\n".repeat(30), "end\n".repeat(30));
-    let start = std::time::Instant::now();
-    let e = s.render_svg(&blocks, "a").unwrap_err();
-    assert_eq!(
-        (e.category, e.sites.stage.as_deref()),
-        (ErrorCategory::LimitExceeded, Some("block layout"))
-    );
-    assert!(e.message.contains(&format!("{DEFAULT_WORK_BUDGET} units")), "{}", e.message);
-    // About 4 s in release builds; debug builds are slower.
-    assert!(start.elapsed().as_secs() < 120, "{:?}", start.elapsed());
+    for depth in [48, 1000] {
+        let blocks = format!("block-beta\n{}a\n{}", "block\n".repeat(depth), "end\n".repeat(depth));
+        s.render_svg(&blocks, "a").unwrap();
+    }
     // The session renders on afterwards.
     assert_eq!(s.render_svg(flowchart, "a").unwrap(), svg);
 }

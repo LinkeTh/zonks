@@ -37,6 +37,14 @@ pub(crate) use edges::{marker_id, marker_offset};
 pub(crate) use labels::{append_html_label, append_svg_text_lines, node_label_text_style, svg_text_lines};
 pub(crate) use nodes::{color_slot, grown_scale, paint_node};
 
+/// A group's `class` attribute: `base`, a space and `classes`, trimmed at
+/// both ends as the final DOMPurify pass trims it (spaces inside stay, as
+/// Mermaid writes them). Without classes it is `base` alone, with no
+/// trailing space.
+pub(crate) fn class_attr(base: &str, classes: &str) -> String {
+    format!("{base} {classes}").trim_matches(crate::parse::js_space).to_owned()
+}
+
 /// Everything painting reads.
 pub(crate) struct Painting<'a> {
     pub(crate) id: &'a str,

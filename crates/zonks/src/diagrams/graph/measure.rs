@@ -21,10 +21,10 @@ use serde_json::Value;
 pub(crate) use geometry::{label_origin, resolve_node_dir};
 pub(crate) use label::{LabelWork, MeasuredTerminals, TerminalLabel, icon_paragraphs, icon_shape, icon_size};
 pub(crate) use markdown::{SvgWord, svg_markdown_lines};
-pub(crate) use markdown::{decode_entities, decode_html_entities, replace_icons};
+pub(crate) use markdown::{decode_entities, decode_html_entities};
 pub(crate) use rough::{GroupAttrs, RoughKind, RoughPath, SketchPath, line_path, polyline, rough_paint, rough_path_data};
 pub(crate) use shape::{append_icon_svg, relaid, shape_handler};
-pub(crate) use style::{border_and_background_styles, edge_styles_to_strings, is_label_style, styles_to_strings};
+pub(crate) use style::{border_and_background_styles, edge_styles_to_strings, is_label_style, style_map, styles_to_strings};
 
 /// What node measurement reads besides the node: `getConfig()` and fonts.
 pub(crate) struct Measure<'a> {

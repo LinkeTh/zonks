@@ -725,6 +725,74 @@ fn use_case_stereotypes_draw_a_label_above_the_name() {
     assert!(svg.contains(r#"rx="80" ry="39""#), "{svg}");
 }
 
+#[test]
+fn use_case_shapes_measure_their_font_size_style() {
+    // Mermaid 12.4.1 (probed in Chromium, Liberation Sans): the inline
+    // `font-size … !important` of `labelStyle` beats the use-case
+    // stylesheet's font size, on the label, the stereotype and the JSON
+    // table's title, keys and values alike.
+    let svg = render(
+        "usecase-beta\n actor Customer\n actor Staff(\"Order staff\")@{ type: hollow, business: true } <<Employee>>\n Checkout(\"Checkout\") <<Core>>\n Pay(\"Pay\")@{ business: true } <<Biz>>\n json Data@{ \"status\": \"pending\", \"total\": 29.95 }\n Customer --> Checkout\n Staff --> Pay\n Pay --> Data\n style Customer font-size:20px\n style Staff font-size:22px\n style Checkout font-size:18px\n classDef small font-size:9px\n class Pay small\n style Data font-size:17px",
+        "ucfs",
+    )
+    .unwrap();
+    // Actors: 121 and 144 high at the default 14 px.
+    assert!(svg.contains(r#"y="-65" width="106.689453125" height="130""#), "{svg}");
+    assert!(svg.contains(r#"y="-84" width="142.2998046875" height="168""#), "{svg}");
+    assert!(svg.contains("font-size: 20px;") && svg.contains("font-size: 22px;"), "{svg}");
+    // Ellipses: ry 38 and 39 at the default 12 px.
+    assert!(svg.contains(r#"rx="80" ry="47""#), "{svg}");
+    assert!(svg.contains(r#"rx="80" ry="34.5""#), "{svg}");
+    // The JSON table: 29 px rows at the default 14 px.
+    assert!(
+        svg.contains(r#"<rect class="label-container usecase-json-border" x="-69.929931640625" y="-51.25" width="139.85986328125" height="102.5""#),
+        "{svg}"
+    );
+    assert_eq!(
+        svg.matches(r#"<rect class="usecase-json-cell usecase-json-key-cell" x="-68.929931640625" y="0" width="61.35546875" height="33.5""#)
+            .count(),
+        2,
+        "{svg}"
+    );
+    // An unmeasurable size still fails.
+    assert!(render("usecase-beta\n A(Alpha)\n style A font-size:1.5em", "ucfs").is_err());
+}
+
+#[test]
+fn use_case_json_table_borders_take_parse_float_of_the_stroke_width() {
+    // Mermaid 12.4.1 (probed in Chromium): `numericStrokeWidth` is
+    // `parseFloat` of the raw value, 1 unless finite and nonnegative; the
+    // `style` keeps the value as written. The table's inner box is 136 × 58.
+    for (value, border) in [
+        ("2.5px", 2.5),
+        ("2em", 2.0),
+        ("4rem", 4.0),
+        ("50%", 50.0),
+        ("1.5", 1.5),
+        (".5px", 0.5),
+        ("1e1px", 10.0),
+        ("3px !important", 3.0),
+        ("calc(3px)", 1.0),
+        ("-2px", 1.0),
+        ("abc", 1.0),
+    ] {
+        let svg = render(
+            &format!("usecase-beta\n json T@{{ \"a\": \"b\" }}\n style T stroke-width:{value}"),
+            "ucsw",
+        )
+        .unwrap_or_else(|e| panic!("{value}: {e}"));
+        let n = crate::svg::common::number;
+        let expected = format!(
+            r#"<rect class="label-container usecase-json-border" x="{}" y="{}" width="{}" height="{}" style="stroke-width:{value} !important">"#,
+            n(-68.0 - border),
+            n(-29.0 - border),
+            n(136.0 + border * 2.0),
+            n(58.0 + border * 2.0)
+        );
+        assert!(svg.contains(&expected), "{value}: {expected}\n{svg}");
+    }
+}
+
 /// `htmlLabels` (top-level or `flowchart.htmlLabels`) is accepted and
 /// ignored: every label takes the one (HTML) label layout.
 #[test]

@@ -6,7 +6,7 @@ use crate::diagrams::graph::measure::{LabelBox, Measure, MeasuredNode, Outline, 
 use crate::output::dom::{Dom, Fragment, NodeId};
 use crate::svg::Bounds;
 use crate::svg::common::number as n;
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 use serde_json::Value;
 
 /// One `addText` label: class, text box and its translation.
@@ -47,6 +47,28 @@ impl Text {
         let class = if self.plain.is_some() { "" } else { "nodeLabel" };
         crate::output::svg_text::append_label(dom, g, &markup.text, &crate::output::svg_text::Look { class, ..Default::default() })
     }
+}
+
+/// A div's lone text node as label markup that the HTML label path measures
+/// (`getBoundingClientRect`) and paints as that text: a paragraph of
+/// references where the path would read markup, a break (`\n`, literal or
+/// not), an icon (`fa:fa-…`) or a formula (`$$…$$`). A newline collapses
+/// like the space it is in a `white-space: nowrap` div.
+fn text_node_markup(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '\\' => out.push_str("&#92;"),
+            ':' => out.push_str("&#58;"),
+            '$' => out.push_str("&#36;"),
+            '\n' | '\r' => out.push(' '),
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 /// `lineToPolygon(x1, y1, x2, y2, thickness)`.
@@ -138,19 +160,9 @@ impl Measure<'_> {
             // The undo sets the div's `textContent`, which drops the label's
             // markup and keeps its text, references undone.
             let plain = self.markdown_text_content(&text)?.replace("&lt;", "<").replace("&gt;", ">");
-            // Measured (`getBoundingClientRect`) like a paragraph of the
-            // same text.
-            let mut measured = plain.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
-            if crate::math::row::split(&measured).is_some() {
-                // Text content is never KaTeX: `$` as a reference.
-                measured = measured.replace('$', "&#36;");
-            }
-            ensure!(
-                !plain.contains(['\n', '\r', '\u{fb02}', '\u{b6}'])
-                    && !plain.contains("\\n")
-                    && crate::diagrams::graph::measure::replace_icons(&measured) == measured,
-                "ER labels with angle brackets and line breaks, icons or entity placeholders are not implemented"
-            );
+            // Breaks (`<br>`, `\n`), icons and markup are gone from it;
+            // entity placeholders were decoded before.
+            let measured = text_node_markup(&plain);
             let mut label = self.create_styled_text(&measured, false, true, width, 0.0, crate::text::measure::TextStyle::default(), None)?;
             if let Some(html) = label.html.as_mut() {
                 html.text.align = crate::output::svg_text::Align::Start;

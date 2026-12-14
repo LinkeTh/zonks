@@ -2,7 +2,7 @@
 //! layout of boundaries and elements, elements drawn through the shared
 //! shapes (`buildC4Node`, `c4LabelHelper`), relationships as lines and
 //! quadratic curves.
-use super::db::{C4Db, Children};
+use super::db::{C4Db, Children, Key};
 use crate::diagrams::graph::measure::{Measure, Outline};
 use crate::output::dom::{Dom, num};
 use crate::text::fonts::FontBook;
@@ -257,7 +257,7 @@ pub(crate) fn draw(
     screen.width_limit = screen_width;
     r.global_max_x = mx;
     r.global_max_y = my;
-    let top = r.children.boundaries_in("").to_vec();
+    let top = r.children.boundaries_in(Key::Name("")).to_vec();
     r.draw_inside(&mut screen, &top)?;
     r.insert_markers()?;
     r.draw_rels()?;

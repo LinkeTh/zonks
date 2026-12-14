@@ -108,10 +108,7 @@ pub(super) fn swimlane_lane(dom: &mut Dom, parent: NodeId, bbox: &mut Option<Rec
         parent,
         "g",
         &[
-            (
-                "class",
-                format!("cluster swimlane {}", node.css_classes).trim_matches(crate::parse::js_space),
-            ),
+            ("class", &super::class_attr("cluster swimlane", &node.css_classes)),
             ("id", &dom_id),
             ("data-id", &node.id),
             ("data-et", "cluster"),

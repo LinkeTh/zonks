@@ -158,7 +158,7 @@ struct DataBuilder<'m> {
 
 impl DataBuilder<'_> {
     fn sanitize(&self, s: &str) -> Result<String, String> {
-        crate::text::sanitize::sanitize_text(s, self.config)
+        crate::text::sanitize::sanitize_text(s, self.config).map_err(String::from)
     }
 
     /// An edge endpoint's label: actor, use case, JSON id or note.

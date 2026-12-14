@@ -362,9 +362,10 @@ fn assert_linear(what: &str, n: usize, run: impl Fn(usize)) {
 /// before a count fails is bounded by it).
 #[test]
 fn bounds_resources_before_and_during_parsing() {
+    // Each fails as a bound, not as unsupported markup.
     let check = |dirty: &str, why: &str| {
         let error = sanitize_markup(dirty).expect_err(why);
-        assert!(error.contains(why), "{error}");
+        assert!(matches!(&error, SanitizeError::Bound(m) if m.contains(why)), "{error:?}");
     };
     check(&"x<".repeat(MAX_MARKUP_BYTES), "exceeds the limit");
     check(&"<br>".repeat(MAX_TAGS + 1), "tags, more than");
@@ -390,6 +391,8 @@ fn bounds_resources_before_and_during_parsing() {
         let long = format!("<{name} title='&copy{}'>x</{name}>", "&".repeat(n));
         assert_eq!(sanitize_markup(&long).as_deref(), Ok("x"));
     });
+    // Markup outside the subset is unsupported, not a bound.
+    assert!(matches!(sanitize_markup("<table>x</table>"), Err(SanitizeError::Unsupported(_))));
     // Within the bounds, many tags are fine.
     assert!(sanitize_markup(&"<b>x</b>".repeat(MAX_TAGS / 2)).is_ok());
 }
@@ -536,13 +539,13 @@ fn plain_breaks_serialize_as_the_parser_does() {
 
 /// [`parsed_markup`] as it was before the gate read the parse's tokens:
 /// the whole gate first, then the parse.
-fn parsed_markup_gate_first(dirty: &str) -> Result<String, String> {
-    let fail = |why: String| format!("unsupported markup ({why}) in label {dirty:?}");
+fn parsed_markup_gate_first(dirty: &str) -> Result<String, SanitizeError> {
+    let fail = |why| failure(why, dirty);
     gate(dirty).map_err(fail)?;
     let leading = dirty.find(|c| !matches!(c, '\r' | '\n' | '\t' | ' ')).unwrap_or(dirty.len());
-    let mut tree = Tree::parse_document_bounded(dirty, MAX_NODES).map_err(fail)?;
-    let body = tree.body().ok_or_else(|| fail("a document without a body".into()))?;
-    clean(&mut tree, body).map_err(fail)?;
+    let mut tree = Tree::parse_document_bounded(dirty, MAX_NODES).map_err(|why| fail(SanitizeError::Bound(why)))?;
+    let body = tree.body().ok_or_else(|| fail("a document without a body".to_owned().into()))?;
+    clean(&mut tree, body).map_err(|why| fail(why.into()))?;
     Ok(format!("{}{}", &dirty[..leading], tree.inner_html(body)))
 }
 

@@ -148,7 +148,7 @@ impl GitDb {
     /// `getConfig` is the gitGraph section, which has no `securityLevel`,
     /// so markup and `=` are escaped.
     fn sanitize_command(&self, text: &str) -> Result<String> {
-        crate::text::sanitize::sanitize_text(text, &self.git).map_err(anyhow::Error::msg)
+        crate::text::sanitize::sanitize_text(text, &self.git).map_err(anyhow::Error::new)
     }
 
     /// [`Self::sanitize_command`] with its entities decoded: commit ids,

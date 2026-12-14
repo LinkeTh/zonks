@@ -91,7 +91,7 @@ impl<'c> XyDb<'c> {
     }
 
     fn sanitize(&self, text: &str) -> Result<String, String> {
-        sanitize_text(text, self.config)
+        sanitize_text(text, self.config).map_err(String::from)
     }
 
     /// `textSanitizer(text)`: trimmed, then sanitized.

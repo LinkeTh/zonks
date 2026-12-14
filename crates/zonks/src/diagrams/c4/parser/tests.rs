@@ -50,3 +50,54 @@ fn alias_pairs_rename_bags() {
     assert_eq!(aliases(&d.boundaries), ["global", "c", "b"]);
     assert_eq!(d.boundaries[1].text("label"), Some("C"));
 }
+
+/// `c4Db` moves no argument: a `$key=value` pair in an alias or label slot
+/// is stored there as the object `{ key: value }`.
+#[test]
+fn pairs_in_alias_and_label_slots_stay_objects() {
+    use super::super::db::{Key, Val};
+    let d = db(
+        "C4Container\nPerson($sprite=\"x\", \"L\")\nPerson($sprite=\"x\", \"L2\")\nPerson(a, $descr=\"x\")\n\
+         Container(c, $techn=\"T\", \"D2\")\nBoundary($x=\"1\", \"B\") {\nPerson(p, \"P\")\n}\n\
+         UpdateElementStyle($x=\"a\", \"red\")\n",
+    )
+    .unwrap();
+    // Each object alias is a new element, which no name finds; the sprite
+    // pair sets no sprite.
+    assert!(matches!(d.shapes[0].get("alias"), Some(Val::Obj(_))));
+    assert_ne!(d.shapes[0].key("alias"), d.shapes[1].key("alias"));
+    assert_eq!(d.shapes[0].text("label"), Some("L"));
+    assert_eq!(d.shapes[0].get("sprite"), None);
+    // An object label (no name is drawn); the pair's key is not set.
+    assert!(matches!(d.shapes[2].get("label"), Some(Val::Obj(_))));
+    assert_eq!(d.shapes[2].text("descr"), Some(""));
+    // The positional arguments after it keep their slots.
+    assert_eq!(d.shapes[3].text("techn"), Some("D2"));
+    assert_eq!(d.shapes[3].get("descr"), Some(&Val::Text(String::new())));
+    // A boundary with an object alias holds the elements declared in it.
+    let boundary = d.boundaries[1].key("alias");
+    assert!(matches!(boundary, Some(Key::Obj(_))));
+    assert_eq!(d.shapes[4].key("parentBoundary"), boundary);
+    // An object element name matches nothing.
+    assert!(d.shapes.iter().chain(&d.boundaries).all(|s| s.get("bgColor").is_none()));
+}
+
+#[test]
+fn pairs_in_relationship_slots() {
+    use super::super::db::Val;
+    let base = "C4Context\nPerson(a, \"A\")\nPerson(b, \"B\")\n";
+    // An object end draws nowhere: Mermaid's `drawRels` throws.
+    for source in ["Rel($x=\"1\", b, \"L\")", "Rel(a, $x=\"1\", \"L\")"] {
+        let e = db(&format!("{base}{source}\n")).err().unwrap();
+        assert!(format!("{e:#}").contains("\"[object Object]\""), "{e:#}");
+    }
+    // An object label is kept until a later `Rel` of the same ends replaces it.
+    let d = db(&format!("{base}Rel(a, b, $techn=\"t\")\n")).unwrap();
+    assert!(matches!(d.rels[0].get("label"), Some(Val::Obj(_))));
+    assert_eq!(d.rels[0].text("techn"), Some(""));
+    let d = db(&format!("{base}Rel(a, b, $techn=\"t\")\nRel(a, b, \"L\")\n")).unwrap();
+    assert_eq!(d.rels[0].text("label"), Some("L"));
+    // `UpdateRelStyle` with an object end changes nothing.
+    let d = db(&format!("{base}Rel(a, b, \"L\")\nUpdateRelStyle($x=\"a\", b, \"red\")\n")).unwrap();
+    assert_eq!(d.rels[0].get("textColor"), None);
+}

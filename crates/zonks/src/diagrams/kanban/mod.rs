@@ -135,7 +135,9 @@ fn kanban_item(dom: &mut Dom, measure: &Measure, plain: &Measure, node: &DataNod
     )?;
     let link = ticket_link(cfg, node)?;
     // `getNodeClasses`: `'node ' + cssClasses + ' '`, trimmed by DOMPurify.
-    let g = dom.detached_with("g", &[("class", "node undefined"), ("id", dom_id)]);
+    // Mermaid's `cssClasses` is undefined (`node undefined`); zonks writes
+    // no class for it.
+    let g = dom.detached_with("g", &[("class", "node"), ("id", dom_id)]);
     dom.append_with(
         g,
         "rect",
@@ -439,7 +441,9 @@ impl Board<'_> {
             self.sections,
             "g",
             &[
-                ("class", &format!("cluster undefined section-{}", k + 1)),
+                // Mermaid: `cluster undefined section-N` (undefined
+                // `cssClasses`); zonks writes no class for it.
+                ("class", &format!("cluster section-{}", k + 1)),
                 ("id", &dom_id),
                 ("data-look", "default"),
             ],

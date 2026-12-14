@@ -45,7 +45,7 @@ pub(crate) fn edge_styles_to_strings(edge: &LayoutEdge) -> (String, String) {
 
 /// `compileStyles(node).stylesArray`: each key once, at its first
 /// position, with its last value.
-pub(super) fn style_map<'a>(styles: impl Iterator<Item = &'a String>) -> Vec<(String, Option<String>)> {
+pub(crate) fn style_map<'a>(styles: impl Iterator<Item = &'a String>) -> Vec<(String, Option<String>)> {
     let mut map: Vec<(String, Option<String>)> = vec![];
     for style in styles {
         let mut parts = style.split(':');

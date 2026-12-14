@@ -342,3 +342,29 @@ fn an_invalid_native_theme_background_is_a_configuration_error() {
     assert_eq!(e.category, ErrorCategory::Configuration, "{e:?}");
     assert_eq!(e.sites.config.as_deref(), Some("themeVariables.background"), "{e:?}");
 }
+
+/// The label sanitizer's resource bounds (markup length, tag count, tree
+/// size) fail a render as a limit of the input; markup outside the subset
+/// stays unsupported.
+#[test]
+fn label_sanitizer_bounds_are_input_limits() {
+    let mut s = EngineSession::new(crate::fonts::default());
+    let tags = "<b>x</b>".repeat(1100);
+    let markdown = format!("`{}`", "**_".repeat(8000));
+    for source in [
+        // Markdown that becomes more tags than the bound when measured.
+        format!("flowchart TD\n a[\"{markdown}\"]\n"),
+        format!("erDiagram\n A[\"{tags}\"] {{\n }}\n"),
+        format!("pie title {tags}\n \"a\": 1\n"),
+        format!("sankey-beta\n\"{tags}\",b,1\n"),
+    ] {
+        let e = s.render_svg(&source, "a").unwrap_err();
+        assert_eq!(e.category, ErrorCategory::LimitExceeded, "{e}");
+        assert_eq!(e.sites.stage.as_deref(), Some(crate::diagnostics::LABEL_BOUNDS), "{e}");
+        assert!(e.message.contains("tags, more than 2048"), "{e}");
+    }
+    for source in ["erDiagram\n A[\"<table>x</table>\"] {\n }\n", "pie title <table>x</table>\n \"a\": 1\n"] {
+        let e = s.render_svg(source, "a").unwrap_err();
+        assert_eq!(e.category, ErrorCategory::Unsupported, "{e}");
+    }
+}

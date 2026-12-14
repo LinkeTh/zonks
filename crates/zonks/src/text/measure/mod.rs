@@ -11,7 +11,7 @@ mod svg_box;
 
 #[cfg(test)]
 pub(crate) use html::wrap;
-pub(crate) use html::{HtmlBlock, HtmlLayout, HtmlLine, LineHeight, OBJECT, ObjectSize, Script, TextStyle};
+pub(crate) use html::{HtmlBlock, HtmlLayout, HtmlLine, LineHeight, OBJECT, ObjectSize, Script, TextStyle, WhiteSpace};
 pub(crate) use lines::{boxed_label, clamped_boxed_label, html_blocks_text, html_text_label, inline_html_lines};
 pub(crate) use mermaid_utils::{calculate_text_dimensions, split_line_breaks, wrap_label};
 pub(crate) use metrics::{ascent_descent, dominant_baseline_shift, normal_line_spacing, script_rise, x_height};

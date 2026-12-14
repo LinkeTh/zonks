@@ -4,6 +4,45 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.6] - 2026-12-14
+
+### Added
+
+- Gantt: `dateFormat` follows dayjs's strict parse and formatting for every token as Mermaid 12.4.1 loads it
+  (unanchored token search, JavaScript `Date` defaults and overflow, the round trip; odd runs such as `YYY` split, and
+  `w`, `gggg` and `z` fail where Mermaid's missing plugins throw). A date the strict parse rejects is read as
+  `new Date` reads it.
+- C4: `$key=value` pairs in alias and label slots are kept as objects in their slot, as Mermaid's c4Db does, instead of
+  failing; `c4.textPlacement: "old"` draws relationship and boundary texts by text.
+- Use case: a `font-size` label style sizes the label, stereotype and JSON table text; JSON table borders take
+  Mermaid's numeric stroke width.
+- ER: angled labels with line breaks, icons and entity placeholders render (as their text content, as in Mermaid)
+  instead of failing.
+- Block: a redeclared `block:g … end` and padded class ids (`class a, b foo`) follow Mermaid instead of failing.
+
+### Changed
+
+- Wrapped HTML labels keep the space before each line break, as Chromium does under Mermaid's
+  `white-space: break-spaces`: wrapped lines sit about half a space further left, a line must fit with its trailing
+  space, and a box widened by a long word is one space wider. Graph layouts with wrapped labels can change.
+- No `undefined` class token any more: kanban items (`node`) and sections (`cluster section-N`), class namespaces
+  (`cluster`), notes and interfaces (`node`). Mermaid writes this JavaScript artefact; zonks deliberately leaves it out.
+  Class notes fall back to the default theme's note colours when the theme lacks them, and sequence `create`/`destroy`
+  errors name the participant instead of `undefined`.
+- Block diagrams: nested blocks size in linear time (1,000 levels in milliseconds; 28 levels used to exceed the work
+  budget), with identical output.
+- Limits of the input: the label sanitizer's resource bounds fail as `LimitError` (stage `label sanitizing`); math
+  labels bound the tokens macro expansions produce (65,536), so a `\def`-amplified formula fails in milliseconds
+  instead of seconds; the MathML node bound rises to 32,768, so dense formulas without macros render.
+- `zonks-katex` is versioned on its own and is now 0.3.0: `Settings` gains `max_expanded_tokens`, `ParseErrorKind`
+  gains `TooManyExpandedTokens`, and both are `#[non_exhaustive]` (build `Settings` with `Settings::builder()`).
+- `zonks-html`: `sanitize::sanitize_text` keeps its `String` error; the new `sanitize_text_classified` returns the typed
+  `SanitizeError`.
+
+### Fixed
+
+- Gantt: with `dateFormat GGGG-MM-DD`, a date takes its own year instead of the clock's.
+
 ## [0.2.5] - 2026-12-13
 
 ### Added

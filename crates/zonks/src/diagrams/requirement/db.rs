@@ -75,7 +75,7 @@ impl<'c> RequirementDb<'c> {
     pub(crate) fn from_input(input: &str, title: Option<&str>, config: Cow<'c, Value>) -> Result<Self, crate::diagnostics::ParseFailure> {
         let mut db = Self::new(config);
         if let Some(title) = title.filter(|t| !t.is_empty()) {
-            db.diagram_title = sanitize_text(title, &db.config)?;
+            db.diagram_title = sanitize_text(title, &db.config).map_err(String::from)?;
         }
         super::parser::parse(input, &mut db)?;
         Ok(db)

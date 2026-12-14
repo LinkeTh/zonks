@@ -4,7 +4,7 @@
 //! JavaScript keeps each block object once and shares it between the
 //! database map and its parent's `children`; here blocks live in an arena
 //! and both refer to them by index.
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 use serde_json::Value;
 use std::collections::HashMap;
 
@@ -151,18 +151,18 @@ impl<'c> BlockDb<'c> {
     }
 
     fn sanitize(&self, text: &str) -> Result<String> {
-        crate::text::sanitize::sanitize_text(text, self.config).map_err(anyhow::Error::msg)
+        crate::text::sanitize::sanitize_text(text, self.config).map_err(anyhow::Error::new)
     }
 
-    /// `blockDatabase.set(id, block)` for a new id (a JavaScript `Map`
-    /// would keep an existing key's place with the new object: such
-    /// collisions fail).
-    fn insert(&mut self, block: Block) -> Result<usize> {
-        ensure!(!self.by_id.contains_key(&block.id), "block id {} collides with a generated id", block.id);
+    /// `blockDatabase.set(id, block)`: the block joins the arena and its
+    /// id names it from now on. A block the id named before stays where
+    /// the tree holds it (a JavaScript `Map` replaces the object the key
+    /// refers to, not the object itself).
+    fn set(&mut self, block: Block) -> usize {
         let i = self.blocks.len();
         self.by_id.insert(block.id.clone(), i);
         self.blocks.push(block);
-        Ok(i)
+        i
     }
 
     pub(crate) fn get(&self, id: &str) -> Option<&Block> {
@@ -212,13 +212,15 @@ impl<'c> BlockDb<'c> {
                 Some(&i) => i,
                 None => {
                     let trimmed = id.trim_matches(crate::parse::js_space).to_owned();
-                    // A padded id whose trimmed form exists would replace
-                    // that block in JavaScript: `insert` fails.
-                    self.insert(Block {
+                    // A padded id (`class a, b c`) is looked up as is; its
+                    // trimmed form names a new block even where that id
+                    // exists. The block it replaces stays in the tree
+                    // without the class.
+                    self.set(Block {
                         id: trimmed,
                         kind: "na".into(),
                         ..Block::default()
-                    })?
+                    })
                 }
             };
             self.blocks[i].classes.get_or_insert_with(Vec::new).push(class.to_owned());
@@ -342,7 +344,7 @@ impl<'c> BlockDb<'c> {
                         self.next_color_index += 1;
                         self.next_color_index - 1
                     });
-                    Some(self.insert(Block {
+                    Some(self.set(Block {
                         id: id.clone(),
                         label: raw.label.clone(),
                         kind: raw.kind.clone(),
@@ -351,7 +353,7 @@ impl<'c> BlockDb<'c> {
                         columns: raw.columns,
                         color_index,
                         ..Block::default()
-                    })?)
+                    }))
                 }
                 Some(i) => {
                     if raw.kind != "na" {
@@ -366,13 +368,22 @@ impl<'c> BlockDb<'c> {
             let space = raw.kind == "space";
             let width = raw.width.unwrap_or(1);
             if let Some(nested) = raw.children.take() {
-                // The aggregated block keeps its own children; the raw
-                // statement's `children` replace them (`block.children`
-                // is the statement object's).
-                let Some(target) = index else {
-                    ensure!(nested.into_inner().is_empty(), "redeclared composite blocks are not implemented");
-                    continue;
-                };
+                // The statement object is the parent of its statements
+                // (`populateBlockDatabase(block.children, block)`). A
+                // redeclared block keeps its first children: the statement
+                // object of the redeclaration, its `columns` and children
+                // stay out of the tree, though new ids among them still
+                // name blocks.
+                let target = index.unwrap_or_else(|| {
+                    self.blocks.push(Block {
+                        id: id.clone(),
+                        label: raw.label.clone(),
+                        kind: raw.kind.clone(),
+                        columns: raw.columns,
+                        ..Block::default()
+                    });
+                    self.blocks.len() - 1
+                });
                 level.rest = Some(Rest { index, id, space, width });
                 levels.push(Level {
                     list: flat(nested.into_inner()),
@@ -397,7 +408,7 @@ impl<'c> BlockDb<'c> {
                 let mut copy = self.blocks[index].clone();
                 copy.id = format!("{id}-{j}");
                 copy.children = vec![];
-                let c = self.insert(copy)?;
+                let c = self.set(copy);
                 children.push(c);
             }
         } else if let Some(i) = index {

@@ -52,3 +52,66 @@ fn labels_share_the_registry_but_keep_macros_local() {
     assert!(render(r"\gdef\zonkstest{x}\zonkstest").is_ok());
     assert!(render(r"\zonkstest").is_err());
 }
+
+/// [`MAX_MATHML_NODES`] holds the densest formulas found within
+/// [`MAX_MATH_BYTES`] without macros; macro expansion goes beyond any
+/// such bound and fails as a limit.
+#[test]
+fn the_node_bound_holds_dense_formulas_without_macros() {
+    let nodes = |tex: &str| {
+        let raw = katex::render_to_string(
+            &katex::KatexContext::default(),
+            tex,
+            &katex::Settings::builder().display_mode(true).output(katex::OutputFormat::Mathml).build(),
+        )
+        .unwrap();
+        Tree::parse_fragment_scripting(&raw, "body").nodes.len()
+    };
+    let groups = |unit: &str, per: usize| format!("{{{}}}", unit.repeat(per)).repeat(8);
+    // Commutative diagram arrows: four nodes a byte (the densest found;
+    // math layout refuses `CD`). Accented letters with primes in groups
+    // of rows within math layout's bound: the densest it lays out.
+    let cd = format!(r"\begin{{CD}}{}\end{{CD}}", "@=".repeat((MAX_MATH_BYTES - 23) / 2));
+    let accents = groups("é'", 170);
+    for tex in [&cd, &accents] {
+        assert!(tex.len() <= MAX_MATH_BYTES);
+        assert!(nodes(tex) > 10_000, "{}", nodes(tex));
+        assert!(render(tex).is_ok(), "{tex}");
+    }
+    assert!(nodes(&cd) > 16_000, "{}", nodes(&cd));
+    // A macro's body, expanded up to `max_expand` times.
+    let amplified = format!(r"\def\a{{{}}}{}", "x".repeat(100), r"\a".repeat(400));
+    let e = render(&amplified).unwrap_err();
+    assert!(e.to_string().contains("math label tree exceeds native bound"), "{e}");
+    assert_eq!(crate::diagnostics::describe(&e).limit, Some("math labels"));
+}
+
+/// `\def` bodies expanded `max_expand` times fail while KaTeX expands them,
+/// as a limit of the input, before any MathML is built (jdi #260: about
+/// 4,000,000 nodes and 1.6 s a label before the bound). So does a body that
+/// pastes one long argument many times in a single expansion.
+#[test]
+fn macro_amplification_fails_while_expanding() {
+    let long_body = format!(r"\def\a{{{}}}{}", "x".repeat(2000), r"\a".repeat(1000));
+    let pasted = format!(r"\def\a#1{{{}}}\a{{{}}}", "#1".repeat(1000), "x".repeat(2000));
+    for tex in [long_body, pasted] {
+        assert!(tex.len() <= MAX_MATH_BYTES);
+        let e = render(&tex).unwrap_err();
+        assert!(
+            e.to_string()
+                .contains(&format!("Macro expansions produce more than {MAX_EXPANDED_TOKENS} tokens")),
+            "{e}"
+        );
+        assert_eq!(crate::diagnostics::describe(&e).limit, Some("math labels"));
+    }
+}
+
+/// [`MAX_EXPANDED_TOKENS`] holds the built-in macros that expand the most
+/// within [`MAX_MATH_BYTES`] (each needs more than 32,768 tokens).
+#[test]
+fn the_expansion_bound_holds_dense_built_in_macros() {
+    for unit in [r"\TeX ", r"\bmod ", r"{\bmod}", r"{\minuso}"] {
+        let tex = unit.repeat(MAX_MATH_BYTES / unit.len());
+        assert!(render(&tex).is_ok(), "{unit}");
+    }
+}

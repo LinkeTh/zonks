@@ -741,7 +741,7 @@ fn sanitize(node: Ast, cfg: &Value) -> Result<Ast> {
     let st = |t: String| {
         crate::text::sanitize::sanitize_text(&t, cfg)
             .map(|t| crate::text::sanitize::text_value(&t))
-            .map_err(anyhow::Error::msg)
+            .map_err(anyhow::Error::new)
     };
     let all = |v: Vec<Ast>| v.into_iter().map(|n| sanitize(n, cfg)).collect::<Result<Vec<_>>>();
     Ok(match node {
@@ -768,7 +768,7 @@ pub(crate) fn db(parsed: Parsed, config: &Value) -> Result<Db> {
         .into_iter()
         .map(|r| {
             Ok(Rule {
-                name: crate::text::sanitize::text_value(&crate::text::sanitize::sanitize_text(&r.name, config).map_err(anyhow::Error::msg)?),
+                name: crate::text::sanitize::text_value(&crate::text::sanitize::sanitize_text(&r.name, config).map_err(anyhow::Error::new)?),
                 definition: sanitize(r.definition, config)?,
             })
         })

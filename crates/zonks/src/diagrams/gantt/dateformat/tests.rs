@@ -40,7 +40,70 @@ fn strict_parsing_follows_dayjs() {
         assert_eq!(p(input, format), None, "{format}");
         assert_eq!(lenient(input, format), None, "{format}");
     }
-    assert!(parse_strict("2024-01-01 1", "YYYY-MM-DD w", NOW).is_err());
+}
+
+const JAN_5: i64 = 1_704_412_800_000; // 2024-01-05
+const JAN_9: i64 = 1_704_758_400_000; // 2024-01-09
+
+#[test]
+fn strict_parsing_searches_unanchored() {
+    let p = |i: &str, f: &str| parse_strict(i, f, NOW).unwrap();
+    // Literals only advance the position; a token takes its first match
+    // from there and the match leaves the input.
+    assert_eq!(p("Friday 2024-01-05", "dddd YYYY-MM-DD"), Some(JAN_5));
+    assert_eq!(p("Tuesday 09 Jan 2024", "dddd DD MMM YYYY"), None);
+    assert_eq!(p("Tue 09 Jan 2024", "ddd DD MMM YYYY"), None);
+    assert_eq!(p("Tuesday 9 January 2024", "dddd D MMMM YYYY"), None);
+    assert_eq!(p("2024-01-09T00:00", "YYYY-MM-DDTHH:mm"), Some(JAN_9));
+    assert_eq!(p("2024-01-09\u{a0}00", "YYYY-MM-DD\u{a0}HH"), Some(JAN_9));
+    assert_eq!(p("\u{1f600} 2024-01-09", "\u{1f600} YYYY-MM-DD"), Some(JAN_9));
+    assert_eq!(p("x", "[x]"), Some(NOW));
+    assert_eq!(p("Mon", "ddd"), None);
+    // Fields as JavaScript's `Date` reads them.
+    assert_eq!(p("0050-01-09", "YYYY-MM-DD"), None);
+    assert_eq!(p("0th Jan 2024", "Do MMM YYYY"), None);
+    assert_eq!(p("2024-01-09 12 AM", "YYYY-MM-DD hh A"), Some(JAN_9));
+    assert_eq!(p("2024-01-09 10:00+05:30", "YYYY-MM-DD HH:mmZ"), None);
+    assert_eq!(p("2024-01-09 24", "YYYY-MM-DD HH"), None);
+    assert_eq!(p("-86400", "X"), Some(-86_400_000));
+}
+
+#[test]
+fn unloaded_plugin_tokens_follow_mermaid() {
+    let p = |i: &str, f: &str| parse_strict(i, f, NOW);
+    // `w` reads a week, which needs weekOfYear: an invalid date...
+    assert_eq!(p("2024-01-05 1", "YYYY-MM-DD w").unwrap(), None);
+    assert_eq!(parse_lenient("2024-01-05 1", "YYYY-MM-DD w", NOW).unwrap(), None);
+    // ...unless the week is 0 or an offset is read; then formatting it back
+    // throws, as Mermaid does.
+    assert!(p("2024-01-05 0", "YYYY-MM-DD w").is_err());
+    assert!(p("2024-01-05 3 +00:00", "YYYY-MM-DD w Z").is_err());
+    assert!(p("2024-01-05", "gggg-MM-DD").is_err());
+    assert!(p("2024-01-05 z", "YYYY-MM-DD z").is_err());
+    assert_eq!(parse_lenient("2024-01-05", "gggg-MM-DD", NOW).unwrap(), None);
+}
+
+/// `GGGG` (isoWeek's week year) parses nowhere in dayjs, so Mermaid hands
+/// the text to `new Date`, which reads the ISO date; the lenient reading
+/// must not skip the year's digits and take `now`'s year (jdi #261).
+#[test]
+fn iso_week_year_is_left_to_new_date() {
+    assert_eq!(parse_strict("2024-01-05", "GGGG-MM-DD", NOW).unwrap(), None);
+    assert_eq!(parse_lenient("2024-01-05", "GGGG-MM-DD", NOW).unwrap(), None);
+    assert_eq!(parse_lenient("2024-01-05 03", "YYYY-MM-DD GGGG", NOW).unwrap(), None);
+}
+
+#[test]
+fn odd_token_runs_split() {
+    let p = |i: &str, f: &str| parse_strict(i, f, NOW).unwrap();
+    // `YYY` is `YY` and `Y`: the round trip never matches.
+    assert_eq!(p("2024-01-05", "YYY-MM-DD"), None);
+    assert_eq!(p("24Y-01-09", "YYY-MM-DD"), None);
+    assert_eq!(parse_lenient("2024-01-05", "YYY-MM-DD", NOW).unwrap(), None);
+    // `DDD` is `DD` and `D`.
+    assert_eq!(p("2024-01-099", "YYYY-MM-DDD"), Some(JAN_9));
+    assert_eq!(p("2024-01-09", "YYYY-MM-DDD"), None);
+    assert_eq!(p("2024 January1", "YYYY MMMMM"), Some(1_704_067_200_000));
 }
 
 #[test]
@@ -57,6 +120,22 @@ fn formatting_follows_dayjs() {
     assert_eq!(ordinal(11), "11th");
     assert_eq!(ordinal(22), "22nd");
     assert_eq!(f("Y S SS L LT l"), "Y S SS L LT l");
-    assert!(format(t, "w").is_err());
-    assert!(format(t, "YYY").is_err());
+    assert_eq!(f("[w] [z] [gggg]"), "w z gggg");
+    for token in ["w", "ww", "wo", "gggg", "ggggg", "z", "zzz"] {
+        assert!(format(t, token).is_err(), "{token}");
+    }
+    assert_eq!(f("ggg"), "ggg");
+}
+
+#[test]
+fn odd_token_runs_format_as_dayjs() {
+    let t = 1_751_661_030_000; // 2025-07-04 20:30:30, a Friday
+    let f = |s: &str| format(t, s).unwrap();
+    assert_eq!(f("YYY DDD YYYYY"), "25Y 044 2025Y");
+    assert_eq!(f("MMMMM ddddd HHH"), "July7 Friday5 2020");
+    assert_eq!(f("SSSS ZZZ kkk WWW GGGGG QQ"), "000S +0000+00:00 2020 2727 2025G 33");
+    // advancedFormat runs first: `Do` becomes an escape for the core pass.
+    assert_eq!(f("DDo [Do"), "44th [4th");
+    let year_5 = -62_009_366_400_000; // 0005-01-01
+    assert_eq!(format(year_5, "YYYY YY GGGG").unwrap(), "0005 5 4");
 }

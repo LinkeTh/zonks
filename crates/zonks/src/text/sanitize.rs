@@ -2,11 +2,13 @@
 //! subset sanitizer [`zonks_html::label`]), and the decoding of Mermaid's
 //! entity placeholders ([`zonks_html::entities`]).
 use serde_json::Value;
-pub(crate) use zonks_html::sanitize::format_url;
+pub(crate) use zonks_html::sanitize::{SanitizeError, format_url};
 
-/// `common.sanitizeText(text, config)`.
-pub(crate) fn sanitize_text(text: &str, config: &Value) -> Result<String, String> {
-    zonks_html::sanitize::sanitize_text(text, config)
+/// `common.sanitizeText(text, config)`. Its error, carried as itself into
+/// an `anyhow::Error`, fails a render beyond the sanitizer's bounds as
+/// `LimitExceeded` ([`crate::diagnostics::describe`]).
+pub(crate) fn sanitize_text(text: &str, config: &Value) -> Result<String, SanitizeError> {
+    zonks_html::sanitize::sanitize_text_classified(text, config)
 }
 
 /// The plain characters text from the diagram source stands for: its

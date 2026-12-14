@@ -2,7 +2,7 @@
 //! row.
 
 use super::{Bounds, Geom, Renderer, update};
-use crate::diagrams::c4::db::Val;
+use crate::diagrams::c4::db::{Key, Val};
 use crate::output::dom::Dom;
 use anyhow::{Context, Result, ensure};
 use zonks_num::math::{max as js_max, min as js_min};
@@ -37,8 +37,8 @@ impl<'a> Renderer<'a> {
             let level = levels.last_mut().expect("a level");
             self.open_boundary(i, b, &enclosing, &mut level.current)?;
             level.open = Some(b);
-            let alias = self.db.boundaries[b].str("alias").unwrap_or("").to_owned();
-            let nested = self.children.boundaries_in(&alias);
+            let alias = self.db.boundaries[b].key("alias").unwrap_or(Key::Name(""));
+            let nested = self.children.boundaries_in(alias);
             if !nested.is_empty() {
                 let width_limit = level.current.width_limit;
                 levels.push(Level::new(self, width_limit, nested.to_vec()));
@@ -62,6 +62,11 @@ impl<'a> Renderer<'a> {
         label_font.size += 2.0;
         label_font.weight = "bold".into();
         let limit = current.width_limit;
+        // An object label: Mermaid's `calcC4ShapeTextWH` throws (`split`).
+        ensure!(
+            !matches!(bag.get("label"), Some(Val::Obj(_))),
+            "C4 boundary labels given as $key=value fail in Mermaid"
+        );
         let mut label = self.text(bag.text("label").unwrap_or(""), &label_font, wrap, limit)?;
         label.y = y + 8.0;
         y = label.y + label.height;
@@ -99,7 +104,7 @@ impl<'a> Renderer<'a> {
             let y0 = current.data.starty.context("bounds")?;
             current.set_data(x, x, y0, y0);
         }
-        let alias = bag.str("alias").unwrap_or("");
+        let alias = bag.key("alias").unwrap_or(Key::Name(""));
         let shapes = self.children.shapes_in(alias).to_vec();
         if !shapes.is_empty() {
             let in_row = self.db.shape_in_row;
@@ -165,15 +170,22 @@ impl<'a> Renderer<'a> {
         let mut font = self.conf.boundary.clone();
         font.weight = "bold".into();
         font.size += 2.0;
-        self.by_tspan(g, &label.text, geom.x, geom.y + label.y, geom.width, &[("fill", text)], &font)?;
+        self.draw_text(
+            g,
+            &label.text,
+            (geom.x, geom.y + label.y),
+            (geom.width, geom.height),
+            &[("fill", text)],
+            &font,
+        )?;
         if let Some(t) = kind {
             let font = self.conf.boundary.clone();
-            self.by_tspan(g, &t.text, geom.x, geom.y + t.y, geom.width, &[("fill", text)], &font)?;
+            self.draw_text(g, &t.text, (geom.x, geom.y + t.y), (geom.width, geom.height), &[("fill", text)], &font)?;
         }
         if let Some(t) = descr {
             let mut font = self.conf.boundary.clone();
             font.size -= 2.0;
-            self.by_tspan(g, &t.text, geom.x, geom.y + t.y, geom.width, &[("fill", text)], &font)?;
+            self.draw_text(g, &t.text, (geom.x, geom.y + t.y), (geom.width, geom.height), &[("fill", text)], &font)?;
         }
         Ok(())
     }

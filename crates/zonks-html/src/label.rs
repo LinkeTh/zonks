@@ -44,6 +44,7 @@
 //! `MAX_NODES` nodes (misnested formatting elements are reconstructed
 //! in every later paragraph, so a tree can outgrow its source).
 use super::html_tree::{Ampersand, Kind, NodeId, Token, Tree, ampersand_contexts, tokens};
+use super::sanitize::SanitizeError;
 use super::style_attribute::{Component, declarations, functions_are_colours};
 use zonks_num::string::trim as js_trim;
 
@@ -430,12 +431,16 @@ pub(crate) const MAX_NODES: usize = 4 * MAX_TAGS;
 /// The label markup `dirty` checked against the subset and serialized
 /// (`innerHTML` of the parsed fragment). Text without `<` is returned as
 /// it is.
-pub(crate) fn sanitize_markup(dirty: &str) -> Result<String, String> {
+/// Markup beyond a resource bound fails as [`SanitizeError::Bound`].
+pub(crate) fn sanitize_markup(dirty: &str) -> Result<String, SanitizeError> {
     if !dirty.contains('<') {
         return Ok(dirty.to_owned());
     }
     if dirty.len() > MAX_MARKUP_BYTES {
-        return Err(format!("label markup of {} bytes exceeds the limit of {MAX_MARKUP_BYTES}", dirty.len()));
+        return Err(SanitizeError::Bound(format!(
+            "label markup of {} bytes exceeds the limit of {MAX_MARKUP_BYTES}",
+            dirty.len()
+        )));
     }
     if plain_paragraph(dirty).is_some() {
         // One paragraph of plain text (what a markdown label is): parsed
@@ -461,7 +466,7 @@ pub(crate) fn sanitize_markup(dirty: &str) -> Result<String, String> {
     let result = parsed_markup(dirty);
     MEMO.with(|memo| {
         if let Some(memo) = memo.borrow_mut().as_mut() {
-            let size = dirty.len() + result.as_ref().map_or_else(String::len, String::len);
+            let size = dirty.len() + result.as_ref().map_or_else(|e| e.message().len(), String::len);
             if memo.bytes + size > MEMO_BYTES {
                 *memo = Memo::default();
             }
@@ -500,7 +505,7 @@ const MEMO_BYTES: usize = 4 << 20;
 /// [`sanitize_markup`]'s results by input.
 #[derive(Default)]
 struct Memo {
-    entries: std::collections::HashMap<String, Result<String, String>>,
+    entries: std::collections::HashMap<String, Result<String, SanitizeError>>,
     bytes: usize,
 }
 
@@ -509,8 +514,8 @@ thread_local! {
 }
 
 /// [`sanitize_markup`] through the parser.
-fn parsed_markup(dirty: &str) -> Result<String, String> {
-    let fail = |why: String| format!("unsupported markup ({why}) in label {dirty:?}");
+fn parsed_markup(dirty: &str) -> Result<String, SanitizeError> {
+    let fail = |why| failure(why, dirty);
     // Parsed as a document, as Mermaid's DOMPurify call parses it: a stray
     // `</p>` before any content is ignored there (a fragment would get an
     // empty paragraph). The leading `[\r\n\t ]+` the parser drops before
@@ -526,11 +531,21 @@ fn parsed_markup(dirty: &str) -> Result<String, String> {
     if !tally.is_some_and(|t| t.clean && t.tags <= MAX_TAGS) {
         gate_tags(dirty).map_err(fail)?;
     }
-    gate_references(dirty).map_err(fail)?;
-    let mut tree = parsed.map_err(fail)?;
-    let body = tree.body().ok_or_else(|| fail("a document without a body".into()))?;
-    clean(&mut tree, body).map_err(fail)?;
+    gate_references(dirty).map_err(|why| fail(why.into()))?;
+    // The parse fails only at the node bound.
+    let mut tree = parsed.map_err(|why| fail(SanitizeError::Bound(why)))?;
+    let body = tree.body().ok_or_else(|| fail("a document without a body".to_owned().into()))?;
+    clean(&mut tree, body).map_err(|why| fail(why.into()))?;
     Ok(format!("{}{}", &dirty[..leading], tree.inner_html(body)))
+}
+
+/// The failure of [`parsed_markup`] for `dirty`, from the reason `why`
+/// (of its kind).
+fn failure(why: SanitizeError, dirty: &str) -> SanitizeError {
+    match why {
+        SanitizeError::Unsupported(why) => SanitizeError::Unsupported(format!("unsupported markup ({why}) in label {dirty:?}")),
+        SanitizeError::Bound(why) => SanitizeError::Bound(format!("label markup beyond the sanitizer's bounds ({why}) in label {dirty:?}")),
+    }
 }
 
 /// The only text node of an unadorned paragraph that the HTML fragment
@@ -583,26 +598,27 @@ fn plain_text(text: &str) -> bool {
 /// legacy reference without `;` decodes differently in text and in
 /// attribute values).
 #[cfg(test)]
-fn gate(dirty: &str) -> Result<(), String> {
+fn gate(dirty: &str) -> Result<(), SanitizeError> {
     gate_tags(dirty)?;
-    gate_references(dirty)
+    Ok(gate_references(dirty)?)
 }
 
-/// [`gate`]'s checks of the tags, comments, doctypes and NULs.
-fn gate_tags(dirty: &str) -> Result<(), String> {
+/// [`gate`]'s checks of the tags (their count a bound), comments,
+/// doctypes and NULs.
+fn gate_tags(dirty: &str) -> Result<(), SanitizeError> {
     let tokens = tokens(dirty);
     let tags = tokens.iter().filter(|t| matches!(t, Token::Start(_) | Token::End(_))).count();
     if tags > MAX_TAGS {
-        return Err(format!("{tags} tags, more than {MAX_TAGS}"));
+        return Err(SanitizeError::Bound(format!("{tags} tags, more than {MAX_TAGS}")));
     }
     for token in tokens {
         match token {
             Token::Start(name) | Token::End(name) if !ELEMENTS.contains(&name.as_str()) && !is_unknown_element(&name) => {
-                return Err(format!("element {name}"));
+                return Err(format!("element {name}").into());
             }
-            Token::Comment => return Err("comment or bogus tag".into()),
-            Token::Doctype => return Err("doctype".into()),
-            Token::Null => return Err("NUL".into()),
+            Token::Comment => return Err("comment or bogus tag".to_owned().into()),
+            Token::Doctype => return Err("doctype".to_owned().into()),
+            Token::Null => return Err("NUL".to_owned().into()),
             _ => {}
         }
     }

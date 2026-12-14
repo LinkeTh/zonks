@@ -283,7 +283,7 @@ pub(crate) fn db(ast: Ast, frontmatter_title: Option<&str>, config: &Value) -> R
         };
         let description = match n.description.filter(|d| !d.is_empty()) {
             Some(d) => Some(crate::text::sanitize::text_value(
-                &crate::text::sanitize::sanitize_text(&d, config).map_err(anyhow::Error::msg)?,
+                &crate::text::sanitize::sanitize_text(&d, config).map_err(anyhow::Error::new)?,
             )),
             None => None,
         };

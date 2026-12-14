@@ -1,6 +1,6 @@
 //! The lines of a measured HTML label box, for drawing it as SVG text, and
 //! the lines of text a family sets in a fixed box.
-use super::html::{HtmlBlock, HtmlLayout, PaintedRun, TextStyle, html_blocks_box, line_box, positions, script_offset, style_font, wrap};
+use super::html::{HtmlBlock, HtmlLayout, PaintedRun, TextStyle, WhiteSpace, html_blocks_box, line_box, positions, script_offset, style_font, wrap};
 use crate::output::svg_text::{Align, BlockFill, Paint, TextLabel, TextLine, TextRun};
 use crate::text::fonts::{Font, FontBook};
 use anyhow::{Result, ensure};
@@ -80,7 +80,7 @@ pub(crate) fn clamped_boxed_label(
             laid.push(collapsed);
             continue;
         }
-        laid.extend(wrap(book, fonts, &collapsed, width)?.0);
+        laid.extend(wrap(book, fonts, &collapsed, width, WhiteSpace::Normal)?.0);
     }
     // The empty line after a final `<br>` (or of empty content) takes no
     // line box.
@@ -232,8 +232,8 @@ pub(crate) fn html_text_label(
 /// An HTML label's text lines and paragraph backgrounds.
 pub(crate) type HtmlText = (Vec<TextLine>, Vec<BlockFill>);
 
-/// The box of an HTML label of `blocks` (`html_blocks_box` for `max_width`
-/// and `min_width`) and its lines: each line's runs, width and baseline from
+/// The box of an HTML label of `blocks` (`html_blocks_box` for `max_width`,
+/// `min_width` and `white_space`) and its lines: each line's runs, width and baseline from
 /// the box top (the line box's half-leading above the regular face's
 /// ascent), and the paragraph backgrounds.
 pub(crate) fn html_blocks_text(
@@ -242,8 +242,9 @@ pub(crate) fn html_blocks_text(
     blocks: &[HtmlBlock],
     max_width: f64,
     min_width: f64,
+    white_space: WhiteSpace,
 ) -> Result<((f64, f64, HtmlLayout), HtmlText)> {
-    let (measured, per_block) = html_blocks_box(book, fonts, blocks, max_width, min_width)?;
+    let (measured, per_block) = html_blocks_box(book, fonts, blocks, max_width, min_width, white_space)?;
     // Text in zero-height line boxes is still drawn (only empty content
     // has no lines).
     let (_, height, _) = measured;

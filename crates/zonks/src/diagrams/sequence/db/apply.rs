@@ -98,15 +98,21 @@ impl SequenceDb {
                 central,
             } => {
                 let (from, to) = (Some(from), Some(to));
-                if self.last_created.is_some() {
-                    if to != self.last_created {
-                        // `lastCreated.name` of the actor key string.
-                        return Err("The created participant undefined does not have an associated creating message after its declaration. Please check the sequence diagram.".into());
+                // Mermaid names the participant `lastCreated.name` /
+                // `lastDestroyed.name`, `undefined` on the actor key string;
+                // zonks names the key the declaration wrote.
+                if let Some(created) = &self.last_created {
+                    if to.as_ref() != Some(created) {
+                        return Err(format!(
+                            "The created participant {created} does not have an associated creating message after its declaration. Please check the sequence diagram."
+                        ));
                     }
                     self.last_created = None;
-                } else if self.last_destroyed.is_some() {
-                    if to != self.last_destroyed && from != self.last_destroyed {
-                        return Err("The destroyed participant undefined does not have an associated destroying message after its declaration. Please check the sequence diagram.".into());
+                } else if let Some(destroyed) = &self.last_destroyed {
+                    if to.as_ref() != Some(destroyed) && from.as_ref() != Some(destroyed) {
+                        return Err(format!(
+                            "The destroyed participant {destroyed} does not have an associated destroying message after its declaration. Please check the sequence diagram."
+                        ));
                     }
                     self.last_destroyed = None;
                 }

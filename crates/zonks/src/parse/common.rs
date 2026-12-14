@@ -201,7 +201,7 @@ pub(crate) fn populate(statements: &Statements, frontmatter_title: Option<&str>,
     let sanitize = |t: &str| -> Result<String> {
         crate::text::sanitize::sanitize_text(t, config)
             .map(|t| crate::text::sanitize::text_value(&t))
-            .map_err(anyhow::Error::msg)
+            .map_err(anyhow::Error::new)
     };
     let mut db = CommonDb {
         title: match frontmatter_title {

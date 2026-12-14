@@ -34,7 +34,7 @@ pub(super) fn html_lines(
     let html = replace_icons(html);
     // A lone `$$` is text.
     ensure!(crate::math::row::split(&html).is_none(), "KaTeX labels are not implemented");
-    let sanitized = crate::text::sanitize::sanitize_text(&html, config).map_err(anyhow::Error::msg)?;
+    let sanitized = crate::text::sanitize::sanitize_text(&html, config).map_err(anyhow::Error::new)?;
     if let Some(text) = zonks_html::label::plain_paragraph(&sanitized) {
         // With no attributes, inline objects or nested tags, the DOM walk
         // produces one paragraph with a single collapsed run, between two

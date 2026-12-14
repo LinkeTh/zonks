@@ -151,7 +151,7 @@ pub(crate) fn db(records: Vec<Record>, frontmatter_title: Option<&str>, config: 
     let node = |raw: &str| {
         crate::text::sanitize::sanitize_text(&trim(raw), config)
             .map(|name| crate::text::sanitize::text_value(&name))
-            .map_err(anyhow::Error::msg)
+            .map_err(anyhow::Error::new)
     };
     let mut links = Vec::with_capacity(records.len());
     for r in records {

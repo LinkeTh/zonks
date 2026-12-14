@@ -156,7 +156,7 @@ impl<'c> ClassDb<'c> {
     }
 
     fn sanitize(&self, text: &str) -> Res<String> {
-        sanitize_text(text, &self.config)
+        sanitize_text(text, &self.config).map_err(String::from)
     }
 
     /// `getDirection()`.

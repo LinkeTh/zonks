@@ -46,7 +46,9 @@ impl<'c> Db<'c> {
     }
 
     fn sanitize(&self, t: &str) -> Res<String> {
-        sanitize_text(t, self.config).map(|t| crate::text::sanitize::text_value(&t))
+        sanitize_text(t, self.config)
+            .map(|t| crate::text::sanitize::text_value(&t))
+            .map_err(String::from)
     }
 
     /// `commonDb.setDiagramTitle`.

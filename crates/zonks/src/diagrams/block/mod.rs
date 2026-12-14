@@ -160,7 +160,10 @@ pub(crate) fn render(
             .shape(&node, None)
             .with_context(|| format!("block {}", db.blocks[i].id))
             .at(Site::Stage("block measurement"))?;
-        db.blocks[i].size = Some(db::Size {
+        // The size goes to the block the id names (`getBlock(id)`): not
+        // this one where a padded `class` id replaced it.
+        let named = db.by_id[&db.blocks[i].id];
+        db.blocks[named].size = Some(db::Size {
             width: measured.bbox.w,
             height: measured.bbox.h,
             x: 0.0,
@@ -268,13 +271,19 @@ fn insert_blocks(db: &BlockDb, tree: &[usize], measure: &Measure<'_>, node_paddi
     };
     for &i in tree {
         let block = &db.blocks[i];
-        if block.kind == "space" {
+        // `getBlock(id).type`: the block the id names.
+        let named = db.by_id[&block.id];
+        if db.blocks[named].kind == "space" {
             continue;
         }
         let node = node_from_block(block, db, true, node_padding, look)?;
         let m = measure.shape(&node, None).with_context(|| format!("block {}", block.id))?;
         let size = block.size.unwrap_or_default();
-        out.index_of.insert(block.id.clone(), out.nodes.len());
+        // The edges clip at the `intersect` of the block the id names:
+        // one a padded `class` id replaced has none.
+        if named == i {
+            out.index_of.insert(block.id.clone(), out.nodes.len());
+        }
         out.placed.push(PlacedNode {
             x: size.x,
             y: size.y,

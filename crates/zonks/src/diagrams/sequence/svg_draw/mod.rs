@@ -5,7 +5,9 @@ use super::conf::{Conf, FontConf};
 use crate::output::dom::{Dom, NodeId, num};
 use crate::output::svg_text::{Paint, TextLabel};
 use crate::text::fonts::FontBook;
-use crate::text::measure::{HtmlBlock, HtmlLine, LineHeight, TextStyle, html_blocks_text, html_text_label, normal_line_spacing, split_line_breaks};
+use crate::text::measure::{
+    HtmlBlock, HtmlLine, LineHeight, TextStyle, WhiteSpace, html_blocks_text, html_text_label, normal_line_spacing, split_line_breaks,
+};
 use anyhow::{Context, Result, ensure};
 use rustc_hash::FxHashMap;
 use serde_json::{Map, Value};
@@ -283,7 +285,7 @@ impl Draw<'_> {
                 padding: 0.0,
                 paint: Paint::default(),
             };
-            let (measured, lines) = html_blocks_text(self.book, &fonts, &[block], max_width, 0.0)?;
+            let (measured, lines) = html_blocks_text(self.book, &fonts, &[block], max_width, 0.0, WhiteSpace::Normal)?;
             html_text_label(self.book, &fonts, lines, measured, family)
         };
         let rows = split_line_breaks(text);

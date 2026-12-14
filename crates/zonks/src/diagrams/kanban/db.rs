@@ -57,7 +57,7 @@ impl<'a> KanbanDb<'a> {
     }
 
     fn sanitize(&self, text: &str) -> Res<String> {
-        sanitize_text(text, self.config)
+        sanitize_text(text, self.config).map_err(String::from)
     }
 
     /// `getSection(level)`: the last section, or `None` at section level.

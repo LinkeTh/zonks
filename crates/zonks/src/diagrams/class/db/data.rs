@@ -4,6 +4,11 @@ use crate::diagrams::graph::data::{LayoutData, LayoutEdge, LayoutNode};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
+/// The `default` theme's `noteBkgColor` (`theme-default.js`).
+const DEFAULT_NOTE_BKG: &str = "#fff5ad";
+/// The `default` theme's `noteBorderColor` (its `border2`).
+const DEFAULT_NOTE_BORDER: &str = "#aaaa33";
+
 impl ClassDb<'_> {
     /// `getClasses()` as the stylesheet reads it (the class nodes): the
     /// classes with styles, which are the ones `createCssStyles` turns into
@@ -88,8 +93,9 @@ impl ClassDb<'_> {
                 id: group_ids.get(&ns.id).unwrap_or(&ns.id).clone(),
                 label: if hierarchical { ns.label.clone() } else { ns.id.clone() },
                 is_group: true,
-                // `cssClasses` is undefined: `cluster ${node.cssClasses}`.
-                css_classes: "undefined".into(),
+                // Mermaid's `cssClasses` is undefined (`cluster undefined`);
+                // zonks writes no class for it.
+                css_classes: String::new(),
                 padding: self.class_padding(16),
                 shape: "rect".into(),
                 css_styles: Some(vec![]),
@@ -140,7 +146,8 @@ impl ClassDb<'_> {
                 label: label.clone(),
                 is_group: false,
                 shape: "rect".into(),
-                css_classes: "undefined".into(),
+                // Mermaid: `node undefined`.
+                css_classes: String::new(),
                 css_styles: Some(vec!["opacity: 0;".into()]),
                 look: look.clone(),
                 padding: Value::Null,
@@ -153,26 +160,29 @@ impl ClassDb<'_> {
         Ok(LayoutData { nodes, edges })
     }
 
-    /// A note's node, coloured from the theme's note variables.
+    /// A note's node, coloured from the theme's note variables. A colour the
+    /// theme leaves unset falls back to the `default` theme's value
+    /// (Mermaid writes `undefined` into the style).
     fn note_node(&self, note: &Note, parent_id: Option<String>, look: &Option<Value>) -> LayoutNode {
         let theme = self.config.get("themeVariables");
-        let theme_value = |key: &str| match theme.and_then(|t| t.get(key)) {
+        let theme_value = |key: &str, fallback: &str| match theme.and_then(|t| t.get(key)) {
             Some(Value::String(s)) => s.clone(),
             Some(v) if !v.is_null() => v.to_string(),
-            _ => "undefined".into(),
+            _ => fallback.into(),
         };
         LayoutNode {
             id: note.id.clone(),
             label: note.text.clone(),
             is_group: false,
             shape: "note".into(),
-            css_classes: "undefined".into(),
+            // Mermaid: `node undefined`.
+            css_classes: String::new(),
             padding: self.class_padding(6),
             css_styles: Some(vec![
                 "text-align: left".into(),
                 "white-space: nowrap".into(),
-                format!("fill: {}", theme_value("noteBkgColor")),
-                format!("stroke: {}", theme_value("noteBorderColor")),
+                format!("fill: {}", theme_value("noteBkgColor", DEFAULT_NOTE_BKG)),
+                format!("stroke: {}", theme_value("noteBorderColor", DEFAULT_NOTE_BORDER)),
             ]),
             look: look.clone(),
             parent_id,

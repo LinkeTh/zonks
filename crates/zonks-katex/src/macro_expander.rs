@@ -29,6 +29,8 @@ pub const IMPLICIT_COMMANDS: phf::Set<&str> = phf::phf_set! {
 pub struct MacroExpander<'a> {
     settings: &'a Settings,
     expansion_count: usize,
+    /// Tokens produced by expansions so far (`Settings::max_expanded_tokens`).
+    expanded_tokens: usize,
     lexer: Lexer<'a>,
     macros: Namespace<'a, MacroDefinition>,
     stack: Vec<Token>, // tokens in REVERSE order
@@ -50,6 +52,7 @@ impl<'a> MacroExpander<'a> {
             lexer: Lexer::new(Arc::from(input), settings),
             settings,
             expansion_count: 0,
+            expanded_tokens: 0,
             macros,
             mode,
             stack: Vec::new(),
@@ -157,6 +160,16 @@ impl<'a> MacroExpander<'a> {
         Ok(())
     }
 
+    /// Fails if `more` tokens on top of those produced so far would exceed
+    /// `Settings::max_expanded_tokens`
+    fn check_expanded_tokens(&self, more: usize) -> Result<(), ParseError> {
+        let max = self.settings.max_expanded_tokens;
+        if self.expanded_tokens.saturating_add(more) > max {
+            return Err(ParseError::new(ParseErrorKind::TooManyExpandedTokens { max }));
+        }
+        Ok(())
+    }
+
     /// Expand the next token only once if possible
     fn expand_once_internal(&mut self, expandable_only: bool) -> Result<Option<isize>, ParseError> {
         let top_token = self.pop_token()?;
@@ -206,6 +219,9 @@ impl<'a> MacroExpander<'a> {
                         // remove the two tokens (# and n) at positions i-1 and
                         // i
                         tokens.splice((i as usize - 1)..=(i as usize), args[arg_index].iter().cloned());
+                        // Check while pasting: a body with many placeholders
+                        // would multiply a long argument before the check below.
+                        self.check_expanded_tokens(tokens.len())?;
                         i -= 2; // step past inserted
                         continue;
                     }
@@ -221,6 +237,8 @@ impl<'a> MacroExpander<'a> {
             }
         }
         let count = tokens.len();
+        self.check_expanded_tokens(count)?;
+        self.expanded_tokens += count;
         self.push_tokens(tokens);
         Ok(Some(count as isize))
     }

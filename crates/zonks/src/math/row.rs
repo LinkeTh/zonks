@@ -4,7 +4,7 @@
 use crate::output::svg_text::{Image, ImageSource, Paint, TextLabel};
 use crate::text::fonts::{Font, FontBook};
 use crate::text::measure::{
-    HtmlBlock, HtmlLayout, HtmlLine, LineHeight, OBJECT, ObjectSize, TextStyle, ascent_descent, html_blocks_text, html_text_label,
+    HtmlBlock, HtmlLayout, HtmlLine, LineHeight, OBJECT, ObjectSize, TextStyle, WhiteSpace, ascent_descent, html_blocks_text, html_text_label,
 };
 use anyhow::{Result, ensure};
 
@@ -127,7 +127,7 @@ pub(crate) fn label(
         paint: Paint::default(),
     };
     // `white-space: nowrap`: the row never wraps.
-    let (measured, lines) = html_blocks_text(book, fonts, &[block], f64::INFINITY, min_width)?;
+    let (measured, lines) = html_blocks_text(book, fonts, &[block], f64::INFINITY, min_width, WhiteSpace::Normal)?;
     let label = html_text_label(book, fonts, lines, measured, family)?;
     Ok(Some((measured.2, label)))
 }

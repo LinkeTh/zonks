@@ -2,7 +2,7 @@
 //! their labels.
 
 use super::Renderer;
-use crate::diagrams::c4::db::Val;
+use crate::diagrams::c4::db::{OBJECT, Val};
 use crate::diagrams::graph::measure::Outline;
 use crate::diagrams::graph::placed::{P, intersect_outline};
 use crate::output::dom::{Dom, NodeId, num};
@@ -34,8 +34,13 @@ impl<'a> Renderer<'a> {
         for (n, rel) in self.db.rels.iter().enumerate() {
             let wrap = rel.truthy("wrap") && self.conf.wrap;
             let mut label_text = rel.text("label").unwrap_or("").to_owned();
+            // An object label: C4Dynamic's numbering stringifies it, else
+            // Mermaid's `calcC4ShapeTextWH` throws (`split`).
+            let object = matches!(rel.get("label"), Some(Val::Obj(_)));
             if dynamic {
-                label_text = format!("{}: {label_text}", n + 1);
+                label_text = format!("{}: {}", n + 1, if object { OBJECT } else { &label_text });
+            } else {
+                ensure!(!object, "C4 relationship labels given as $key=value fail in Mermaid");
             }
             let limit = self.text_width(&label_text, &font)?;
             let label = self.text(&label_text, &font, wrap, limit)?;
@@ -86,14 +91,13 @@ impl<'a> Renderer<'a> {
             first = false;
             let mx = start.x.min(end.x) + (end.x - start.x).abs() / 2.0 + ox;
             let my = start.y.min(end.y) + (end.y - start.y).abs() / 2.0 + oy;
-            self.by_tspan(g, &label_text, mx, my, label.width, &[("fill", &text_color)], &font)?;
+            self.draw_text(g, &label_text, (mx, my), (label.width, label.height), &[("fill", &text_color)], &font)?;
             if let Some(t) = techn {
-                self.by_tspan(
+                self.draw_text(
                     g,
                     &format!("[{}]", t.text),
-                    mx,
-                    my + font.size + 5.0,
-                    label.width.max(t.width),
+                    (mx, my + font.size + 5.0),
+                    (label.width.max(t.width), t.height),
                     &[("fill", &text_color), ("font-style", "italic")],
                     &font,
                 )?;

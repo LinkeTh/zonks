@@ -153,7 +153,7 @@ impl Text<'_> {
     }
 
     fn sanitize(&self, text: &str) -> Result<String> {
-        crate::text::sanitize::sanitize_text(text, self.config).map_err(anyhow::Error::msg)
+        crate::text::sanitize::sanitize_text(text, self.config).map_err(anyhow::Error::new)
     }
 
     /// `calculateTextProps`: `(content, width, height)`.

@@ -71,10 +71,36 @@ pub(crate) const MAX_MATH_NESTING: usize = 128;
 /// needs the most stack for such formulas, not the tree walks.
 pub(crate) const MAX_MATHML_DEPTH: usize = 4 * MAX_MATH_NESTING;
 
+/// The longest math expression (in bytes) a label may have.
+pub(crate) const MAX_MATH_BYTES: usize = 4096;
+
+/// The most nodes the MathML tree of a label may have. Without macros the
+/// densest formulas found within [`MAX_MATH_BYTES`] reach about four nodes
+/// a byte (`CD` arrows such as `@=`: 16,302; what math layout accepts,
+/// accented letters with primes in groups: 10,898), so this bound, twice
+/// that, rejects none of them. Macro expansion (`\def`, up to the parser's
+/// `max_expand` expansions of a body each) reaches millions of nodes: such
+/// formulas fail here as a limit of the input. Math layout bounds rows and
+/// tables on its own; trees within this bound lay out in milliseconds.
+pub(crate) const MAX_MATHML_NODES: usize = 8 * MAX_MATH_BYTES;
+
+/// The most tokens KaTeX's macro expansions may produce for one label
+/// (`Settings::max_expanded_tokens`, the vendored crate's bound). `max_expand`
+/// counts expansions, not their size, so `\def` bodies expanded up to that
+/// count would build millions of MathML nodes before [`MAX_MATHML_NODES`]
+/// rejects them (seconds a label). This bound fails them while expanding,
+/// within milliseconds. Built-in macros filling [`MAX_MATH_BYTES`] need at
+/// most about 39,000 (`\bmod`, `\TeX`), so this bound, 1.7 times that,
+/// rejects none of them.
+pub(crate) const MAX_EXPANDED_TOKENS: usize = 2 * MAX_MATHML_NODES;
+
 pub(crate) fn render(tex: &str) -> Result<String> {
     ensure!(!tex.is_empty() && !tex.contains('\0'), "nonempty math expression without NUL required");
-    if tex.len() > 4096 {
-        return Err(crate::diagnostics::input_limit("math labels", "math expression exceeds 4096 bytes"));
+    if tex.len() > MAX_MATH_BYTES {
+        return Err(crate::diagnostics::input_limit(
+            "math labels",
+            format!("math expression exceeds {MAX_MATH_BYTES} bytes"),
+        ));
     }
     static CONTEXT: LazyLock<katex::KatexContext> = LazyLock::new(katex::KatexContext::default);
     let settings = katex::Settings::builder()
@@ -83,13 +109,17 @@ pub(crate) fn render(tex: &str) -> Result<String> {
         .throw_on_error(true)
         .max_expand(1000usize)
         .max_nesting(MAX_MATH_NESTING)
+        .max_expanded_tokens(MAX_EXPANDED_TOKENS)
         .build();
-    // KaTeX's `TooDeeplyNested` is a limit of the input (`LimitExceeded`).
+    // KaTeX's `TooDeeplyNested` and `TooManyExpandedTokens` are limits of
+    // the input (`LimitExceeded`).
     let raw = katex::render_to_string(&CONTEXT, tex, &settings)
         .map_err(|err| {
             let message = format!("native math: {err}");
             match *err.kind {
-                katex::types::ParseErrorKind::TooDeeplyNested { .. } => crate::diagnostics::input_limit("math labels", message),
+                katex::types::ParseErrorKind::TooDeeplyNested { .. } | katex::types::ParseErrorKind::TooManyExpandedTokens { .. } => {
+                    crate::diagnostics::input_limit("math labels", message)
+                }
                 _ => anyhow::Error::msg(message),
             }
         })?
@@ -98,7 +128,7 @@ pub(crate) fn render(tex: &str) -> Result<String> {
         &format!("<div style=\"display: flex; align-items: center; justify-content: center; white-space: nowrap;\">{raw}</div>"),
         "body",
     );
-    if html.nodes.len() > 8192 {
+    if html.nodes.len() > MAX_MATHML_NODES {
         return Err(crate::diagnostics::input_limit("math labels", "math label tree exceeds native bound"));
     }
     let el = html

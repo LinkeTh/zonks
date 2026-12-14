@@ -248,21 +248,41 @@ fn hangs(c: char) -> bool {
     c == ' '
 }
 
+/// How wrapped lines treat the spaces before a line break.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WhiteSpace {
+    /// `white-space: normal`: the spaces before a break hang (take no
+    /// width and are not drawn).
+    Normal,
+    /// `white-space: break-spaces` (Mermaid's `addHtmlSpan` once a label
+    /// wraps): the space before a break stays at its line's end and takes
+    /// width, for fitting, centring and the min-content width alike. The
+    /// text's own end still hangs.
+    BreakSpaces,
+}
+
 /// The lines of `runs` (collapsed white space) wrapped greedily into
-/// `width` at the line-break opportunities, each line's end spaces
-/// removed, and the widest unbreakable segment's width (the min-content
-/// width). A segment wider than `width` takes a line of its own.
+/// `width` at the line-break opportunities, and the widest unbreakable
+/// segment's width (the min-content width). A segment wider than `width`
+/// takes a line of its own. The spaces before each break hang (are
+/// removed) under [`WhiteSpace::Normal`] and stay under
+/// [`WhiteSpace::BreakSpaces`].
 pub(crate) fn wrap(
     book: &FontBook,
     fonts: &dyn Fn(TextStyle) -> Result<Font>,
     runs: &[PaintedRun],
     width: f64,
+    white_space: WhiteSpace,
 ) -> Result<(Vec<Vec<PaintedRun>>, f64)> {
     let chars: Vec<char> = runs.iter().flat_map(|(t, _, _)| t.chars()).collect();
     let borrowed: Vec<(&str, TextStyle)> = runs.iter().map(|(t, s, _)| (t.as_str(), *s)).collect();
     let pos = positions(book, fonts, &borrowed)?;
-    // The end of the visible text before `at` (hanging spaces excluded).
+    // The end of the visible text before `at` (hanging spaces excluded):
+    // under `break-spaces` only the text's end hangs.
     let visible = |from: usize, mut at: usize| {
+        if white_space == WhiteSpace::BreakSpaces && at < chars.len() {
+            return at;
+        }
         while at > from && hangs(chars[at - 1]) {
             at -= 1;
         }
@@ -294,8 +314,10 @@ pub(crate) fn wrap(
     let broken = lines.len() - 1;
     for (i, line) in lines.iter_mut().enumerate() {
         if let Some(last) = line.iter_mut().rev().find(|r| !r.0.is_empty()) {
-            let kept = last.0.trim_end_matches(hangs).len();
-            last.0.truncate(kept);
+            if i == broken || white_space == WhiteSpace::Normal {
+                let kept = last.0.trim_end_matches(hangs).len();
+                last.0.truncate(kept);
+            }
             if i < broken && last.0.ends_with(SOFT_HYPHEN) {
                 last.0.pop();
                 last.0.push('-');
@@ -338,12 +360,13 @@ pub(super) fn painted(line: &HtmlLine) -> Result<Vec<PaintedRun>> {
 pub(super) type BlockLines = Vec<Vec<Vec<PaintedRun>>>;
 
 /// The laid-out lines of each block: at their natural width, or wrapped
-/// into `width`.
+/// into `width` under `white_space`.
 pub(super) fn block_lines(
     book: &FontBook,
     fonts: &dyn Fn(TextStyle) -> Result<Font>,
     blocks: &[HtmlBlock],
     width: Option<f64>,
+    white_space: WhiteSpace,
 ) -> Result<BlockLines> {
     let mut out = vec![];
     for block in blocks {
@@ -352,7 +375,7 @@ pub(super) fn block_lines(
             let runs = painted(line)?;
             match width {
                 Some(width) if !runs.is_empty() => {
-                    lines.extend(wrap(book, fonts, &runs, width)?.0);
+                    lines.extend(wrap(book, fonts, &runs, width, white_space)?.0);
                 }
                 _ => lines.push(runs),
             }
@@ -365,8 +388,9 @@ pub(super) fn block_lines(
 /// The box of an HTML label of `blocks`: each line at its natural width;
 /// when one is wider than `max_width`, every line is wrapped into a box
 /// `max_width` wide (wider when a segment does not fit); a narrower box is
-/// widened to `min_width`. `fonts` gives the face for each inline style;
-/// line heights follow the regular face's size.
+/// widened to `min_width`. Wrapped lines treat the spaces before their
+/// breaks as `white_space` says. `fonts` gives the face for each inline
+/// style; line heights follow the regular face's size.
 ///
 /// The blocks stack: each contributes its line boxes, and adjoining
 /// vertical margins collapse to their maximum (an empty block's own margins
@@ -380,17 +404,18 @@ pub(super) fn html_blocks_box(
     blocks: &[HtmlBlock],
     max_width: f64,
     min_width: f64,
+    white_space: WhiteSpace,
 ) -> Result<((f64, f64, HtmlLayout), BlockLines)> {
     let mut width: f64 = 0.0;
     for line in blocks.iter().flat_map(|b| &b.lines) {
         width = width.max(runs_width(book, fonts, &line.runs)?);
     }
     let (layout, width, lines) = if width > max_width {
-        let table = wrapped_width(book, fonts, blocks, max_width)?;
-        let lines = block_lines(book, fonts, blocks, Some(table))?;
+        let table = wrapped_width(book, fonts, blocks, max_width, white_space)?;
+        let lines = block_lines(book, fonts, blocks, Some(table), white_space)?;
         (HtmlLayout::Wrapped, table.max(min_width), lines)
     } else {
-        let lines = block_lines(book, fonts, blocks, None)?;
+        let lines = block_lines(book, fonts, blocks, None, white_space)?;
         let layout = if width < min_width { HtmlLayout::MinWidth } else { HtmlLayout::Natural };
         (layout, width.max(min_width), lines)
     };
@@ -402,13 +427,20 @@ pub(super) fn html_blocks_box(
 }
 
 /// The width of the wrapped box: `max_width`, or the widest unbreakable
-/// segment when that is wider.
-pub(super) fn wrapped_width(book: &FontBook, fonts: &dyn Fn(TextStyle) -> Result<Font>, blocks: &[HtmlBlock], max_width: f64) -> Result<f64> {
+/// segment (with the space after it under `break-spaces`) when that is
+/// wider.
+pub(super) fn wrapped_width(
+    book: &FontBook,
+    fonts: &dyn Fn(TextStyle) -> Result<Font>,
+    blocks: &[HtmlBlock],
+    max_width: f64,
+    white_space: WhiteSpace,
+) -> Result<f64> {
     let mut table = max_width;
     for line in blocks.iter().flat_map(|b| &b.lines) {
         let runs = painted(line)?;
         if !runs.is_empty() {
-            table = table.max(wrap(book, fonts, &runs, max_width)?.1);
+            table = table.max(wrap(book, fonts, &runs, max_width, white_space)?.1);
         }
     }
     Ok(table)

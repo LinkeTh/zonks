@@ -6,7 +6,7 @@ use crate::diagrams::graph::measure::{Measure, MeasuredNode, Outline, Painted, s
 use crate::output::dom::{Dom, Fragment, NodeId};
 use crate::svg::Bounds;
 use crate::svg::common::number as n;
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 
 const ACTOR_FIGURE_WIDTH: f64 = 56.0;
 const ACTOR_FIGURE_HEIGHT: f64 = 72.0;
@@ -83,17 +83,6 @@ impl Measure<'_> {
     /// radii and a JSON table's value column and rows take the extra room.
     pub(crate) fn usecase_shape(&self, node: &LayoutNode, grow: (f64, f64)) -> Result<MeasuredNode> {
         let fields = node.usecase.as_deref().context("use-case node fields")?;
-        // The shared checks of measured styles; sizes come from the
-        // use-case fonts.
-        let key = |s: &String| s.split(':').next().unwrap_or("").trim().to_owned();
-        ensure!(
-            node.css_styles
-                .iter()
-                .flatten()
-                .chain(&node.css_compiled_styles)
-                .all(|s| key(s) != "font-size"),
-            "font sizes on use-case shapes are not implemented"
-        );
         let (label_styles, node_styles) = styles_to_strings(node);
         let label = self.label(node, false)?;
         // `insertLabel(shapeSvg, «stereotype», { labelStyle, padding: 0,
@@ -395,9 +384,10 @@ const CELL_PADDING_X: f64 = 8.0;
 const CELL_PADDING_Y: f64 = 4.0;
 
 impl Measure<'_> {
-    /// `insertLabel(parent, text, { padding: 0, centerLabel: true })`: an
-    /// HTML label at `config.flowchart.wrappingWidth`.
-    fn usecase_inserted_label(&self, text: &str) -> Result<crate::diagrams::graph::measure::LabelBox> {
+    /// `insertLabel(parent, text, { labelStyle, padding: 0, centerLabel:
+    /// true })`: an HTML label of `node` at `config.flowchart.wrappingWidth`,
+    /// in the node's label font.
+    fn usecase_inserted_label(&self, node: &LayoutNode, text: &str) -> Result<crate::diagrams::graph::measure::LabelBox> {
         let width = Some(crate::config::number_or_default(
             self.config["flowchart"].get("wrappingWidth"),
             "flowchart.wrappingWidth",
@@ -423,7 +413,7 @@ impl Measure<'_> {
                 }),
             });
         }
-        self.create_text(&sanitized, true, true, width, 0.0)
+        self.node_styled_text(node, &sanitized, true, width)
     }
 
     /// `usecaseJsonTable`: the title row and a key/value row per entry.
@@ -438,7 +428,7 @@ impl Measure<'_> {
         let fields = node.usecase.as_deref().context("use-case node fields")?;
         let mut rows = vec![];
         for (key, _, value) in fields.json_rows.iter().flatten() {
-            rows.push((self.usecase_inserted_label(key)?, self.usecase_inserted_label(value)?));
+            rows.push((self.usecase_inserted_label(node, key)?, self.usecase_inserted_label(node, value)?));
         }
         let max = |f: &dyn Fn(&(crate::diagrams::graph::measure::LabelBox, crate::diagrams::graph::measure::LabelBox)) -> f64| {
             rows.iter().map(f).fold(0.0, f64::max)
@@ -456,25 +446,7 @@ impl Measure<'_> {
             .map(|(k, v)| k.height.max(v.height) + CELL_PADDING_Y * 2.0 + row_grow)
             .collect();
         let inner_height = title_height + row_heights.iter().sum::<f64>();
-        // `numericStrokeWidth(stylesMap.get('stroke-width'))`.
-        let stroke = node
-            .css_compiled_styles
-            .iter()
-            .chain(node.css_styles.iter().flatten())
-            .filter_map(|s| s.split_once(':'))
-            .filter(|(k, _)| k.trim() == "stroke-width")
-            .map(|(_, v)| v.trim().to_owned())
-            .next_back();
-        let border = match stroke {
-            None => 1.0,
-            Some(v) => {
-                let digits = v.trim_end_matches(|c: char| c.is_ascii_alphabetic() || c == '%').to_owned();
-                match digits.parse::<f64>() {
-                    Ok(w) if w.is_finite() && w >= 0.0 && digits == v.trim_end_matches("px") => w,
-                    _ => anyhow::bail!("use-case JSON table stroke-width {v} is not implemented"),
-                }
-            }
-        };
+        let border = json_border_width(node);
         let total_width = inner_width + border * 2.0;
         let total_height = inner_height + border * 2.0;
         let (left, top) = (-inner_width / 2.0, -inner_height / 2.0);
@@ -566,6 +538,21 @@ impl Measure<'_> {
             node_styles: node_styles.to_owned(),
         })
     }
+}
+
+/// `numericStrokeWidth(stylesMap.get('stroke-width'))`: the JSON table's
+/// border width, `parseFloat` of the node's last `stroke-width` style,
+/// whatever its unit (`2em` is 2, `50%` is 50); 1 where that is not a
+/// finite nonnegative number (`calc(3px)`, `-2px`, no value).
+fn json_border_width(node: &LayoutNode) -> f64 {
+    const DEFAULT: f64 = 1.0;
+    let styles = crate::diagrams::graph::measure::style_map(node.css_compiled_styles.iter().chain(node.css_styles.iter().flatten()));
+    styles
+        .into_iter()
+        .find(|(key, _)| key == "stroke-width")
+        .and_then(|(_, value)| crate::parse::parse_float(&value?))
+        .filter(|w| w.is_finite() && *w >= 0.0)
+        .unwrap_or(DEFAULT)
 }
 
 /// An `insertLabel` label `g` of `class` centred on (`cx`, `cy`).

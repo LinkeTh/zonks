@@ -57,3 +57,14 @@ fn excludes_over_a_huge_task_span_fail_as_a_limit() {
     let e = db(&many).unwrap().compile().unwrap_err();
     assert!(e.downcast_ref::<crate::diagnostics::InputLimit>().is_some(), "{e}");
 }
+
+/// `dateFormat GGGG-MM-DD`: dayjs reads no `GGGG`, so Mermaid's
+/// `new Date` reads the ISO date, year included, not the clock's year
+/// (jdi #261).
+#[test]
+fn iso_week_year_format_reads_the_input_year() {
+    let mut d = db("gantt\ndateFormat GGGG-MM-DD\nA : 2020-01-05, 1d\n").unwrap();
+    d.compile().unwrap();
+    // 2020-01-05T00:00:00Z.
+    assert_eq!(d.tasks[0].start_time, Some(1_578_182_400_000));
+}

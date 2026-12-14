@@ -115,7 +115,7 @@ impl Painter<'_> {
     /// (`overflow: hidden`); `clip` names that clip path.
     fn icon_text(&self, html: &str, size: f64, clip: &str) -> Result<String> {
         use crate::text::measure::{TextStyle, boxed_label, clamped_boxed_label, inline_html_lines};
-        let html = crate::text::sanitize::sanitize_text(html, self.measure.config).map_err(anyhow::Error::msg)?;
+        let html = crate::text::sanitize::sanitize_text(html, self.measure.config).map_err(anyhow::Error::new)?;
         let lines = inline_html_lines(&html)?;
         let family = self.measure.config["themeVariables"]["fontFamily"]
             .as_str()

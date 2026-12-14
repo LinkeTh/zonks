@@ -18,13 +18,63 @@ use zonks_num::string::is_whitespace as js_space;
 
 pub(crate) use crate::label::sanitize_markup;
 
-/// `common.sanitizeText(text, config)` with HTML labels.
+/// Why the label sanitizer refused a label.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SanitizeError {
+    /// Markup outside the label subset, or a configuration the sanitizer
+    /// does not support.
+    Unsupported(String),
+    /// Markup beyond the sanitizer's resource bounds: its length, its tag
+    /// count or the size of the tree it grows to (a limit of the input,
+    /// not a feature the engine lacks).
+    Bound(String),
+}
+
+impl SanitizeError {
+    /// The message, whatever the kind.
+    pub fn message(&self) -> &str {
+        match self {
+            Self::Unsupported(m) | Self::Bound(m) => m,
+        }
+    }
+}
+
+impl std::fmt::Display for SanitizeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.message())
+    }
+}
+
+impl std::error::Error for SanitizeError {}
+
+impl From<String> for SanitizeError {
+    fn from(message: String) -> Self {
+        Self::Unsupported(message)
+    }
+}
+
+impl From<SanitizeError> for String {
+    fn from(error: SanitizeError) -> Self {
+        match error {
+            SanitizeError::Unsupported(m) | SanitizeError::Bound(m) => m,
+        }
+    }
+}
+
+/// `common.sanitizeText(text, config)` with HTML labels; the failure as
+/// its message ([`sanitize_text_classified`] keeps its kind).
 pub fn sanitize_text(text: &str, config: &Value) -> Result<String, String> {
+    sanitize_text_classified(text, config).map_err(String::from)
+}
+
+/// [`sanitize_text`] with the kind of its failure: a resource bound or
+/// unsupported markup.
+pub fn sanitize_text_classified(text: &str, config: &Value) -> Result<String, SanitizeError> {
     if text.is_empty() {
         return Ok(String::new());
     }
     if config.get("dompurifyConfig").is_some_and(|v| !v.is_null()) {
-        return Err("dompurifyConfig is not supported".into());
+        return Err(SanitizeError::Unsupported("dompurifyConfig is not supported".into()));
     }
     let more = sanitize_more(text, config)?;
     // `DOMPurify.sanitize(text, {FORBID_TAGS: ['style']})`: the subset
@@ -33,7 +83,7 @@ pub fn sanitize_text(text: &str, config: &Value) -> Result<String, String> {
 }
 
 /// `sanitizeMore(text, config)`.
-fn sanitize_more(text: &str, config: &Value) -> Result<String, String> {
+fn sanitize_more(text: &str, config: &Value) -> Result<String, SanitizeError> {
     let level = config.get("securityLevel").and_then(Value::as_str);
     match level {
         // `removeScript`: DOMPurify, here the subset sanitizer.

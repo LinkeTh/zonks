@@ -152,6 +152,10 @@ impl fmt::Display for InputLimit {
 
 impl std::error::Error for InputLimit {}
 
+/// The stage of the label sanitizer's resource bounds
+/// ([`zonks_html::sanitize::SanitizeError::Bound`]).
+pub(crate) const LABEL_BOUNDS: &str = "label sanitizing";
+
 /// A limit of the input `stage` stopped at: an [`InputLimit`].
 pub(crate) fn input_limit(stage: &'static str, message: impl Into<String>) -> anyhow::Error {
     anyhow::Error::new(InputLimit {
@@ -235,6 +239,9 @@ pub(crate) fn describe(error: &anyhow::Error) -> Described {
         } else if let Some(input) = link.downcast_ref::<InputLimit>() {
             limit = limit.or(Some(input.stage));
             cause.push(input.message.clone());
+        } else if let Some(zonks_html::sanitize::SanitizeError::Bound(message)) = link.downcast_ref() {
+            limit = limit.or(Some(LABEL_BOUNDS));
+            cause.push(message.clone());
         } else if let Some(failure) = link.downcast_ref::<ParseFailure>() {
             limit = limit.or(failure.limit);
             parse = Some(failure.clone());

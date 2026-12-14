@@ -251,7 +251,7 @@ pub(crate) fn render(
     // `commit`: commonDb's `setAccTitle` (sanitized, leading white space
     // dropped) and `setAccDescription` (white space after line breaks
     // dropped).
-    let sanitize = |t: &str| crate::text::sanitize::sanitize_text(t, cfg).map_err(anyhow::Error::msg);
+    let sanitize = |t: &str| crate::text::sanitize::sanitize_text(t, cfg).map_err(anyhow::Error::new);
     let acc_title = sanitize(&model.acc_title)?.trim_start_matches(crate::parse::js_space).to_owned();
     let mut acc_description = String::new();
     let mut rest = sanitize(&model.acc_description)?;

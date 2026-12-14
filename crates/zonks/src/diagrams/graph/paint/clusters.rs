@@ -103,17 +103,12 @@ pub(super) fn cluster(dom: &mut Dom, parent: NodeId, bbox: &mut Option<Rect>, p:
             ("height", n(height)),
         ]
     };
-    // The final DOMPurify pass trims the class (`'cluster ' + cssClasses`).
-    let class = if flow {
-        format!("cluster flow-cluster {}", node.css_classes)
-    } else {
-        format!("cluster {}", node.css_classes)
-    };
-    let class = class.trim_matches(crate::parse::js_space);
+    // `'cluster ' + cssClasses`, trimmed by the final DOMPurify pass.
+    let class = super::class_attr(if flow { "cluster flow-cluster" } else { "cluster" }, &node.css_classes);
     let g = dom.append_with(
         parent,
         "g",
-        &[("class", class), ("id", &format!("{}-{dom_id}", p.id)), ("data-look", look)],
+        &[("class", &class), ("id", &format!("{}-{dom_id}", p.id)), ("data-look", look)],
     );
     if let Some(color) = &color {
         dom.attr(g, "data-color-id", color.as_str());

@@ -8,7 +8,7 @@ use super::markdown::{
 use super::{HtmlMarkup, LabelBox, Measure, Rect};
 use crate::output::svg_text::{Paint, TextLabel};
 use crate::text::fonts::Font;
-use crate::text::measure::{HtmlBlock, HtmlLayout, HtmlLine, LineHeight, TextStyle, html_blocks_text, html_text_label};
+use crate::text::measure::{HtmlBlock, HtmlLayout, HtmlLine, LineHeight, TextStyle, WhiteSpace, html_blocks_text, html_text_label};
 use anyhow::{Result, ensure};
 use serde_json::Value;
 
@@ -35,7 +35,7 @@ impl Measure<'_> {
                 padding: 0.0,
                 paint: Paint::default(),
             };
-            let (measured, lines) = html_blocks_text(self.fonts, fonts, &[block], f64::INFINITY, min_width)?;
+            let (measured, lines) = html_blocks_text(self.fonts, fonts, &[block], f64::INFINITY, min_width, WhiteSpace::Normal)?;
             let label = html_text_label(self.fonts, fonts, lines, measured, family)?;
             let (w, h, layout) = measured;
             return Ok(Some(html_box(w, h, layout, crate::svg::escape(text), label)));
@@ -47,7 +47,7 @@ impl Measure<'_> {
     /// `sanitizeText(decodeEntities(label), config)`: the label resolved
     /// once, for `createText`.
     pub(crate) fn resolve_label(&self, raw: &str) -> Result<String> {
-        crate::text::sanitize::sanitize_text(&decode_entities(raw), self.config).map_err(anyhow::Error::msg)
+        crate::text::sanitize::sanitize_text(&decode_entities(raw), self.config).map_err(anyhow::Error::new)
     }
 
     /// `createText(el, text, {useHtmlLabels, markdown, width, minWidth})`:
@@ -69,7 +69,7 @@ impl Measure<'_> {
                 "text content with KaTeX (`$$…$$`) keeps the formula's raw text",
             );
         }
-        let sanitized = crate::text::sanitize::sanitize_text(&html, self.config).map_err(anyhow::Error::msg)?;
+        let sanitized = crate::text::sanitize::sanitize_text(&html, self.config).map_err(anyhow::Error::new)?;
         let tree = crate::text::html_tree::Tree::parse_fragment(&sanitized, "span");
         Ok(tree.text_content(tree.fragment_root()))
     }
@@ -131,7 +131,9 @@ impl Measure<'_> {
                 non_markdown_to_html(text)
             };
             let (inner, blocks) = html_lines(&html, self.config, self.icons, base, self.stylesheet, font.size, paragraph_padding)?;
-            let (measured, text) = html_blocks_text(self.fonts, &fonts, &blocks, width, min_width)?;
+            // `addHtmlSpan`: a label that reaches its maximum width wraps
+            // under `white-space: break-spaces`.
+            let (measured, text) = html_blocks_text(self.fonts, &fonts, &blocks, width, min_width, WhiteSpace::BreakSpaces)?;
             let (w, h, layout) = measured;
             let family = self.font_family()?;
             let text = html_text_label(self.fonts, &fonts, text, measured, family)?;

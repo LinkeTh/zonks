@@ -46,17 +46,51 @@ fn max_child_size(db: &BlockDb, i: usize) -> (f64, f64) {
     (max_w, max_h)
 }
 
-/// `set_block_sizes` visits per work unit (a visit is cheap; there may be
-/// exponentially many).
+/// `set_block_sizes` visits per work unit (a visit is cheap).
 const VISITS_PER_UNIT: u64 = 16;
+
+/// A block size's bits (`Size` compared exactly, NaN included).
+type SizeBits = Option<[u64; 4]>;
+
+fn size_bits(size: Option<Size>) -> SizeBits {
+    size.map(|s| [s.width.to_bits(), s.height.to_bits(), s.x.to_bits(), s.y.to_bits()])
+}
+
+/// One finished sizing of a block with children: what it started from
+/// (its own size and the sibling size) and the size it ended with.
+#[derive(Clone, Copy)]
+struct Sizing {
+    entry: SizeBits,
+    sibling: [u64; 2],
+    exit: Option<Size>,
+}
 
 /// `setBlockSizes(block, db, siblingWidth, siblingHeight, padding)`. Its
 /// recursion (each child sized at `(0, 0)`, then again at the largest
 /// child's size) runs on an explicit stack of calls, in the same order, so
 /// nesting depth is not bounded by the call stack.
+///
+/// Mermaid enters each child twice per entry of its parent: exponential in
+/// the nesting depth. The blocks form a tree (a redeclared id never joins
+/// a second parent), so a block's descendants change only while it is
+/// being sized, and a sizing reads nothing but the block's own size, the
+/// sibling size and its descendants. An entry whose own size and sibling
+/// size equal those of an earlier sizing, with no descendant changed since
+/// that sizing began, therefore ends as it did: the block takes that
+/// sizing's result and its children are not entered again. Nesting then
+/// costs about six entries a block; entries are charged to the render's
+/// work budget as they are made.
 fn set_block_sizes(db: &mut BlockDb, padding: f64) -> Result<()> {
+    size_blocks(db, padding, true).map(|_| ())
+}
+
+/// [`set_block_sizes`]; `reuse` off sizes every input entry by entry (the
+/// tests' reference). Returns the blocks entered.
+fn size_blocks(db: &mut BlockDb, padding: f64, reuse: bool) -> Result<u64> {
     /// A call in progress: its block, sibling size, children, the pass
-    /// over them (1 or 2), the next child and the largest child size.
+    /// over them (1 or 2), the next child and the largest child size; the
+    /// size it was entered with, the change count before it and the
+    /// changes to its own size.
     struct Call {
         i: usize,
         sibling: (f64, f64),
@@ -64,22 +98,46 @@ fn set_block_sizes(db: &mut BlockDb, padding: f64) -> Result<()> {
         pass: u8,
         next: usize,
         max: (f64, f64),
+        entry: SizeBits,
+        changes: u64,
+        own: u64,
     }
-    // Mermaid's `setBlockSizes` visits each child twice: exponential in the
-    // nesting depth, so the visits are charged to the render's work budget,
-    // all of them before the first: a sizing beyond the budget fails at once.
-    let expected = visits(db);
-    zonks_flow::meter::charge(expected / VISITS_PER_UNIT, zonks_flow::meter::Stage::BlockLayout)?;
+    debug_assert!(is_tree(db), "a block joins one parent");
+    // Per block: its sizings since a descendant last changed.
+    let mut sizings: Vec<Vec<Sizing>> = vec![vec![]; db.blocks.len()];
+    // Size writes that changed a size, over all blocks.
+    let mut changes = 0u64;
     let mut entered = 0u64;
-    let mut enter = |db: &mut BlockDb, i: usize, sibling: (f64, f64)| -> Result<Option<Call>> {
+    let mut enter = |db: &mut BlockDb, sizings: &[Vec<Sizing>], changes: &mut u64, i: usize, sibling: (f64, f64)| -> Result<Option<Call>> {
         entered += 1;
+        if entered.is_multiple_of(VISITS_PER_UNIT) {
+            zonks_flow::meter::charge(1, zonks_flow::meter::Stage::BlockLayout)?;
+        }
+        let entry = size_bits(db.blocks[i].size);
+        let sibling_bits = [sibling.0.to_bits(), sibling.1.to_bits()];
+        if reuse && let Some(done) = sizings[i].iter().find(|s| s.entry == entry && s.sibling == sibling_bits) {
+            // Entered as before, descendants as that sizing found them.
+            debug_assert!(!db.blocks[i].children.is_empty());
+            if size_bits(done.exit) != entry {
+                *changes += 1;
+            }
+            db.blocks[i].size = done.exit;
+            return Ok(None);
+        }
+        let changes_before = *changes;
+        let mut own = 0;
         if or_zero(db.blocks[i].size.map_or(0.0, |s| s.width)) == 0.0 {
-            db.blocks[i].size = Some(Size {
+            let size = Some(Size {
                 width: sibling.0,
                 height: sibling.1,
                 x: 0.0,
                 y: 0.0,
             });
+            if size_bits(size) != entry {
+                *changes += 1;
+                own += 1;
+            }
+            db.blocks[i].size = size;
         }
         let children = db.blocks[i].children.clone();
         Ok((!children.is_empty()).then_some(Call {
@@ -89,14 +147,17 @@ fn set_block_sizes(db: &mut BlockDb, padding: f64) -> Result<()> {
             pass: 1,
             next: 0,
             max: (0.0, 0.0),
+            entry,
+            changes: changes_before,
+            own,
         }))
     };
-    let mut calls: Vec<Call> = enter(db, ROOT, (0.0, 0.0))?.into_iter().collect();
+    let mut calls: Vec<Call> = enter(db, &sizings, &mut changes, ROOT, (0.0, 0.0))?.into_iter().collect();
     while let Some(call) = calls.last_mut() {
         if let Some(&c) = call.children.get(call.next) {
             call.next += 1;
             let sibling = if call.pass == 1 { (0.0, 0.0) } else { call.max };
-            if let Some(child) = enter(db, c, sibling)? {
+            if let Some(child) = enter(db, &sizings, &mut changes, c, sibling)? {
                 calls.push(child);
             }
             continue;
@@ -108,10 +169,16 @@ fn set_block_sizes(db: &mut BlockDb, padding: f64) -> Result<()> {
             for &c in &call.children {
                 let span = db.blocks[c].width_in_columns.unwrap_or(1) as f64;
                 if let Some(size) = &mut db.blocks[c].size {
-                    size.width = max_w * span + padding * (span - 1.0);
-                    size.height = max_h;
-                    size.x = 0.0;
-                    size.y = 0.0;
+                    let new = Size {
+                        width: max_w * span + padding * (span - 1.0),
+                        height: max_h,
+                        x: 0.0,
+                        y: 0.0,
+                    };
+                    if size_bits(Some(new)) != size_bits(Some(*size)) {
+                        changes += 1;
+                    }
+                    *size = new;
                 }
             }
             call.pass = 2;
@@ -119,64 +186,63 @@ fn set_block_sizes(db: &mut BlockDb, padding: f64) -> Result<()> {
             continue;
         }
         let call = calls.pop().expect("a call");
-        finish_block_size(db, &call.children, call.i, call.sibling, call.max, padding);
+        let before = size_bits(db.blocks[call.i].size);
+        finish_block_size(db, &call.children, call.i, call.sibling, call.max, padding, &mut changes);
+        let exit = db.blocks[call.i].size;
+        let own = call.own + u64::from(size_bits(exit) != before);
+        if reuse {
+            if changes - call.changes > own {
+                // A descendant changed: no earlier sizing, nor this one,
+                // started from the descendants as they are now.
+                sizings[call.i].clear();
+            } else {
+                let sibling = [call.sibling.0.to_bits(), call.sibling.1.to_bits()];
+                sizings[call.i].push(Sizing {
+                    entry: call.entry,
+                    sibling,
+                    exit,
+                });
+            }
+        }
     }
-    debug_assert_eq!(entered, expected, "the charged visits are the visits made");
-    Ok(())
+    Ok(entered)
 }
 
-/// How many blocks `set_block_sizes` enters (saturating): the root once,
-/// and each child of a block once per pass over them each time the block is
-/// entered. A block reached again on its own path (no sizing ends) counts
-/// as `u64::MAX`.
-fn visits(db: &BlockDb) -> u64 {
-    // Per block: not reached, on the current path, or its count.
-    #[derive(Clone, Copy)]
-    enum Count {
-        New,
-        Open,
-        Done(u64),
-    }
-    let mut counts = vec![Count::New; db.blocks.len()];
-    // Postorder on an explicit stack: a block, and whether its children are counted.
-    let mut stack = vec![(ROOT, false)];
-    while let Some((i, counted)) = stack.pop() {
-        if counted {
-            let children = (db.blocks[i].children.iter()).map(|&c| match counts[c] {
-                Count::Done(n) => n,
-                Count::New | Count::Open => u64::MAX,
-            });
-            let n = children.fold(1u64, |n, c| n.saturating_add(c.saturating_mul(2)));
-            counts[i] = Count::Done(n);
-            continue;
-        }
-        match counts[i] {
-            Count::Done(_) => continue,
-            // A cycle: every count on it saturates.
-            Count::Open => {
-                counts[i] = Count::Done(u64::MAX);
-                continue;
-            }
-            Count::New => counts[i] = Count::Open,
-        }
-        stack.push((i, true));
-        for &c in db.blocks[i].children.iter().rev() {
-            match counts[c] {
-                Count::New => stack.push((c, false)),
-                Count::Open => counts[c] = Count::Done(u64::MAX),
-                Count::Done(_) => {}
+/// Whether every block appears at most once among all blocks' children and
+/// the root in none: the blocks the root reaches form a tree.
+fn is_tree(db: &BlockDb) -> bool {
+    let mut seen = vec![false; db.blocks.len()];
+    seen[ROOT] = true;
+    for block in &db.blocks {
+        for &c in &block.children {
+            if std::mem::replace(&mut seen[c], true) {
+                return false;
             }
         }
     }
-    match counts[ROOT] {
-        Count::Done(n) => n,
-        Count::New | Count::Open => u64::MAX,
-    }
+    true
 }
 
 /// The rest of `setBlockSizes` for block `i`, after both passes over its
 /// `children`: its own size, from the largest child size `max`.
-fn finish_block_size(db: &mut BlockDb, children: &[usize], i: usize, (sibling_w, sibling_h): (f64, f64), (max_w, max_h): (f64, f64), padding: f64) {
+fn finish_block_size(
+    db: &mut BlockDb,
+    children: &[usize],
+    i: usize,
+    (sibling_w, sibling_h): (f64, f64),
+    (max_w, max_h): (f64, f64),
+    padding: f64,
+    changes: &mut u64,
+) {
+    let mut set = |db: &mut BlockDb, b: usize, f: &dyn Fn(&mut Size)| {
+        if let Some(size) = &mut db.blocks[b].size {
+            let before = size_bits(Some(*size));
+            f(size);
+            if size_bits(Some(*size)) != before {
+                *changes += 1;
+            }
+        }
+    };
     let columns = db.blocks[i].columns.unwrap_or(-1);
     let items: i64 = children.iter().map(|&c| db.blocks[c].width_in_columns.unwrap_or(1)).sum();
     let mut x_size = children.len() as i64;
@@ -193,12 +259,12 @@ fn finish_block_size(db: &mut BlockDb, children: &[usize], i: usize, (sibling_w,
         let child_w = (sibling_w - x_size * padding - padding) / x_size;
         let child_h = (sibling_h - y_size * padding - padding) / y_size;
         for &c in children {
-            if let Some(size) = &mut db.blocks[c].size {
+            set(db, c, &|size| {
                 size.width = child_w;
                 size.height = child_h;
                 size.x = 0.0;
                 size.y = 0.0;
-            }
+            });
         }
     }
     let own = or_zero(db.blocks[i].size.map_or(0.0, |s| s.width));
@@ -213,18 +279,20 @@ fn finish_block_size(db: &mut BlockDb, children: &[usize], i: usize, (sibling_w,
         if num > 0.0 {
             let child_w = (width - num * padding - padding) / num;
             for &c in children {
-                if let Some(size) = &mut db.blocks[c].size {
-                    size.width = child_w;
-                }
+                set(db, c, &|size| size.width = child_w);
             }
         }
     }
-    db.blocks[i].size = Some(Size {
+    let own = Some(Size {
         width,
         height,
         x: 0.0,
         y: 0.0,
     });
+    if size_bits(own) != size_bits(db.blocks[i].size) {
+        *changes += 1;
+    }
+    db.blocks[i].size = own;
 }
 
 /// `layoutBlocks(block, db, padding)`: each block's children placed, then
@@ -397,20 +465,101 @@ pub(crate) fn layout(db: &mut BlockDb, padding: f64) -> Result<(f64, f64, f64, f
 mod tests {
     use super::*;
 
-    fn visits_of(source: &str) -> u64 {
-        visits(&crate::diagrams::block::parse_db(source, &serde_json::json!({})).unwrap())
+    fn db_of(source: &str) -> Result<BlockDb<'static>> {
+        static CFG: std::sync::LazyLock<serde_json::Value> = std::sync::LazyLock::new(|| serde_json::json!({}));
+        crate::diagrams::block::parse_db(source, &CFG)
     }
 
-    /// The root once, each child twice per entry of its parent.
+    fn sizes(db: &BlockDb) -> Vec<SizeBits> {
+        db.blocks.iter().map(|b| size_bits(b.size)).collect()
+    }
+
+    /// Reusing sizings gives the sizes of Mermaid's entry-by-entry
+    /// recursion, on generated trees of nested blocks with columns, spans,
+    /// spaces and labels of different widths.
     #[test]
-    fn visits_count_both_passes() {
-        // Root and three leaves: 1 + 2 * 3.
-        assert_eq!(visits_of("block-beta\n  a b c\n"), 7);
-        // A chain of k blocks under the root, a leaf in the last: 2^(k+2) - 1.
-        let chain = |k: usize| format!("block-beta\n{}a\n{}", "block\n".repeat(k), "end\n".repeat(k));
-        assert_eq!(visits_of(&chain(1)), 7);
-        assert_eq!(visits_of(&chain(5)), 127);
-        // Deep enough to overflow: saturated, so the charge fails at once.
-        assert_eq!(visits_of(&chain(70)), u64::MAX);
+    fn reused_sizings_match_entry_by_entry_sizing() {
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        let mut next = |n: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed % n
+        };
+        let mut checked = 0;
+        for case in 0..400 {
+            let mut src = String::from("block-beta\n");
+            if next(2) == 0 {
+                src += &format!("columns {}\n", next(4) + 1);
+            }
+            let (mut depth, mut id) = (0, 0);
+            let max_depth = 2 + case % 9;
+            for _ in 0..(4 + next(30)) {
+                match next(7) {
+                    0 if depth < max_depth => {
+                        depth += 1;
+                        src += "block\n";
+                        if next(2) == 0 {
+                            src += &format!("columns {}\n", next(3) + 1);
+                        }
+                    }
+                    1 if depth > 0 => {
+                        depth -= 1;
+                        src += "end\n";
+                    }
+                    2 => src += &format!("space:{}\n", next(3) + 1),
+                    _ => {
+                        id += 1;
+                        let label = "w".repeat(1 + next(12) as usize);
+                        src += &format!("n{id}[\"{label}\"]:{}\n", next(3) + 1);
+                    }
+                }
+            }
+            src += &"end\n".repeat(depth);
+            // Generated sources may close an empty block (a parse error).
+            let Ok(mut reference) = db_of(&src) else { continue };
+            size_blocks(&mut reference, 8.0, false).unwrap();
+            let mut reused = db_of(&src).unwrap();
+            size_blocks(&mut reused, 8.0, true).unwrap();
+            assert_eq!(sizes(&reused), sizes(&reference), "{src}");
+            checked += 1;
+        }
+        assert!(checked > 300, "{checked}");
+    }
+
+    /// Nesting depth costs entries linearly once sizings are reused
+    /// (jdi #65: 28 levels exceeded the work budget, 2^30 entries): a
+    /// chain, a full binary tree and a comb (a leaf beside each level).
+    #[test]
+    fn deep_nesting_sizes_in_linear_entries() {
+        fn binary(depth: usize, id: &mut usize, out: &mut String) {
+            *id += 1;
+            if depth == 0 {
+                *out += &format!("n{id}[\"{}\"]\n", "w".repeat(*id % 7 + 1));
+                return;
+            }
+            *out += "block\n";
+            binary(depth - 1, id, out);
+            binary(depth - 1, id, out);
+            *out += "end\n";
+        }
+        let chain = |k: usize| format!("block-beta\n{}a b\n{}", "block\n".repeat(k), "end\n".repeat(k));
+        let comb = |k: usize| {
+            format!(
+                "block-beta\n{}a\n{}",
+                (0..k)
+                    .map(|i| format!("block\nleaf{i}[\"{}\"]\n", "w".repeat(i % 5 + 1)))
+                    .collect::<String>(),
+                "end\n".repeat(k)
+            )
+        };
+        let mut tree = String::from("block-beta\n");
+        binary(10, &mut 0, &mut tree);
+        for src in [chain(48), chain(1000), comb(48), comb(1000), tree] {
+            let mut db = db_of(&src).unwrap();
+            let blocks = db.blocks.len() as u64;
+            let entered = size_blocks(&mut db, 8.0, true).unwrap();
+            assert!(entered <= 8 * blocks, "{entered} entries for {blocks} blocks");
+        }
     }
 }

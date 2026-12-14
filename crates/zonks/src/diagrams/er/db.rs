@@ -117,7 +117,7 @@ impl<'c> ErDb<'c> {
     }
 
     fn sanitize(&self, text: &str) -> Res<String> {
-        sanitize_text(text, &self.config)
+        sanitize_text(text, &self.config).map_err(String::from)
     }
 
     pub(super) fn set_acc_title(&mut self, text: &str) -> Res<()> {

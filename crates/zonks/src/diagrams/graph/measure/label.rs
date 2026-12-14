@@ -115,6 +115,32 @@ impl Measure<'_> {
         })
     }
 
+    /// `createText(el, text, { style: labelStyle, width })` for an HTML
+    /// text of `node` other than its label (`insertLabel` with the node's
+    /// `labelStyle`): measured with the node's label font family, size,
+    /// weight and style.
+    pub(crate) fn node_styled_text(&self, node: &LayoutNode, text: &str, markdown: bool, width: f64) -> Result<LabelBox> {
+        if let Some(family) = label_font_family(node)
+            && self.theme_font_family() != Some(family.as_str())
+        {
+            let measure = Measure {
+                overrides: Overrides {
+                    font_family: Some(&family),
+                    ..self.overrides
+                },
+                ..*self
+            };
+            return measure.node_styled_text(node, text, markdown, width);
+        }
+        let base = TextStyle {
+            bold: label_bold(node),
+            heavy: false,
+            italic: label_italic(node),
+            ..TextStyle::default()
+        };
+        self.create_styled_text(text, markdown, true, width, 0.0, base, label_font_size(node)?)
+    }
+
     /// `labelHelper(parent, node)`: the label's box, widened to the node's
     /// `minWidth`.
     pub(crate) fn label(&self, node: &LayoutNode, ignore_min_width: bool) -> Result<LabelBox> {
@@ -390,7 +416,7 @@ impl Measure<'_> {
         for (text, class, size, weight) in sections {
             // Sanitized with its entity placeholders, which the SVG words
             // decode to their characters (`SvgWord::run_text`).
-            let text = crate::text::sanitize::sanitize_text(text, self.config).map_err(anyhow::Error::msg)?;
+            let text = crate::text::sanitize::sanitize_text(text, self.config).map_err(anyhow::Error::new)?;
             let glyph_size = size;
             let label = measure.create_styled_text(&text, false, false, width, 0.0, TextStyle::default(), Some(glyph_size))?;
             let font = self.fonts.font_or_standard(&c4.font_family, weight, false, glyph_size)?;

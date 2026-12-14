@@ -99,6 +99,7 @@ impl From<ParseErrorKind> for ParseError {
 /// Describes the specific reason for a [`ParseError`].
 #[allow(missing_docs)]
 #[derive(Debug, Error)]
+#[non_exhaustive]
 pub enum ParseErrorKind {
     #[error(r"Invalid \arraystretch: {stretch}")]
     InvalidArrayStretch { stretch: String },
@@ -194,6 +195,10 @@ pub enum ParseErrorKind {
     /// (vendored addition).
     #[error("Nested deeper than {max} levels")]
     TooDeeplyNested { max: usize },
+    /// Macro expansions would produce more than
+    /// `Settings::max_expanded_tokens` tokens (vendored addition).
+    #[error("Macro expansions produce more than {max} tokens")]
+    TooManyExpandedTokens { max: usize },
     #[error("Incomplete placeholder at end of macro body")]
     MacroIncompletePlaceholder,
     #[error("Internal error: stack unexpectedly empty during token expansion")]

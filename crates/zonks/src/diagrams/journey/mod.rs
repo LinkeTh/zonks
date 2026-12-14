@@ -53,7 +53,9 @@ impl<'c> Db<'c> {
     }
 
     fn sanitize(&self, t: &str) -> Result<String, String> {
-        crate::text::sanitize::sanitize_text(t, self.config).map(|t| crate::text::sanitize::text_value(&t))
+        crate::text::sanitize::sanitize_text(t, self.config)
+            .map(|t| crate::text::sanitize::text_value(&t))
+            .map_err(String::from)
     }
 
     fn set_title(&mut self, t: &str) -> Result<(), String> {

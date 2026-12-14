@@ -105,6 +105,7 @@ pub enum StrictMode {
 /// - Methods provide validation and utility functions.
 #[cfg_attr(feature = "wasm", wasm_bindgen)]
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct Settings {
     /// Whether mathematical expressions are rendered in display (block) mode.
     ///
@@ -174,6 +175,13 @@ pub struct Settings {
     /// Bounds the parser's call stack. (Vendored addition; unbounded by
     /// default, as upstream.)
     pub max_nesting: usize,
+    /// Maximum number of tokens that macro expansions may produce in one
+    /// parse, summed over every expansion.
+    ///
+    /// `max_expand` bounds the count of expansions, not their size: a macro
+    /// with a long body expanded `max_expand` times yields millions of
+    /// tokens. (Vendored addition; unbounded by default, as upstream.)
+    pub max_expanded_tokens: usize,
     /// Whether settings persist globally across render calls.
     ///
     /// When `true`, settings remain active for subsequent expressions.
@@ -251,6 +259,8 @@ impl Settings {
         max_expand: Option<usize>,
         /// Maximum depth of the parser's recursion.
         max_nesting: Option<usize>,
+        /// Maximum number of tokens macro expansions may produce.
+        max_expanded_tokens: Option<usize>,
         /// Whether settings persist globally across render calls.
         global_group: Option<bool>,
         /// Size multiplier for rendering (scaling factor).
@@ -273,6 +283,7 @@ impl Settings {
             max_size: max_size.unwrap_or(f64::INFINITY).max(0.0),
             max_expand: max_expand.unwrap_or(1000),
             max_nesting: max_nesting.unwrap_or(usize::MAX),
+            max_expanded_tokens: max_expanded_tokens.unwrap_or(usize::MAX),
             global_group: global_group.unwrap_or(false),
             size_multiplier: size_multiplier.unwrap_or(1.0),
             color,

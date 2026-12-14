@@ -199,6 +199,49 @@ fn c4_settings_follow_mermaid() {
     assert_eq!(a, b);
 }
 
+/// `$key=value` in an alias or label slot, rendered as Mermaid 12.4.1 does
+/// in Chromium.
+#[test]
+fn c4_pairs_in_alias_and_label_slots_follow_mermaid() {
+    let render = |source: &str| {
+        let mut s = EngineSession::new(crate::fonts::default());
+        s.initialize(Some(&json!({"fontFamily": "courier"})));
+        s.render_svg(source, "a")
+    };
+    // An object alias reads as `[object Object]`; an object label draws no
+    // name and lays out as an empty one.
+    let svg = render("C4Context\nPerson($sprite=\"x\", \"L\")\n").unwrap();
+    assert!(svg.contains("id=\"a-[object Object]\""), "{svg}");
+    assert_eq!(
+        render("C4Context\nPerson(a, $descr=\"x\", \"D\")\n").unwrap(),
+        render("C4Context\nPerson(a, \"\", \"D\")\n").unwrap()
+    );
+    // An object relationship label: C4Dynamic numbers it, others throw.
+    let rel = "Person(a, \"A\")\nPerson(b, \"B\")\nRel(a, b, $x=\"t\")\n";
+    assert!(render(&format!("C4Dynamic\n{rel}")).unwrap().contains("1: [object Object]"));
+    assert!(render(&format!("C4Context\n{rel}")).is_err());
+    // An object boundary label throws.
+    assert!(render("C4Context\nBoundary(b, $x=\"t\") {\nPerson(p, \"P\")\n}\n").is_err());
+}
+
+/// `c4.textPlacement: "old"` draws relationship and boundary texts as one
+/// `byText` line, centred in their box (a boundary's is the whole boundary).
+#[test]
+fn c4_old_text_placement_draws_by_text() {
+    let mut s = EngineSession::new(crate::fonts::default());
+    s.initialize(Some(&json!({"fontFamily": "courier", "c4": {"textPlacement": "old"}})));
+    let svg = s
+        .render_svg(
+            "C4Context\nBoundary(b, \"Zone\") {\nPerson(a, \"A\")\nPerson(c, \"C\")\n}\nRel(a, c, \"Uses\", \"HTTP\")\n",
+            "a",
+        )
+        .unwrap();
+    for text in ["Zone", "Uses", "[HTTP]"] {
+        assert!(svg.contains(&format!("style=\"text-anchor: middle;\">{text}</text>")), "{text}: {svg}");
+    }
+    assert!(!svg.contains("alignment-baseline=\"mathematical\""), "{svg}");
+}
+
 /// Settings of the wrong type or out of range render with their defaults.
 #[test]
 fn mistyped_settings_fall_back_to_their_defaults() {
@@ -980,6 +1023,82 @@ fn er_angled_attribute_with_math_draws_its_text() {
     assert_eq!(warnings[0].kind, crate::engine::WarningKind::UnsupportedMarkup);
 }
 
+/// An ER attribute comment with angle brackets in Liberation Sans: the
+/// drawn comment text and the SVG's width, which Mermaid 12.4.1 in
+/// Chromium sizes by the div's `textContent` after `addText`'s undo.
+fn er_angled_comment(comment: &str) -> (String, f64) {
+    let mut s = EngineSession::new(crate::fonts::default());
+    s.initialize(Some(&json!({"fontFamily": "Liberation Sans"})));
+    let svg = s.render_svg(&format!("erDiagram\nA {{\n  int name \"{comment}\"\n}}\n"), "a").unwrap();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let g = doc
+        .descendants()
+        .find(|n| n.attribute("class") == Some("label attribute-comment"))
+        .unwrap();
+    let text: String = g.descendants().filter(|n| n.is_text()).filter_map(|n| n.text()).collect();
+    let view_box = doc.root_element().attribute("viewBox").unwrap();
+    let width = view_box.split(' ').nth(2).unwrap().parse().unwrap();
+    (text, width)
+}
+
+/// `<br>` in an angled ER label is dropped from the text content: one line
+/// (Chromium: `<ab> c`, SVG width 183.656).
+#[test]
+fn er_angled_label_drops_br() {
+    for comment in ["&lt;a<br>b&gt; c", "&lt;a<br/>b&gt; c"] {
+        let (text, width) = er_angled_comment(comment);
+        assert_eq!(text, "<ab> c");
+        assert!((width - 183.656).abs() < 0.05, "{comment}: {width}");
+    }
+}
+
+/// A newline in an angled ER label is markdown's `<br/>`, dropped (Chromium:
+/// `<ab`, SVG width 164.578); in a code span it stays and collapses like a
+/// space (`<a \`x y\` b`, 199.578).
+#[test]
+fn er_angled_label_drops_newline() {
+    let (text, width) = er_angled_comment("&lt;a\nb");
+    assert_eq!(text, "<ab");
+    assert!((width - 164.578).abs() < 0.05, "{width}");
+    let (text, width) = er_angled_comment("&lt;a `x\ny` b");
+    assert_eq!(text, "<a `x y` b");
+    assert!((width - 199.578).abs() < 0.05, "{width}");
+}
+
+/// A literal `\n` in an angled ER label stays text, no break (Chromium:
+/// `<a\n  b`, drawn with its spaces collapsed; SVG width 180.156).
+#[test]
+fn er_angled_label_keeps_literal_backslash_n() {
+    let (text, width) = er_angled_comment("&lt;a\\n  b");
+    assert_eq!(text, "<a\\n b");
+    assert!((width - 180.156).abs() < 0.05, "{width}");
+}
+
+/// An icon in an angled ER label is dropped from the text content, so it
+/// needs no icon pack (Chromium: `<a  b`, SVG width 168.469); icon syntax
+/// that only the text content spells stays text (`<fa:fa-user b`, 219.828).
+#[test]
+fn er_angled_label_drops_icons() {
+    let (text, width) = er_angled_comment("&lt;a fa:fa-user b");
+    assert_eq!(text, "<a b");
+    assert!((width - 168.469).abs() < 0.05, "{width}");
+    let (text, width) = er_angled_comment("&lt;fa#58;fa-user b");
+    assert_eq!(text, "<fa:fa-user b");
+    assert!((width - 219.828).abs() < 0.05, "{width}");
+}
+
+/// Entity placeholders (`#9829;`, `#quot;`) in an angled ER label are their
+/// characters (Chromium: `<a ♥ b`, SVG width 180.672; `<a " b`, 177.328).
+#[test]
+fn er_angled_label_decodes_entity_placeholders() {
+    let (text, width) = er_angled_comment("&lt;a #9829; b");
+    assert_eq!(text, "<a \u{2665} b");
+    assert!((width - 180.672).abs() < 0.05, "{width}");
+    let (text, width) = er_angled_comment("&lt;a #quot; b");
+    assert_eq!(text, "<a \" b");
+    assert!((width - 177.328).abs() < 0.05, "{width}");
+}
+
 /// A class `font-family` draws a treemap's labels in that family, and the
 /// label is sized to fit with it.
 #[test]
@@ -1263,7 +1382,7 @@ fn kanban_follows_mermaid() {
         "kanban\n  a[A]\n    b[B]@{ ticket: 'MC-1 ' }\n",
     )
     .unwrap();
-    assert!(strict.contains("class=\"node undefined\""), "{strict}");
+    assert!(strict.contains("class=\"node\" id="), "{strict}");
     assert!(strict.contains("xlink:href=\"https://x/MC-1\">"), "{strict}");
     // `insertLabel` ignores `markdownAutoWrap: false`: the assignee
     // keeps ordinary spaces.
@@ -1315,6 +1434,22 @@ fn block_edge_cases_fail_explicitly() {
     ] {
         render(source).unwrap();
     }
+}
+
+#[test]
+fn block_redeclarations_follow_mermaid() {
+    let render = |source: &str| EngineSession::new(crate::fonts::default()).render_svg(source, "a").unwrap();
+    // A redeclared composite keeps its first children (Mermaid 12.4.1 draws
+    // `g` with `a` only, and no edge to the undrawn `n`).
+    let svg = render("block\n  block:g\n    a\n  end\n  block:g\n    n\n  end\n  a --> n\n  n\n");
+    assert!(svg.contains("id=\"a-g\"") && svg.contains("id=\"a-a\""), "{svg}");
+    assert!(!svg.contains("id=\"a-n\"") && !svg.contains("a-1-a-n"), "{svg}");
+    // `class a, b foo` classes a new `b`: the drawn one has no class, and
+    // the edge runs to the new block's unplaced, unclipped centre (0, 0).
+    let svg = render("block\n  a\n  b\n  class a, b foo\n  classDef foo fill:#f00\n  a --> b\n");
+    assert!(svg.contains("class=\"node foo flowchart-label\" id=\"a-a\""), "{svg}");
+    assert!(svg.contains("class=\"node default flowchart-label\" id=\"a-b\""), "{svg}");
+    assert!(svg.contains("L4,0\" id=\"a-a-1-a-b\""), "{svg}");
 }
 
 #[test]
@@ -2343,4 +2478,43 @@ fn hebrew_and_arabic_labels_render_in_logical_order_with_a_supplied_font() {
     for label in ["שלום עולם", "مرحبا بالعالم", "السعر 250 دينار"] {
         assert!(svg.contains(&format!("{label}</tspan>")), "{svg}");
     }
+}
+
+/// Mermaid's JS artefacts of an undefined `cssClasses` (`node undefined`,
+/// `cluster undefined`) and of `lastCreated.name` / `lastDestroyed.name`
+/// on a string are left out by the maintainer's decision.
+#[test]
+fn no_undefined_artefacts_in_classes_or_participant_errors() {
+    let render = |source: &str| {
+        let mut s = EngineSession::new(crate::fonts::default());
+        s.initialize(Some(&json!({"fontFamily": "courier"})));
+        s.render_svg(source, "a").map_err(|e| e.message)
+    };
+    let classes = |svg: &str| -> Vec<String> { svg.split("class=\"").skip(1).map(|s| s[..s.find('"').unwrap()].to_owned()).collect() };
+    let kanban = render("kanban\n  todo[Todo]\n    a[A]\n  done[Done]\n").unwrap();
+    let class = render("classDiagram\nnamespace N {\nclass A\n}\nnote for A \"hi\"\nA ()-- B\n").unwrap();
+    for svg in [&kanban, &class] {
+        for c in classes(svg) {
+            assert!(!c.split(' ').any(|t| t == "undefined"), "{c:?}");
+            assert!(!c.starts_with(' ') && !c.ends_with(' ') && !c.contains("  "), "{c:?}");
+        }
+    }
+    let kanban = classes(&kanban);
+    assert!(kanban.iter().any(|c| c == "node"), "{kanban:?}");
+    assert!(kanban.iter().any(|c| c == "cluster section-1"), "{kanban:?}");
+    assert!(kanban.iter().any(|c| c == "cluster section-2"), "{kanban:?}");
+    let class = classes(&class);
+    assert!(class.iter().any(|c| c == "cluster"), "{class:?}");
+    assert_eq!(class.iter().filter(|c| *c == "node").count(), 2, "{class:?}");
+    // The participant the declaration named, not `undefined`.
+    let e = render("sequenceDiagram\nA->>B: hi\ndestroy Bo\nB->>A: ok\n").unwrap_err();
+    assert!(
+        e.contains("The destroyed participant Bo does not have an associated destroying message"),
+        "{e}"
+    );
+    let e = render("sequenceDiagram\ncreate actor D as Donald\nA->>B: hi\n").unwrap_err();
+    assert!(
+        e.contains("The created participant D does not have an associated creating message"),
+        "{e}"
+    );
 }

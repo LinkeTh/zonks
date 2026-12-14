@@ -204,3 +204,28 @@ fn members_parse_like_class_member() {
     assert_eq!((a.id.as_str(), a.classifier.as_str()), ("List~int~ ids", "*"));
     assert_eq!(a.text, "\\-List&lt;int&gt; ids");
 }
+
+/// Namespaces, notes and lollipop interfaces carry no class of their own:
+/// no `undefined` token (Mermaid's undefined `cssClasses`). A note colour
+/// the theme leaves unset falls back to the `default` theme's, where
+/// Mermaid writes `undefined` into the style.
+#[test]
+fn namespaces_notes_and_interfaces_have_no_undefined_class_or_style() {
+    let source = "classDiagram\nnamespace N {\nclass A\n}\nnote for A \"hi\"\nA ()-- B\n";
+    let config = json!({"themeVariables": {"noteBkgColor": "#123456", "noteBorderColor": "#654321"}});
+    let db = ClassDb::from_input(source, None, std::borrow::Cow::Borrowed(&config)).unwrap();
+    let data = db.data().unwrap();
+    let of = |shape: &str| data.nodes.iter().find(|n| n.shape == shape).unwrap();
+    for shape in ["note", "rect"] {
+        assert_eq!(of(shape).css_classes, "", "{shape}");
+    }
+    let namespace = data.nodes.iter().find(|n| n.is_group).unwrap();
+    assert_eq!(namespace.css_classes, "");
+    assert!(data.nodes.iter().all(|n| !n.css_classes.contains("undefined")));
+    let styles = |data: &LayoutData| data.nodes.iter().find(|n| n.shape == "note").unwrap().css_styles.clone().unwrap();
+    assert_eq!(styles(&data)[2..], ["fill: #123456", "stroke: #654321"]);
+    // Without the theme's note colours: the `default` theme's.
+    let bare = json!({});
+    let db = ClassDb::from_input(source, None, std::borrow::Cow::Borrowed(&bare)).unwrap();
+    assert_eq!(styles(&db.data().unwrap())[2..], ["fill: #fff5ad", "stroke: #aaaa33"]);
+}

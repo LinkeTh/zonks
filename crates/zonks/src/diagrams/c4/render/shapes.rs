@@ -3,7 +3,7 @@
 
 use super::boundaries::insert;
 use super::{Bounds, Font, Geom, Renderer, Text, css_weight, js_string};
-use crate::diagrams::c4::db::{Bag, Val};
+use crate::diagrams::c4::db::{Bag, OBJECT, Val};
 use crate::diagrams::graph::data::{C4Node, LayoutNode, Preset};
 use crate::diagrams::graph::measure::MeasuredNode;
 use crate::diagrams::graph::placed::PlacedNode;
@@ -97,7 +97,12 @@ impl<'a> Renderer<'a> {
     fn node(&self, i: usize) -> Result<LayoutNode> {
         let bag = &self.db.shapes[i];
         let kind = bag.text("typeC4Shape").unwrap_or("").to_owned();
-        let alias = bag.str("alias").unwrap_or("").to_owned();
+        // An object alias reads as `[object Object]` in the ids.
+        let alias = match bag.get("alias") {
+            Some(Val::Obj(_)) => OBJECT,
+            _ => bag.str("alias").unwrap_or(""),
+        }
+        .to_owned();
         let mut classes = vec!["c4-shape".to_owned(), format!("c4-{kind}")];
         if kind.starts_with("external_") {
             classes.push("c4-external".into());
@@ -320,9 +325,36 @@ impl<'a> Renderer<'a> {
         Ok(crate::text::measure::calculate_text_dimensions(self.book, text, &font.family, font.size, font.weight_number())?.0)
     }
 
+    /// `_drawTextCandidateFunc(conf)(content, g, x, y, width, height,
+    /// textAttrs, conf)`: `textPlacement` `"old"` is `byText`, others
+    /// `byTspan` (`"fo"`'s `foreignObject` is not drawn).
+    pub(super) fn draw_text(
+        &mut self,
+        g: NodeId,
+        content: &str,
+        (x, y): (f64, f64),
+        (width, height): (f64, f64),
+        attrs: &[(&str, &str)],
+        font: &Font,
+    ) -> Result<()> {
+        if self.conf.c4["textPlacement"].as_str() != Some("old") {
+            return self.by_tspan(g, content, x, y, width, attrs, font);
+        }
+        // `byText`: one line, no font of its own (the stylesheet's).
+        let text = self.dom.append(g, "text");
+        self.dom.attr_num(text, "x", x + width / 2.0);
+        self.dom.attr_num(text, "y", y + height / 2.0 + 5.0);
+        self.dom.style(text, "text-anchor", Some("middle"))?;
+        self.dom.text(text, &crate::text::sanitize::text_value(content));
+        for (k, v) in attrs {
+            self.dom.attr(text, k, *v);
+        }
+        Ok(())
+    }
+
     /// `byTspan(content, g, x, y, width, height, textAttrs, conf)`.
     #[expect(clippy::too_many_arguments)]
-    pub(super) fn by_tspan(&mut self, g: NodeId, content: &str, x: f64, y: f64, width: f64, attrs: &[(&str, &str)], font: &Font) -> Result<()> {
+    fn by_tspan(&mut self, g: NodeId, content: &str, x: f64, y: f64, width: f64, attrs: &[(&str, &str)], font: &Font) -> Result<()> {
         let lines = crate::text::measure::split_line_breaks(content);
         let count = lines.len() as f64;
         for (i, line) in lines.iter().enumerate() {
