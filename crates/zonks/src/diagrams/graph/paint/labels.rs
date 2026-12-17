@@ -138,15 +138,8 @@ fn terminal_labels(p: &Painting, dom: &mut Dom, k: usize, labels_box: &mut Optio
 }
 
 /// `createText`'s SVG `<text>` (`createFormattedText`): one outer tspan
-/// per line (`createTspan`: `y = index * 1.1 - 0.1` em); as markup.
-pub(crate) fn svg_text_lines(label: &LabelBox, style: &str) -> String {
-    let mut dom = Dom::new("text");
-    text_lines(&mut dom, Dom::ROOT, label, Some(style));
-    dom.markup(Dom::ROOT)
-}
-
-/// [`svg_text_lines`] appended to `parent` (`style: None`: no `style`
-/// attribute).
+/// per line (`createTspan`: `y = index * 1.1 - 0.1` em), appended to
+/// `parent` (`style: None`: no `style` attribute).
 pub(crate) fn append_svg_text_lines(dom: &mut Dom, parent: NodeId, label: &LabelBox, style: Option<&str>) -> NodeId {
     let text = dom.append(parent, "text");
     text_lines(dom, text, label, style);
@@ -179,7 +172,7 @@ fn text_lines(dom: &mut Dom, text: NodeId, label: &LabelBox, style: Option<&str>
                 &[
                     ("font-style", if word.style.italic { "italic" } else { "normal" }),
                     ("class", "text-inner-tspan"),
-                    ("font-weight", if word.style.bold { "bold" } else { "normal" }),
+                    ("font-weight", if word.style.weight > 400 { "bold" } else { "normal" }),
                 ],
             );
             dom.text(tspan, &word.run_text(i));

@@ -2,16 +2,16 @@ use super::*;
 use crate::model::*;
 #[test]
 fn labels_lie_only_in_their_owner_group_and_its_ancestors() {
-    // A contains B (both open); C open and D closed beside them. A label
-    // owned by B may lie in B and A, never in C or D.
+    // In lane L, A contains B (both open); C open and D closed beside
+    // them. A label owned by B may lie in B and A, never in C or D.
     let mut g = MeasuredGraph::default();
-    let (a, b, c, d) = (GroupId(100), GroupId(101), GroupId(102), GroupId(103));
-    for (id, parent) in [(a, None), (b, Some(a)), (c, None), (d, None)] {
+    let (l, a, b, c, d) = (GroupId(99), GroupId(100), GroupId(101), GroupId(102), GroupId(103));
+    for (id, parent) in [(l, None), (a, Some(l)), (b, Some(a)), (c, Some(l)), (d, Some(l))] {
         let mut group = Group::new(id.0);
         group.parent = parent;
         g.add_group(group, GroupMeasurement::new(id.0));
     }
-    for (id, parent) in [(0, Some(b)), (1, Some(b)), (2, Some(c)), (3, Some(d)), (4, None)] {
+    for (id, parent) in [(0, Some(b)), (1, Some(b)), (2, Some(c)), (3, Some(d)), (4, Some(l))] {
         let mut node = Node::new(id);
         node.parent = parent;
         g.add_node(node, NodeMeasurement::new(id, 40.0, 20.0));
@@ -20,9 +20,9 @@ fn labels_lie_only_in_their_owner_group_and_its_ancestors() {
     for (id, s, t) in [(0, 0, 1), (1, 1, 4), (2, 2, 4)] {
         g.add_edge(Edge::new(id, node(s), node(t)), EdgeMeasurement::new(id));
     }
-    // Shared layers: the linked groups are open.
+    // Shared layers in lane mode: the linked groups are open.
     let options = LayoutOptions {
-        nested_groups: false,
+        lanes: true,
         ..Default::default()
     };
     let h = Hierarchy::build(&g, &options).unwrap();

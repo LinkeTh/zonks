@@ -88,6 +88,7 @@ pub(crate) fn finalize<'a>(text: &'a str, map: &'a crate::diagnostics::SourceMap
     }
     model.acc_title = d.acc_title.unwrap_or_default();
     model.acc_description = d.acc_description.unwrap_or_default();
+    model.declared = f.first;
     Ok(model)
 }
 
@@ -220,6 +221,7 @@ impl Finalizer<'_> {
                 styles: vec![],
                 animate: false,
                 animation: None,
+                at: r.location.span.0.min(r.source.location.span.0),
             });
             self.edges.set(&id, self.b.model.relationships.len() - 1);
         }
@@ -411,6 +413,7 @@ impl Finalizer<'_> {
                     id: id.clone(),
                     target: note.target.clone(),
                     label: note.label.clone(),
+                    at: note.target_location.span.0,
                 },
             );
         }

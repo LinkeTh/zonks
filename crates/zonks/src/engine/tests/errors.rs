@@ -368,3 +368,110 @@ fn label_sanitizer_bounds_are_input_limits() {
         assert_eq!(e.category, ErrorCategory::Unsupported, "{e}");
     }
 }
+
+/// The source position a render of `source` fails at, with the failure.
+fn failure_position(source: &str) -> (Option<(usize, usize)>, RenderError) {
+    let mut session = EngineSession::new(crate::fonts::default());
+    session.initialize(Some(&json!({})));
+    let e = session.render_svg(source, "e").unwrap_err();
+    (e.location.map(|l| (l.line, l.column)), e)
+}
+
+/// A label that fails to measure (an unterminated KaTeX argument).
+const FAILING_MATH: &str = "$$\\frac{$$";
+
+#[test]
+fn agentflow_failures_name_where_the_element_is_declared() {
+    let m = FAILING_MATH;
+    for (source, expected) in [
+        (format!("agentflow-beta TB\n  b\n  a[\"{m}\"]\n"), (3, 3)),
+        (format!("agentflow-beta TB\n  a --> b\n  a -->|\"{m}\"| c\n"), (3, 3)),
+        (format!("agentflow-beta TB\n  b\n  flow f[\"{m}\"]\n    a[\"A\"]\n  end\n"), (3, 3)),
+    ] {
+        let (at, e) = failure_position(&source);
+        assert_eq!(at, Some(expected), "{source:?}: {e}");
+    }
+}
+
+#[test]
+fn class_failures_name_where_the_element_is_declared() {
+    let m = FAILING_MATH;
+    for (source, expected) in [
+        (format!("classDiagram\n  class B\n  class A[\"{m}\"]\n"), (3, 3)),
+        // A relation's edge, a namespace and a note.
+        (format!("classDiagram\n  class A\n  A --> B : {m}\n"), (3, 3)),
+        (format!("classDiagram\n  class B\n  namespace N[\"{m}\"] {{\n    class A\n  }}\n"), (3, 3)),
+        (format!("classDiagram\n  class A\n  note for A \"{m}\"\n"), (3, 3)),
+    ] {
+        let (at, e) = failure_position(&source);
+        assert_eq!(at, Some(expected), "{source:?}: {e}");
+    }
+}
+
+#[test]
+fn er_failures_name_where_the_element_is_declared() {
+    let m = FAILING_MATH;
+    for (source, expected) in [
+        (format!("erDiagram\n  B\n  A {{\n    string name \"{m}\"\n  }}\n"), (3, 3)),
+        (format!("erDiagram\n  C\n  A ||--o{{ B : \"{m}\"\n"), (3, 3)),
+    ] {
+        let (at, e) = failure_position(&source);
+        assert_eq!(at, Some(expected), "{source:?}: {e}");
+    }
+}
+
+#[test]
+fn requirement_failures_name_where_the_element_is_declared() {
+    let m = FAILING_MATH;
+    for (source, expected) in [
+        (
+            format!("requirementDiagram\n  element e {{\n  }}\n  requirement r {{\n    id: 1\n    text: \"{m}\"\n  }}\n"),
+            (4, 3),
+        ),
+        // A quoted name: the statement, not the token after the quote.
+        (format!("requirementDiagram\n  element e {{\n  }}\n  element \"{m}\" {{\n  }}\n"), (4, 3)),
+    ] {
+        let (at, e) = failure_position(&source);
+        assert_eq!(at, Some(expected), "{source:?}: {e}");
+    }
+}
+
+#[test]
+fn state_failures_name_where_the_element_is_declared() {
+    let m = FAILING_MATH;
+    for (source, expected) in [
+        (format!("stateDiagram-v2\n  s0\n  s1 : {m}\n"), (3, 3)),
+        (format!("stateDiagram-v2\n  s0\n  s1 --> s2 : {m}\n"), (3, 3)),
+        // A composite state, at its statement rather than its id.
+        (format!("stateDiagram-v2\n  s0\n  state \"{m}\" as S {{\n    a --> b\n  }}\n"), (3, 3)),
+        (format!("stateDiagram-v2\n  s0\n  state S {{\n    a --> b\n  }}\n  S : {m}\n"), (3, 3)),
+        (format!("stateDiagram-v2\n  s0\n  note right of s0 : {m}\n"), (3, 3)),
+    ] {
+        let (at, e) = failure_position(&source);
+        assert_eq!(at, Some(expected), "{source:?}: {e}");
+    }
+}
+
+#[test]
+fn mindmap_failures_name_where_the_node_is_declared() {
+    let m = FAILING_MATH;
+    for (source, expected) in [
+        (format!("mindmap\n  root((\"{m}\"))\n"), (2, 3)),
+        (format!("mindmap\n  root\n    a\n    child[\"{m}\"]\n"), (4, 5)),
+    ] {
+        let (at, e) = failure_position(&source);
+        assert_eq!(at, Some(expected), "{source:?}: {e}");
+    }
+}
+
+#[test]
+fn usecase_failures_name_where_the_element_is_declared() {
+    let m = FAILING_MATH;
+    for (source, expected) in [
+        (format!("usecase-beta\n  A(A)\n  B(\"{m}\")\n"), (3, 3)),
+        (format!("usecase-beta\n  A(A)\n  B(B)\n  A -- \"{m}\" --> B\n"), (4, 3)),
+    ] {
+        let (at, e) = failure_position(&source);
+        assert_eq!(at, Some(expected), "{source:?}: {e}");
+    }
+}

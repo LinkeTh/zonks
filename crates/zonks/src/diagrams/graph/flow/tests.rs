@@ -21,10 +21,19 @@ fn render_with(source: &str, options: &Options) -> anyhow::Result<String> {
     )
     .map(crate::output::Rendered::into_string)
 }
-/// What a zonks-flow render of `source` recorded, with shared layers
-/// (linked subgraphs open; the default nests).
-fn inspected_shared(source: &str, id: &str) -> crate::inspect::Inspection {
-    crate::inspect::with_shared_groups(true, || inspected(source, id))
+/// The lane [`in_lane`] puts a flowchart in.
+const LANE: &str = "Lane";
+/// Flowchart `source` as a swimlane diagram, its whole body in one lane:
+/// lane mode keeps shared layers, so its linked subgraphs are open (the
+/// flowchart nests them).
+fn in_lane(source: &str) -> String {
+    let (header, body) = source.split_once('\n').unwrap();
+    let direction = header.trim().strip_prefix("flowchart").unwrap();
+    format!("swimlane-beta{direction}\nsubgraph {LANE}\n{body}\nend\n")
+}
+/// What a zonks-flow render of flowchart `source` [`in_lane`] recorded.
+fn inspected_in_lane(source: &str, id: &str) -> crate::inspect::Inspection {
+    inspected(&in_lane(source), id)
 }
 /// What a zonks-flow render of `source` recorded.
 fn inspected(source: &str, id: &str) -> crate::inspect::Inspection {
@@ -37,12 +46,12 @@ fn inspected(source: &str, id: &str) -> crate::inspect::Inspection {
     svg.unwrap();
     inspection
 }
-/// Node centers of a zonks-flow layout, nested or with shared layers.
+/// Node centers of a zonks-flow layout, nested or [`in_lane`].
 fn centers(source: &str, nested: bool) -> BTreeMap<String, (f64, f64)> {
     let mut inspection = if nested {
         inspected(source, "direction")
     } else {
-        inspected_shared(source, "direction")
+        inspected_in_lane(source, "direction")
     };
     let layout = inspection.layouts.pop().unwrap();
     layout.nodes.into_iter().map(|n| (n.id, (n.x, n.y))).collect()
@@ -50,7 +59,8 @@ fn centers(source: &str, nested: bool) -> BTreeMap<String, (f64, f64)> {
 #[test]
 fn token_exchange_orders_groups_without_detours() {
     // Four linked systems in an LR flow. Their declared TB directions must
-    // not force the signing-keys and order links to cross in either mode.
+    // not force the signing-keys and order links to cross, nested or in a
+    // lane.
     let source = "flowchart LR
         subgraph IDP
             direction TB
@@ -79,14 +89,14 @@ fn token_exchange_orders_groups_without_detours() {
         AUTH -.-> BE
         BE --> API
         API --> GW";
-    for shared in [true, false] {
-        let mut inspection = if shared {
-            inspected_shared(source, "order")
+    for lane in [true, false] {
+        let mut inspection = if lane {
+            inspected_in_lane(source, "order")
         } else {
             inspected(source, "order")
         };
         let metrics = inspection.flow_metrics.pop().unwrap();
-        assert_eq!(metrics.crossings, 0, "shared {shared}");
+        assert_eq!(metrics.crossings, 0, "lane {lane}");
     }
 }
 #[test]
@@ -147,8 +157,8 @@ fn er_spacing_follows_the_top_level_node_spacing() {
 #[test]
 fn an_unlinked_member_stays_beside_its_group_mate() {
     // Upstream issue 7213: N21 has no edges and nothing to align with;
-    // it must not drift to the far end of its layer and stretch G2 (both
-    // modes).
+    // it must not drift to the far end of its layer and stretch G2 (nested
+    // and in a lane).
     for nested in [false, true] {
         let centers = centers(
             "flowchart LR\n  subgraph G1\n  N00\n  N11\n  N12\n  N13\n  end\n  subgraph G2\n  N21\n  N22\n  end\n  N00 --- N01 & N02 & N03 & N04 & N05\n  N00 --- N11 & N12 & N13 & N22\n  N11 --- N22\n  N11 --- N22\n  N11 --- N22\n  N11 --- N22\n  N11 --- N22\n",
@@ -161,7 +171,7 @@ fn an_unlinked_member_stays_beside_its_group_mate() {
 #[test]
 fn subgraph_direction_applies_only_without_outside_links() {
     // Mermaid ignores `direction` once a subgraph links outside it, and so
-    // do both modes: the subgraph takes its parent's.
+    // does zonks, nested and in a lane: the subgraph takes its parent's.
     let linked = "flowchart LR\n  X --> A\n  subgraph G\n    direction TB\n    A --> B\n  end\n";
     for nested in [false, true] {
         let centers = centers(linked, nested);
@@ -170,7 +180,7 @@ fn subgraph_direction_applies_only_without_outside_links() {
     }
     // An unlinked subgraph keeps its own direction. An edge to the subgraph
     // itself does not cross its border (as in Mermaid): it keeps its own
-    // direction, also between two subgraphs. Both modes.
+    // direction, also between two subgraphs. Nested and in a lane.
     for source in [
         "flowchart LR\n  X --> Y\n  subgraph G\n    direction TB\n    A --> B\n  end\n",
         "flowchart LR\n  X --> G\n  subgraph G\n    direction TB\n    A --> B\n  end\n",
@@ -345,7 +355,8 @@ fn collapsed_terminal_labels_sit_at_their_dock() {
 }
 #[test]
 fn a_title_is_painted_where_the_layout_floats_it() {
-    // Shared layers: the groups are open, every route enters a box's top.
+    // In a lane (shared layers): the groups are open, every route enters a
+    // box's top.
     let source = "flowchart TD\n subgraph Main\n a[Open] --> b[Choose]\n end\n subgraph Red\n c[Red job] --> d[(Red data)]\n end\n subgraph Green\n e[Green job] --> f[(Green data)]\n end\n subgraph Blue\n g[Blue job] --> h[(Blue data)]\n end\n b --> c\n b --> e\n b --> g\n";
     assert_eq!(painted_titles(source, false), (3, 3));
     // Nested (the default): a closed group's title floats beside the top
@@ -354,7 +365,7 @@ fn a_title_is_painted_where_the_layout_floats_it() {
     let (_, floated) = painted_titles(fan, true);
     assert_eq!(floated, 1);
 }
-/// Renders `source` nested or with shared layers, checks that
+/// Renders `source` nested or [`in_lane`], checks that
 /// every title is painted where the layout placed it and that no route
 /// entering a box's top crosses its title band; returns how many routes
 /// entered beside a title and how many titles floated off-centre.
@@ -367,7 +378,8 @@ fn painted_titles(source: &str, nested: bool) -> (usize, usize) {
         config: json!({"layout": "zonks-flow", "handDrawnSeed": 1}),
         ..Default::default()
     };
-    let (svg, mut inspection) = crate::inspect::with_shared_groups(!nested, || crate::inspect::capture(|| render_with(source, &options)));
+    let source = if nested { source.to_string() } else { in_lane(source) };
+    let (svg, mut inspection) = crate::inspect::capture(|| render_with(&source, &options));
     let svg = svg.unwrap();
     let layout = inspection.layouts.pop().unwrap();
     let doc = roxmltree::Document::parse(&svg).unwrap();
@@ -391,7 +403,7 @@ fn painted_titles(source: &str, nested: bool) -> (usize, usize) {
         }
     }
     let (mut beside, mut floated) = (0, 0);
-    for group in layout.nodes.iter().filter(|n| n.group) {
+    for group in layout.nodes.iter().filter(|n| n.group && n.id != LANE) {
         let (centre, width) = group.title.unwrap();
         let cluster = doc
             .descendants()

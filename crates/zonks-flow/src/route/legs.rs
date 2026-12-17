@@ -37,6 +37,7 @@ impl Router {
                     && !space.tracks_near(segment_bounds(p[0], p[1]), |_, a, b| {
                         proper_crossing(p[0], p[1], a, b) || shared_length(p[0], p[1], a, b) > EPSILON
                     })
+                    && !space.crowds(edge, space.committed_len(), p[0], p[1], &[])
             }) {
                 return Some(path);
             }

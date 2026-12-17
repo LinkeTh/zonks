@@ -3,6 +3,7 @@
 //! `applyUsecaseFonts` and the viewport.
 use super::db::{Data, Edge, Node};
 use crate::config::RenderConfig;
+use crate::config::zonks_defaults::GRAPH_NODE_WRAP;
 use crate::diagrams::graph::data::{LayoutData, LayoutEdge, LayoutNode, UsecaseFields};
 use crate::diagrams::graph::general::{self, Front, render_front_dom};
 use crate::output::dom::Dom;
@@ -34,7 +35,7 @@ fn kind(node: &Node) -> &'static str {
 
 /// The CSS font of a node's label (`.usecase-actor .nodeLabel`,
 /// `.usecase-element .nodeLabel`).
-fn label_font(node: &Node, conf: &Value) -> Result<Option<(String, f64, bool)>> {
+fn label_font(node: &Node, conf: &Value) -> Result<Option<(String, f64, u16)>> {
     let prefix = if node.shape.starts_with("usecaseActor") {
         "actor"
     } else if node.css_classes.split(' ').any(|c| c == "usecase-element") {
@@ -42,8 +43,12 @@ fn label_font(node: &Node, conf: &Value) -> Result<Option<(String, f64, bool)>> 
     } else {
         return Ok(None);
     };
-    // Weights other than bold are measured normal.
-    let bold = matches!(conf[format!("{prefix}FontWeight")].as_str(), Some("bold" | "700"));
+    // The rule sets the label span's weight (its parent's is normal); an
+    // unreadable one is normal.
+    let weight = conf[format!("{prefix}FontWeight")]
+        .as_str()
+        .and_then(|w| crate::text::fonts::css_font_weight(w, 400))
+        .unwrap_or(400);
     let family = conf[format!("{prefix}FontFamily")]
         .as_str()
         .with_context(|| format!("usecase.{prefix}FontFamily"))?;
@@ -51,7 +56,7 @@ fn label_font(node: &Node, conf: &Value) -> Result<Option<(String, f64, bool)>> 
         .as_f64()
         .filter(|s| s.fract() == 0.0 && *s > 0.0)
         .with_context(|| format!("whole-pixel usecase.{prefix}FontSize"))?;
-    Ok(Some((family.to_owned(), size, bold)))
+    Ok(Some((family.to_owned(), size, weight)))
 }
 
 fn layout_node(node: &Node, conf: &Value) -> Result<LayoutNode> {
@@ -244,10 +249,11 @@ pub(crate) fn render(
     };
     let data = super::db::data(&model, cfg).map_err(anyhow::Error::msg)?;
     let conf = &data.config;
-    let layout = LayoutData {
+    let mut layout = LayoutData {
         nodes: data.nodes.iter().map(|n| layout_node(n, conf)).collect::<Result<_>>()?,
         edges: data.edges.iter().map(layout_edge).collect(),
     };
+    crate::diagrams::graph::wrap::grow_node_labels(&mut layout.nodes, config, "usecase.wrappingWidth", GRAPH_NODE_WRAP);
     // `commit`: commonDb's `setAccTitle` (sanitized, leading white space
     // dropped) and `setAccDescription` (white space after line breaks
     // dropped).
@@ -266,7 +272,7 @@ pub(crate) fn render(
         }
     }
     acc_description.push_str(&rest);
-    let site = |_: crate::diagnostics::Element, _: &str| None;
+    let site = |kind: crate::diagnostics::Element, id: &str| map.site(model.declared_at(kind, id)?);
     let mut dom = render_front_dom(
         Front {
             data: layout,

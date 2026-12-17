@@ -2,8 +2,8 @@
 //! and tags, and the parallel-commit positions.
 
 use super::{
-    COMMIT_STEP, DEFAULT_POS, LAYOUT_OFFSET, PX, PY, Pos, PosOffset, REDUX_BRANCH_LABEL_PADDING_Y, Renderer, THEME_COLOR_LIMIT, TextInfo, TextKind,
-    color_index, color_theme, commit_class_type, dark_theme, redux_geometry,
+    DEFAULT_POS, LAYOUT_OFFSET, PX, PY, Pos, PosOffset, REDUX_BRANCH_LABEL_PADDING_Y, Renderer, THEME_COLOR_LIMIT, TextInfo, TextKind, color_index,
+    color_theme, commit_class_type, dark_theme, redux_geometry,
 };
 use crate::diagrams::git::db::{CHERRY_PICK, Commit, HIGHLIGHT, MERGE, REVERSE};
 use crate::output::dom::{Dom, NodeId, num};
@@ -89,9 +89,9 @@ impl<'a> Renderer<'a> {
             };
             self.commit_pos.insert(commit.id.clone(), p);
             pos = if self.dir == "BT" && parallel {
-                pos + COMMIT_STEP
+                pos + self.commit_step
             } else {
-                pos + COMMIT_STEP + LAYOUT_OFFSET
+                pos + self.commit_step + LAYOUT_OFFSET
             };
             if pos > self.max_pos {
                 self.max_pos = pos;
@@ -106,16 +106,16 @@ impl<'a> Renderer<'a> {
             if let Some(closest) = self.closest_parent(&commit.parents) {
                 let p = self.commit_pos.get(&closest).copied().unwrap_or(Pos { x: 0.0, y: 0.0 });
                 return Ok(match self.dir.as_str() {
-                    "TB" => p.y + COMMIT_STEP,
-                    "BT" => self.current_y(commit) - COMMIT_STEP,
-                    _ => p.x + COMMIT_STEP,
+                    "TB" => p.y + self.commit_step,
+                    "BT" => self.current_y(commit) - self.commit_step,
+                    _ => p.x + self.commit_step,
                 });
             }
             return Ok(0.0);
         }
         Ok(match self.dir.as_str() {
             "TB" => DEFAULT_POS,
-            "BT" => self.current_y(commit) - COMMIT_STEP,
+            "BT" => self.current_y(commit) - self.commit_step,
             _ => 0.0,
         })
     }
@@ -145,7 +145,7 @@ impl<'a> Renderer<'a> {
                 let closest = self
                     .closest_parent(&commit.parents)
                     .with_context(|| format!("Closest parent not found for commit {}", commit.id))?;
-                cur = self.commit_pos[&closest].y + COMMIT_STEP;
+                cur = self.commit_pos[&closest].y + self.commit_step;
                 max = max.max(cur);
             }
             // `setCommitPosition`.
@@ -172,7 +172,7 @@ impl<'a> Renderer<'a> {
                 }
             }
             let closest = closest.context("closest parent")?;
-            cur = self.commit_pos[closest].y - COMMIT_STEP;
+            cur = self.commit_pos[closest].y - self.commit_step;
             if cur <= max {
                 max = cur;
             }
@@ -263,8 +263,7 @@ impl<'a> Renderer<'a> {
 
     fn draw_label(&mut self, g: NodeId, commit: &Commit, p: PosOffset, pos: f64) -> Result<()> {
         // Cherry picks and merges without a custom id have no label.
-        let shown = commit.kind != CHERRY_PICK && (commit.custom_id || commit.kind != MERGE) && self.conf.show_commit_label;
-        if !shown {
+        if !self.shows_label(commit) {
             return Ok(());
         }
         let wrapper = self.dom.append(g, "g");
@@ -275,12 +274,7 @@ impl<'a> Renderer<'a> {
         self.dom.attr_num(text, "y", p.y + 25.0);
         self.dom.attr(text, "class", "commit-label");
         self.dom.text(text, &commit.id);
-        let info = TextInfo {
-            kind: TextKind::Plain(commit.id.clone()),
-            size: self.label_size("commitLabelFontSize"),
-            weight: self.commit_label_weight()?,
-            middle: false,
-        };
+        let info = self.commit_label_info(commit)?;
         let b = self.text_bounds(&info, pos, p.y + 25.0)?;
         self.texts.insert(text, info);
         let (bw, bh) = (b.w, b.h);

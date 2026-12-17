@@ -19,7 +19,7 @@
 //! database function C4 does not have): a parse error here.
 use super::db::{Attr, C4Db};
 use crate::diagnostics::ParseFailure;
-use crate::parse::jison_lex::{Lexer, Rule, Token, Tokens, line_len, run, spaces_len, word};
+use crate::parse::jison_lex::{Lexer, Rule, Token, Tokens, dot_len, line_len, run, spaces_len, word};
 use crate::parse::{failure_at, js_space, substring, trim};
 
 /// The statements that take an attribute list.
@@ -138,12 +138,22 @@ fn keyword(rest: &str, kw: &str) -> bool {
 /// `.*direction\s+(TB|BT|RL|LR)[^\n]*`: whether the line at `rest` holds a
 /// direction.
 fn direction(rest: &str) -> bool {
-    let line = &rest[..rest.find(['\n', '\r', '\u{2028}', '\u{2029}']).unwrap_or(rest.len())];
-    line.match_indices("direction").any(|(i, _)| {
+    let line = &rest[..dot_len(rest)];
+    // Each `d` that starts `direction` (the word cannot overlap itself).
+    let mut from = 0;
+    while let Some(d) = line[from..].find('d') {
+        let i = from + d;
+        from = i + 1;
+        if !line[i..].starts_with("direction") {
+            continue;
+        }
         let after = &rest[i + "direction".len()..];
         let gap = spaces_len(after);
-        gap > 0 && ["TB", "BT", "RL", "LR"].iter().any(|d| after[gap..].starts_with(d))
-    })
+        if gap > 0 && ["TB", "BT", "RL", "LR"].iter().any(|d| after[gap..].starts_with(d)) {
+            return true;
+        }
+    }
+    false
 }
 
 /// `kw\s*sep\s*`: the length.
@@ -200,15 +210,18 @@ fn rules<'a>(lx: &mut Lexer<'a, S>, rest: &'a str) -> Rule<K> {
     if blank > 0 {
         return Some((blank, None));
     }
-    for kw in ["C4Context", "C4Container", "C4Component", "C4Dynamic", "C4Deployment"] {
-        if keyword(rest, kw) {
-            return Some((kw.len(), Some(K::Header)));
+    // Every header and element keyword starts with an ASCII capital.
+    if rest.as_bytes().first().is_some_and(u8::is_ascii_uppercase) {
+        for kw in ["C4Context", "C4Container", "C4Component", "C4Dynamic", "C4Deployment"] {
+            if keyword(rest, kw) {
+                return Some((kw.len(), Some(K::Header)));
+            }
         }
-    }
-    for &(kw, e) in ELEMENTS {
-        if keyword(rest, kw) {
-            lx.begin(S::Element);
-            return Some((kw.len(), Some(K::Element(e))));
+        for &(kw, e) in ELEMENTS {
+            if keyword(rest, kw) {
+                lx.begin(S::Element);
+                return Some((kw.len(), Some(K::Element(e))));
+            }
         }
     }
     match rest.chars().next() {

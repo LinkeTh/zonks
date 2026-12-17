@@ -26,6 +26,7 @@ serde-saphyr = { version = "3", default-features = false, features = ["deseriali
 
 harfrust = "0.16"
 read-fonts = "0.47"
+skera = "0.10"
 base64 = { version = "0.23", default-features = false, features = ["std"] }
 fontdb = { version = "0.24", default-features = false }
 time = { version = "0.3", default-features = false, features = ["large-dates"] }
@@ -41,8 +42,9 @@ roxmltree = { workspace = true }
 rustc-hash = { workspace = true }
 
 [features]
-default = ["bundled-fonts"]
-# `bundled-fonts`: the Liberation default set (about 3.9 MiB) is compiled in
+default = ["fallback-fonts"]
+# `bundled-fonts`: the Noto default set (Noto Sans, Serif and Sans Mono,
+# Latin/Greek/Cyrillic; about 3.7 MiB) is compiled in
 # (`fonts::default()`); without it the default set is empty and callers
 # supply fonts (the WebAssembly build passes them in as bytes).
 bundled-fonts = []
@@ -51,10 +53,12 @@ bundled-fonts = []
 inspect = []
 # Expose per-candidate phase timings and decisions during inspection.
 trace = ["inspect", "zonks-flow/attribution"]
-# `noto`: bundles Noto faces (math, wider Latin/Greek/Cyrillic, monochrome
-# emoji, symbols, a CJK subset; about 5.2 MiB) as coverage fallbacks after
-# the Liberation default set (`assets/fonts/noto/README.md`).
-noto = ["bundled-fonts"]
+# `fallback-fonts` (default): bundles Noto faces (math, Devanagari,
+# monochrome emoji, symbols, Hebrew, Coptic, a CJK subset; about 3.6 MiB)
+# as coverage fallbacks after the default set (`assets/fonts/noto/README.md`).
+fallback-fonts = ["bundled-fonts"]
+# The former name of `fallback-fonts`, kept for existing manifests.
+noto = ["fallback-fonts"]
 
 [lints]
 workspace = true

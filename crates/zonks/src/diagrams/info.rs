@@ -8,8 +8,9 @@
 //! The info database has no fields: titles and accessibility statements are
 //! parsed and ignored, as Mermaid does.
 use crate::diagnostics::ParseFailure;
+use crate::output::Rendered;
+use crate::output::dom::{Dom, NodeId};
 use crate::parse::{Scanner, common};
-use crate::svg::escape;
 use anyhow::Result;
 #[cfg(test)]
 use serde::Serialize;
@@ -59,26 +60,54 @@ pub(crate) fn parse_db_with(code: &crate::config::Preprocessed, config: &Value) 
     Ok(Db {})
 }
 
-pub(crate) fn svg(source: &str, id: &str, config: &crate::config::RenderConfig) -> Result<String> {
+pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfig) -> Result<Rendered> {
     parse_db_with(&*config.code_for(source)?, &config.resolved.config)?;
-    let id_attr = crate::svg::common::id_attributes(id)?;
+    let mut dom = crate::diagrams::document::svg_root_without_default_id(id)?;
     let css = config.stylesheet(id)?;
+    let root = Dom::ROOT;
+    dom.attrs(
+        root,
+        &[
+            ("width", "100%"),
+            ("xmlns", "http://www.w3.org/2000/svg"),
+            ("style", "max-width: 540px;"),
+            ("viewBox", "0 0 540 200"),
+            ("role", "graphics-document document"),
+            ("aria-roledescription", "info"),
+        ],
+    );
+    let style = dom.append(root, "style");
+    dom.text(style, &css);
     // zonks's own drawing (no Mermaid parity): the dragon, the zonks
     // version and the pinned Mermaid syntax version.
-    Ok(format!(
-        "<svg{id_attr} width=\"100%\" xmlns=\"http://www.w3.org/2000/svg\" style=\"max-width: 540px;\" viewBox=\"0 0 540 200\" role=\"graphics-document document\" aria-roledescription=\"info\"><style>{}</style><g>{}<text x=\"212\" y=\"96\" class=\"version\" font-size=\"44\" font-weight=\"bold\">zonks {}</text><text x=\"212\" y=\"138\" font-size=\"22\">Mermaid syntax {}</text></g></svg>",
-        escape(&css),
-        dragon(),
-        env!("CARGO_PKG_VERSION"),
-        crate::MERMAID_SYNTAX_VERSION
-    ))
+    let g = dom.append(root, "g");
+    append_dragon(&mut dom, g);
+    let version = dom.append_with(
+        g,
+        "text",
+        &[
+            ("x", "212"),
+            ("y", "96"),
+            ("class", "version"),
+            ("font-size", "44"),
+            ("font-weight", "bold"),
+        ],
+    );
+    dom.text(version, &format!("zonks {}", env!("CARGO_PKG_VERSION")));
+    let syntax = dom.append_with(g, "text", &[("x", "212"), ("y", "138"), ("font-size", "22")]);
+    dom.text(syntax, &format!("Mermaid syntax {}", crate::MERMAID_SYNTAX_VERSION));
+    Ok(dom.document(root, false))
 }
 
-/// The zonks dragon (`assets/zonks/dragon.png`, 192 px) at 8,8, 184 px wide.
-pub(crate) fn dragon() -> String {
+/// The zonks dragon (`assets/zonks/dragon.png`, 192 px) at 8,8, 184 px
+/// wide, appended to `parent` (verbatim: the image is self-closing).
+pub(crate) fn append_dragon(dom: &mut Dom, parent: NodeId) {
     use base64::Engine;
     let png = base64::engine::general_purpose::STANDARD.encode(include_bytes!("../../assets/zonks/dragon.png"));
-    format!("<image x=\"8\" y=\"8\" width=\"184\" height=\"184\" href=\"data:image/png;base64,{png}\"/>")
+    dom.append_raw(
+        parent,
+        format!("<image x=\"8\" y=\"8\" width=\"184\" height=\"184\" href=\"data:image/png;base64,{png}\"/>"),
+    );
 }
 
 #[cfg(test)]

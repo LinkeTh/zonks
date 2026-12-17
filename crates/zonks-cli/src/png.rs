@@ -4,8 +4,9 @@
 //! resolved into `style` attributes ([`zonks::inline_styles`]: resvg
 //! matches only part of CSS's selectors), and a filter that references no
 //! `<filter>` element is dropped, as browsers ignore it (resvg would skip
-//! the element). Images embedded as `data:` URIs are drawn; linked images
-//! are not loaded: such an `<image>` fails.
+//! the element), and `rem` lengths become px (usvg knows no `rem`). Images
+//! embedded as `data:` URIs are drawn; linked images are not loaded: such
+//! an `<image>` fails.
 use anyhow::{Context, Result, bail, ensure};
 use resvg::usvg::roxmltree::{Document, Node};
 use resvg::{tiny_skia, usvg};
@@ -95,6 +96,11 @@ fn for_usvg(svg: &str, doc: &Document) -> Result<String> {
                         edits.push((a.range_value(), escape(&paint)));
                     }
                 }
+                name if LENGTHS.contains(&name) => {
+                    if let Some(length) = rem_as_px(a.value()) {
+                        edits.push((a.range_value(), escape(&length)));
+                    }
+                }
                 "style" => {
                     let mut changed = false;
                     let root = n == doc.root_element();
@@ -110,6 +116,13 @@ fn for_usvg(svg: &str, doc: &Document) -> Result<String> {
                                 Some(paint) => {
                                     changed = true;
                                     declarations.push(format!("{name}: {paint}"));
+                                }
+                                None => declarations.push(declaration.to_owned()),
+                            },
+                            Some((name, value)) if LENGTHS.contains(&name.trim()) => match rem_as_px(value) {
+                                Some(length) => {
+                                    changed = true;
+                                    declarations.push(format!("{name}:{length}"));
                                 }
                                 None => declarations.push(declaration.to_owned()),
                             },
@@ -133,6 +146,110 @@ fn for_usvg(svg: &str, doc: &Document) -> Result<String> {
     }
     out.push_str(&svg[at..]);
     Ok(out)
+}
+
+/// The properties (and presentation attributes) holding lengths that usvg
+/// reads, whose `rem` units [`rem_as_px`] resolves (`font` for its size).
+const LENGTHS: [&str; 31] = [
+    "font-size",
+    "font",
+    "stroke-width",
+    "stroke-dasharray",
+    "stroke-dashoffset",
+    "letter-spacing",
+    "word-spacing",
+    "baseline-shift",
+    "x",
+    "y",
+    "dx",
+    "dy",
+    "x1",
+    "y1",
+    "x2",
+    "y2",
+    "cx",
+    "cy",
+    "r",
+    "rx",
+    "ry",
+    "fx",
+    "fy",
+    "fr",
+    "width",
+    "height",
+    "refX",
+    "refY",
+    "markerWidth",
+    "markerHeight",
+    "textLength",
+];
+
+/// The font size `rem` stands for: the page root's default, as browsers
+/// draw Mermaid's SVG inside an HTML page (and as zonks measures `rem`).
+const REM_PX: f64 = 16.0;
+
+/// `value` with each `rem` length (`5rem`, `-.5REM`, `1e1rem`) as px
+/// ([`REM_PX`]); `None` when it has none. svgtypes knows no `rem`: usvg
+/// drops such a length (a `font-size` falls back to the inherited size).
+/// Quoted text (a family name in `font`) stays.
+fn rem_as_px(value: &str) -> Option<String> {
+    let bytes = value.as_bytes();
+    let ident = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'#' | b'.') || !b.is_ascii();
+    let digit = |at: usize| bytes.get(at).is_some_and(u8::is_ascii_digit);
+    let mut out = String::new();
+    let (mut copied, mut at, mut quote) = (0, 0, None);
+    while at < bytes.len() {
+        let b = bytes[at];
+        if let Some(q) = quote {
+            quote = (b != q).then_some(q);
+            at += 1;
+            continue;
+        }
+        if matches!(b, b'"' | b'\'') {
+            quote = Some(b);
+            at += 1;
+            continue;
+        }
+        // A number starts here: not inside a word, a hex colour or another number.
+        let signed = usize::from(matches!(b, b'+' | b'-'));
+        let starts = (at == 0 || !ident(bytes[at - 1])) && (digit(at + signed) || bytes.get(at + signed) == Some(&b'.') && digit(at + signed + 1));
+        if !starts {
+            at += 1;
+            continue;
+        }
+        let mut end = at + signed;
+        while digit(end) {
+            end += 1;
+        }
+        if bytes.get(end) == Some(&b'.') && digit(end + 1) {
+            end += 1;
+            while digit(end) {
+                end += 1;
+            }
+        }
+        if matches!(bytes.get(end), Some(b'e' | b'E')) {
+            let sign = usize::from(matches!(bytes.get(end + 1), Some(b'+' | b'-')));
+            if digit(end + 1 + sign) {
+                end += 1 + sign;
+                while digit(end) {
+                    end += 1;
+                }
+            }
+        }
+        let unit = end + 3;
+        let rem = value.get(end..unit).is_some_and(|u| u.eq_ignore_ascii_case("rem")) && bytes.get(unit).is_none_or(|&b| !ident(b));
+        match value[at..end].parse::<f64>() {
+            Ok(n) if rem && (n * REM_PX).is_finite() => {
+                out.push_str(&value[copied..at]);
+                out.push_str(&(n * REM_PX).to_string());
+                out.push_str("px");
+                copied = unit;
+                at = unit;
+            }
+            _ => at = end,
+        }
+    }
+    (copied > 0).then(|| out + &value[copied..])
 }
 
 /// The properties (and presentation attributes) whose colours

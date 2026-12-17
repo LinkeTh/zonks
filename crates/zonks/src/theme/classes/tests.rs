@@ -95,3 +95,36 @@ fn duplicates_keep_the_last_and_unknown_properties_drop() {
     let block = declaration_block(&["fill:red".into(), "radius:4".into(), "stroke:blue".into(), "fill:#000".into()]).unwrap();
     assert_eq!(block, "stroke:blue!important;fill:#000!important;");
 }
+
+#[test]
+fn reserialized_inline_styles_serialize_their_colours() {
+    assert_eq!(
+        reserialize_inline_style("font-size: 10px;fill:#FFF;stroke:None;color:Red !important;fill:#0008").unwrap(),
+        "font-size: 10px; stroke: none; color: red !important; fill: rgba(0, 0, 0, 0.533);"
+    );
+    assert_eq!(reserialize_inline_style("fill: lab(50% 1 2)").unwrap(), "fill: lab(50% 1 2);");
+}
+
+/// Chromium keeps these in their own spaces (or, for `none`, moves them to
+/// `color(srgb …)`): not ported, they stay as written with a warning.
+#[test]
+fn unported_colour_forms_are_kept_with_a_warning() {
+    for value in [
+        "lab(50 20 30)",
+        "oklch(0.5 0.1 120)",
+        "color(srgb 1 0 0)",
+        "color-mix(in srgb, red, blue)",
+        "rgb(from red r g b)",
+        "rgb(none 2 3)",
+    ] {
+        let (out, warnings) = crate::engine::collect_warnings(|| reserialize_inline_style(&format!("font-size: 9px;fill:{value}")));
+        assert_eq!(out.unwrap(), format!("font-size: 9px; fill: {value};"));
+        let warnings: Vec<_> = warnings.iter().map(ToString::to_string).collect();
+        assert_eq!(
+            warnings,
+            [format!(
+                "fill: {value} is kept as written where Chromium re-serializes the colour [unsupported-style]"
+            )]
+        );
+    }
+}

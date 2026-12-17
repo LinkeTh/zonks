@@ -1,7 +1,7 @@
 //! The renderer's drawing: swimlanes, frame boxes, relations, the
 //! arrowhead and the title.
 
-use super::{BOX_PADDING, SWIMLANE_PADDING, State, TITLE_GAP, theme_attr};
+use super::{BOX_PADDING, LANE_LABEL_X, SWIMLANE_PADDING, State, TITLE_GAP, theme_attr};
 use crate::output::dom::bbox::{self, Boxes, rect};
 use crate::output::dom::{Dom, NodeId, num};
 use crate::svg::Bounds as Rect;
@@ -9,16 +9,21 @@ use crate::text::fonts::FontBook;
 use anyhow::{Context, Result};
 use serde_json::Value;
 
-/// The swimlanes: their background and bold label.
-pub(super) fn draw_swimlanes(dom: &mut Dom, boxes: &mut Boxes, state: &State, tv: &Value, book: &FontBook) -> Result<()> {
-    let root = Dom::ROOT;
+/// The lane labels' font: bold, the theme's family and size.
+pub(super) fn lane_font(tv: &Value, book: &FontBook) -> Result<crate::text::fonts::Font> {
     let family = tv["fontFamily"].as_str().context("themeVariables.fontFamily")?;
     let css_size: f64 = tv["fontSize"]
         .as_str()
         .and_then(|s| s.strip_suffix("px"))
         .and_then(|s| s.parse().ok())
         .context("themeVariables.fontSize in px")?;
-    let lane_font = book.font_or_standard(family, 700, false, css_size)?;
+    book.font_or_standard(family, 700, false, css_size)
+}
+
+/// The swimlanes: their background and bold label.
+pub(super) fn draw_swimlanes(dom: &mut Dom, boxes: &mut Boxes, state: &State, tv: &Value, book: &FontBook) -> Result<()> {
+    let root = Dom::ROOT;
+    let lane_font = lane_font(tv, book)?;
     let odd = theme_attr(tv, "emSwimlaneBackgroundOdd", "rgb(250,250,250)");
     let lane_stroke = theme_attr(tv, "emSwimlaneBackgroundStroke", "rgb(240,240,240)");
     for i in state.sorted() {
@@ -41,11 +46,11 @@ pub(super) fn draw_swimlanes(dom: &mut Dom, boxes: &mut Boxes, state: &State, tv
         boxes.leaf(r, rect(0.0, lane.y, w, lane.height));
         let t = dom.append(g, "text");
         dom.attr(t, "font-weight", "bold");
-        dom.attr(t, "x", "30");
+        dom.attr_num(t, "x", LANE_LABEL_X);
         dom.attr_num(t, "y", lane.y + 30.0);
         dom.text(t, &lane.label);
         if let Some(e) = crate::text::measure::svg_line_edges(book, lane_font, &lane.label, 0.0)? {
-            boxes.leaf(t, e.bounds(30.0, lane.y + 30.0, "start"));
+            boxes.leaf(t, e.bounds(LANE_LABEL_X, lane.y + 30.0, "start"));
         }
     }
     Ok(())
@@ -61,7 +66,7 @@ pub(super) fn draw_boxes(dom: &mut Dom, boxes: &mut Boxes, state: &State, tv: &V
         .and_then(|s| s.strip_suffix("px"))
         .and_then(|s| s.parse().ok())
         .context("themeVariables.fontSize in px")?;
-    let fonts = |style: crate::text::measure::TextStyle| book.font_or_standard(family, style.weight(), style.italic, css_size);
+    let fonts = |style: crate::text::measure::TextStyle| book.font_or_standard(family, style.weight, style.italic, css_size);
     for b in &state.boxes {
         let y = state.lanes[b.lane].y + SWIMLANE_PADDING;
         let g = dom.append(root, "g");
@@ -117,7 +122,7 @@ fn append_box_text(
         }
         None => (html, None),
     };
-    let mono = |style: TextStyle| book.font_or_standard("monospace", style.weight(), style.italic, 13.0);
+    let mono = |style: TextStyle| book.font_or_standard("monospace", style.weight, style.italic, 13.0);
     let mut parts = vec![];
     for (part, fonts, family, align) in [
         (Some(head), fonts, family, crate::output::svg_text::Align::Center),

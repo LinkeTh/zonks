@@ -619,6 +619,7 @@ impl<'a> Parser<'a> {
             kind: Some("default".into()),
             description: Some(Description::One(String::new())),
             classes,
+            at: Some(t.at),
             ..StateStmt::default()
         })
     }
@@ -672,9 +673,20 @@ impl<'a> Parser<'a> {
     fn statement(&mut self, db: &mut StateDb) -> Result<Line, ParseFailure> {
         let t = self.peek()?;
         let fail = |m: String| failure_at(t.at, m);
+        // A `state` statement's token starts after its keyword: the
+        // statement starts with the line's text.
+        let at = match t.kind {
+            K::CompositState | K::StateDescr => {
+                let text = self.tokens.text();
+                let line = text[..t.at].rfind('\n').map_or(0, |i| i + 1);
+                line + (text[line..t.at].len() - text[line..t.at].trim_start().len())
+            }
+            _ => t.at,
+        };
         let state = |id: String, kind: &str| StateStmt {
             id,
             kind: Some(kind.to_owned()),
+            at: Some(at),
             ..StateStmt::default()
         };
         if matches!(t.kind, K::Id | K::EdgeState) {
@@ -788,6 +800,7 @@ impl<'a> Parser<'a> {
                                 position: Some(trim(next.text).to_owned()),
                                 text: trim(text).to_owned(),
                             }),
+                            at: Some(t.at),
                             ..StateStmt::default()
                         })
                     }

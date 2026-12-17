@@ -11,8 +11,9 @@ mod draw;
 mod parser;
 mod ticks;
 
+use crate::config::zonks_defaults::gantt_left_padding;
 use crate::output::dom::{Dom, num};
-use anyhow::{Result, bail, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use db::{Db, max_intersections};
 use draw::{Chart, Conf, conf};
 use serde_json::Value;
@@ -55,7 +56,7 @@ pub(crate) fn render(
     let cfg = &config.resolved.config;
     let Host { width, now } = host;
     let mut db = parse_db_with(&*config.code_for(source)?, cfg, now)?;
-    let conf = conf(&cfg["gantt"])?;
+    let mut conf = conf(&cfg["gantt"])?;
 
     // `draw`.
     let w = conf.use_width.unwrap_or(width);
@@ -86,6 +87,10 @@ pub(crate) fn render(
     }
     let gap = conf.bar_height + conf.bar_gap;
     let (h, heights) = category_heights(&mut db, &conf, &non_vert, &categories, gap);
+    if !config.explicit().contains("gantt.leftPadding") {
+        let widest = widest_section_label(&heights, &conf, cfg, fonts)?;
+        conf.left_padding = gantt_left_padding(conf.left_padding, widest, w);
+    }
 
     let mut dom = svg_root(id, config, w, h)?;
     let svg = Dom::ROOT;
@@ -130,6 +135,26 @@ pub(crate) fn render(
     chart.draw_today(&mut dom, &db, now);
 
     finish(dom, &conf, &db, id, w, h)
+}
+
+/// The widest line of the section titles `vertLabels` draws (at x = 10,
+/// in the `sectionFontSize` attribute's size, unwrapped).
+fn widest_section_label(heights: &[(String, f64)], conf: &Conf, cfg: &Value, fonts: &crate::fonts::RenderFonts) -> Result<f64> {
+    if heights.is_empty() {
+        return Ok(0.0);
+    }
+    let size = crate::config::js::parse_font_size(&Value::String(conf.section_font_size.clone())).unwrap_or(conf.font_size);
+    let family = cfg["themeVariables"]["fontFamily"].as_str().context("themeVariables.fontFamily")?;
+    let book = fonts.book()?;
+    let font = book.font_or_standard(family, 400, false, size)?;
+    heights
+        .iter()
+        .flat_map(|(category, _)| crate::text::measure::split_line_breaks(category))
+        .try_fold(0.0_f64, |widest, row| {
+            let text = crate::text::sanitize::text_value(row);
+            let width = crate::text::measure::svg_line_edges(book, font, &text, 0.0)?.map_or(0.0, |e| e.width);
+            Ok(widest.max(width))
+        })
 }
 
 /// The svg root (`appendDivSvgG`) with the stylesheet and its viewBox.

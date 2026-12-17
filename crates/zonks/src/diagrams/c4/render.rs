@@ -15,18 +15,31 @@ mod rels;
 mod shapes;
 
 /// The `c4` configuration the renderer reads.
-struct Conf {
+struct Conf<'a> {
     diagram_margin_x: f64,
     diagram_margin_y: f64,
     shape_margin: f64,
     shape_padding: f64,
     width: f64,
+    /// The elements' wrap width when zonks' default applies (neither
+    /// `c4.width` nor `c4.c4ShapePadding` set).
+    wrap_width: Option<f64>,
     next_line_padding_x: f64,
     wrap: bool,
     use_max_width: bool,
-    boundary: Font,
+    /// `textPlacement` is `"old"`: texts are drawn `byText`.
+    text_by_text: bool,
+    /// The boundaries' fonts: label (`boundary`, 2 larger, bold), `[type]`
+    /// (`boundary`) and description (`boundary`, 2 smaller).
+    boundary: std::rc::Rc<[Font; 3]>,
     message: Font,
-    c4: Value,
+    /// The resolved `c4` section, read through [`Conf::c4`].
+    c4: &'a Value,
+    /// The user's `c4` section.
+    user_c4: &'a Value,
+    /// The native theme's variables, which colour the element types the
+    /// user leaves unset.
+    theme: Option<&'a Value>,
 }
 
 #[derive(Clone, Debug)]
@@ -34,9 +47,16 @@ struct Font {
     family: String,
     size: f64,
     weight: String,
+    /// The size as a CSS length (`{size}px`).
+    px: String,
 }
 
 impl Font {
+    fn new(family: String, size: f64, weight: String) -> Self {
+        let px = format!("{}px", num(size));
+        Self { family, size, weight, px }
+    }
+
     fn weight_number(&self) -> u16 {
         css_weight(&self.weight)
     }
@@ -55,8 +75,8 @@ fn js_string(v: &Value) -> Option<String> {
     (v.is_string() || v.is_number()).then(|| crate::config::js::string(v))
 }
 
-impl Conf {
-    fn new(cfg: &Value) -> Result<Self> {
+impl<'a> Conf<'a> {
+    fn new(cfg: &'a Value, user: &'a Value) -> Result<Self> {
         let c4 = &cfg["c4"];
         // A value of the wrong type falls back to its default.
         let number = |k: &str| crate::config::number_or_default(c4.get(k), &format!("c4.{k}"));
@@ -66,11 +86,11 @@ impl Conf {
         let font = |prefix: &str| -> Font {
             let family = format!("{prefix}FontFamily");
             let weight = format!("{prefix}FontWeight");
-            Font {
-                family: c4[&family].as_str().or(default(&family).as_str()).unwrap_or_default().to_owned(),
-                size: size(&format!("{prefix}FontSize")),
-                weight: js_string(&c4[&weight]).or_else(|| js_string(default(&weight))).unwrap_or_default(),
-            }
+            Font::new(
+                c4[&family].as_str().or(default(&family).as_str()).unwrap_or_default().to_owned(),
+                size(&format!("{prefix}FontSize")),
+                js_string(&c4[&weight]).or_else(|| js_string(default(&weight))).unwrap_or_default(),
+            )
         };
         // `setConf`: `fontFamily`, `fontSize` and `fontWeight` of the c4
         // section replace the person, system and message fonts (only the
@@ -87,19 +107,56 @@ impl Conf {
         if let Some(weight) = js_string(&c4["fontWeight"]).filter(|_| truthy(&c4["fontWeight"])) {
             message.weight = weight;
         }
+        let message = Font::new(message.family, message.size, message.weight);
+        let boundary = font("boundary");
+        let boundary = [
+            Font::new(boundary.family.clone(), boundary.size + 2.0, "bold".into()),
+            Font::new(boundary.family.clone(), boundary.size - 2.0, boundary.weight.clone()),
+            boundary,
+        ];
+        let [label, descr, kind] = boundary;
         Ok(Self {
             diagram_margin_x: size("diagramMarginX"),
             diagram_margin_y: size("diagramMarginY"),
             shape_margin: size("c4ShapeMargin"),
             shape_padding: size("c4ShapePadding"),
             width: size("width"),
+            wrap_width: None,
             next_line_padding_x: number("nextLinePaddingX"),
             wrap: c4["wrap"].as_bool().unwrap_or(false),
             use_max_width: crate::config::js::truthy(&c4["useMaxWidth"]),
-            boundary: font("boundary"),
+            text_by_text: c4["textPlacement"].as_str() == Some("old"),
+            boundary: std::rc::Rc::new([label, kind, descr]),
             message,
-            c4: c4.clone(),
+            c4,
+            user_c4: &user["c4"],
+            theme: crate::theme::native_variables(cfg),
         })
+    }
+
+    /// The `c4` setting `key`: under a native theme, an element type's
+    /// background or border colour the user leaves unset is the theme's
+    /// (`primaryColor`, `secondaryColor` for external types,
+    /// `primaryBorderColor`).
+    fn c4(&self, key: &str) -> &'a Value {
+        let value = &self.c4[key];
+        let Some(theme) = self.theme else {
+            return value;
+        };
+        if self.c4.get(key).is_none() || self.user_c4.get(key).is_some() {
+            return value;
+        }
+        if key.ends_with("_bg_color") {
+            &theme[if key.starts_with("external_") {
+                "secondaryColor"
+            } else {
+                "primaryColor"
+            }]
+        } else if key.ends_with("_border_color") {
+            &theme["primaryBorderColor"]
+        } else {
+            value
+        }
     }
 }
 
@@ -158,8 +215,8 @@ struct Text {
     y: f64,
 }
 
-/// A text, its font (family, size bits, weight), wrap and width limit bits.
-type TextKey = (String, String, u64, u16, bool, u64);
+/// A text's font (family, size bits, weight), wrap and width limit bits.
+type TextKey = (String, u64, u16, bool, u64);
 
 /// A boundary's label, `[type]` and description.
 type BoundaryTexts = (Text, Option<Text>, Option<Text>);
@@ -167,7 +224,7 @@ type BoundaryTexts = (Text, Option<Text>, Option<Text>);
 struct Renderer<'a> {
     db: &'a C4Db,
     children: Children<'a>,
-    conf: Conf,
+    conf: Conf<'a>,
     cfg: &'a Value,
     zonks: Option<&'a Value>,
     measure: Measure<'a>,
@@ -180,7 +237,7 @@ struct Renderer<'a> {
     boundary_geom: Vec<Option<Geom>>,
     boundary_texts: Vec<Option<BoundaryTexts>>,
     /// [`Renderer::text`]'s measures by text, font, wrap and width limit.
-    text_memo: std::cell::RefCell<rustc_hash::FxHashMap<TextKey, Text>>,
+    text_memo: std::cell::RefCell<rustc_hash::FxHashMap<String, Vec<(TextKey, Text)>>>,
     global_max_x: f64,
     global_max_y: f64,
 }
@@ -195,26 +252,12 @@ pub(crate) fn draw(
     screen_width: f64,
 ) -> Result<crate::output::Rendered> {
     let cfg = &config.resolved.config;
-    let mut conf = Conf::new(cfg)?;
-    let zonks = crate::theme::native_variables(cfg);
-    if let Some(theme) = zonks
-        && let Some(c4) = conf.c4.as_object_mut()
-    {
-        for (key, value) in c4 {
-            if config.user["c4"].get(key).is_none() {
-                if key.ends_with("_bg_color") {
-                    *value = theme[if key.starts_with("external_") {
-                        "secondaryColor"
-                    } else {
-                        "primaryColor"
-                    }]
-                    .clone();
-                } else if key.ends_with("_border_color") {
-                    *value = theme["primaryBorderColor"].clone();
-                }
-            }
-        }
+    let mut conf = Conf::new(cfg, &config.user)?;
+    let explicit = config.explicit();
+    if !explicit.contains("c4.width") && !explicit.contains("c4.c4ShapePadding") {
+        conf.wrap_width = Some(crate::config::zonks_defaults::c4_wrap_width());
     }
+    let zonks = conf.theme;
     let mut r = Renderer {
         db,
         children: Children::new(db),

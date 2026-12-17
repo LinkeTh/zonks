@@ -1,13 +1,14 @@
 //! Mermaid's venn diagram (`diagrams/venn`): its grammar (`parser.rs`) into
 //! `vennDB`, laid out and drawn by venn.js's `VennDiagram` ([`vennjs`]) and
 //! restyled as `vennRenderer.ts` does.
+mod cssom;
 mod draw;
 mod parser;
 pub(crate) mod vennjs;
 
 use crate::output::dom::{Dom, num};
 use crate::parse::js_sort;
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use draw::{StyleMap, draw_areas, render_text_nodes, restyle};
 use serde_json::Value;
 use vennjs::Area;
@@ -58,16 +59,11 @@ impl Db<'_> {
         list.iter().map(|i| normalize_text(i)).collect()
     }
 
-    /// venn.js keys plain objects by the subsets' set ids and tests them
-    /// with `in`, so the names of `Object.prototype` members are found
-    /// before they are laid out or labelled (`__proto__` also replaces the
-    /// prototype); they fail explicitly. Style and text targets only meet
-    /// `Map`s and behave as other ids.
+    /// Subset ids named like `Object.prototype` members are kept: venn.js
+    /// finds them through the prototype chain ([`inherited`]), which the
+    /// layout, the colours and the labels follow.
     fn add_subset(&mut self, list: Vec<String>, label: Option<String>, size: Option<f64>) -> Result<(), String> {
         let mut sets = Self::ids(&list);
-        if let Some(id) = sets.iter().find(|id| OBJECT_PROTOTYPE_MEMBERS.contains(&id.as_str())) {
-            return Err(format!("the venn set identifier {id:?} (an Object.prototype member) is not implemented"));
-        }
         js_sort(&mut sets);
         // `size ?? 10 / Math.pow(identifierList.length, 2)`.
         let size = size.unwrap_or(10.0 / (list.len() as f64 * list.len() as f64));
@@ -160,6 +156,12 @@ fn ensure_pairwise(subsets: &[Subset]) -> Vec<Subset> {
     out
 }
 
+/// Whether venn.js's `id in {}` holds: `id` names an `Object.prototype`
+/// member, so a plain object keyed by set ids "has" it before it is set.
+pub(crate) fn inherited(id: &str) -> bool {
+    OBJECT_PROTOTYPE_MEMBERS.contains(&id)
+}
+
 /// The own properties of `Object.prototype`.
 pub(crate) const OBJECT_PROTOTYPE_MEMBERS: [&str; 12] = [
     "__proto__",
@@ -209,6 +211,13 @@ pub(crate) fn render(
 ) -> Result<crate::output::Rendered> {
     let cfg = &config.resolved.config;
     let db = parse_db_with(&*config.code_for(source)?, cfg)?;
+    // `circles.__proto__ = …` replaces the prototype instead of keying the
+    // set, and `labels.__proto__` stays `Object.prototype` whatever its
+    // label: venn.js throws for every such diagram (a missing circle, or
+    // `label.split is not a function`).
+    if db.subsets.iter().any(|s| s.sets.iter().any(|id| id == "__proto__")) {
+        bail!("venn.js fails on the set identifier \"__proto__\" (Object.prototype's accessor): Mermaid throws a TypeError");
+    }
     let tv = &cfg["themeVariables"];
     let palette: Vec<String> = (1..=8).filter_map(|i| theme(tv, &format!("venn{i}"))).collect();
     let render_sets = ensure_pairwise(&db.subsets);
@@ -253,16 +262,6 @@ pub(crate) fn render(
         let mut random_fn = &mut next_random;
         vennjs::solve(&areas, svg_width, height, 15.0, &mut random_fn)?
     };
-    // `venn.layout(renderSets, {width, height, padding})` for the text
-    // nodes (the full data, laid out again).
-    let all_areas: Vec<Area> = render_sets.iter().map(as_area).collect();
-    let layout = if db.texts.is_empty() {
-        None
-    } else {
-        let mut random_fn = &mut next_random;
-        Some(vennjs::solve(&all_areas, svg_width, height, layout_padding, &mut random_fn)?)
-    };
-
     let mut dom = crate::diagrams::document::svg_root(id, &config.stylesheet(id)?)?;
     let svg = Dom::ROOT;
     dom.attr(svg, "viewBox", format!("0 0 {} {}", num(svg_width), num(svg_height)));
@@ -283,6 +282,17 @@ pub(crate) fn render(
 
     // The chart's areas.
     let groups = draw_areas(&mut dom, group, &data, &circles, &centres)?;
+    // `venn.layout(renderSets, {width, height, padding})` for the text
+    // nodes (the full data, laid out again), after the chart as in Mermaid:
+    // the chart's label errors come first.
+    let all_areas: Vec<Area> = render_sets.iter().map(as_area).collect();
+    let layout = if db.texts.is_empty() {
+        None
+    } else {
+        let mut random_fn = &mut next_random;
+        Some(vennjs::solve(&all_areas, svg_width, height, layout_padding, &mut random_fn)?)
+    };
+
     // `renderTextNodes`.
     if let Some((lc, lt)) = layout.as_ref().filter(|_| !db.texts.is_empty()) {
         let family = tv["fontFamily"].as_str().context("themeVariables.fontFamily")?;

@@ -388,14 +388,13 @@ pub const BUILTIN_MACROS: phf::Map<&str, MacroDefinition> = phf_map! {
             },
             "`" => {
                 let token = context.pop_token()?;
-                let code_at;
-                if token.text.as_str().starts_with('\\') {
-                    code_at = 1;
+                let code_at = if token.text.as_str().starts_with('\\') {
+                    1
                 } else if token.text.as_str() == "EOF" {
                     return Err(ParseError::new(ParseErrorKind::CharMissingArgument));
                 } else {
-                    code_at = 0;
-                }
+                    0
+                };
                 token
                     .text
                     .as_str()

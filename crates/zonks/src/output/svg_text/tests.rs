@@ -343,7 +343,7 @@ fn math_labels_are_positioned_glyphs_and_rules() {
     assert_eq!(texts.len(), 2, "{svg}");
     assert_eq!(rules.len(), 1, "{svg}");
     assert_eq!(texts[0].text(), Some("u"));
-    assert!(texts[0].attribute("style").unwrap().contains("\"Liberation Serif\""));
+    assert!(texts[0].attribute("style").unwrap().contains("\"Noto Serif\""));
     assert!(texts[0].attribute("style").unwrap().contains("font-style: italic"));
     let bar = num(&rules[0], "y");
     assert!(num(&texts[0], "y") < bar && bar < num(&texts[1], "y"), "{svg}");
@@ -358,27 +358,28 @@ fn math_labels_are_positioned_glyphs_and_rules() {
         "{svg}"
     );
     // Glyphs no supplied font has draw as the missing glyph, with a warning;
-    // the `noto` feature's Noto Sans Math covers them.
-    let source = "flowchart LR\n  A[\"$$x \\in A$$\"]\n";
-    if cfg!(feature = "noto") {
+    // the `fallback-fonts` feature's Noto Sans Math covers them (`∝`; Noto Sans Mono
+    // has `∈`).
+    let source = "flowchart LR\n  A[\"$$x \\propto A$$\"]\n";
+    if cfg!(feature = "fallback-fonts") {
         let svg = render(source, serde_json::json!({}));
         let doc = roxmltree::Document::parse(&svg).unwrap();
         let element = doc
             .descendants()
-            .find(|n| n.has_tag_name("text") && n.text() == Some("\u{2208}"))
+            .find(|n| n.has_tag_name("text") && n.text() == Some("\u{221d}"))
             .unwrap();
         let style = element.attribute("style").unwrap();
         assert!(style.contains("\"Noto Sans Math\""), "{style}");
-        // The identifiers stay in Liberation Serif's italic face.
+        // The identifiers stay in Noto Serif's italic face.
         let x = doc.descendants().find(|n| n.has_tag_name("text") && n.text() == Some("x")).unwrap();
-        assert!(x.attribute("style").unwrap().contains("\"Liberation Serif\""));
+        assert!(x.attribute("style").unwrap().contains("\"Noto Serif\""));
     } else {
         let (svg, warnings) = crate::Options::default().render_with_warnings(source);
-        assert!(svg.unwrap().contains("\u{2208}"));
+        assert!(svg.unwrap().contains("\u{221d}"));
         assert!(
             warnings
                 .iter()
-                .any(|w| w.kind == crate::WarningKind::MissingGlyph && w.message.contains("U+2208")),
+                .any(|w| w.kind == crate::WarningKind::MissingGlyph && w.message.contains("U+221D")),
             "{warnings:?}"
         );
     }
@@ -420,4 +421,20 @@ fn math_mixed_with_text_is_one_centred_row() {
     // Markup beside a formula draws the label's raw text.
     let svg = render("flowchart LR\n  A[\"<b>area</b> $$x^2$$\"]\n", serde_json::json!({}));
     assert!(svg.contains("&lt;b&gt;area&lt;/b&gt; $$x^2$$"), "{svg}");
+}
+
+#[test]
+fn wrapped_labels_draw_their_kept_white_space() {
+    // A wrapping label is `white-space: break-spaces` (jdi #280): the
+    // doubled spaces are measured and drawn, a tab places the text after
+    // it at its stop.
+    let long = "aaa  bbb ccc ddd eee fff ggg hhh iii jjj kkk lll mmm nnn ooo ppp qqq rrr sss ttt uuu vvv";
+    let svg = render(&format!("flowchart TD\n  A[\"{long}\"]\n"), serde_json::json!({}));
+    assert!(svg.contains(">aaa  bbb "), "{svg}");
+    let svg = render(&format!("flowchart TD\n  A[\"tab\taaa {long}\"]\n"), serde_json::json!({}));
+    assert!(!svg.contains('\t'), "{svg}");
+    assert!(svg.contains(">tab<tspan x=\""), "{svg}");
+    // Short labels keep `nowrap`: collapsed.
+    let svg = render("flowchart TD\n  A[\"a  b\"]\n", serde_json::json!({}));
+    assert!(svg.contains(">a b</tspan>"), "{svg}");
 }

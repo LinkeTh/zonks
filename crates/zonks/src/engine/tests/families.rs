@@ -339,6 +339,34 @@ fn unknown_styles_and_markup_are_ignored() {
     );
 }
 
+/// Any CSS `font-weight` of a node label is measured with the face CSS
+/// font matching picks (with Noto Sans' Regular and Bold: 1 to 500 the
+/// Regular face, 600 to 1000 the Bold face; `bolder` and `lighter` from
+/// the normal weight) and keeps its value in the drawn text.
+#[test]
+fn label_font_weights_measure_the_matched_face() {
+    let render = |weight: &str| {
+        let mut s = noto_sans();
+        let source = format!("flowchart LR\n  A[\"Weighted label\"]:::w\n  classDef w font-weight:{weight}\n");
+        let svg = s.render_svg(&source, "a").unwrap();
+        assert!(s.warnings().is_empty(), "{weight}: {:?}", s.warnings());
+        svg
+    };
+    // The centred line's start: half the node's minimum width less half
+    // the measured text width.
+    let start = |svg: &str| svg.split("<tspan x=\"").nth(1).and_then(|v| v.split('"').next()).map(str::to_owned);
+    let (regular, bold) = (start(&render("400")), start(&render("700")));
+    assert_ne!(regular, bold);
+    for weight in ["1", "100", "200", "300", "450", "500", "normal", "lighter", "NORMAL"] {
+        assert_eq!(start(&render(weight)), regular, "{weight}");
+    }
+    for weight in ["600", "650", "800", "900", "1000", "bold", "bolder"] {
+        assert_eq!(start(&render(weight)), bold, "{weight}");
+    }
+    let svg = render("600");
+    assert!(svg.contains("font-weight: 600;"), "{svg}");
+}
+
 /// Text with white space the browser collapses is measured collapsed: it
 /// lays out as the text with single spaces.
 #[test]
@@ -525,8 +553,74 @@ fn graph_spacing_reads_numeric_strings_and_warns_on_others() {
     assert_eq!(bad, render(json!({"flowchart": {"nodeSpacing": 10}})).0);
     assert_eq!(warnings, ["`nodeSpacing` is \"abc\", not a number; 10 is used [invalid-setting]"]);
     let (negative, warnings) = render(json!({"flowchart": {"rankSpacing": -5}}));
-    assert_eq!(negative, render(json!({"flowchart": {"rankSpacing": 0}})).0);
-    assert_eq!(warnings, ["`rankSpacing` is -5, below 0; 0 is used [out-of-range-setting]"]);
+    assert_eq!(negative, render(json!({})).0);
+    assert_eq!(warnings, ["`rankSpacing` is -5, below 0; 10 is used [out-of-range-setting]"]);
+}
+
+/// A spacing of 0, `null`, `false`, `""`, a numeric string "0" or a
+/// negative number at any level of dagre's precedence (top level, the
+/// family's own section, `flowchart`) counts as unset, as under Mermaid's
+/// `||`, and ends on the family's zonks default, not Mermaid's literal 50
+/// (jdi #329): it renders as the unset key does (flowchart 10; state and
+/// class 50; agentflow 50; er 140/80). Only a negative value that the
+/// precedence reaches warns.
+#[test]
+fn graph_spacing_zero_counts_as_unset_at_every_level() {
+    let render = |config: Value, source: &str| {
+        let mut s = EngineSession::new(crate::fonts::default());
+        s.initialize(Some(&config));
+        let svg = s.render_svg(source, "a").unwrap();
+        (svg, s.warnings().iter().map(ToString::to_string).collect::<Vec<_>>())
+    };
+    let flowchart = "flowchart LR\n  A --> B\n  A --> C\n";
+    let state = "stateDiagram-v2\n  A --> B\n  A --> C\n";
+    let class = "classDiagram\n  A <|-- B\n  A <|-- C\n";
+    let er = "erDiagram\n  A ||--o{ B : has\n  A ||--o{ C : has\n";
+    let agentflow = "agentflow-beta LR\n  a --> b\n  a --> c\n";
+    // Each case: the diagram, the levels to set (None: the top level), and
+    // the family default the unset render uses.
+    let cases: [(&str, &[Option<&str>], f64, f64); 5] = [
+        (flowchart, &[None, Some("flowchart")], 10.0, 10.0),
+        (state, &[None, Some("state"), Some("flowchart")], 50.0, 50.0),
+        (class, &[None, Some("state"), Some("flowchart")], 50.0, 50.0),
+        (agentflow, &[None, Some("agentflow"), Some("flowchart")], 50.0, 50.0),
+        (er, &[None, Some("er"), Some("flowchart")], 140.0, 80.0),
+    ];
+    for (source, levels, node, rank) in cases {
+        let (unset, none) = render(json!({}), source);
+        assert!(none.is_empty(), "{none:?}");
+        // The defaults are what an unset key renders with.
+        let explicit = json!({"nodeSpacing": node, "rankSpacing": rank});
+        assert_eq!(render(explicit, source).0, unset, "{source}");
+        for level in levels {
+            for value in [json!(0), json!(null), json!(false), json!(""), json!("0"), json!(-1)] {
+                let mut config = json!({});
+                let at = match level {
+                    Some(section) => &mut config[section],
+                    None => &mut config,
+                };
+                at["nodeSpacing"] = value.clone();
+                at["rankSpacing"] = value.clone();
+                let (svg, warnings) = render(config.clone(), source);
+                assert_eq!(svg, unset, "{source} {config}");
+                // `flowchart` is only reached where the family's own
+                // setting is falsy, which its default never is.
+                let reached = source == flowchart || *level != Some("flowchart");
+                if value == json!(-1) && reached {
+                    assert_eq!(
+                        warnings,
+                        [
+                            format!("`nodeSpacing` is -1, below 0; {node} is used [out-of-range-setting]"),
+                            format!("`rankSpacing` is -1, below 0; {rank} is used [out-of-range-setting]"),
+                        ],
+                        "{source} {config}"
+                    );
+                } else {
+                    assert!(warnings.is_empty(), "{source} {config}: {warnings:?}");
+                }
+            }
+        }
+    }
 }
 
 #[test]
@@ -738,11 +832,61 @@ fn venn_edge_cases_follow_mermaid() {
     // Text nodes without sets: venn.js normalizes no circles and throws.
     let e = s.render_svg("venn-beta\n  text A note\n", "d").unwrap_err();
     assert!(format!("{e:?}").contains("reading 'bounds'"), "{e:?}");
-    // Object.prototype member names as set identifiers.
-    for id in ["__proto__", "constructor", "toString"] {
-        let e = s.render_svg(&format!("venn-beta\n  set {id}\n"), "e").unwrap_err();
-        assert!(format!("{e:?}").contains("Object.prototype"), "{id}: {e:?}");
+    // Object.prototype member names as set identifiers: unlabelled, venn.js
+    // labels them with the inherited function and `wrapText` throws;
+    // `__proto__` fails however it is written.
+    for (src, message) in [
+        ("set constructor\n", "label.split is not a function"),
+        ("set toString\n  set B\n", "label.split is not a function"),
+        ("set __proto__[\"P\"]\n", "Object.prototype's accessor"),
+        ("set A\n  set __proto__:0\n", "Object.prototype's accessor"),
+    ] {
+        let e = s.render_svg(&format!("venn-beta\n  {src}"), "e").unwrap_err();
+        assert!(format!("{e:?}").contains(message), "{src}: {e:?}");
     }
+    // Labelled or empty, they render as in Mermaid + Chromium: the circle
+    // counts as inside every area (`setid in areaids`), so A's and B's
+    // label centres are disjoint (0, -1000); its venn.js colour is the
+    // inherited function, which CSSOM drops, so its text style starts with
+    // Mermaid's font size.
+    let svg = s
+        .render_svg("venn-beta\n  set A\n  set constructor[\"C\"]\n  set B\n  union A,B\n", "e")
+        .unwrap();
+    let labels: Vec<&str> = svg.split("<text class=\"label\"").skip(1).collect();
+    assert_eq!(labels.len(), 4, "{svg}");
+    for i in [0, 2, 3] {
+        assert!(labels[i].contains("x=\"0\" y=\"-1000\" style=\"fill: "), "{i}: {svg}");
+    }
+    assert!(labels[1].contains("x=\"640\" y=\"225\" style=\"font-size: 24px; fill: "), "{svg}");
+    assert!(labels[1].contains(">C</tspan>"), "{svg}");
+    // greedyLayout counts the inherited name as positioned before it is
+    // (`element.set in positioned`): C is placed against it at 1e10, which
+    // moves C's and T's label centres to Chromium's (205, 224), (322, 224).
+    let svg = s
+        .render_svg(
+            "venn-beta\n  set A\n  set B\n  set C\n  set toString[\"T\"]\n  union A,B\n  union C,toString\n",
+            "e",
+        )
+        .unwrap();
+    let xy: Vec<&str> = svg
+        .split("<text class=\"label\" text-anchor=\"middle\" dy=\".35em\" ")
+        .skip(1)
+        .map(|t| &t[..t.find(" style").unwrap_or(0)])
+        .collect();
+    assert_eq!(
+        xy,
+        [
+            "x=\"0\" y=\"-1000\"",
+            "x=\"0\" y=\"-1000\"",
+            "x=\"205\" y=\"224\"",
+            "x=\"322\" y=\"224\"",
+            "x=\"0\" y=\"-1000\"",
+            "x=\"205\" y=\"224\""
+        ],
+        "{svg}"
+    );
+    let svg = s.render_svg("venn-beta\n  set A\n  set toString:0\n", "e").unwrap();
+    assert!(svg.contains(">A</tspan>") && !svg.contains("toString"), "{svg}");
     // As style and text targets they only meet `Map`s, as other ids; a
     // union of them is unknown.
     let svg = s
@@ -754,13 +898,9 @@ fn venn_edge_cases_follow_mermaid() {
     assert!(svg.contains(">__proto__<") && !svg.contains("red"), "{svg}");
     let e = s.render_svg("venn-beta\n  set A\n  union A,constructor\n", "e").unwrap_err();
     assert!(format!("{e:?}").contains("unknown set identifier: constructor"), "{e:?}");
-    // Functions, escapes and comments in style values are not emulated.
-    for style in [
-        "stroke-width:\"url(x)\"",
-        "fill-opacity:\"calc(1)\"",
-        "stroke-width:\"5\\\\70x\"",
-        "stroke-width:\"5lh\"",
-    ] {
+    // Functions other than calc(), min(), max(), clamp() and var(), and
+    // what Chromium keeps unsimplified, are not emulated.
+    for style in ["stroke-width:\"url(x)\"", "stroke-width:\"min(1px, 2em)\"", "fill-opacity:\"calc(pi)\""] {
         let e = s.render_svg(&format!("venn-beta\n  set A\n  style A {style}\n"), "f").unwrap_err();
         assert!(format!("{e:?}").contains("venn style"), "{style}: {e:?}");
     }
@@ -826,6 +966,20 @@ fn venn_styles_follow_cssom() {
         ("stroke-width:\"+1E2%\"", "fill-opacity: 0.1;", "stroke-width: 100%;", 0),
         ("stroke-width:1234567", "fill-opacity: 0.1;", "stroke-width: 1.23457e+06;", 0),
         ("stroke-width:INHERIT", "fill-opacity: 0.1;", "stroke-width: inherit;", 0),
+        // Escapes, comments, newer units, math functions, var() (jdi #99).
+        ("stroke-width:\"5\\70x\"", "fill-opacity: 0.1;", "stroke-width: 5px;", 0),
+        ("stroke-width:\"5/**/lh\"", "fill-opacity: 0.1;", "", 1),
+        ("stroke-width:\"/**/5lh\"", "fill-opacity: 0.1;", "stroke-width: 5lh;", 0),
+        (
+            "stroke-width:\"calc(1in + 1em)\"",
+            "fill-opacity: 0.1;",
+            "stroke-width: calc(1em + 96px);",
+            0,
+        ),
+        ("stroke-width:\"calc(1px+1em)\"", "fill-opacity: 0.1;", "", 1),
+        ("fill-opacity:\"calc(50% / 2)\"", "fill-opacity: calc(25%);", "stroke-width: 2.5;", 0),
+        ("fill-opacity:\"min(1, 0.5)\"", "fill-opacity: calc(0.5);", "stroke-width: 2.5;", 0),
+        ("stroke-width:\"var(--w, 2px)\"", "fill-opacity: 0.1;", "stroke-width: var(--w, 2px);", 0),
     ] {
         let (got, n) = path_style(style);
         for (expected, property) in [(opacity, "fill-opacity"), (width, "stroke-width")] {
@@ -1023,12 +1177,19 @@ fn er_angled_attribute_with_math_draws_its_text() {
     assert_eq!(warnings[0].kind, crate::engine::WarningKind::UnsupportedMarkup);
 }
 
-/// An ER attribute comment with angle brackets in Liberation Sans: the
-/// drawn comment text and the SVG's width, which Mermaid 12.4.1 in
-/// Chromium sizes by the div's `textContent` after `addText`'s undo.
-fn er_angled_comment(comment: &str) -> (String, f64) {
+/// A session on the bundled faces with `fontFamily` Noto Sans, as the
+/// Chromium measurements of Mermaid 12.4.1 below (`tools/chromium-captures`).
+fn noto_sans() -> EngineSession {
     let mut s = EngineSession::new(crate::fonts::default());
-    s.initialize(Some(&json!({"fontFamily": "Liberation Sans"})));
+    s.initialize(Some(&json!({"fontFamily": "Noto Sans"})));
+    s
+}
+
+/// An ER attribute comment with angle brackets in Noto Sans: the drawn
+/// comment text and the SVG's width, which Mermaid 12.4.1 in Chromium
+/// sizes by the div's `textContent` after `addText`'s undo.
+fn er_angled_comment(comment: &str) -> (String, f64) {
+    let mut s = noto_sans();
     let svg = s.render_svg(&format!("erDiagram\nA {{\n  int name \"{comment}\"\n}}\n"), "a").unwrap();
     let doc = roxmltree::Document::parse(&svg).unwrap();
     let g = doc
@@ -1042,61 +1203,61 @@ fn er_angled_comment(comment: &str) -> (String, f64) {
 }
 
 /// `<br>` in an angled ER label is dropped from the text content: one line
-/// (Chromium: `<ab> c`, SVG width 183.656).
+/// (Chromium: `<ab> c`, SVG width 188.672).
 #[test]
 fn er_angled_label_drops_br() {
     for comment in ["&lt;a<br>b&gt; c", "&lt;a<br/>b&gt; c"] {
         let (text, width) = er_angled_comment(comment);
         assert_eq!(text, "<ab> c");
-        assert!((width - 183.656).abs() < 0.05, "{comment}: {width}");
+        assert!((width - 188.672).abs() < 0.05, "{comment}: {width}");
     }
 }
 
 /// A newline in an angled ER label is markdown's `<br/>`, dropped (Chromium:
-/// `<ab`, SVG width 164.578); in a code span it stays and collapses like a
-/// space (`<a \`x y\` b`, 199.578).
+/// `<ab`, SVG width 170.313); in a code span it stays and collapses like a
+/// space (`<a \`x y\` b`, 203.641).
 #[test]
 fn er_angled_label_drops_newline() {
     let (text, width) = er_angled_comment("&lt;a\nb");
     assert_eq!(text, "<ab");
-    assert!((width - 164.578).abs() < 0.05, "{width}");
+    assert!((width - 170.313).abs() < 0.05, "{width}");
     let (text, width) = er_angled_comment("&lt;a `x\ny` b");
     assert_eq!(text, "<a `x y` b");
-    assert!((width - 199.578).abs() < 0.05, "{width}");
+    assert!((width - 203.641).abs() < 0.05, "{width}");
 }
 
 /// A literal `\n` in an angled ER label stays text, no break (Chromium:
-/// `<a\n  b`, drawn with its spaces collapsed; SVG width 180.156).
+/// `<a\n  b`, drawn with its spaces collapsed; SVG width 187.813).
 #[test]
 fn er_angled_label_keeps_literal_backslash_n() {
     let (text, width) = er_angled_comment("&lt;a\\n  b");
     assert_eq!(text, "<a\\n b");
-    assert!((width - 180.156).abs() < 0.05, "{width}");
+    assert!((width - 187.813).abs() < 0.05, "{width}");
 }
 
 /// An icon in an angled ER label is dropped from the text content, so it
-/// needs no icon pack (Chromium: `<a  b`, SVG width 168.469); icon syntax
-/// that only the text content spells stays text (`<fa:fa-user b`, 219.828).
+/// needs no icon pack (Chromium: `<a  b`, SVG width 173.953); icon syntax
+/// that only the text content spells stays text (`<fa:fa-user b`, 228.734).
 #[test]
 fn er_angled_label_drops_icons() {
     let (text, width) = er_angled_comment("&lt;a fa:fa-user b");
     assert_eq!(text, "<a b");
-    assert!((width - 168.469).abs() < 0.05, "{width}");
+    assert!((width - 173.953).abs() < 0.05, "{width}");
     let (text, width) = er_angled_comment("&lt;fa#58;fa-user b");
     assert_eq!(text, "<fa:fa-user b");
-    assert!((width - 219.828).abs() < 0.05, "{width}");
+    assert!((width - 228.734).abs() < 0.05, "{width}");
 }
 
-/// Entity placeholders (`#9829;`, `#quot;`) in an angled ER label are their
-/// characters (Chromium: `<a ♥ b`, SVG width 180.672; `<a " b`, 177.328).
+/// Entity placeholders (`#169;`, `#quot;`) in an angled ER label are their
+/// characters (Chromium: `<a © b`, SVG width 189.234; `<a " b`, 183.297).
 #[test]
 fn er_angled_label_decodes_entity_placeholders() {
-    let (text, width) = er_angled_comment("&lt;a #9829; b");
-    assert_eq!(text, "<a \u{2665} b");
-    assert!((width - 180.672).abs() < 0.05, "{width}");
+    let (text, width) = er_angled_comment("&lt;a #169; b");
+    assert_eq!(text, "<a \u{a9} b");
+    assert!((width - 189.234).abs() < 0.05, "{width}");
     let (text, width) = er_angled_comment("&lt;a #quot; b");
     assert_eq!(text, "<a \" b");
-    assert!((width - 177.328).abs() < 0.05, "{width}");
+    assert!((width - 183.297).abs() < 0.05, "{width}");
 }
 
 /// A class `font-family` draws a treemap's labels in that family, and the
@@ -1118,27 +1279,25 @@ fn treemap_class_font_family_measures_the_label() {
 }
 
 /// Class `font-weight`, `font-style` and `font-size` reach the labels'
-/// inline styles and their fitting (Mermaid 12.4.1 in Chromium, Liberation
+/// inline styles and their fitting (Mermaid 12.4.1 in Chromium, Noto
 /// Sans): bold fits a smaller size; `style("font-size", …)` replaces a
 /// class's `!important` size in place with `parseInt`'s whole pixels.
 #[test]
 fn treemap_class_font_styles_measure_the_labels() {
     let render = |class: &str| {
         let source = format!("treemap-beta\n\"Section\"\n  \"a fairly long leaf name\": 10:::cc\n  \"b\": 30\nclassDef cc {class}\n");
-        let mut s = EngineSession::new(crate::fonts::default());
-        s.initialize(Some(&json!({"fontFamily": "Liberation Sans"})));
-        s.render_svg(&source, "a").unwrap()
+        noto_sans().render_svg(&source, "a").unwrap()
     };
     for (class, label, value) in [
         (
             "color:red",
-            "font-size: 22px; fill: red !important;",
+            "font-size: 21px; fill: red !important;",
             "font-size: 13px; fill: red !important;",
         ),
         (
             "font-weight:bold",
-            "font-size: 21px; fill: black; font-weight: bold !important;",
-            "font-size: 13px; fill: black; font-weight: bold !important;",
+            "font-size: 20px; fill: black; font-weight: bold !important;",
+            "font-size: 12px; fill: black; font-weight: bold !important;",
         ),
         (
             "font-style:italic",
@@ -1147,8 +1306,8 @@ fn treemap_class_font_styles_measure_the_labels() {
         ),
         (
             "font-weight:bold,font-style:italic,font-size:36.9px",
-            "fill: black; font-weight: bold !important; font-style: italic !important; font-size: 21px;",
-            "fill: black; font-weight: bold !important; font-style: italic !important; font-size: 13px;",
+            "fill: black; font-weight: bold !important; font-style: italic !important; font-size: 20px;",
+            "fill: black; font-weight: bold !important; font-style: italic !important; font-size: 12px;",
         ),
     ] {
         let svg = render(class);
@@ -1161,14 +1320,68 @@ fn treemap_class_font_styles_measure_the_labels() {
     // fits the narrow section, at 30px nothing does.
     let section = |class: &str| {
         let source = format!("treemap-beta\n\"Section\"\n  \"x\": 50\n\"Second section with a long name\":::big\n  \"e\": 2\nclassDef big {class}\n");
-        let mut s = EngineSession::new(crate::fonts::default());
-        s.initialize(Some(&json!({"fontFamily": "Liberation Sans"})));
-        s.render_svg(&source, "a").unwrap()
+        noto_sans().render_svg(&source, "a").unwrap()
     };
     let svg = section("color:black");
     assert!(svg.contains("fill:black !important\">...</text>"), "{svg}");
     let svg = section("font-size:30px");
     assert!(svg.contains("font-size:30px !important\"></text>"), "{svg}");
+}
+
+/// A leaf label or value whose inline style `style("font-size", …)` or
+/// `style("display", "none")` re-writes carries its colours as Chromium's
+/// CSSOM serializes them (Mermaid 12.4.1 in Chromium, Noto Sans); an
+/// untouched style keeps them as written.
+#[test]
+fn treemap_rewritten_label_styles_serialize_colours() {
+    let render = |source: &str| noto_sans().render_svg(source, "a").unwrap();
+    let svg = render("treemap-beta\n\"S1\"\n  \"a\": 10\n\"S2\"\n  \"b\": 7\n\"S3\"\n  \"c\": 7\n");
+    // The label keeps its 38px: setting the same size leaves the text alone.
+    assert!(
+        svg.contains("style=\"text-anchor: middle; dominant-baseline: middle; font-size: 38px;fill:#ffffff;\""),
+        "{svg}"
+    );
+    assert!(
+        svg.contains("style=\"text-anchor: middle; dominant-baseline: hanging; font-size: 23px; fill: rgb(255, 255, 255);\""),
+        "{svg}"
+    );
+    assert!(svg.contains("font-size: 23px; fill: black;\""), "{svg}");
+    // A class colour is re-written too, a hidden label's as well.
+    let svg = render("treemap-beta\n\"S\"\n  \"long leaf name\": 1000:::cc\n  \"tiny\": 1:::cc\nclassDef cc color:#F008\n");
+    assert!(svg.contains("font-size: 38px;fill:black;fill:#F008 !important\""), "{svg}");
+    assert!(svg.contains("font-size: 23px; fill: rgba(255, 0, 0, 0.533) !important;\""), "{svg}");
+    assert!(
+        svg.contains("font-size: 38px; fill: rgba(255, 0, 0, 0.533) !important; display: none;\""),
+        "{svg}"
+    );
+    let svg = render("treemap-beta\n\"S\"\n  \"a\": 10:::cc\n  \"b\": 30\nclassDef cc color:Red,font-size:30px\n");
+    assert!(
+        svg.contains("dominant-baseline: middle; fill: red !important; font-size: 30px;\""),
+        "{svg}"
+    );
+}
+
+/// A class colour whose CSSOM re-serialization is not ported stays as
+/// written in a re-written label style, with a warning, instead of failing.
+#[test]
+fn treemap_rewritten_label_styles_keep_unported_colours() {
+    let mut s = noto_sans();
+    let svg = s
+        .render_svg(
+            "treemap-beta\n\"S\"\n  \"long leaf name\": 1000:::cc\n  \"tiny\": 1:::cc\nclassDef cc color:oklch(0.5 0.1 120)\n",
+            "a",
+        )
+        .unwrap();
+    assert!(svg.contains("font-size: 23px; fill: oklch(0.5 0.1 120) !important;\""), "{svg}");
+    assert!(
+        svg.contains("font-size: 38px; fill: oklch(0.5 0.1 120) !important; display: none;\""),
+        "{svg}"
+    );
+    let warnings: Vec<_> = s.warnings().iter().map(ToString::to_string).collect();
+    assert_eq!(
+        warnings,
+        ["fill: oklch(0.5 0.1 120) is kept as written where Chromium re-serializes the colour [unsupported-style]"]
+    );
 }
 
 /// An empty class definition styles nothing, as in Mermaid (its one empty
@@ -1192,7 +1405,7 @@ fn treemap_title_font_sizes_resolve_relative_units() {
     let render = |size: Value| {
         let mut s = EngineSession::new(crate::fonts::default());
         s.initialize(Some(
-            &json!({"fontFamily": "Liberation Sans", "themeVariables": {"treemap": {"titleFontSize": size}}}),
+            &json!({"fontFamily": "Noto Sans", "themeVariables": {"treemap": {"titleFontSize": size}}}),
         ));
         let svg = s.render_svg("treemap-beta\ntitle Budget Title\n\"A\"\n  \"e\": 2\n", "a");
         svg.map(|svg| svg[svg.find("viewBox").unwrap()..].split('"').nth(1).unwrap().to_owned())
@@ -1236,13 +1449,14 @@ fn treemap_edge_cases_fail_explicitly() {
     }
     // Section texts wider than their section count in the bounds as
     // `getBBox` counts them, the clip ignored: the ellipsis at 990 + 6
-    // (Mermaid 12.4.1: `viewBox="2 27 1012.015625 371"`).
-    let svg = render(
-        json!({}),
-        "treemap-beta\n\"Big\"\n  \"x\": 100000\n\"Tiny Section With Long Name\"\n  \"y\": 1000\n",
-    )
-    .unwrap();
-    assert!(svg.contains(">...</text>") && svg.contains("viewBox=\"2 27 1012.0"), "{svg}");
+    // (Mermaid 12.4.1 with Noto Sans: `viewBox="2 27 1012.125 371"`).
+    let svg = EngineSession::new(crate::fonts::default())
+        .render_svg(
+            "treemap-beta\n\"Big\"\n  \"x\": 100000\n\"Tiny Section With Long Name\"\n  \"y\": 1000\n",
+            "a",
+        )
+        .unwrap();
+    assert!(svg.contains(">...</text>") && svg.contains("viewBox=\"2 27 1012.1"), "{svg}");
     // A title moves the container down by 30px; accessibility statements
     // label the SVG; an empty treemap draws its root as one leaf.
     let svg = render(courier.clone(), "treemap-beta\ntitle Budget\naccTitle: T\naccDescr: D\n\"A\": 1\n").unwrap();
@@ -1739,6 +1953,61 @@ fn architecture_edge_cases_follow_mermaid() {
 }
 
 #[test]
+fn architecture_conflicting_alignments_are_left_out_with_a_warning() {
+    let render = |source: &str| {
+        let mut s = EngineSession::new(crate::fonts::default());
+        s.initialize(Some(&json!({"fontFamily": "courier"})));
+        let svg = s.render_svg(source, "a").map_err(|e| format!("{e:?}"))?;
+        Ok::<_, String>((svg, s.warnings().iter().map(ToString::to_string).collect::<Vec<_>>()))
+    };
+    let services = "architecture-beta\n  service a(server)[A]\n  service b(server)[B]\n  service c(server)[C]\n";
+    let groups = "architecture-beta\n  group g\n  service a(server)[A]\n  service x(server)[X] in g\n  service y(server)[Y] in g\n";
+    let warning = |statement: &str, line: usize| {
+        format!(
+            "`{statement}` conflicts with the earlier alignments, the groups or the edge sides; the layout leaves it out (line {line}, column 3) [conflicting-constraint]"
+        )
+    };
+    for (source, kept, dropped) in [
+        // A row and a column through the same two services: the later one goes.
+        (
+            format!("{services}  a:R -- L:b\n  align row a b\n  align column a b\n"),
+            format!("{services}  a:R -- L:b\n  align row a b\n"),
+            vec![warning("align column a b", 7)],
+        ),
+        // Only the conflicting statement goes; a later compatible one stays.
+        (
+            format!("{services}  align row a b c\n  align column a c\n  align column b c\n"),
+            format!("{services}  align row a b c\n"),
+            vec![warning("align column a c", 6), warning("align column b c", 7)],
+        ),
+        (
+            format!("{services}  align column a b\n  align row b c\n  align row a c\n  align column a b c\n"),
+            format!("{services}  align column a b\n  align row b c\n"),
+            vec![warning("align row a c", 7), warning("align column a b c", 8)],
+        ),
+        // A service outside a group cannot sit between two of its members.
+        (
+            format!("{groups}  align row x a y\n  align column x y\n"),
+            format!("{groups}  align column x y\n"),
+            vec![warning("align row x a y", 6)],
+        ),
+    ] {
+        let (svg, warnings) = render(&source).unwrap();
+        assert_eq!(warnings, dropped, "{source}");
+        // The layout is the one without the statements left out.
+        let (expected, none) = render(&kept).unwrap();
+        assert!(none.is_empty(), "{kept}: {none:?}");
+        assert_eq!(svg, expected, "{source}");
+    }
+    // The position is the source's, front matter and comments included.
+    let (_, warnings) = render(&format!("---\ntitle: T\n---\n%% c\n{services}  align row a b\n  align column a b\n")).unwrap();
+    assert_eq!(warnings, [warning("align column a b", 10)]);
+    // A diagram whose alignments all hold renders without warnings.
+    let (_, warnings) = render(&format!("{services}  align row a b\n  align column b c\n")).unwrap();
+    assert!(warnings.is_empty(), "{warnings:?}");
+}
+
+#[test]
 fn gantt_edge_cases_follow_mermaid() {
     let session = || {
         let mut s = EngineSession::new(crate::fonts::default());
@@ -1816,7 +2085,7 @@ fn gantt_edge_cases_follow_mermaid() {
 }
 #[test]
 fn packet_rejects_invalid_fields_and_preserves_session_metadata() {
-    let mut session = EngineSession::new(vec![]);
+    let mut session = EngineSession::new(crate::fonts::default());
     for source in [
         "packet\n+0: 'bad'",
         "packet\n1: 'gap'",
@@ -1842,6 +2111,32 @@ fn packet_rejects_invalid_fields_and_preserves_session_metadata() {
     // Info parses titles and ignores them, as Mermaid does.
     assert!(session.outcome("---\ntitle: Keep visible\n---\ninfo", "probe").error.is_none());
 }
+/// An unset packet `bitWidth` grows until every label fits, up to its cap
+/// (jdi #317); a set one keeps Mermaid's meaning.
+#[test]
+fn packet_bit_width_grows_to_the_labels_unless_set() {
+    let width = |config: serde_json::Value, source: &str| {
+        let mut s = EngineSession::new(crate::fonts::default());
+        s.initialize(Some(&config));
+        let svg = s.render_svg(source, "p").unwrap();
+        let doc = roxmltree::Document::parse(&svg).unwrap();
+        let v = doc.root_element().attribute("viewBox").unwrap().split(' ').nth(2).unwrap().to_owned();
+        v.parse::<f64>().unwrap()
+    };
+    // Labels that fit keep Mermaid's 32 px bit: 32 x 32 + 2.
+    assert_eq!(width(json!({}), "packet\n0-15: 'Source Port'\n16-31: 'Destination'"), 1026.0);
+    // A 1-bit "Flags" widens every bit.
+    let flag = "packet\n0: 'Flags'\n1-31: 'Rest'";
+    let grown = width(json!({}), flag);
+    assert!(grown > 1026.0 && grown < 64.0 * 32.0 + 2.0, "{grown}");
+    // Up to the cap.
+    let long = "packet\n0: 'A very long label for one bit'\n1-31: 'Rest'";
+    assert_eq!(width(json!({}), long), crate::config::zonks_defaults::PACKET_BIT_WIDTH_MAX * 32.0 + 2.0);
+    // A set width keeps Mermaid's, the default value included.
+    assert_eq!(width(json!({"packet": {"bitWidth": 32}}), flag), 1026.0);
+    assert_eq!(width(json!({"packet": {"bitWidth": 20}}), flag), 642.0);
+}
+
 #[test]
 fn treeview_follows_mermaid_and_fails_explicitly() {
     // No fonts: nothing can be measured.
@@ -1892,7 +2187,7 @@ fn treeview_follows_mermaid_and_fails_explicitly() {
 }
 #[test]
 fn radar_checks_grammar_configuration_and_session_isolation() {
-    let mut session = EngineSession::new(vec![]);
+    let mut session = EngineSession::new(crate::fonts::default());
     let base = "radar-beta\naxis A, B, C\ncurve one{1, 2, 3}";
     // Langium's parse errors and `radarDb`'s own.
     for (tail, reason) in [
@@ -1937,6 +2232,440 @@ fn radar_checks_grammar_configuration_and_session_isolation() {
     let fresh = session.outcome(base, "probe");
     assert!(fresh.error.is_none());
     assert!(!fresh.svg.unwrap().contains("Body wins"));
+}
+
+/// An unset gantt `leftPadding` grows to the widest section title, up to a
+/// quarter of the width (jdi #317); a set one keeps Mermaid's meaning.
+#[test]
+fn gantt_left_padding_grows_to_section_titles_unless_set() {
+    let left = |config: serde_json::Value, section: &str| {
+        let mut s = EngineSession::new(crate::fonts::default());
+        s.initialize(Some(&config));
+        let source = format!("gantt\ndateFormat YYYY-MM-DD\nsection {section}\nA task :a, 2024-01-01, 3d\n");
+        let svg = s.render_svg(&source, "g").unwrap();
+        let doc = roxmltree::Document::parse(&svg).unwrap();
+        let grid = doc.descendants().find(|n| n.attribute("class") == Some("grid")).unwrap();
+        let t = grid.attribute("transform").unwrap();
+        t["translate(".len()..t.find(',').unwrap()].parse::<f64>().unwrap()
+    };
+    // A short title keeps Mermaid's 75 px column.
+    assert_eq!(left(json!({}), "A"), 75.0);
+    let grown = left(json!({}), "Documentation and more");
+    assert!(grown > 100.0 && grown < 300.0, "{grown}");
+    // Up to a quarter of the 1200 px default width.
+    assert_eq!(left(json!({}), &"Long ".repeat(80)), 300.0);
+    // A set padding keeps Mermaid's, the default value included.
+    assert_eq!(left(json!({"gantt": {"leftPadding": 75}}), "Documentation and more"), 75.0);
+    assert_eq!(left(json!({"gantt": {"leftPadding": 40}}), "Documentation and more"), 40.0);
+}
+
+/// An unset sankey width grows until the inner column gaps hold their
+/// labels, up to a cap (jdi #317); a set one keeps Mermaid's meaning.
+#[test]
+fn sankey_width_grows_to_inner_labels_unless_set() {
+    let width = |config: serde_json::Value, source: &str| {
+        let mut s = EngineSession::new(crate::fonts::default());
+        s.initialize(Some(&config));
+        let svg = s.render_svg(source, "s").unwrap();
+        let doc = roxmltree::Document::parse(&svg).unwrap();
+        // The layout width: the last column's node ends there.
+        let x = doc.descendants().filter(|n| n.attribute("class") == Some("node"));
+        x.map(|n| n.attribute("x").unwrap().parse::<f64>().unwrap()).fold(0.0, f64::max) + 10.0
+    };
+    let short = "sankey-beta\nA,B,10\nB,C,10\n";
+    let long = "sankey-beta\nA,A rather long name for the middle column,10\nA rather long name for the middle column,C,10\n";
+    assert_eq!(width(json!({}), short), 600.0);
+    let grown = width(json!({}), long);
+    assert!(grown > 650.0, "{grown}");
+    let huge = long.replace("A rather long name", &"Long ".repeat(100));
+    assert_eq!(width(json!({}), &huge), crate::config::zonks_defaults::SANKEY_WIDTH_MAX);
+    // A set width keeps Mermaid's, the default value included.
+    assert_eq!(width(json!({"sankey": {"width": 600}}), long), 600.0);
+}
+
+/// An unset quadrant chart size grows the view box to the measured text
+/// past the chart, up to 1.5 x (jdi #317); a set one keeps Mermaid's view
+/// box.
+#[test]
+fn quadrant_view_box_grows_to_text_unless_set() {
+    let view_box = |config: serde_json::Value, source: &str| {
+        let mut s = EngineSession::new(crate::fonts::default());
+        s.initialize(Some(&config));
+        let svg = s.render_svg(source, "q").unwrap();
+        let doc = roxmltree::Document::parse(&svg).unwrap();
+        let v: Vec<f64> = doc
+            .root_element()
+            .attribute("viewBox")
+            .unwrap()
+            .split(' ')
+            .map(|n| n.parse().unwrap())
+            .collect();
+        (v[0], v[1], v[2], v[3])
+    };
+    let chart = |point: &str| format!("quadrantChart\ntitle Reach\nx-axis Low --> High\ny-axis Cheap --> Dear\n{point}: [0.98, 0.5]\n");
+    // Text inside the chart keeps Mermaid's 500 x 500.
+    assert_eq!(view_box(json!({}), &chart("A")), (0.0, 0.0, 500.0, 500.0));
+    // A point label past the right edge widens it there, in whole pixels.
+    let (x, y, w, h) = view_box(json!({}), &chart("A rather long point label"));
+    assert!(x == 0.0 && y == 0.0 && w > 550.0 && w < 750.0 && w.fract() == 0.0 && h == 500.0, "{w}");
+    // Up to a quarter of the chart per side (a point label is centred).
+    let huge = chart(&"Long ".repeat(80));
+    assert_eq!(view_box(json!({}), &huge), (-125.0, 0.0, 750.0, 500.0));
+    let title = format!("quadrantChart\ntitle {}\n", "Wide ".repeat(80));
+    assert_eq!(view_box(json!({}), &title), (-125.0, 0.0, 750.0, 500.0));
+    // A set size keeps Mermaid's view box, the default value included.
+    let set = json!({"quadrantChart": {"chartWidth": 500}});
+    assert_eq!(view_box(set, &chart("A rather long point label")), (0.0, 0.0, 500.0, 500.0));
+}
+
+/// A point label that collides with a quadrant title, the chart title,
+/// an axis label or an earlier point label moves to a clear side of its
+/// point; one that collides with nothing keeps Mermaid's place exactly
+/// (jdi #328).
+#[test]
+fn quadrant_point_labels_clear_titles_and_axis_labels() {
+    let source = "quadrantChart\n\
+        title Prioritizing the municipal archive collections for digitization\n\
+        x-axis Stable and well-documented media --> Fragile and poorly documented media\n\
+        y-axis Little demand from the public, schools and researchers --> Strong demand from the public, schools and researchers\n\
+        quadrant-1 Digitize first\n\
+        quadrant-2 Schedule access copies\n\
+        quadrant-3 Monitor condition\n\
+        quadrant-4 Stabilize originals\n\
+        Regional town newspapers: [0.95, 0.88]\n\
+        Oral history tapes: [0.81, 0.65]\n\
+        Council minutes from 1890: [0.02, 0.76]\n\
+        Published indexes: [0.18, 0.0]\n\
+        Street directories: [0.45, 0.99]\n";
+    let mut s = EngineSession::new(crate::fonts::default());
+    let svg = s.render_svg(source, "q").unwrap();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    // Each text's anchor and translation.
+    let text = |t: &str| {
+        let n = doc.descendants().find(|n| n.has_tag_name("text") && n.text() == Some(t)).unwrap();
+        let transform = n.attribute("transform").unwrap();
+        let xy = transform.trim_start_matches("translate(").split(')').next().unwrap();
+        let (x, y) = xy.split_once(", ").unwrap();
+        (
+            n.attribute("text-anchor").unwrap().to_owned(),
+            x.parse::<f64>().unwrap(),
+            y.parse::<f64>().unwrap(),
+        )
+    };
+    // Mermaid: the quadrants span x 31..495 and y 45..469 (title above, x
+    // axis below); a label hangs `pointTextPadding` (5) under its point.
+    let mermaid = |px: f64, py: f64| ("middle".to_owned(), 31.0 + 464.0 * px, 45.0 + 424.0 * (1.0 - py) + 5.0);
+    let close = |a: (String, f64, f64), b: (String, f64, f64)| a.0 == b.0 && (a.1 - b.1).abs() < 1e-9 && (a.2 - b.2).abs() < 1e-9;
+    for (label, px, py) in [("Oral history tapes", 0.81, 0.65), ("Regional town newspapers", 0.95, 0.88)] {
+        assert!(close(text(label), mermaid(px, py)), "{label}: {:?}", text(label));
+    }
+    // Under the quadrant-2 title (hanging at y 50, 16 px), which spans both
+    // sides of the point: moved down past it.
+    let (anchor, x, y) = text("Street directories");
+    let (_, mx, my) = mermaid(0.45, 0.99);
+    assert!(anchor == "middle" && x == mx && y > 50.0 + 16.0 && y < my + 20.0, "{y}");
+    // Over the y axis label: right of the point.
+    let (anchor, x, _) = text("Council minutes from 1890");
+    assert!(anchor == "start" && x > mermaid(0.02, 0.76).1, "{x}");
+    // Over the x axis label: above the point.
+    let (anchor, _, y) = text("Published indexes");
+    assert!(anchor == "middle" && y < 469.0, "{y}");
+}
+
+/// The measured boxes of a quadrant chart's texts by class of their group
+/// (`labels` for the axis labels, `title`), each a union of its lines
+/// (`<tspan>`s or the text itself) under the text's translation and
+/// rotation, and whether any text has wrapped lines.
+fn quadrant_text_boxes(svg: &str) -> (Vec<(String, crate::svg::Bounds)>, bool) {
+    let doc = roxmltree::Document::parse(svg).unwrap();
+    let set = crate::fonts::default();
+    let book = set.book().unwrap();
+    let family = "\"trebuchet ms\", verdana, arial, sans-serif";
+    let mut boxes = vec![];
+    let mut wrapped = false;
+    for t in doc.descendants().filter(|n| n.has_tag_name("text")) {
+        let group = t
+            .ancestors()
+            .find_map(|a| a.attribute("class").filter(|c| ["labels", "title"].contains(c)));
+        let Some(group) = group else { continue };
+        let size: f64 = t.attribute("font-size").unwrap().parse().unwrap();
+        let font = book.font_or_standard(family, 400, false, size).unwrap();
+        let shift = crate::text::measure::dominant_baseline_shift(&book, font, t.attribute("dominant-baseline").unwrap()).unwrap();
+        let anchor = t.attribute("text-anchor").unwrap();
+        let spans: Vec<_> = t.children().filter(|n| n.has_tag_name("tspan")).collect();
+        wrapped |= !spans.is_empty();
+        let lines: Vec<(String, f64)> = if spans.is_empty() {
+            vec![(t.text().unwrap().to_owned(), 0.0)]
+        } else {
+            spans
+                .iter()
+                .map(|s| (s.text().unwrap().to_owned(), s.attribute("y").unwrap().parse().unwrap()))
+                .collect()
+        };
+        let mut b: Option<crate::svg::Bounds> = None;
+        for (line, y) in lines {
+            let edges = crate::text::measure::svg_line_edges(&book, font, &line, shift).unwrap().unwrap();
+            let l = edges.bounds(0.0, y, anchor);
+            b.get_or_insert(l).union(l);
+        }
+        let b = b.unwrap();
+        // `translate(x, y) rotate(r)`, r 0 or -90.
+        let transform = t.attribute("transform").unwrap();
+        let nums: Vec<f64> = transform
+            .split(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-'))
+            .filter(|n| !n.is_empty())
+            .map(|n| n.parse().unwrap())
+            .collect();
+        let (x, y, r) = (nums[0], nums[1], nums[2]);
+        let placed = if r == -90.0 {
+            crate::svg::Bounds {
+                x: x + b.y,
+                y: y - b.x - b.w,
+                w: b.h,
+                h: b.w,
+            }
+        } else {
+            b.translated(x, y)
+        };
+        boxes.push((group.to_owned(), placed));
+    }
+    (boxes, wrapped)
+}
+
+/// Long axis labels wrap to their half of the axis, so the two x labels,
+/// the two y labels, and the y labels and the chart title stay apart; a
+/// title above a top x axis moves up by the added lines; labels that fit
+/// keep Mermaid's one line; a set chart size keeps Mermaid's labels on its
+/// axis (jdi #332).
+#[test]
+fn quadrant_long_axis_labels_wrap_clear_of_each_other() {
+    let render = |config: serde_json::Value, source: &str| {
+        let mut s = EngineSession::new(crate::fonts::default());
+        s.initialize(Some(&config));
+        s.render_svg(source, "q").unwrap()
+    };
+    let overlap = |a: &crate::svg::Bounds, b: &crate::svg::Bounds| a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+    let long = "quadrantChart\n\
+        title Prioritizing the municipal archive collections for digitization\n\
+        x-axis Stable and well-documented media --> Fragile and poorly documented media\n\
+        y-axis Little demand from the public, schools and researchers --> Strong demand from the public, schools and researchers\n\
+        quadrant-1 Digitize first\n\
+        Street directories: [0.45, 0.99]\n";
+    let (boxes, wrapped) = quadrant_text_boxes(&render(json!({}), long));
+    assert!(wrapped);
+    // The axis labels: x left, x right, y bottom, y top; then the title.
+    let axis: Vec<_> = boxes.iter().filter(|(g, _)| g == "labels").map(|(_, b)| *b).collect();
+    let title = boxes.iter().find(|(g, _)| g == "title").unwrap().1;
+    assert_eq!(axis.len(), 4);
+    assert!(!overlap(&axis[0], &axis[1]), "{:?}", &axis[..2]);
+    assert!(!overlap(&axis[2], &axis[3]), "{:?}", &axis[2..]);
+    assert!(!overlap(&axis[2], &title) && !overlap(&axis[3], &title), "{axis:?} {title:?}");
+    // Without points the x axis sits on top: the title rises above it.
+    let top = "quadrantChart\n\
+        title Reach and engagement of the campaigns\n\
+        x-axis Low reach among the target audience --> High reach among the target audience\n\
+        y-axis Low --> High\n";
+    let svg = render(json!({}), top);
+    let (boxes, wrapped) = quadrant_text_boxes(&svg);
+    assert!(wrapped);
+    let title = boxes.iter().find(|(g, _)| g == "title").unwrap().1;
+    for (_, b) in boxes.iter().filter(|(g, _)| g == "labels") {
+        assert!(!overlap(b, &title), "{b:?} {title:?}");
+    }
+    assert!(title.y < 0.0 && svg.contains("viewBox=\"0 -"), "{title:?}");
+    // Labels that fit stay on one line, at Mermaid's places.
+    let short = "quadrantChart\ntitle Reach\nx-axis Low --> High\ny-axis Cheap --> Dear\nA: [0.5, 0.5]\n";
+    let svg = render(json!({}), short);
+    assert!(!quadrant_text_boxes(&svg).1 && svg.contains("translate(250, 10)"));
+    // A set chart width keeps the y labels on one line, a set height the x
+    // labels.
+    let both = json!({"quadrantChart": {"chartWidth": 500, "chartHeight": 500}});
+    assert!(!quadrant_text_boxes(&render(both, long)).1);
+    let svg = render(json!({"quadrantChart": {"chartWidth": 500}}), long);
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let wrapped: Vec<&str> = doc
+        .descendants()
+        .filter(|n| n.has_tag_name("text") && n.children().any(|c| c.has_tag_name("tspan")))
+        .map(|n| n.attribute("transform").unwrap())
+        .collect();
+    assert!(wrapped.len() == 2 && wrapped.iter().all(|t| t.ends_with("rotate(0)")), "{wrapped:?}");
+}
+
+/// A treemap section header reserves its measured value, at least
+/// Mermaid's 30 px, when it truncates the section label (jdi #317).
+#[test]
+fn treemap_section_labels_stay_clear_of_wide_values() {
+    let label = |value: &str| {
+        let mut s = EngineSession::new(crate::fonts::default());
+        s.initialize(Some(&json!({"treemap": {"valueFormat": "$0,0"}})));
+        let source = format!("treemap\n\"{}\"\n  \"Leaf\": {value}\n", "Long ".repeat(200));
+        let svg = s.render_svg(&source, "t").unwrap();
+        let doc = roxmltree::Document::parse(&svg).unwrap();
+        let labels = doc.descendants().filter(|n| n.attribute("class") == Some("treemapSectionLabel"));
+        labels.map(|n| n.text().unwrap_or("").chars().count()).max().unwrap()
+    };
+    // Values narrower than 30 px keep Mermaid's truncation.
+    assert_eq!(label("5"), label("50"));
+    // A wider value truncates the label further.
+    assert!(label("5000000") < label("5"), "{} {}", label("5000000"), label("5"));
+}
+
+/// An event model's boxes move right until each lane label clears its
+/// lane's first box, from Mermaid's 250 px up to 1.5 x (jdi #317).
+#[test]
+fn eventmodeling_lane_labels_clear_the_first_box() {
+    let first_box = |namespace: &str| {
+        let mut s = EngineSession::new(crate::fonts::default());
+        let source = format!("eventmodeling\ntf 01 ui {namespace}.Screen\ntf 02 cmd Inventory.AddItem\n");
+        let svg = s.render_svg(&source, "e").unwrap();
+        let doc = roxmltree::Document::parse(&svg).unwrap();
+        let boxes = doc.descendants().filter(|n| n.attribute("class") == Some("em-box"));
+        let xs = boxes.map(|b| b.first_element_child().unwrap().attribute("x").unwrap().parse::<f64>().unwrap());
+        xs.fold(f64::INFINITY, f64::min)
+    };
+    // A short label keeps Mermaid's start.
+    assert_eq!(first_box("Shop"), 250.0);
+    let grown = first_box("WarehouseLogisticsAndPricing");
+    assert!(grown > 290.0 && grown < 375.0 && grown.fract() == 0.0, "{grown}");
+    // Up to 1.5 x Mermaid's 250 px.
+    assert_eq!(first_box(&"Long".repeat(40)), 375.0);
+}
+
+/// Cynefin item badges grow from Mermaid's 26 px to the item font's line,
+/// up to 1.5 x (jdi #317).
+#[test]
+fn cynefin_badges_grow_to_the_item_line() {
+    let badge = |size: f64| {
+        let mut s = EngineSession::new(crate::fonts::default());
+        s.initialize(Some(&json!({"themeVariables": {"cynefin": {"itemFontSize": size}}})));
+        let svg = s.render_svg("cynefin-beta\n  complex\n    \"Discovery\"\n", "c").unwrap();
+        let doc = roxmltree::Document::parse(&svg).unwrap();
+        let rect = doc.descendants().find(|n| n.attribute("class") == Some("cynefinItem")).unwrap();
+        rect.attribute("height").unwrap().parse::<f64>().unwrap()
+    };
+    // The default 12 px items keep Mermaid's 26 px.
+    assert_eq!(badge(12.0), 26.0);
+    let grown = badge(20.0);
+    assert!(grown > 26.0 && grown < 39.0 && grown.fract() == 0.0, "{grown}");
+    assert_eq!(badge(60.0), 39.0);
+}
+
+/// Cynefin's stacked label, subtitles and badges keep Mermaid's offsets at
+/// the default font sizes and move apart where larger lines would overlap
+/// (jdi #317).
+#[test]
+fn cynefin_stacked_texts_keep_their_lines_apart() {
+    // The y of the complex domain's label, subtitles and first badge.
+    let stack = |config: serde_json::Value| {
+        let mut s = EngineSession::new(crate::fonts::default());
+        s.initialize(Some(&config));
+        let svg = s.render_svg("cynefin-beta\n  complex\n    \"Discovery\"\n", "c").unwrap();
+        let doc = roxmltree::Document::parse(&svg).unwrap();
+        let ys = |class: &str| -> Vec<f64> {
+            doc.descendants()
+                .filter(|n| n.attribute("class") == Some(class) && n.attribute("x") == Some("200"))
+                .map(|n| n.attribute("y").unwrap().parse().unwrap())
+                .filter(|y: &f64| *y < 300.0)
+                .collect()
+        };
+        let badge = doc
+            .descendants()
+            .find(|n| n.attribute("class") == Some("cynefinItem"))
+            .and_then(|n| n.parent())
+            .and_then(|g| g.attribute("transform"))
+            .unwrap()
+            .to_owned();
+        (ys("cynefinDomainLabel"), ys("cynefinSubtitle"), badge)
+    };
+    // Mermaid's `cy − 30`, `cy − 10`, `cy + 5` and `cy + 25` (cy = 150).
+    let (label, subtitles, badge) = stack(json!({}));
+    assert_eq!((label, subtitles), (vec![120.0], vec![140.0, 155.0]));
+    assert!(badge.ends_with(", 175)"), "{badge}");
+    // 19 px subtitles: the label stays, the lines move apart.
+    let (label, subtitles, badge) = stack(json!({"themeVariables": {"cynefin": {"itemFontSize": 20}}}));
+    assert_eq!(label, vec![120.0]);
+    assert!(subtitles[0] >= 140.0 && subtitles[1] - subtitles[0] > 15.0, "{subtitles:?}");
+    assert!(subtitles.iter().all(|y| y.fract() == 0.0), "{subtitles:?}");
+    assert!(!badge.ends_with(", 175)"), "{badge}");
+}
+
+/// With `showValues` off, an unset sankey node padding grows to the label
+/// line and the height by what the longest column's gaps add (jdi #317);
+/// set ones keep Mermaid's meaning.
+#[test]
+fn sankey_node_padding_holds_a_label_line_unless_set() {
+    // The gap between the last column's first two nodes, and the layout height.
+    let layout = |sankey: serde_json::Value| {
+        let mut s = EngineSession::new(crate::fonts::default());
+        s.initialize(Some(&json!({ "sankey": sankey })));
+        let svg = s.render_svg("sankey-beta\nA,B,1\nA,C,1\nA,D,1\nA,E,100\n", "s").unwrap();
+        let doc = roxmltree::Document::parse(&svg).unwrap();
+        let mut column: Vec<(f64, f64)> = doc
+            .descendants()
+            .filter(|n| n.attribute("class") == Some("node") && n.attribute("x") != Some("0"))
+            .map(|n| {
+                let y: f64 = n.attribute("y").unwrap().parse().unwrap();
+                let h: f64 = n.first_element_child().unwrap().attribute("height").unwrap().parse().unwrap();
+                (y, y + h)
+            })
+            .collect();
+        column.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let bottom = column.iter().map(|c| c.1).fold(0.0, f64::max);
+        (((column[1].0 - column[0].1) * 1e6).round() / 1e6, (bottom * 1e6).round() / 1e6)
+    };
+    let off = json!({"showValues": false});
+    let (gap, height) = layout(off);
+    assert!(
+        gap > 12.0 && gap <= crate::config::zonks_defaults::SANKEY_NODE_PADDING_MAX && gap.fract() == 0.0,
+        "{gap}"
+    );
+    let (_, mermaid_height) = layout(json!({"showValues": false, "nodePadding": 12}));
+    assert_eq!(height, mermaid_height + 3.0 * (gap - 12.0));
+    // With values shown Mermaid's 12 + 15 px already holds a line.
+    assert_eq!(layout(json!({})).0, 27.0);
+    // A set padding or height keeps Mermaid's meaning.
+    assert_eq!(layout(json!({"showValues": false, "nodePadding": 12})).0, 12.0);
+    let (gap, height) = layout(json!({"showValues": false, "height": 600}));
+    assert!(gap > 12.0 && height == 600.0, "{gap} {height}");
+}
+
+/// Unset radar margins grow to the measured labels and legend (jdi #317);
+/// set ones keep Mermaid's frame.
+#[test]
+fn radar_margins_grow_with_text_unless_set() {
+    let view_box = |config: serde_json::Value, source: &str| {
+        let mut s = EngineSession::new(crate::fonts::default());
+        s.initialize(Some(&config));
+        let svg = s.render_svg(source, "r").unwrap();
+        let doc = roxmltree::Document::parse(&svg).unwrap();
+        let v: Vec<f64> = doc
+            .root_element()
+            .attribute("viewBox")
+            .unwrap()
+            .split(' ')
+            .map(|n| n.parse().unwrap())
+            .collect();
+        (v[2], v[3])
+    };
+    let short = "radar-beta\naxis A, B, C, D\ncurve one{1, 2, 3, 4}";
+    let long = "radar-beta\naxis Up, p[\"Performance and reliability\"], Down, Maintainability\ncurve c[\"A rather long curve name\"]{1, 2, 3, 4}";
+    // Short text fits Mermaid's 700 x 700 frame (no title: no growth).
+    assert_eq!(view_box(json!({}), short), (700.0, 700.0));
+    let (w, h) = view_box(json!({}), long);
+    assert!(w > 850.0 && h == 700.0, "{w} x {h}");
+    // A fractional tick count draws a ring beyond the radius: it fits too.
+    assert_eq!(view_box(json!({}), &format!("{short}\nticks 2.5")), (736.0, 736.0));
+    // A margin grows up to its cap.
+    let huge = long.replace("Maintainability", &"M".repeat(200));
+    let (w, _) = view_box(json!({}), &huge);
+    assert!(w <= 600.0 + 2.0 * crate::config::zonks_defaults::RADAR_MARGIN_MAX, "{w}");
+    // Set margins keep Mermaid's meaning, the default value included.
+    let set = json!({"radar": {"marginLeft": 50, "marginRight": 50}});
+    assert_eq!(view_box(set, long), (700.0, 700.0));
+    let one = json!({"radar": {"marginRight": 20}});
+    let (w, _) = view_box(one, long);
+    let (grown, _) = view_box(json!({"radar": {"marginRight": 50}}), long);
+    assert!((grown - w - 30.0).abs() < 1e-9 && w > 700.0, "{w} {grown}");
 }
 
 /// Entity placeholders decode to characters written as well-formed XML in
@@ -2161,8 +2890,10 @@ fn icon_shape_labels_draw_the_padded_html_boxes() {
         svg.contains(".icon-shape .label rect.labelP,#t .image-shape .label rect.labelP{opacity:1;fill:#123456;}"),
         "{svg}"
     );
-    // A label wider than the wrapping width (120) less the padding wraps
-    // onto lines of its own (as Mermaid 12.2.0 draws it).
+    // A label wider than the wrapping width (120, set: zonks' default lets
+    // it grow) less the padding wraps onto lines of its own (as Mermaid
+    // 12.2.0 draws it).
+    session.initialize(Some(&json!({"flowchart": {"wrappingWidth": 120}})));
     let wrapped = "flowchart LR\n  A@{ icon: 'fa:bell', label: 'azure-container-app with more words' }\n";
     let svg = session.render_svg(wrapped, "t").unwrap();
     let a = label(&svg, "A");
@@ -2215,10 +2946,7 @@ fn icon_shape_labels_pad_every_paragraph() {
         let label = &label[..label.find("</g>").unwrap()];
         assert!(label.contains("class=\"labelP\" x=\"0\" y=\"0\""), "{label}");
         assert!(label.contains("height=\"50\""), "{label}");
-        assert!(
-            label.contains(" y=\"17.353515625\">") && label.contains(" y=\"42.353515625\">"),
-            "{label}"
-        );
+        assert!(label.contains(" y=\"17.351\">") && label.contains(" y=\"42.351\">"), "{label}");
     }
     let error = session
         .render_svg("flowchart LR\n  A@{ icon: 'fa:bell', label: '<p>a</p>b' }\n", "t")

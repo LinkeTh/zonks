@@ -104,9 +104,18 @@ pub(crate) struct Layered {
     /// ports (`attach::keep_border_places`), in room the child cannot see,
     /// so placement leaves these ports where compaction put them; so too
     /// the ports of an edge to a group itself (its end takes such a slot)
-    /// and those whose inner end is a closed child (its offset is an even
-    /// slot's estimate). Ordering ignores it.
+    /// and those whose inner end is a closed child where its offset is an
+    /// even slot's estimate (a side whose peers all have border-port
+    /// places and border ports here follows those places and releases its
+    /// ports, `scope::ordering::port_offsets`). Ordering ignores it.
     pub held_ports: IxVec<VertexIx, bool>,
+    /// Border ports of a fan (indexed like `ports`): the inner end, alone
+    /// on its rank, and the room each side of the port's line beside a
+    /// port of the same end (a clearance). Such neighbours keep no markers
+    /// apart: a transit draws none at its portal, and the fan alone spans
+    /// the box across the flow there (`place::pair_gap`). Held ports are
+    /// none. Ordering ignores it, as it does `held_ports`.
+    pub port_fan: IxVec<VertexIx, Option<(VertexIx, f64)>>,
     /// Each cluster's lane index (lane mode; a shorter list: no lanes).
     /// Lanes keep their declared order in every layer, and neighbouring
     /// lanes share one border block.

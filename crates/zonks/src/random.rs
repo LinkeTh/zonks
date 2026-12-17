@@ -23,6 +23,6 @@ pub(crate) fn stream() -> AtomicU32 {
 /// The stream's next number in `[0, 1)`.
 pub(crate) fn unit(stream: &AtomicU32) -> f64 {
     use std::sync::atomic::Ordering::Relaxed;
-    let previous = stream.fetch_update(Relaxed, Relaxed, |s| Some(next(s))).unwrap_or_else(|s| s);
+    let previous = stream.try_update(Relaxed, Relaxed, |s| Some(next(s))).unwrap_or_else(|s| s);
     f64::from(next(previous)) / 4294967296.0
 }

@@ -346,6 +346,11 @@ fn plain_number(s: &str) -> bool {
         && frac.is_none_or(|f| f.chars().all(|c| c.is_ascii_digit()))
 }
 
+/// Whether `run` is a run of tabs: placed and measured, but not drawn.
+fn is_tab_run(run: &TextRun) -> bool {
+    !run.text.is_empty() && run.text.chars().all(|c| c == '\t')
+}
+
 /// A line's start in `label`'s box.
 fn line_x(label: &TextLabel, line: f64) -> f64 {
     match label.align {
@@ -426,7 +431,7 @@ pub(crate) fn append_label(w: &mut Dom, parent: NodeId, label: &TextLabel, look:
         }
     }
     append_marks(w, parent, &label.marks, style.color.as_ref(), &opacity);
-    let text = |r: &TextRun| !r.text.is_empty() && r.paint.image.is_none();
+    let text = |r: &TextRun| !r.text.is_empty() && r.paint.image.is_none() && !is_tab_run(r);
     if label.lines.iter().all(|l| !l.runs.iter().any(text)) {
         return Ok(());
     }
@@ -469,7 +474,9 @@ pub(crate) fn append_label(w: &mut Dom, parent: NodeId, label: &TextLabel, look:
         let mut open: Option<(&Link, NodeId)> = None;
         let mut place = false;
         for run in &line.runs {
-            if run.paint.image.is_some() {
+            // An image, or tabs (`white-space: break-spaces`; SVG would
+            // draw a tab as a space): the text does not advance over it.
+            if run.paint.image.is_some() || is_tab_run(run) {
                 place = true;
                 continue;
             }
@@ -531,6 +538,7 @@ pub(crate) fn append_label(w: &mut Dom, parent: NodeId, label: &TextLabel, look:
 }
 
 /// A [`Fragment`] holding [`append_label`]'s output.
+#[cfg(test)]
 pub(crate) fn label_fragment(label: &TextLabel, look: &Look) -> Result<crate::output::dom::Fragment> {
     let mut fragment = crate::output::dom::Fragment::new();
     append_label(&mut fragment, crate::output::dom::Fragment::ROOT, label, look)?;

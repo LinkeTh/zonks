@@ -12,8 +12,9 @@ use zonks::{
     fonts::FontSet,
 };
 
-/// The `--config` file's object, with `--theme` over its `theme`.
-fn configuration(file: Option<&Path>, theme: Option<String>) -> Result<serde_json::Value> {
+/// The `--config` file's object, with `--theme` over its `theme` and
+/// `--container-colors` over its `containerColors`.
+fn configuration(file: Option<&Path>, theme: Option<String>, container_colors: bool) -> Result<serde_json::Value> {
     let mut config = match file {
         Some(path) => {
             let value: serde_json::Value =
@@ -27,6 +28,9 @@ fn configuration(file: Option<&Path>, theme: Option<String>) -> Result<serde_jso
     };
     if let Some(theme) = theme {
         config.insert("theme".into(), theme.into());
+    }
+    if container_colors {
+        config.insert("containerColors".into(), true.into());
     }
     Ok(config.into())
 }
@@ -125,11 +129,13 @@ pub(crate) fn run(args: Render) -> Result<()> {
         scale,
         config,
         theme,
+        container_colors,
         background,
         fonts: font_paths,
         id,
         width,
-        embed_fonts,
+        no_embed_fonts,
+        embed_fonts: _,
         icon_packs: icon_pack_specs,
         work_budget,
     } = args;
@@ -141,12 +147,13 @@ pub(crate) fn run(args: Render) -> Result<()> {
     let font_set = fonts(&font_paths)?;
     let options = Options {
         id,
-        config: configuration(config.as_deref(), theme)?,
+        config: configuration(config.as_deref(), theme, container_colors)?,
         fonts: font_set.clone(),
         background,
         now_unix_ms: clock()?,
         width,
-        embed_fonts,
+        // The rasterizer reads the supplied fonts themselves.
+        embed_fonts: format == Format::Svg && !no_embed_fonts,
         icon_packs: icon_packs(&icon_pack_specs)?,
         work_budget: work_budget.unwrap_or_default(),
     };

@@ -1,7 +1,7 @@
 //! Embedding the fonts a diagram draws with (`EngineSession::set_embed_fonts`):
-//! every face the SVG's rendered text resolves to, whole (not subset), as an
-//! `@font-face` rule with a `data:` URL, so viewers draw the text with the
-//! faces it was laid out with.
+//! every face the SVG's rendered text resolves to, subset to the characters
+//! it draws (`subset`), as an `@font-face` rule with a `data:` URL, so
+//! viewers draw the text with the faces it was laid out with.
 //!
 //! Each text element's `font-family`, `font-weight` and `font-style` come
 //! from the CSS cascade (`css`: stylesheets, inline styles, presentation
@@ -16,10 +16,11 @@
 //!
 //! Characters the selected face lacks were measured with another face (a
 //! further family of the list, or a supplied fallback face; the faces come
-//! from the measurement itself, `FontSet::drawn_faces`). Each such face is
-//! declared once, under its own family name (aliased like the lists' when
-//! taken), with its own weight and style (a viewer synthesizes bold and
-//! oblique as the measurement assumed) and a `unicode-range` of exactly the
+//! from the measurement itself, `RenderFonts::drawn_faces`, which reuses
+//! the runs the layout shaped in the session). Each such face is declared
+//! once, under its own family name (aliased like the lists' when taken),
+//! with its own weight and style (a viewer synthesizes bold and oblique as
+//! the measurement assumed) and a `unicode-range` of exactly the
 //! characters it draws; the text elements that use it name it right after
 //! their shadowed first family in an inline `font-family`. A character one
 //! element draws with a later fallback face that an earlier one in its list
@@ -28,7 +29,10 @@
 //!
 //! Font collections, faces whose OS/2 `fsType` is "restricted license
 //! embedding" and more than [`MAX_EMBEDDED_BYTES`] of font data fail
-//! explicitly.
+//! explicitly. Faces that cannot be subset, and every face of a shadowed
+//! list when the document's CSS generates characters zonks cannot
+//! determine (`subset::Widening`), are embedded whole with a `whole-font`
+//! warning.
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use read_fonts::TableProvider;
@@ -38,10 +42,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
 use super::dom::escape_attribute;
-use crate::fonts::FontSet;
+use crate::engine::{WarningKind, warn};
+use crate::fonts::RenderFonts;
 
 mod css;
 pub(crate) mod inline;
+mod subset;
 
 /// The most font data one SVG embeds (before base64), 32 MiB.
 pub(crate) const MAX_EMBEDDED_BYTES: usize = 32 << 20;
@@ -90,7 +96,7 @@ struct Group {
 /// faces of `fonts` its text uses, inserted as the root's first child, and
 /// the inline aliases (see the module documentation). Unchanged when no
 /// list can be shadowed.
-pub(crate) fn embed_fonts<'a>(svg: &'a str, fonts: &FontSet) -> Result<Cow<'a, str>> {
+pub(crate) fn embed_fonts<'a>(svg: &'a str, fonts: &RenderFonts) -> Result<Cow<'a, str>> {
     let doc = roxmltree::Document::parse(svg).context("output is not well-formed XML")?;
     let uses = text_uses(&doc)?;
     // The distinct family lists in document order, with their requests.
@@ -116,9 +122,12 @@ pub(crate) fn embed_fonts<'a>(svg: &'a str, fonts: &FontSet) -> Result<Cow<'a, s
     // Per use, the characters drawn with a face other than the selected one
     // (cluster starts flagged), as the measurement resolved them.
     let mut drawn: Vec<Vec<(char, fontdb::ID, bool)>> = Vec::with_capacity(uses.len());
+    // Per use, the selected face and the characters drawn with it.
+    let mut own: Vec<Option<(fontdb::ID, BTreeSet<char>)>> = Vec::with_capacity(uses.len());
     for ((node, families, request), &list) in uses.iter().zip(&list_of) {
         let Some(primary) = face(list, *request) else {
             drawn.push(vec![]);
+            own.push(None);
             continue;
         };
         let node = doc.get_node(*node).context("unknown node")?;
@@ -129,15 +138,19 @@ pub(crate) fn embed_fonts<'a>(svg: &'a str, fonts: &FontSet) -> Result<Cow<'a, s
         let mut previous = None;
         let mut indicators = 0;
         let mut further = vec![];
+        let mut chars = BTreeSet::new();
         for (c, f) in faces {
             let starts = previous.is_none_or(|p| crate::text::measure::cluster_start(p, c, indicators));
             indicators = if ('\u{1f1e6}'..='\u{1f1ff}').contains(&c) { indicators + 1 } else { 0 };
             previous = Some(c);
             if f != primary {
                 further.push((c, f, starts));
+            } else {
+                chars.insert(c);
             }
         }
         drawn.push(further);
+        own.push(Some((primary, chars)));
     }
     let mut taken: BTreeSet<String> = lists.iter().filter_map(|(l, _)| first_family(l)).map(|f| f.to_lowercase()).collect();
     let mut groups: Vec<Group> = vec![];
@@ -187,6 +200,26 @@ pub(crate) fn embed_fonts<'a>(svg: &'a str, fonts: &FontSet) -> Result<Cow<'a, s
     }
     let book = fonts.book()?;
     let database = book.database();
+    // The characters each face of a shadowed list draws for it, widened
+    // by the document's CSS.
+    let widening = subset::Widening::of(&doc);
+    let mut kept: BTreeMap<fontdb::ID, BTreeSet<char>> = BTreeMap::new();
+    for (own, &list) in own.iter().zip(&list_of) {
+        if let (Some((id, chars)), Some(_)) = (own, group_of[list]) {
+            kept.entry(*id).or_default().extend(chars);
+        }
+    }
+    for chars in kept.values_mut() {
+        // SVG text draws tabs and line breaks as spaces (white space
+        // collapsing).
+        if chars.iter().any(|c| matches!(c, '\t' | '\n' | '\r')) {
+            chars.insert(' ');
+        }
+        chars.extend(&widening.chars);
+        if widening.case {
+            *chars = subset::with_cases(chars);
+        }
+    }
     // The fallback faces of the shadowed lists, each declared once.
     let mut fallbacks: Vec<Fallback> = vec![];
     for (further, &list) in drawn.iter().zip(&list_of) {
@@ -242,12 +275,21 @@ pub(crate) fn embed_fonts<'a>(svg: &'a str, fonts: &FontSet) -> Result<Cow<'a, s
                 None => {}
             }
             declared.insert((info.weight.0, style), id);
-            write_face(&mut out, &book, info, &group.name, None, &mut total)?;
+            // A face whose lists draw every character with other faces is
+            // still declared (only its .notdef): it shadows a viewer's font
+            // of the name and keeps the weight and style matching.
+            let empty = BTreeSet::new();
+            let keep = match &widening.whole {
+                Some(why) => Keep::Whole(why),
+                None => Keep::Chars(kept.get(&id).unwrap_or(&empty), widening.features),
+            };
+            write_face(&mut out, book, info, &group.name, None, keep, &mut total)?;
         }
     }
     for fallback in &fallbacks {
         let info = database.face(fallback.face).context("unknown face")?;
-        write_face(&mut out, &book, info, &fallback.name, Some(&fallback.chars), &mut total)?;
+        let keep = Keep::Chars(&fallback.chars, widening.features);
+        write_face(&mut out, book, info, &fallback.name, Some(&fallback.chars), keep, &mut total)?;
     }
     out.push_str("</style>");
     // The alias lists' text elements name their alias first, and the text
@@ -310,13 +352,24 @@ pub(crate) fn embed_fonts<'a>(svg: &'a str, fonts: &FontSet) -> Result<Cow<'a, s
     Ok(Cow::Owned(out))
 }
 
-/// Append one face rule directly from the supplied font file.
+/// What a face rule embeds of its font file.
+#[derive(Clone, Copy)]
+enum Keep<'a> {
+    /// The subset for these characters, with every layout feature if set.
+    Chars(&'a BTreeSet<char>, bool),
+    /// The whole file: the CSS declaration whose characters are unknown.
+    Whole(&'a str),
+}
+
+/// Append one face rule from the supplied font file, subset as `keep`
+/// says; `chars`, if given, is its `unicode-range`.
 fn write_face(
     out: &mut String,
     book: &crate::text::fonts::FontBook,
     info: &fontdb::FaceInfo,
     family: &str,
     chars: Option<&BTreeSet<char>>,
+    keep: Keep,
     total: &mut usize,
 ) -> Result<()> {
     book.database()
@@ -343,6 +396,35 @@ fn write_face(
                 !restricted,
                 "font {name} does not allow embedding (OS/2 fsType: restricted license embedding)"
             );
+            let subset;
+            let bytes: &[u8] = match keep {
+                Keep::Whole(why) => {
+                    warn(
+                        WarningKind::WholeFont,
+                        format!("font {name} is embedded whole: the CSS declaration {why:?} draws characters zonks cannot determine"),
+                    );
+                    bytes
+                }
+                Keep::Chars(keep, features) => {
+                    let font = read_fonts::FontRef::new(bytes).with_context(|| format!("font {name} cannot be parsed"))?;
+                    match subset::unsubsettable(&font) {
+                        Some(why) => {
+                            warn(WarningKind::WholeFont, format!("font {name} is embedded whole: {why}"));
+                            bytes
+                        }
+                        None => match subset::subset(&font, keep, features) {
+                            Ok(bytes) => {
+                                subset = bytes;
+                                &subset
+                            }
+                            Err(e) => {
+                                warn(WarningKind::WholeFont, format!("font {name} is embedded whole: subsetting failed: {e:#}"));
+                                bytes
+                            }
+                        },
+                    }
+                }
+            };
             *total += bytes.len();
             ensure!(*total <= MAX_EMBEDDED_BYTES, "the embedded fonts exceed {} MiB", MAX_EMBEDDED_BYTES >> 20);
             let style = if info.style == fontdb::Style::Normal { "normal" } else { "italic" };

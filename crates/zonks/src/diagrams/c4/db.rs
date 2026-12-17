@@ -48,7 +48,39 @@ impl Val {
 
 /// A JavaScript object's own properties in insertion order.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) struct Bag(pub(crate) Vec<(String, Val)>);
+pub(crate) struct Bag(pub(crate) Vec<(std::borrow::Cow<'static, str>, Val)>);
+
+/// A property name: the ones the database sets itself borrowed, others
+/// (from `$key=value` pairs) owned.
+fn property(key: &str) -> std::borrow::Cow<'static, str> {
+    const KNOWN: &[&str] = &[
+        "alias",
+        "label",
+        "type",
+        "descr",
+        "techn",
+        "sprite",
+        "tags",
+        "link",
+        "parentBoundary",
+        "wrap",
+        "typeC4Shape",
+        "nodeType",
+        "from",
+        "to",
+        "bgColor",
+        "fontColor",
+        "borderColor",
+        "textColor",
+        "lineColor",
+        "offsetX",
+        "offsetY",
+    ];
+    match KNOWN.iter().find(|k| **k == key) {
+        Some(k) => std::borrow::Cow::Borrowed(k),
+        None => std::borrow::Cow::Owned(key.to_owned()),
+    }
+}
 
 impl Bag {
     pub(crate) fn get(&self, key: &str) -> Option<&Val> {
@@ -57,7 +89,7 @@ impl Bag {
     pub(crate) fn set(&mut self, key: &str, value: Val) {
         match self.0.iter_mut().find(|(k, _)| k == key) {
             Some(slot) => slot.1 = value,
-            None => self.0.push((key.to_owned(), value)),
+            None => self.0.push((property(key), value)),
         }
     }
     /// `bag[key]?.text` for a `{ text }` value.

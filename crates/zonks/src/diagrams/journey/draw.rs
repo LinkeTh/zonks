@@ -61,7 +61,7 @@ impl Draw<'_> {
             // `table-cell` in the page font, wrapped), as SVG text.
             "fo" => {
                 use crate::text::measure::{TextStyle, boxed_label};
-                let fonts = |s: TextStyle| self.book.font_or_standard(&self.family, s.weight(), s.italic, self.font.size);
+                let fonts = |s: TextStyle| self.book.font_or_standard(&self.family, s.weight, s.italic, self.font.size);
                 let text = crate::text::sanitize::text_value(content);
                 let lines = [vec![(text, TextStyle::default())]];
                 let label = boxed_label(self.book, &fonts, &self.family, &lines, (w, h))?;
@@ -224,6 +224,81 @@ impl Bounds {
     }
 }
 
+/// The task width the content needs unwrapped: each task's widest line
+/// and each section's title over its run of tasks (a header spans
+/// `width · count + diagramMarginX · (count − 1)`), with a 10 px inset on
+/// both sides.
+pub(super) fn content_width(d: &Draw, tasks: &[Task]) -> Result<f64> {
+    const INSET: f64 = 2.0 * 10.0;
+    let widest = |text: &str| -> Result<f64> {
+        split_line_breaks(text)
+            .iter()
+            .try_fold(0.0_f64, |w, line| Ok(w.max(d.client_width(line)?)))
+    };
+    let mx = d.conf.diagram_margin_x;
+    let mut width = 0.0_f64;
+    let mut i = 0;
+    while i < tasks.len() {
+        let section = &tasks[i].section;
+        let count = tasks[i..].iter().take_while(|t| t.section == *section).count();
+        // Unsectioned tasks draw no header.
+        if !section.is_empty() {
+            let n = count as f64;
+            width = width.max((widest(section)? + INSET - mx * (n - 1.0)) / n);
+        }
+        for task in &tasks[i..i + count] {
+            width = width.max(widest(&task.task)? + INSET);
+        }
+        i += count;
+    }
+    Ok(width)
+}
+
+/// The box height the task names and section titles need as they wrap
+/// in their boxes (at the task width already set): the most lines any of
+/// them takes, each a line box high, and
+/// [`crate::config::zonks_defaults::JOURNEY_TEXT_PAD`] above and below.
+/// Only the `fo` placement wraps; the others stack their `<br>` lines
+/// `taskFontSize` apart.
+pub(super) fn content_height(d: &Draw, tasks: &[Task]) -> Result<f64> {
+    let c = &d.conf;
+    let (cw, mx) = (c.width, c.diagram_margin_x);
+    let fo = c.text_placement == "fo";
+    let line = if fo {
+        crate::text::measure::normal_line_spacing(d.book, d.font)?
+    } else {
+        c.task_font_size
+    };
+    let lines = |text: &str, w: f64| -> Result<usize> {
+        if !fo {
+            return Ok(split_line_breaks(text).len());
+        }
+        use crate::text::measure::{TextStyle, boxed_label};
+        let fonts = |s: TextStyle| d.book.font_or_standard(&d.family, s.weight, s.italic, d.font.size);
+        let text = crate::text::sanitize::text_value(text);
+        Ok(
+            boxed_label(d.book, &fonts, &d.family, &[vec![(text, TextStyle::default())]], (w, c.height))?
+                .lines
+                .len(),
+        )
+    };
+    let mut most = 0usize;
+    let mut i = 0;
+    while i < tasks.len() {
+        let section = &tasks[i].section;
+        let count = tasks[i..].iter().take_while(|t| t.section == *section).count();
+        if !section.is_empty() {
+            let n = count as f64;
+            most = most.max(lines(section, cw * n + mx * (n - 1.0))?);
+        }
+        for task in &tasks[i..i + count] {
+            most = most.max(lines(&task.task, cw)?);
+        }
+        i += count;
+    }
+    Ok(most as f64 * line + 2.0 * crate::config::zonks_defaults::JOURNEY_TEXT_PAD)
+}
+
 /// `drawTasks`: the section headers and each task's line, face, box,
 /// actors and text.
 pub(super) fn draw_tasks(
@@ -237,7 +312,13 @@ pub(super) fn draw_tasks(
 ) -> Result<()> {
     let c = &d.conf;
     let (cw, ch, mx, my, tm) = (c.width, c.height, c.diagram_margin_x, c.diagram_margin_y, c.task_margin);
-    let task_pos = ch * 2.0 + my;
+    // The boxes are `bh` high; what they grew by beyond `height` moves the
+    // task row (below the sections) and the faces (below the tasks) down
+    // by as much per row, keeping Mermaid's gaps.
+    let bh = c.box_height;
+    let grow = bh - ch;
+    let task_pos = ch * 2.0 + my + grow;
+    let faces = 300.0 + 2.0 * grow;
     // `lastSection = ''`: unsectioned tasks draw no header.
     let mut last_section = String::new();
     let mut section_number = 0usize;
@@ -252,8 +333,8 @@ pub(super) fn draw_tasks(
             let g = d.dom.append(Dom::ROOT, "g");
             let class = format!("journey-section section-type-{num_}");
             let w = cw * count as f64 + mx * (count as f64 - 1.0);
-            d.rect(g, x, 50.0, w, ch, &fill, &class);
-            d.text(g, &task.section, x, 50.0, w, ch, &class, &colour)?;
+            d.rect(g, x, 50.0, w, bh, &fill, &class);
+            d.text(g, &task.section, x, 50.0, w, bh, &class, &colour)?;
             last_section = task.section.clone();
             section_number += 1;
         }
@@ -265,7 +346,7 @@ pub(super) fn draw_tasks(
         d.dom.attr_num(l, "x1", center);
         d.dom.attr_num(l, "y1", task_pos);
         d.dom.attr_num(l, "x2", center);
-        d.dom.attr(l, "y2", "450");
+        d.dom.attr_num(l, "y2", faces + 150.0);
         d.dom.attr(l, "class", "task-line");
         d.dom.attr(l, "stroke-width", "1px");
         d.dom.attr(l, "stroke-dasharray", "4 2");
@@ -273,22 +354,22 @@ pub(super) fn draw_tasks(
         // A score that is not a finite number (`Number("0x")`) has no
         // face: Mermaid would draw it at y = NaN.
         if task.score.is_finite() {
-            let cy = 300.0 + (5.0 - task.score) * 30.0;
+            let cy = faces + (5.0 - task.score) * 30.0;
             face(&mut d.dom, g, center, cy, task.score);
             // The face with its stroke (radius 15, width 2) stays inside
             // the viewBox; Mermaid's bounds stop at the score-0 centre.
             bounds.insert(center - 16.0, cy - 16.0, center + 16.0, cy + 16.0);
         }
         let class = format!("task task-type-{num_}");
-        d.rect(g, x, task_pos, cw, ch, &fill, &class);
+        d.rect(g, x, task_pos, cw, bh, &fill, &class);
         let mut x_pos = x + 14.0;
         for person in &task.people {
             let pos = names.iter().position(|n| n == person).context("journey actor")?;
             d.circle(g, x_pos, task_pos, &colours[pos], pos, Some(person));
             x_pos += 10.0;
         }
-        d.text(g, &task.task, x, task_pos, cw, ch, "task", &colour)?;
-        bounds.insert(x, task_pos, x + mx + tm, 300.0 + 5.0 * 30.0);
+        d.text(g, &task.task, x, task_pos, cw, bh, "task", &colour)?;
+        bounds.insert(x, task_pos, x + mx + tm, faces + 5.0 * 30.0);
     }
     Ok(())
 }

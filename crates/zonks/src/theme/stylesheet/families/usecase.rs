@@ -1,7 +1,7 @@
 //! `diagrams/usecase/styles.ts`: role colours (`usecase*` variables over the
 //! generic ones) and, under the colour themes, the palette per boundary (and
 //! per element with `usecase.colorScheme: rotate`).
-use super::palette::{is_color_theme, palette};
+use super::palette::{container_palette, is_color_theme, palette};
 use super::{Options, Res, Sheet};
 use crate::theme::vars::key as K;
 use crate::theme::vars::{nullish, to_string};
@@ -95,12 +95,16 @@ pub(super) fn styles(s: &mut Sheet, o: &Options) -> Res<()> {
 /// palette slot.
 fn colors(s: &mut Sheet, o: &Options) -> Res<()> {
     let border = o.get(K::BORDER_COLOR_ARRAY);
-    if !is_color_theme(&o.get(K::THEME), &border) {
-        return Ok(());
-    }
     let rotate = o.config.pointer("/usecase/colorScheme").and_then(|v| v.as_str()) == Some("rotate");
-    let fills = palette(&o.get(K::BKG_COLOR_ARRAY))?;
-    for (i, color) in palette(&border)?.unwrap_or_default().iter().enumerate() {
+    // `containerColors` colours the boundaries only.
+    let (borders, fills, rotate) = if is_color_theme(&o.get(K::THEME), &border) {
+        (palette(&border)?.unwrap_or_default(), palette(&o.get(K::BKG_COLOR_ARRAY))?, rotate)
+    } else if let Some((borders, fills)) = container_palette(o)? {
+        (borders, fills, false)
+    } else {
+        return Ok(());
+    };
+    for (i, color) in borders.iter().enumerate() {
         let fill = fills.as_ref().map_or(String::new(), |f| format!("fill:{};", f[i % f.len()]));
         let slot = format!(r#"[data-look][data-color-id="color-{i}"]"#);
         let list = |parts: &[&str]| parts.iter().map(|p| format!("{slot}{p}")).collect::<Vec<_>>().join(",");

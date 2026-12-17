@@ -2,6 +2,7 @@
 //! state grammar and `StateDB` build `data4Layout`, which the shared
 //! graph renderer ([`crate::diagrams::graph`]) lays out and paints.
 use crate::config::RenderConfig;
+use crate::config::zonks_defaults::GRAPH_NODE_WRAP;
 use crate::diagrams::graph::general::{self, Front, render_front};
 use anyhow::Result;
 
@@ -15,9 +16,13 @@ pub(crate) fn render(
 ) -> Result<crate::output::Rendered> {
     let cfg = &config.resolved.config;
     let (src, settings) = general::source(config, source, id, &["stateDiagram"], "general state")?;
-    let mut db = super::db::parse_db_with(&src.code, cfg)?;
-    let site = |_: crate::diagnostics::Element, _: &str| None;
+    let (code, text) = (&src.code, src.text());
+    let input = crate::config::parser_input(text);
+    let map = crate::diagnostics::SourceMap::new(code, &input);
+    let mut db =
+        super::db::StateDb::from_input(&input, code.title.as_deref(), std::borrow::Cow::Borrowed(cfg)).map_err(|e| crate::parse::located(e, &map))?;
     let mut data = db.data().map_err(anyhow::Error::msg)?;
+    crate::diagrams::graph::wrap::grow_node_labels(&mut data.nodes, config, "state.wrappingWidth", GRAPH_NODE_WRAP);
     // `click` links, painted like flowchart links (a later link on a state
     // replaces an earlier one); links to unknown states are ignored, as are
     // links on composite states (Mermaid's clusters draw no link).
@@ -33,6 +38,7 @@ pub(crate) fn render(
             node.tooltip = Some(tooltip);
         }
     }
+    let site = |kind: crate::diagnostics::Element, id: &str| map.site(db.declared_at(kind, id)?);
     render_front(
         Front {
             data,

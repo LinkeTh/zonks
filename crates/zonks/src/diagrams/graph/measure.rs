@@ -54,6 +54,11 @@ pub(crate) struct Overrides<'a> {
     pub(crate) font_size: Option<&'a str>,
     /// `markdownAutoWrap` at its default (the configuration's is not read).
     pub(crate) default_markdown_auto_wrap: bool,
+    /// In place of `flowchart.wrappingWidth`: zonks' wrap width when the
+    /// user did not set the key ([`crate::diagrams::graph::wrap`]).
+    pub(crate) wrapping_width: Option<f64>,
+    /// In place of the edge labels' wrap width, `createText`'s 200.
+    pub(crate) edge_wrapping_width: Option<f64>,
 }
 
 impl Measure<'_> {

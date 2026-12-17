@@ -2,7 +2,7 @@
 //! colour themes, a palette slot per node kind and per container
 //! (`colorSlots.ts`).
 use super::flowchart::fade;
-use super::palette::{color_slot_count, is_color_theme, palette};
+use super::palette::{color_slot_count, container_palette, is_color_theme, palette};
 use super::{ICON_STYLES, Options, Res, Sheet};
 use crate::theme::vars::key as K;
 use crate::theme::vars::{nullish, or, to_string};
@@ -62,6 +62,18 @@ rect.text{fill:none;stroke-width:0;}
 fn colors(s: &mut Sheet, o: &Options) -> Res<()> {
     let border = o.get(K::BORDER_COLOR_ARRAY);
     if !is_color_theme(&o.get(K::THEME), &border) {
+        // `containerColors`: the groups only, one rule per container colour.
+        if let Some((borders, fills)) = container_palette(o)? {
+            for (slot, color) in borders.iter().enumerate() {
+                let fill = fills.as_ref().map_or(String::new(), |f| format!("fill:{};", f[slot % f.len()]));
+                let expanded = format!(r#"[data-look][data-color-id="color-{slot}"].cluster"#);
+                let collapsed = format!(r#"[data-look][data-color-id="color-{slot}"].node"#);
+                s.rule(
+                    &format!("{expanded} rect,{collapsed} rect,{expanded} path,{collapsed} path"),
+                    &format!("stroke:{color};{fill}"),
+                )?;
+            }
+        }
         return Ok(());
     }
     let borders = palette(&border)?.unwrap_or_default();

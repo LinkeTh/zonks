@@ -13,12 +13,22 @@ fn node(g: &mut MeasuredGraph, id: u32, parent: Option<u32>) {
 fn edge(g: &mut MeasuredGraph, id: u32, source: Endpoint, target: Endpoint) {
     g.add_edge(Edge::new(id, source, target), EdgeMeasurement::new(id));
 }
-/// Shared layers (`nested_groups` off): linked groups are open.
-fn shared() -> LayoutOptions {
+/// The lane [`in_lane`] adds.
+const LANE: u32 = 99;
+/// Lane mode, which keeps shared layers: linked groups are open.
+fn lanes() -> LayoutOptions {
     LayoutOptions {
-        nested_groups: false,
+        lanes: true,
         ..Default::default()
     }
+}
+/// `g` in a lane (`model::in_lane`); its scope ids follow `g`'s.
+fn in_lane(g: &MeasuredGraph) -> MeasuredGraph {
+    crate::model::in_lane(g, LANE)
+}
+/// The hierarchy of `g` [`in_lane`] in lane mode.
+fn shared(g: &MeasuredGraph) -> Hierarchy {
+    Hierarchy::build(&in_lane(g), &lanes()).unwrap()
 }
 const fn n(id: u32) -> Endpoint {
     Endpoint::Node(NodeId(id))
@@ -46,7 +56,7 @@ fn nested() -> MeasuredGraph {
 #[test]
 fn open_groups_map_to_their_nearest_closed_ancestor() {
     let g = nested();
-    let h = Hierarchy::build(&g, &shared()).unwrap();
+    let h = shared(&g);
     let scope = |id: u32| &h[h.scope(Some(GroupId(id)))];
     assert!(scope(0).open && scope(1).open);
     assert!(!scope(2).open && !scope(3).open);
@@ -72,7 +82,7 @@ fn open_groups_map_to_their_nearest_closed_ancestor() {
 #[test]
 fn segments_split_only_at_closed_borders_while_portals_follow_containment() {
     let g = nested();
-    let h = Hierarchy::build(&g, &shared()).unwrap();
+    let h = shared(&g);
     let plan = |id: u32| h.edges.iter().find(|e| e.edge == EdgeId(id)).unwrap();
     let portals = |id: u32| {
         h.portals
@@ -81,8 +91,10 @@ fn segments_split_only_at_closed_borders_while_portals_follow_containment() {
             .map(|p| (p.group, p.kind))
             .collect::<Vec<_>>()
     };
-    // a -> b leaves open O: one segment in the root, one portal on O.
-    assert_eq!(plan(0).owner, ScopeId(0));
+    // a -> b leaves open O: owned by the open lane, one segment in the
+    // root, one portal on O.
+    assert_eq!(plan(0).owner, h.scope(Some(GroupId(LANE))));
+    assert_eq!(h.layout_owner(plan(0)), ScopeId(0));
     assert_eq!(plan(0).segments.len(), 1);
     assert_eq!(plan(0).segments[0].scope, ScopeId(0));
     assert_eq!(plan(0).segments[0].source, Terminal::Item(n(0)));
@@ -113,7 +125,7 @@ fn closed_border_crossings_split_segments_at_their_portals() {
         provenance: None,
     });
     edge(&mut g, 4, n(2), n(6));
-    let h = Hierarchy::build(&g, &shared()).unwrap();
+    let h = shared(&g);
     let c = h.scope(Some(GroupId(2)));
     assert!(!h[c].open);
     let plan = h.edges.iter().find(|e| e.edge == EdgeId(4)).unwrap();
@@ -131,7 +143,7 @@ fn closed_border_crossings_split_segments_at_their_portals() {
 #[test]
 fn constraints_inward_endpoints_and_emptiness_keep_linked_groups_closed() {
     let open = |g: &MeasuredGraph, id: u32| {
-        let h = Hierarchy::build(g, &shared()).unwrap();
+        let h = shared(g);
         let scope = &h[h.scope(Some(GroupId(id)))];
         (scope.open, scope.direction)
     };
@@ -150,7 +162,7 @@ fn constraints_inward_endpoints_and_emptiness_keep_linked_groups_closed() {
         provenance: None,
     });
     assert_eq!(open(&g, 0), (false, Direction::Down));
-    let h = Hierarchy::build(&g, &shared()).unwrap();
+    let h = shared(&g);
     let o = h.scope(Some(GroupId(0)));
     assert!(h[h.scope(Some(GroupId(1)))].open);
     assert_eq!(h[h.scope(Some(GroupId(1)))].layout, o);
@@ -182,10 +194,11 @@ fn portal_chain_has_one_owner_and_preserves_direction() {
     let mut e = Edge::new(0, Endpoint::Node(NodeId(0)), Endpoint::Node(NodeId(1)));
     e.min_span = 4;
     g.add_edge(e, EdgeMeasurement::new(0));
-    let options = shared();
+    let (g, options) = (in_lane(&g), lanes());
     let h = Hierarchy::build(&g, &options).unwrap();
     let e = &h.edges[0];
-    assert_eq!(e.owner, ScopeId(0));
+    assert_eq!(e.owner, h.scope(Some(GroupId(LANE))));
+    assert_eq!(h.layout_owner(e), ScopeId(0));
     assert_eq!(e.segments.len(), 1);
     assert_eq!(e.segments[0].min_span, 4);
     assert_eq!(e.segments[0].source, Terminal::Item(Endpoint::Node(NodeId(0))));
@@ -222,8 +235,9 @@ fn group_to_descendant_is_an_endpoint_not_a_transit() {
     assert_eq!(h.portals[0].kind, PortalKind::GroupEndpoint);
     assert!(matches!(h.edges[0].segments[0].source, Terminal::Boundary(_)));
 }
-/// Nested groups with one node each: linked, every group but the outermost
-/// (which holds both ends of every edge) is open; unlinked, all are closed.
+/// Nested groups with one node each, in a lane: linked, every group but the
+/// outermost (which holds both ends of every edge) is open; unlinked, all
+/// are closed.
 #[test]
 fn nested_groups_open_when_linked() {
     for linked in [false, true] {
@@ -235,9 +249,9 @@ fn nested_groups_open_when_linked() {
                 edge(&mut g, i, n(i - 1), n(i));
             }
         }
-        let h = Hierarchy::build(&g, &shared()).unwrap();
+        let h = shared(&g);
         for s in &h.scopes {
-            assert_eq!(s.open, linked && s.group.is_some_and(|g| g.0 > 0));
+            assert_eq!(s.open, s.group.is_some_and(|g| g.0 == LANE || linked && g.0 > 0));
         }
     }
 }
@@ -257,7 +271,7 @@ fn a_linked_group_takes_its_parents_direction_in_both_modes() {
     edge(&mut g, 0, n(0), n(1));
     edge(&mut g, 1, n(2), n(3));
     edge(&mut g, 2, n(4), n(5));
-    for options in [shared(), LayoutOptions::default()] {
+    for (g, options) in [(in_lane(&g), lanes()), (g.clone(), LayoutOptions::default())] {
         let h = Hierarchy::build(&g, &options).unwrap();
         let direction = |id: u32| h[h.scope(Some(GroupId(id)))].direction;
         // Unlinked U keeps its own; linked L ignores its own for U's;
@@ -272,11 +286,7 @@ fn a_linked_group_takes_its_parents_direction_in_both_modes() {
 #[test]
 fn nested_groups_close_every_linked_group_in_its_parents_direction() {
     let g = nested();
-    let options = LayoutOptions {
-        nested_groups: true,
-        ..Default::default()
-    };
-    let h = Hierarchy::build(&g, &options).unwrap();
+    let h = Hierarchy::build(&g, &LayoutOptions::default()).unwrap();
     let scope = |id: u32| &h[h.scope(Some(GroupId(id)))];
     for id in 0..4 {
         assert!(!scope(id).open, "group {id}");
@@ -300,32 +310,23 @@ fn nested_groups_close_every_linked_group_in_its_parents_direction() {
     let scopes: Vec<ScopeId> = plan.segments.iter().map(|s| s.scope).collect();
     assert_eq!(scopes, vec![scope(0).id, ScopeId(0)]);
 }
+/// Lane mode keeps shared layers: a linked subgroup in a lane is open.
 #[test]
-fn lane_mode_ignores_nested_groups() {
+fn lane_mode_opens_linked_groups() {
     let mut g = MeasuredGraph::default();
     group(&mut g, 0, None, None);
     group(&mut g, 1, Some(0), Some(Direction::Right));
     node(&mut g, 0, Some(1));
     node(&mut g, 1, Some(0));
     edge(&mut g, 0, n(0), n(1));
-    let build = |nested_groups| {
-        let options = LayoutOptions {
-            lanes: true,
-            nested_groups,
-            ..Default::default()
-        };
-        Hierarchy::build(&g, &options).unwrap()
-    };
-    assert_eq!(build(true), build(false));
-    let h = build(true);
+    let h = Hierarchy::build(&g, &lanes()).unwrap();
     assert!(h[h.scope(Some(GroupId(1)))].open);
 }
-/// Nested groups are the default (`Default` and an options JSON without
-/// the key); an explicit `false` keeps shared layers, and lane mode
-/// suppresses nesting through `LayoutOptions::nested`.
+/// Groups nest in every mode but layered lane mode (`LayoutOptions::nested`);
+/// an options JSON that still carries the removed `nested_groups` key
+/// deserializes, the key ignored.
 #[test]
-fn nested_groups_are_the_default_outside_lane_mode() {
-    assert!(LayoutOptions::default().nested_groups);
+fn groups_nest_outside_lane_mode() {
     assert!(LayoutOptions::default().nested());
     let json = |extra: &str| -> LayoutOptions {
         serde_json::from_str(&format!(
@@ -333,11 +334,10 @@ fn nested_groups_are_the_default_outside_lane_mode() {
         ))
         .unwrap()
     };
-    assert!(json("").nested_groups && json("").nested());
-    let off = json(r#","nested_groups":false"#);
-    assert!(!off.nested_groups && !off.nested());
-    let lanes = json(r#","lanes":true"#);
-    assert!(lanes.nested_groups && !lanes.nested());
+    assert!(json("").nested());
+    assert_eq!(json(r#","nested_groups":false"#), json(""));
+    assert!(!json(r#","lanes":true"#).nested());
+    assert!(json(r#","lanes":true,"placement":"Grid""#).nested());
 }
 
 /// Group W (`direction` right, members w1 -> w2) inside A (holding s),
@@ -370,7 +370,7 @@ fn an_edge_to_a_nested_group_from_beyond_its_parent_drops_its_direction() {
     let direction = |top: bool, grandparent: bool, edges: &[(Endpoint, Endpoint)]| {
         let g = edge_to_group(top, grandparent, edges);
         let h = Hierarchy::build(&g, &LayoutOptions::default()).unwrap();
-        let shared = Hierarchy::build(&g, &shared()).unwrap();
+        let shared = shared(&g);
         assert!(!shared[shared.scope(Some(GroupId(1)))].open, "{edges:?}");
         h[h.scope(Some(GroupId(1)))].direction
     };

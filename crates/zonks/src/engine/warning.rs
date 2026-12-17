@@ -23,7 +23,9 @@ pub enum WarningKind {
     UnsupportedMarkup,
     /// A label style property the layout does not measure (`letter-spacing`);
     /// the label is laid out without it. Also a venn style value CSSOM
-    /// rejects (`stroke-width: 5 px`), drawn without it as in Mermaid.
+    /// rejects (`stroke-width: 5 px`), drawn without it as in Mermaid. Also
+    /// a colour form whose CSSOM re-serialization zonks does not port
+    /// (`oklch()` in a treemap label style Mermaid re-writes), kept as written.
     UnsupportedStyle,
     /// Text white space a family collapses or draws as spaces where
     /// Mermaid keeps it (git graph, pie, Ishikawa, timeline, tree view).
@@ -44,10 +46,24 @@ pub enum WarningKind {
     /// negative size or spacing); the message says whether it is clamped
     /// or used as given, as Mermaid uses it.
     OutOfRangeSetting,
-    /// A character no supplied font covers (without the `noto` feature:
+    /// A character no supplied font covers (without the `fallback-fonts` feature:
     /// emoji, CJK, many symbols, math glyphs), measured as the primary
     /// face's missing glyph; the SVG keeps the character.
     MissingGlyph,
+    /// A declared layout constraint that contradicts the earlier ones, the
+    /// groups or the edge sides (an architecture `align` statement); the
+    /// layout leaves it out.
+    ConflictingConstraint,
+    /// A font embedded whole instead of subset (`embed_fonts`): it cannot
+    /// be subset (its OS/2 `fsType`, OpenType-SVG glyphs, AAT or Graphite
+    /// layout), or the document's CSS draws characters zonks cannot
+    /// determine (`content: attr(…)`).
+    WholeFont,
+    /// Fonts that cannot be embedded (`embed_fonts`: a CSS value or
+    /// selector the embedding cannot resolve, a font collection, a face
+    /// whose licence forbids embedding, more than 32 MiB of font data);
+    /// the SVG is returned without embedded fonts.
+    FontsNotEmbedded,
 }
 
 impl WarningKind {
@@ -55,7 +71,8 @@ impl WarningKind {
     /// `unsupported-markup`, `unsupported-style`, `collapsed-white-space`,
     /// `ignored-title`, `unknown-key`,
     /// `unknown-target`, `extra-entry`, `non-text-value`,
-    /// `out-of-range-setting`, `missing-glyph`).
+    /// `out-of-range-setting`, `missing-glyph`, `conflicting-constraint`,
+    /// `whole-font`, `fonts-not-embedded`).
     pub fn as_str(self) -> &'static str {
         match self {
             WarningKind::InvalidSetting => "invalid-setting",
@@ -70,6 +87,9 @@ impl WarningKind {
             WarningKind::NonTextValue => "non-text-value",
             WarningKind::OutOfRangeSetting => "out-of-range-setting",
             WarningKind::MissingGlyph => "missing-glyph",
+            WarningKind::ConflictingConstraint => "conflicting-constraint",
+            WarningKind::WholeFont => "whole-font",
+            WarningKind::FontsNotEmbedded => "fonts-not-embedded",
         }
     }
 }
@@ -149,7 +169,7 @@ pub(crate) fn position(normalized: &str, at: usize) -> Location {
 
 /// Runs `f` collecting its warnings; the thread's previous collection is
 /// restored afterwards, also when `f` panics.
-pub(super) fn collect<T>(f: impl FnOnce() -> T) -> (T, Vec<Warning>) {
+pub(crate) fn collect<T>(f: impl FnOnce() -> T) -> (T, Vec<Warning>) {
     struct Restore(Option<Option<Vec<Warning>>>);
     impl Drop for Restore {
         fn drop(&mut self) {

@@ -1,9 +1,10 @@
 //! Bounded MathML token metrics and glyph runs over the session's fonts.
 //! Markup parsing is in the KaTeX and HTML adapters.
 //!
-//! Math text is set in the generic `serif` family (Liberation Serif in the
+//! Math text is set in the generic `serif` family (Noto Serif in the
 //! bundled set). A character its face lacks takes the supplied face that
-//! covers it ([`FontBook::fallback_face`]); one no supplied face covers
+//! covers it ([`FontBook::fallback_face`]: a dedicated fallback such as
+//! Noto Sans Math before Noto Sans or Noto Sans Mono); one no supplied face covers
 //! draws as the serif face's missing glyph, with a `missing-glyph` warning. Identifiers (`mi`) use the
 //! Mathematical Alphanumeric italic letter when the serif face covers it,
 //! else the letter in the italic face of the serif family, else the
@@ -46,7 +47,7 @@ impl<'a> MathFonts<'a> {
     pub fn new(book: &'a FontBook) -> Result<Self> {
         let upright = book
             .font("serif", 400, false, 16.0)
-            .context("math labels need the serif family (Liberation Serif)")?
+            .context("math labels need the serif family (Noto Serif)")?
             .face;
         let italic = book.font("serif", 400, true, 16.0).ok().map(|f| f.face).filter(|&f| f != upright);
         let fonts = Self { book, upright, italic };
@@ -101,7 +102,10 @@ impl<'a> MathFonts<'a> {
 
     /// The shaped runs of `text` at `size` and their advance: contiguous
     /// runs per covering face (`faces` gives a char's face), the invisible
-    /// operators skipped and the math spaces at their em fractions.
+    /// operators skipped and the math spaces (U+2005, U+2009, U+200A) as
+    /// advances without a run: the glyph's when the face drawing a plain
+    /// space has it, else the em fraction HarfBuzz synthesizes (Chromium
+    /// takes no other face for them).
     fn shape(&self, text: &str, size: f64, faces: &dyn Fn(char) -> Result<ID>) -> Result<(Vec<GlyphRun>, f64)> {
         let mut width = 0.0;
         let mut runs = vec![];
@@ -113,7 +117,12 @@ impl<'a> MathFonts<'a> {
                 continue;
             }
             if let Some(divisor) = math_space(chars[i]) {
-                width += size / divisor;
+                let face = faces(' ')?;
+                width += if self.covers(face, chars[i])? {
+                    self.advance(face, &chars[i].to_string(), size)?
+                } else {
+                    size / divisor
+                };
                 i += 1;
                 continue;
             }
@@ -124,17 +133,22 @@ impl<'a> MathFonts<'a> {
                 i += 1;
             }
             let run: String = chars[start..i].iter().collect();
-            let f = self.book.face(face).context("invalid font data")?;
-            let mut buffer = Buffer::new();
-            buffer.push_str(&run);
-            buffer.guess_segment_properties();
-            f.shape(&mut buffer, None)?;
-            let scale = size / f64::from(f.font.units_per_em());
-            let advance = buffer.glyph_positions().iter().map(|p| f64::from(p.x_advance) * scale).sum::<f64>();
+            let advance = self.advance(face, &run, size)?;
             runs.push(GlyphRun { face, x: width, text: run });
             width += advance;
         }
         Ok((runs, width))
+    }
+
+    /// The shaped advance of `text` in one face at `size`.
+    fn advance(&self, face: ID, text: &str, size: f64) -> Result<f64> {
+        let f = self.book.face(face).context("invalid font data")?;
+        let mut buffer = Buffer::new();
+        buffer.push_str(text);
+        buffer.guess_segment_properties();
+        f.shape(&mut buffer, None)?;
+        let scale = size / f64::from(f.font.units_per_em());
+        Ok(buffer.glyph_positions().iter().map(|p| f64::from(p.x_advance) * scale).sum())
     }
 
     /// The primary face's x-height and rule thickness at `size`.
@@ -224,7 +238,8 @@ impl<'a> MathFonts<'a> {
     }
 }
 
-/// The em fraction of a math space character.
+/// The em divisor of a math space, synthesized for a face without its
+/// glyph.
 fn math_space(c: char) -> Option<f64> {
     match c {
         '\u{2005}' => Some(4.0),

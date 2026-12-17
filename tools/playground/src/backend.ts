@@ -50,7 +50,7 @@ export interface Settings {
   /** Embeds the fonts in previews too (exports always embed them). */
   embedFonts: boolean;
   /** Passes the Noto fallbacks (math, symbols, emoji, a CJK subset) to the
-   * engine after the Liberation set. */
+   * engine after the default Noto set. */
   fallbackFonts: boolean;
   /** Registers Font Awesome Free's Iconify packs (`fa7-solid`,
    * `fa7-regular`, `fa7-brands`) for `fa:`, `fas:`, `far:` and `fab:` icons. */

@@ -19,7 +19,7 @@ path = "src/main.rs"
 doc = false
 
 [dependencies]
-zonks = { workspace = true }
+zonks = { workspace = true, features = ["bundled-fonts"] }
 anyhow = { workspace = true }
 serde_json = { workspace = true }
 clap = { workspace = true }
@@ -29,9 +29,12 @@ resvg = { version = "0.51", default-features = false, features = ["fontdb", "ras
 svgtypes = { workspace = true, optional = true }
 
 [features]
-default = ["png"]
-# Bundles the Noto coverage fallbacks of the library's `noto` feature.
-noto = ["zonks/noto"]
+default = ["png", "fallback-fonts"]
+# Bundles the Noto coverage fallbacks (the library's `fallback-fonts`,
+# about 3.6 MiB).
+fallback-fonts = ["zonks/fallback-fonts"]
+# The former name of `fallback-fonts`, kept for existing install commands.
+noto = ["fallback-fonts"]
 # `--format png`: the rendered SVG rasterized with resvg.
 png = ["dep:resvg", "dep:svgtypes"]
 

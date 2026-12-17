@@ -106,6 +106,7 @@ fn local_merge_decisions_match_full_compaction() {
             line_room: IxVec::new(),
             ports: IxVec::new(),
             held_ports: IxVec::new(),
+            port_fan: IxVec::new(),
             lanes: IxVec::new(),
         };
         for (li, layer) in g.layers.as_raw_mut().iter_mut().enumerate() {
@@ -188,6 +189,7 @@ fn singletons(n: usize, separation: Vec<(usize, usize, f64)>) -> Layered {
         line_room: IxVec::new(),
         ports: IxVec::new(),
         held_ports: IxVec::new(),
+        port_fan: IxVec::new(),
         lanes: IxVec::new(),
     }
 }

@@ -739,6 +739,26 @@ impl Small {
     }
 }
 
+/// `graph` in a lane (`model::in_lane`).
+fn in_lane(graph: &MeasuredGraph) -> MeasuredGraph {
+    crate::model::in_lane(graph, 999)
+}
+
+/// `graph` with the default options (nested groups), and [`in_lane`] in
+/// lane mode (open groups).
+fn in_modes(graph: &MeasuredGraph) -> [(MeasuredGraph, LayoutOptions); 2] {
+    [
+        (graph.clone(), LayoutOptions::default()),
+        (
+            in_lane(graph),
+            LayoutOptions {
+                lanes: true,
+                ..LayoutOptions::default()
+            },
+        ),
+    ]
+}
+
 /// The sides closed children's portals face by their scope's ranks before
 /// placement (`scope::portal_faces`) are the sides the placed ranks give
 /// (`attach::assign_portals` asserts it in debug builds, which every layout
@@ -747,7 +767,7 @@ impl Small {
 fn portals_face_before_placement_as_placed_ranks_do() {
     let (n, g) = (|i| Endpoint::Node(NodeId(i)), |i| Endpoint::Group(GroupId(i)));
     let lr = Some(Direction::Right);
-    // (name, graph, nested, wrap, portals that get a side at least).
+    // (name, graph, nested (else in a lane), wrap, portals that get a side at least).
     let cases: Vec<(&str, Small, bool, bool, usize)> = vec![
         // A feedback edge into a group (an endpoint portal) and a forward one.
         (
@@ -867,10 +887,10 @@ fn portals_face_before_placement_as_placed_ranks_do() {
                 provenance: None,
             });
         }
+        let (graph, options) = in_modes(&graph)[usize::from(!nested)].clone();
         let options = LayoutOptions {
-            nested_groups: nested,
             wrap_isolated: wrap,
-            ..LayoutOptions::default()
+            ..options
         };
         let request = LayoutRequest::new(&graph, &options);
         let h = Hierarchy::build(&graph, &options).unwrap();
@@ -916,13 +936,6 @@ fn border_fan(fan: u32, title: bool, inward: bool, visible: bool) -> MeasuredGra
     graph
 }
 
-fn nested_options() -> LayoutOptions {
-    LayoutOptions {
-        nested_groups: true,
-        ..LayoutOptions::default()
-    }
-}
-
 /// Nodes 2 and 3 share both an upstream source (4) and a downstream sink (5).
 #[test]
 fn members_follow_the_port_order_when_both_fans_agree() {
@@ -950,7 +963,7 @@ fn members_follow_the_port_order_when_both_fans_agree() {
         node_spacing: 50.0,
         rank_spacing: 50.0,
         wrap_isolated: true,
-        ..nested_options()
+        ..LayoutOptions::default()
     };
     let result = crate::layout(LayoutRequest::new(&graph, &options)).unwrap();
     let routes = &result.scene.edges;
@@ -982,7 +995,7 @@ fn group_geometry(graph: &MeasuredGraph, options: &LayoutOptions, k: usize) -> S
 fn a_fan_of_border_ports_keeps_distinct_places() {
     let graph = border_fan(20, false, false, true);
     for k in 0..4 {
-        let g = group_geometry(&graph, &nested_options(), k);
+        let g = group_geometry(&graph, &LayoutOptions::default(), k);
         assert_eq!(g.border_ports.len(), 20, "alignment {k}");
         let mut x: Vec<f64> = g.border_ports.values().map(|p| p.x).collect();
         x.sort_by(f64::total_cmp);
@@ -991,12 +1004,50 @@ fn a_fan_of_border_ports_keeps_distinct_places() {
     }
 }
 
+/// A fan of marked transits from a member alone on its rank packs its
+/// border ports a clearance each apart, as portal assignment keeps them,
+/// not their markers apart too: those stretched the box across its flow far
+/// beyond the member (jdi #372). Beside another member on that rank the
+/// ports keep their markers apart.
+#[test]
+fn border_ports_of_a_lone_members_fan_pack_by_their_clearance() {
+    let marked = |graph: &mut MeasuredGraph| {
+        for edge in &mut graph.edges {
+            edge.target_marker = Marker {
+                length: 14.5,
+                width: 14.0,
+                stacks: true,
+            };
+        }
+    };
+    let gaps = |graph: &MeasuredGraph, k: usize| {
+        let g = group_geometry(graph, &LayoutOptions::default(), k);
+        assert_eq!(g.border_ports.len(), 6, "alignment {k}");
+        let mut x: Vec<f64> = g.border_ports.values().map(|p| p.x * g.size.width).collect();
+        x.sort_by(f64::total_cmp);
+        x.windows(2).map(|w| w[1] - w[0]).collect::<Vec<_>>()
+    };
+    let c = LayoutOptions::default().edge_clearance;
+    let mut lone = border_fan(6, false, false, true);
+    marked(&mut lone);
+    let mut beside = lone.clone();
+    let mut sibling = Node::new(100);
+    sibling.parent = Some(GroupId(10));
+    beside.add_node(sibling, NodeMeasurement::new(100, 60.0, 30.0));
+    for k in 0..4 {
+        let fan = gaps(&lone, k);
+        assert!(fan.iter().all(|g| (g - 2.0 * c).abs() < 1e-6), "alignment {k}: {fan:?}");
+        let kept = gaps(&beside, k);
+        assert!(kept.iter().all(|&g| g >= 14.0 + 2.0 * c - 1e-6), "alignment {k}: {kept:?}");
+    }
+}
+
 /// A straight transit takes no room beyond the padding and the perimeter
 /// the group keeps anyway; a fan wider than its member's side (whose ports
 /// cannot all line up with their docks) takes its tracks.
 #[test]
 fn border_room_grows_only_for_bending_connectors() {
-    let options = nested_options();
+    let options = LayoutOptions::default();
     let c = options.edge_clearance;
     let kept = 30.0 + 2.0 * (24.0 + 3.0 * c);
     let straight = group_geometry(&border_fan(1, false, false, true), &options, 0);
@@ -1010,7 +1061,7 @@ fn border_room_grows_only_for_bending_connectors() {
 /// An invisible link draws nothing: it gets no border port and no room.
 #[test]
 fn an_invisible_transit_takes_no_border_port() {
-    let options = nested_options();
+    let options = LayoutOptions::default();
     let hidden = group_geometry(&border_fan(4, false, false, false), &options, 0);
     assert!(hidden.border_ports.is_empty());
     let alone = group_geometry(&border_fan(0, false, false, true), &options, 0);
@@ -1023,7 +1074,7 @@ fn an_invisible_transit_takes_no_border_port() {
 #[test]
 fn a_titled_top_keeps_its_border_ports_beside_the_title() {
     let graph = border_fan(3, true, true, true);
-    let options = nested_options();
+    let options = LayoutOptions::default();
     let c = options.edge_clearance;
     for k in 0..4 {
         let g = group_geometry(&graph, &options, k);
@@ -1109,7 +1160,7 @@ fn a_border_port_keeps_its_place_beside_peers_without_one() {
         node_spacing: 32.0,
         rank_spacing: 48.0,
         component_spacing: 48.0,
-        ..nested_options()
+        ..LayoutOptions::default()
     };
     for k in [0, 1] {
         let full = crate::layout(LayoutRequest::new(&graph, &options)).unwrap();
@@ -1265,8 +1316,8 @@ fn peers_without_a_place_share_the_free_runs_evenly() {
 /// into X; a portal beside its group (`PortalFace::Beside`) arises only
 /// where the faces are empty (`scope::model_crossings`,
 /// `scope::portal_faces`), and there `ordering::port_offsets` files it by
-/// the open group's place in the layer, as docking keeps it. Both modes
-/// lay out and validate (`attach::assign_portals` asserts the sides).
+/// the open group's place in the layer, as docking keeps it. Nested and in
+/// a lane it lays out and validates (`attach::assign_portals` asserts the sides).
 #[test]
 fn a_portal_toward_an_open_group_on_its_rank_faces_by_the_ranks() {
     let (n, g) = (|i| Endpoint::Node(NodeId(i)), |i| Endpoint::Group(GroupId(i)));
@@ -1285,14 +1336,9 @@ fn a_portal_toward_an_open_group_on_its_rank_faces_by_the_ranks() {
         .edge(n(2), n(3), false)
         .edge(g(100), g(101), false)
         .edge(n(3), g(100), false);
-    for nested in [false, true] {
-        let options = LayoutOptions {
-            nested_groups: nested,
-            ..LayoutOptions::default()
-        };
-        let graph = &small.graph;
-        let request = LayoutRequest::new(graph, &options);
-        let h = Hierarchy::build(graph, &options).unwrap();
+    for (graph, options) in &in_modes(&small.graph) {
+        let request = LayoutRequest::new(graph, options);
+        let h = Hierarchy::build(graph, options).unwrap();
         let cx = Component {
             request: &request,
             orders: &crate::scope::Orders::default(),
@@ -1303,17 +1349,17 @@ fn a_portal_toward_an_open_group_on_its_rank_faces_by_the_ranks() {
         let placed = solve::place(&cx, &Repairs::default(), None, CandidateSpec::initial(0), None).unwrap();
         let portal = (h.portals.iter()).find(|p| p.group == GroupId(100) && p.edge == EdgeId(3)).unwrap();
         let face = crate::spacing::portal_face(&h, &Repairs::default(), &placed.faces, portal);
-        assert_eq!(face, crate::spacing::PortalFace::Side(Side::Bottom), "{nested}");
-        let result = crate::layout(LayoutRequest::new(graph, &options)).unwrap();
-        validate::scene(graph, &options, &result.scene).unwrap();
+        assert_eq!(face, crate::spacing::PortalFace::Side(Side::Bottom), "lanes {}", options.lanes);
+        let result = crate::layout(LayoutRequest::new(graph, options)).unwrap();
+        validate::scene(graph, options, &result.scene).unwrap();
     }
 }
 
 /// An invisible edge from an open group to the outside of its open parent
-/// (fuzz seed 77, shrunk): in shared layers its segment still anchors on
-/// the open group (`layering::anchor_open_ends`; only border ports skip
-/// invisible edges), so the scene covers the scope plan's portals in both
-/// modes.
+/// (fuzz seed 77, shrunk): in shared layers (a lane) its segment still
+/// anchors on the open group (`layering::anchor_open_ends`; only border
+/// ports skip invisible edges), so the scene covers the scope plan's portals,
+/// nested and in a lane.
 #[test]
 fn an_invisible_edge_from_an_open_group_keeps_its_portal() {
     let (n, g) = (|i| Endpoint::Node(NodeId(i)), |i| Endpoint::Group(GroupId(i)));
@@ -1330,14 +1376,9 @@ fn an_invisible_edge_from_an_open_group_keeps_its_portal() {
         .edge(g(102), n(3), false)
         .edge(n(1), g(101), false);
     small.graph.semantic.edges[1].visible = false;
-    for nested in [false, true] {
-        let options = LayoutOptions {
-            nested_groups: nested,
-            ..LayoutOptions::default()
-        };
-        let graph = &small.graph;
-        let result = crate::layout(LayoutRequest::new(graph, &options)).unwrap_or_else(|e| panic!("nested {nested}: {e:?}"));
-        validate::scene(graph, &options, &result.scene).unwrap();
+    for (graph, options) in &in_modes(&small.graph) {
+        let result = crate::layout(LayoutRequest::new(graph, options)).unwrap_or_else(|e| panic!("lanes {}: {e:?}", options.lanes));
+        validate::scene(graph, options, &result.scene).unwrap();
     }
 }
 
@@ -1374,10 +1415,7 @@ fn placed_and_routed(graph: &MeasuredGraph, options: &LayoutOptions) -> (solve::
 #[test]
 fn a_closed_groups_portals_dock_in_the_order_its_parent_aligned() {
     let graph = &crossed_over_groups();
-    let options = LayoutOptions {
-        nested_groups: true,
-        ..LayoutOptions::default()
-    };
+    let options = LayoutOptions::default();
     let h = Hierarchy::build(graph, &options).unwrap();
     let (_, geometries, scene) = placed_and_routed(graph, &options);
     let center = |item| {
@@ -1452,7 +1490,7 @@ fn crossed_over_groups() -> MeasuredGraph {
 fn edges_to_a_group_from_one_sibling_dock_in_the_parents_order() {
     let n = |i| Endpoint::Node(NodeId(i));
     let target = Endpoint::Group(GroupId(101));
-    let options = nested_options();
+    let options = LayoutOptions::default();
     for right_first in [false, true] {
         let small = Small::new()
             .group(100, None, None)
@@ -1491,18 +1529,18 @@ fn edges_to_a_group_from_one_sibling_dock_in_the_parents_order() {
     }
 }
 
-/// With shared layers a group whose only edges end on it stays closed
+/// In a lane (shared layers) a group whose only edges end on it stays closed
 /// (fuzz seed 36): two edges from node 1 to group 100 tie at node 1's centre
 /// in portal assignment's key. The long one (four ranks) and the labelled
 /// one reach the side through different vertices, which the parent's
 /// order of the side follows: they dock in that order, whichever edge is
 /// declared first.
 #[test]
-fn edges_to_a_group_from_one_node_dock_in_the_parents_order_with_shared_layers() {
+fn edges_to_a_group_from_one_node_dock_in_the_parents_order_in_a_lane() {
     let n = Endpoint::Node(NodeId(1));
     let target = Endpoint::Group(GroupId(100));
     let options = LayoutOptions {
-        nested_groups: false,
+        lanes: true,
         ..LayoutOptions::default()
     };
     for long_first in [false, true] {
@@ -1515,7 +1553,7 @@ fn edges_to_a_group_from_one_node_dock_in_the_parents_order_with_shared_layers()
         .graph;
         let long = usize::from(!long_first);
         graph.semantic.edges[long].min_span = 4;
-        let graph = &graph;
+        let graph = &in_lane(&graph);
         let h = Hierarchy::build(graph, &options).unwrap();
         let (_, geometries, scene) = placed_and_routed(graph, &options);
         let mut portals: Vec<_> = (scene.portals.iter())
@@ -1568,7 +1606,7 @@ fn a_childs_entry_ties_break_by_the_outer_ends() {
         let i = i as u32;
         graph.add_edge(Edge::new(i, n(s), n(t)), EdgeMeasurement::new(i));
     }
-    let options = nested_options();
+    let options = LayoutOptions::default();
     let result = crate::layout(LayoutRequest::new(&graph, &options)).unwrap();
     crate::validate::scene(&graph, &options, &result.scene).unwrap();
     assert_eq!(result.metrics.crossings, 0);
@@ -1580,10 +1618,7 @@ fn a_childs_entry_ties_break_by_the_outer_ends() {
 #[test]
 fn a_replay_rebuilds_its_ports() {
     let graph = crossed_over_groups();
-    let options = LayoutOptions {
-        nested_groups: true,
-        ..LayoutOptions::default()
-    };
+    let options = LayoutOptions::default();
     let request = LayoutRequest::new(&graph, &options);
     let h = Hierarchy::build(&graph, &options).unwrap();
     let cx = Component {
@@ -1612,11 +1647,10 @@ fn a_replay_rebuilds_its_ports() {
     assert_eq!(replayed.geometries, first.geometries);
 }
 
-/// Lane mode ignores `nested_groups` (`LayoutOptions::nested`): a closed
-/// linked subgroup in a lane gets no ports in the lanes' ordering, and the
-/// layout is the same with and without the option.
+/// A linked subgroup in a lane is open (lane mode keeps shared layers,
+/// `LayoutOptions::nested`): the lanes' ordering gets no ports.
 #[test]
-fn lanes_lay_out_alike_with_nested_groups() {
+fn lanes_order_without_border_ports() {
     let n = |i| Endpoint::Node(NodeId(i));
     let graph = Small::new()
         .group(100, None, None)
@@ -1630,22 +1664,17 @@ fn lanes_lay_out_alike_with_nested_groups() {
         .edge(n(1), n(3), false)
         .edge(n(3), n(4), false)
         .graph;
-    let options = |nested_groups| LayoutOptions {
+    let options = LayoutOptions {
         lanes: true,
-        nested_groups,
         ..LayoutOptions::default()
     };
-    let (placed, _, _) = placed_and_routed(&graph, &options(true));
+    let (placed, _, _) = placed_and_routed(&graph, &options);
     for trace in placed.traces.values() {
         let links = &trace.graph.as_ref().unwrap().links;
         assert!(links.iter().all(|l| l.source_port.is_none() && l.target_port.is_none()));
     }
-    let scene = |o: &LayoutOptions| {
-        let result = crate::layout(LayoutRequest::new(&graph, o)).unwrap();
-        validate::scene(&graph, o, &result.scene).unwrap();
-        result.scene
-    };
-    assert_eq!(scene(&options(false)), scene(&options(true)));
+    let result = crate::layout(LayoutRequest::new(&graph, &options)).unwrap();
+    validate::scene(&graph, &options, &result.scene).unwrap();
 }
 
 /// A closed group's border counts only visible portals (`scope::finish`),
@@ -1682,10 +1711,7 @@ fn an_invisible_portal_takes_no_room_from_a_visible_one() {
         }
         g
     };
-    let options = LayoutOptions {
-        nested_groups: true,
-        ..LayoutOptions::default()
-    };
+    let options = LayoutOptions::default();
     // The visible portal's place in its group's box, and the box's size.
     let docked = |g: &MeasuredGraph, edges: usize| {
         let result = crate::layout(LayoutRequest::new(g, &options)).unwrap();
@@ -1723,10 +1749,7 @@ fn border_port_orders_replay_with_the_hierarchy_sweep() {
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/ports");
     let read = |ext: &str| std::fs::read_to_string(format!("{dir}/two-subgraphs.{ext}.json")).unwrap();
     let graph: MeasuredGraph = serde_json::from_str(&read("graph")).unwrap();
-    let options = LayoutOptions {
-        nested_groups: true,
-        ..serde_json::from_str(&read("options")).unwrap()
-    };
+    let options: LayoutOptions = serde_json::from_str(&read("options")).unwrap();
     let request = LayoutRequest::new(&graph, &options);
     let h = Hierarchy::build(&graph, &options).unwrap();
     let cx = Component {
@@ -1805,7 +1828,7 @@ fn port_edges(h: &Hierarchy, g: &ScopeGeometry, group: u32) -> Vec<EdgeId> {
 fn the_hierarchy_sweep_gives_a_child_its_parents_port_order() {
     for deep in [false, true] {
         let graph = inverted_ports(deep);
-        let options = nested_options();
+        let options = LayoutOptions::default();
         let request = LayoutRequest::new(&graph, &options);
         let h = Hierarchy::build(&graph, &options).unwrap();
         let cx = Component {
@@ -1875,7 +1898,7 @@ fn sibling_pair(turned: u32, labelled: bool) -> MeasuredGraph {
 
 /// `graph` placed with nested groups.
 fn placed_nested(graph: &MeasuredGraph) -> solve::Placed {
-    let options = nested_options();
+    let options = LayoutOptions::default();
     let request = LayoutRequest::new(graph, &options);
     let h = Hierarchy::build(graph, &options).unwrap();
     let cx = Component {
@@ -1907,7 +1930,7 @@ fn a_shortcut_to_a_shared_node_respects_later_lanes_from_the_same_group() {
     // reach that node through intermediate ranks.
     let links = [(0, 6), (0, 7), (1, 8), (5, 10), (6, 10), (7, 10), (9, 10), (2, 10), (3, 10), (4, 10)];
     let graph = linked_groups(&nodes, &links, &[]);
-    let scene = crate::layout(LayoutRequest::new(&graph, &nested_options())).unwrap();
+    let scene = crate::layout(LayoutRequest::new(&graph, &LayoutOptions::default())).unwrap();
     assert_eq!(scene.metrics.crossings, 0);
 }
 
@@ -1925,7 +1948,7 @@ fn a_return_to_the_same_node_preserves_lanes_inside_the_group_border() {
     graph.groups[1].padding = Insets::uniform(24.0);
     let options = LayoutOptions {
         direction: Direction::Right,
-        ..nested_options()
+        ..LayoutOptions::default()
     };
     let scene = crate::layout(LayoutRequest::new(&graph, &options)).unwrap();
     assert_eq!(scene.metrics.crossings, 0);
@@ -1939,7 +1962,7 @@ fn a_link_between_sibling_boxes_docks_beside_their_member_link_at_both_ends() {
     }
     let group = |id| Endpoint::Group(GroupId(id));
     graph.add_edge(Edge::new(1, group(20), group(10)), EdgeMeasurement::new(1));
-    let result = crate::layout(LayoutRequest::new(&graph, &nested_options())).unwrap();
+    let result = crate::layout(LayoutRequest::new(&graph, &LayoutOptions::default())).unwrap();
     assert_eq!(result.metrics.crossings, 0);
     for id in [10, 20] {
         let x = |edge| {
@@ -1962,7 +1985,7 @@ fn parallel_labels_follow_the_sibling_with_constrained_members() {
         let graph = sibling_pair(turned, true);
         let placed = placed_nested(&graph);
         assert_eq!(placed.order_crossings, 0, "fixed group {turned}");
-        let scene = crate::layout(LayoutRequest::new(&graph, &nested_options())).unwrap();
+        let scene = crate::layout(LayoutRequest::new(&graph, &LayoutOptions::default())).unwrap();
         assert_eq!(scene.metrics.crossings, 0);
     }
 }
@@ -1993,7 +2016,7 @@ fn nested_fan_labels_follow_their_targets_with_another_external_link() {
         node_spacing: 50.0,
         rank_spacing: 50.0,
         wrap_isolated: true,
-        ..nested_options()
+        ..LayoutOptions::default()
     };
     let result = crate::layout(LayoutRequest::new(&graph, &options)).unwrap();
     assert_eq!(result.metrics.crossings, 0);
@@ -2058,7 +2081,7 @@ fn crossed_siblings() -> MeasuredGraph {
 #[test]
 fn crossed_sibling_groups_cross_nowhere_inside() {
     let graph = crossed_siblings();
-    let options = nested_options();
+    let options = LayoutOptions::default();
     let request = LayoutRequest::new(&graph, &options);
     let h = Hierarchy::build(&graph, &options).unwrap();
     let cx = Component {
@@ -2087,7 +2110,7 @@ fn crossed_sibling_groups_cross_nowhere_inside() {
 #[test]
 fn a_childs_border_ports_follow_its_parents_order_of_their_outer_ends() {
     let graph = inverted_ports(true);
-    let options = nested_options();
+    let options = LayoutOptions::default();
     let request = LayoutRequest::new(&graph, &options);
     let h = Hierarchy::build(&graph, &options).unwrap();
     let cx = Component {
@@ -2165,7 +2188,7 @@ fn links_to_a_node_with_a_one_sided_margin_run_straight() {
 #[test]
 fn a_turned_portal_takes_its_hierarchy_out_of_the_sweep() {
     let graph = crossed_siblings();
-    let options = nested_options();
+    let options = LayoutOptions::default();
     let request = LayoutRequest::new(&graph, &options);
     let h = Hierarchy::build(&graph, &options).unwrap();
     let cx = Component {
@@ -2193,14 +2216,14 @@ fn a_turned_portal_takes_its_hierarchy_out_of_the_sweep() {
     assert_eq!(floor(&turned), crate::select::TrackFloor::Spanning);
 }
 
-/// With shared layers no hierarchy is swept: a scope orders itself when
-/// placed, against its closed children's placed ports, so a child group
-/// with a portal keeps the ordering option's spanning floor
+/// With shared layers (in a lane) no hierarchy is swept: a scope orders
+/// itself when placed, against its closed children's placed ports, so a
+/// child group with a portal keeps the ordering option's spanning floor
 /// (`ordering::reads_children`); an unlinked child without one does not.
 #[test]
 fn shared_layers_replay_only_beside_a_child_with_a_portal() {
     let options = LayoutOptions {
-        nested_groups: false,
+        lanes: true,
         ..LayoutOptions::default()
     };
     let reads = |linked: bool| {
@@ -2223,6 +2246,7 @@ fn shared_layers_replay_only_beside_a_child_with_a_portal() {
                 EdgeMeasurement::new(0),
             );
         }
+        let graph = in_lane(&graph);
         let h = Hierarchy::build(&graph, &options).unwrap();
         assert!(!h.is_open(GroupId(100)));
         let ported = h.portals.iter().any(|p| p.group == GroupId(100));
@@ -2238,7 +2262,7 @@ fn shared_layers_replay_only_beside_a_child_with_a_portal() {
 #[test]
 fn alike_options_sweep_the_hierarchy_once() {
     let graph = crossed_siblings();
-    let options = nested_options();
+    let options = LayoutOptions::default();
     let request = LayoutRequest::new(&graph, &options);
     let h = Hierarchy::build(&graph, &options).unwrap();
     let orders = crate::scope::Orders::default();
@@ -2287,7 +2311,7 @@ fn a_repair_round_reuses_the_hierarchies_it_did_not_touch() {
             EdgeMeasurement::new(i as u32),
         );
     }
-    let options = nested_options();
+    let options = LayoutOptions::default();
     let request = LayoutRequest::new(&graph, &options);
     let h = Hierarchy::build(&graph, &options).unwrap();
     let cx = Component {

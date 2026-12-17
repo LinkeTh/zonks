@@ -107,12 +107,10 @@ fn requested_sides_inside_groups() {
     edge(&mut g, 0, 0, 1, [Some(Side::Bottom), Some(Side::Top)]);
     edge(&mut g, 1, 1, 2, [Some(Side::Right), Some(Side::Left)]);
     edge(&mut g, 2, 2, 0, [Some(Side::Bottom), Some(Side::Bottom)]);
-    // Both modes: the linked group is open with shared layers.
-    for nested_groups in [false, true] {
-        let options = LayoutOptions {
-            nested_groups,
-            ..options.clone()
-        };
+    // Nested, and in a lane, where the linked group is open.
+    for lanes in [false, true] {
+        let g = if lanes { in_lane(&g) } else { g.clone() };
+        let options = LayoutOptions { lanes, ..options.clone() };
         check(&g, &options);
     }
 }
@@ -198,4 +196,18 @@ fn facing_stubs_of_different_connectors_part_across_a_node_gap() {
     let o: LayoutOptions = serde_json::from_str(include_str!("fixtures/sides/facing-stubs.options.json")).unwrap();
     let r = layout(LayoutRequest::new(&g, &o)).unwrap();
     validate::scene(&g, &o, &r.scene).unwrap();
+}
+
+/// `g` with its top-level nodes and groups in one lane, group 999 (lane mode
+/// keeps shared layers: linked groups are open).
+fn in_lane(g: &MeasuredGraph) -> MeasuredGraph {
+    let mut g = g.clone();
+    for n in g.semantic.nodes.iter_mut().filter(|n| n.parent.is_none()) {
+        n.parent = Some(GroupId(999));
+    }
+    for x in g.semantic.groups.iter_mut().filter(|x| x.parent.is_none()) {
+        x.parent = Some(GroupId(999));
+    }
+    g.add_group(Group::new(999), GroupMeasurement::new(999));
+    g
 }

@@ -28,7 +28,7 @@ pub(crate) const TRACK_SPACING: f64 = 0.5;
 
 /// What an order weighs, in crossings, that disjoint ranges force where they
 /// close a cycle, or, in the first orders, two verticals on one line at a
-/// carrier (`levels`).
+/// carrier or on lines closer than the routes' separation (`levels`).
 const FORCED: usize = 1000;
 
 /// Map physical points into (cross, along) coordinates of a flow direction.
@@ -111,7 +111,11 @@ type TrackOrders = BTreeSet<(usize, usize)>;
 /// Replan a band when a track passes to the wrong side of a fixed label
 /// between its two arms. The track and the labeled connector start and
 /// finish in the same cross-axis order. Passing to the other side at the
-/// carrier means the pair must cross twice to regain that order.
+/// carrier means the pair must cross twice to regain that order. The
+/// replan's exact orders win when they plan more pieces, crossing at most
+/// one more per extra piece: a labeled arm left to a general search may run
+/// along the stubs' line, through the stub of the track it must cross,
+/// where the later reroute of a pair crossed twice cannot part them.
 pub(crate) fn coordinate_labels<K: Copy + Ord>(
     direction: Direction,
     connectors: &[Connector<K>],
@@ -216,7 +220,14 @@ fn plan_preferring<K: Copy + Ord>(
         return best;
     }
     let exact = plan(Orders::Exact);
-    if improves(&exact, &best) { exact } else { best }
+    // Under label orders (`coordinate_labels`) the pieces the other plan
+    // leaves to the general router are mostly labeled arms whose peer track
+    // lies on the wrong side, each crossing it there at least once,
+    // uncounted here: the exact plan wins crossing at most one more per
+    // extra piece.
+    let extra = exact.len().saturating_sub(best.len());
+    let labeled = !track_orders.is_empty() && extra > 0 && crossings(&exact) <= crossings(&best) + extra;
+    if labeled || improves(&exact, &best) { exact } else { best }
 }
 
 /// How `levels` treats a piece's end at a carrier on another hyper's line
@@ -679,6 +690,18 @@ fn levels_with(
         })
     };
     let over = |top: &Hyper, bottom: &Hyper| shares_line(exact, top, bottom);
+    // Like `shares_line` with carriers, for lines closer than the routes'
+    // separation (`route::SEPARATION`) but not one: in the other order the
+    // two verticals would run a hair beside each other.
+    let apart = clearance * crate::route::SEPARATION;
+    let near_line = |top: &Hyper, bottom: &Hyper| {
+        bottom.ends.1.iter().any(|&(x, below)| {
+            top.ends.0.iter().any(|&(u, above)| {
+                let gap = (u - x).abs();
+                gap > EPSILON && gap < apart - EPSILON && below.unwrap_or(f64::INFINITY) > above.unwrap_or(f64::NEG_INFINITY) + EPSILON
+            })
+        })
+    };
     // Strictly inside a member's span between its upper and lower end.
     let within = |x: f64, (u, l): (f64, f64)| x > u.min(l) + EPSILON && x < u.max(l) - EPSILON;
     let mut arcs = Vec::new();
@@ -766,9 +789,12 @@ fn levels_with(
                     };
                     // Verticals on one line at a carrier: the first orders
                     // leave them soft, but a plan that runs them along each
-                    // other loses the hyper to the general router.
+                    // other loses the hyper to the general router. Verticals
+                    // on lines closer than the separation weigh alike: the
+                    // other order runs them a hair beside each other.
                     let forced = |top: &Hyper, bottom: &Hyper| {
-                        cost(top, bottom) + usize::from(orders == Orders::Weighed && shares_line(true, bottom, top)) * FORCED
+                        let beside = shares_line(true, bottom, top) || near_line(bottom, top);
+                        cost(top, bottom) + usize::from(orders == Orders::Weighed && beside) * FORCED
                     };
                     let (ab, ba) = (forced(ha, hb), forced(hb, ha));
                     let (source, target, weight) = if ab <= ba { (a, b, ba - ab) } else { (b, a, ab - ba) };

@@ -1,6 +1,8 @@
 //! The lines of a measured HTML label box, for drawing it as SVG text, and
 //! the lines of text a family sets in a fixed box.
-use super::html::{HtmlBlock, HtmlLayout, PaintedRun, TextStyle, WhiteSpace, html_blocks_box, line_box, positions, script_offset, style_font, wrap};
+use super::html::{
+    HtmlBlock, HtmlLayout, PaintedRun, TAB, Tabs, TextStyle, WhiteSpace, html_blocks_box, line_box, positions, script_offset, style_font, wrap,
+};
 use crate::output::svg_text::{Align, BlockFill, Paint, TextLabel, TextLine, TextRun};
 use crate::text::fonts::{Font, FontBook};
 use anyhow::{Result, ensure};
@@ -26,8 +28,7 @@ pub(crate) fn inline_html_lines(html: &str) -> Result<Vec<Vec<(String, TextStyle
                             continue;
                         }
                         "b" | "strong" => TextStyle {
-                            bold: true,
-                            heavy: style.bold,
+                            weight: crate::text::fonts::bolder(style.weight),
                             ..style
                         },
                         "i" | "em" => TextStyle { italic: true, ..style },
@@ -170,35 +171,66 @@ fn collapse(line: &[(String, TextStyle)]) -> Vec<(String, TextStyle)> {
 }
 
 /// One laid-out line at `baseline`: its runs, each placed (`x`, `width`)
-/// when a run has a background to fill or the line holds an image.
+/// when a run has a background to fill, or the line holds an image or a
+/// tab. A tab (kept by `white-space: break-spaces`) advances to its tab
+/// stop and is a run of its own, which the drawing skips (`svg_text`
+/// places the run after it).
 pub(super) fn text_line(book: &FontBook, fonts: &dyn Fn(TextStyle) -> Result<Font>, runs: &[PaintedRun], baseline: f64) -> Result<TextLine> {
     // One shaping pass over the line; each run's place is read off it.
     let borrowed: Vec<(&str, TextStyle)> = runs.iter().map(|(t, s, _)| (t.as_str(), *s)).collect();
-    let pos = positions(book, fonts, &borrowed)?;
+    let tabbed = runs.iter().any(|(t, _, _)| t.contains(TAB));
+    let mut pos = positions(book, fonts, &borrowed)?;
+    if tabbed {
+        pos = Tabs::new(book, fonts, &borrowed)?.stopped(&pos);
+    }
     let width = *pos.last().unwrap_or(&0.0);
-    let backgrounds = runs.iter().any(|(_, s, p)| p.background.is_some() || s.object.is_some());
+    let backgrounds = tabbed || runs.iter().any(|(_, s, p)| p.background.is_some() || s.object.is_some());
     let mut out = vec![];
     let mut at = 0;
     let regular = fonts(TextStyle::default())?;
     for (text, style, paint) in runs {
         let font = style_font(fonts, *style)?;
         let rise = script_offset(book, regular, style.script)?;
-        let end = at + text.chars().count();
-        let (x, w) = if backgrounds { (pos[at], pos[end] - pos[at]) } else { (0.0, 0.0) };
-        at = end;
-        out.push(TextRun {
-            text: text.clone(),
-            weight: font.weight,
-            italic: font.italic,
-            mono: style.mono,
-            paint: paint.clone(),
-            x,
-            width: w,
-            size: (!style.script.is_baseline()).then_some(font.size),
-            rise,
-        });
+        for piece in tab_pieces(text) {
+            let end = at + piece.chars().count();
+            let (x, w) = if backgrounds { (pos[at], pos[end] - pos[at]) } else { (0.0, 0.0) };
+            at = end;
+            out.push(TextRun {
+                text: piece.to_owned(),
+                weight: font.weight,
+                italic: font.italic,
+                mono: style.mono,
+                paint: paint.clone(),
+                x,
+                width: w,
+                size: (!style.script.is_baseline()).then_some(font.size),
+                rise,
+            });
+        }
     }
     Ok(TextLine { baseline, width, runs: out })
+}
+
+/// `text` split into its runs of tabs and the text between them (the
+/// whole text when it has no tab, even when empty).
+fn tab_pieces(text: &str) -> Vec<&str> {
+    if !text.contains(TAB) {
+        return vec![text];
+    }
+    let mut out = vec![];
+    let mut start = 0;
+    let mut tabs = false;
+    for (k, c) in text.char_indices() {
+        if (c == TAB) != tabs {
+            if k > start {
+                out.push(&text[start..k]);
+            }
+            start = k;
+            tabs = c == TAB;
+        }
+    }
+    out.push(&text[start..]);
+    out
 }
 
 /// The text of a measured HTML label box (`measured`, its `lines` and

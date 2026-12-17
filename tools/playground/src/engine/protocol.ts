@@ -31,6 +31,8 @@ export interface Version {
   zonks: string;
   mermaidSyntax: string;
   bundledFonts: boolean;
+  fallbackFonts: boolean;
+  /** The former name of `fallbackFonts`. */
   noto: boolean;
 }
 

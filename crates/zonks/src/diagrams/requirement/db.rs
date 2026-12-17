@@ -32,6 +32,8 @@ struct Item {
     fields: RequirementBox,
     css_styles: Vec<String>,
     classes: Vec<String>,
+    /// The parser input offset of its declaration (diagnostics).
+    at: usize,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -42,11 +44,15 @@ struct StyleClass {
 
 pub(crate) struct RequirementDb<'c> {
     config: Cow<'c, Value>,
+    /// The parser input offset of the statement being reduced.
+    pub(super) offset: usize,
     pub(super) latest_requirement: LatestRequirement,
     pub(super) latest_element: LatestElement,
     requirements: Vec<Item>,
     elements: Vec<Item>,
-    relations: Vec<(String, String, String)>,
+    /// Kind, source, destination and the parser input offset of the
+    /// statement.
+    relations: Vec<(String, String, String, usize)>,
     classes: Vec<(String, StyleClass)>,
     direction: String,
     pub(crate) acc_title: String,
@@ -58,6 +64,7 @@ impl<'c> RequirementDb<'c> {
     pub(crate) fn new(config: Cow<'c, Value>) -> Self {
         Self {
             config,
+            offset: 0,
             latest_requirement: LatestRequirement::default(),
             latest_element: LatestElement::default(),
             requirements: vec![],
@@ -111,6 +118,7 @@ impl<'c> RequirementDb<'c> {
                 },
                 css_styles: vec![],
                 classes: vec!["default".into()],
+                at: self.offset,
             });
         }
         self.latest_requirement = LatestRequirement::default();
@@ -127,13 +135,14 @@ impl<'c> RequirementDb<'c> {
                 },
                 css_styles: vec![],
                 classes: vec!["default".into()],
+                at: self.offset,
             });
         }
         self.latest_element = LatestElement::default();
     }
 
     pub(super) fn add_relationship(&mut self, kind: &str, src: &str, dst: &str) {
-        self.relations.push((kind.to_owned(), src.to_owned(), dst.to_owned()));
+        self.relations.push((kind.to_owned(), src.to_owned(), dst.to_owned(), self.offset));
     }
 
     /// The requirement, else the element, named `id`.
@@ -207,6 +216,24 @@ impl<'c> RequirementDb<'c> {
     }
 
     /// `getData()` (nodes and edges).
+    /// The parser input offset where the layout element `id` of `kind` is
+    /// declared: a requirement, an element or a relationship. Only failures
+    /// look it up, so the ids are matched here rather than recorded per
+    /// element.
+    pub(crate) fn declared_at(&self, kind: crate::diagnostics::Element, id: &str) -> Option<usize> {
+        use crate::diagnostics::Element;
+        match kind {
+            Element::Node => self.requirements.iter().chain(&self.elements).find(|i| i.name == id).map(|i| i.at),
+            Element::Subgraph => None,
+            Element::Edge => self
+                .relations
+                .iter()
+                .enumerate()
+                .find(|(counter, (_, src, dst, _))| relation_edge_id(src, dst, *counter) == id)
+                .map(|(_, r)| r.3),
+        }
+    }
+
     pub(crate) fn data(&self) -> LayoutData {
         let look = self.config.get("look").filter(|v| !v.is_null()).cloned();
         let mut nodes = vec![];
@@ -229,10 +256,10 @@ impl<'c> RequirementDb<'c> {
             .relations
             .iter()
             .enumerate()
-            .map(|(counter, (kind, src, dst))| {
+            .map(|(counter, (kind, src, dst, _))| {
                 let contains = kind == "contains";
                 LayoutEdge {
-                    id: format!("{src}-{dst}-{counter}"),
+                    id: relation_edge_id(src, dst, counter),
                     start: if exists(src) { src.clone() } else { String::new() },
                     end: if exists(dst) { dst.clone() } else { String::new() },
                     label: format!("&lt;&lt;{kind}&gt;&gt;"),
@@ -253,8 +280,14 @@ impl<'c> RequirementDb<'c> {
     }
 }
 
+/// The edge id of the `counter`th relationship (0-based).
+fn relation_edge_id(src: &str, dst: &str, counter: usize) -> String {
+    format!("{src}-{dst}-{counter}")
+}
+
 /// Preprocesses `source` and parses it into a requirement database;
 /// failures carry their source line and column.
+#[cfg(test)]
 pub(crate) fn parse_db_with<'c>(code: &crate::config::Preprocessed, cfg: &'c Value) -> anyhow::Result<RequirementDb<'c>> {
     let text = crate::config::render_text(&code.cleaned, cfg).map_err(anyhow::Error::msg)?;
     let input = crate::config::parser_input(text);
@@ -303,7 +336,7 @@ impl<'c> RequirementDb<'c> {
             "requirements": self.requirements.iter().map(item).collect::<Vec<_>>(),
             "elements": self.elements.iter().map(item).collect::<Vec<_>>(),
             "relationships": self.relations.iter()
-                .map(|(t, s, d)| json!({"type": t, "src": s, "dst": d})).collect::<Vec<_>>(),
+                .map(|(t, s, d, _)| json!({"type": t, "src": s, "dst": d})).collect::<Vec<_>>(),
             "classes": self.classes.iter()
                 .map(|(id, c)| json!({"id": id, "styles": c.styles, "textStyles": c.text_styles}))
                 .collect::<Vec<_>>(),

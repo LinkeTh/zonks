@@ -76,14 +76,40 @@ fn declaration_block(styles: &[String]) -> Result<String, String> {
 /// An inline `style` attribute as declarations (`property: value;`, the
 /// values as written): the bounded declaration subset of [`declaration_block`].
 pub(crate) fn serialize_inline_style(text: &str) -> Result<String, String> {
+    inline_style(text, |_, v| Ok(v))
+}
+
+/// [`serialize_inline_style`] as Chromium's CSSOM re-writes an inline style
+/// after `style.setProperty`: the colours of `fill`, `stroke`, `color` and
+/// `background-color` serialized ([`cssom::colour`]), other values as
+/// written. A colour form whose serialization is not ported (`oklch()`,
+/// `lab()`, `color()`, `color-mix()`, relative colours) is kept as
+/// written, with an `unsupported-style` warning.
+pub(crate) fn reserialize_inline_style(text: &str) -> Result<String, String> {
+    inline_style(text, |p, v| match p {
+        "fill" | "stroke" if v.eq_ignore_ascii_case("none") => Ok("none".into()),
+        "fill" | "stroke" | "color" | "background-color" => Ok(cssom::colour(&v).unwrap_or_else(|_| {
+            crate::engine::warn(
+                crate::engine::WarningKind::UnsupportedStyle,
+                format!("{p}: {v} is kept as written where Chromium re-serializes the colour"),
+            );
+            v
+        })),
+        _ => Ok(v),
+    })
+}
+
+/// The declarations of the inline style `text`, each value through `value`.
+fn inline_style(text: &str, value: impl Fn(&str, String) -> Result<String, String>) -> Result<String, String> {
     if text.contains(['{', '}', '"', '\'', '\\']) {
         return Err("unsupported characters in an inline style".into());
     }
-    Ok(declarations(text)?
-        .iter()
-        .map(|(p, v, i)| format!("{p}: {v}{};", if *i { " !important" } else { "" }))
-        .collect::<Vec<_>>()
-        .join(" "))
+    let mut out = vec![];
+    for (p, v, i) in declarations(text)? {
+        let v = value(&p, v)?;
+        out.push(format!("{p}: {v}{};", if i { " !important" } else { "" }));
+    }
+    Ok(out.join(" "))
 }
 
 /// The declarations of `block` a browser keeps: split at `;`, invalid ones
@@ -146,10 +172,7 @@ fn kept(property: &str, value: &str) -> Result<bool, String> {
         "stroke-width" | "rx" | "ry" => length(value, true),
         "font-size" => length(value, false),
         "font-family" => crate::text::fonts::parse_family_list(value).is_ok(),
-        "font-weight" => {
-            one_of(&["normal", "bold", "bolder", "lighter"])
-                || (lower.len() == 3 && lower.ends_with("00") && ('1'..='9').contains(&lower.chars().next().unwrap()))
-        }
+        "font-weight" => crate::text::fonts::css_font_weight(value, 400).is_some(),
         "font-style" => one_of(&["normal", "italic", "oblique"]),
         "stroke-dasharray" => dasharray(value),
         "border" => border(value),
@@ -229,6 +252,8 @@ pub(crate) fn color(value: &str) -> bool {
 pub(crate) fn css_color(value: &str) -> Option<String> {
     color(value).then(|| value.trim_ascii().to_owned())
 }
+
+mod cssom;
 
 #[cfg(test)]
 mod tests;

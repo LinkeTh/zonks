@@ -164,7 +164,7 @@ fn clock_width_and_background_validate_before_changing_session_state() {
     assert_eq!(engine.width, None);
 }
 
-/// The bundled defaults (Liberation Mono among them).
+/// The bundled defaults (Noto Sans Mono among them).
 fn session_fonts() -> crate::fonts::FontSet {
     crate::Options::default().fonts
 }
@@ -311,6 +311,42 @@ fn cached_renders_equal_fresh_ones() {
     }
 }
 
+/// Font embedding reads and fills the session's caches: embedded and plain
+/// renders interleaved in a long-lived session, under budgets that evict,
+/// equal fresh sessions' renders and spend the same units.
+#[test]
+fn embedded_renders_through_the_caches_equal_fresh_ones() {
+    let sources = [
+        "flowchart LR\nA[Start \u{2603}] --> B{Choice}\nB --> C[One]\n",
+        "%%{init: {\"fontFamily\": \"courier\"}}%%\nsequenceDiagram\nAlice->>Bob: Hi \u{f001}\n",
+        "pie title Pets\n\"Dogs\" : 3\n\"Cats\" : 2\n",
+    ];
+    let render = |session: &mut EngineSession, source: &str| {
+        let svg = session.render_svg(source, "a").map_err(|e| e.message);
+        (svg, session.last_render_work())
+    };
+    let fresh = |source: &str, embed: bool| {
+        let mut session = EngineSession::new(session_fonts());
+        session.set_embed_fonts(embed);
+        render(&mut session, source)
+    };
+    for budget in [crate::engine::DEFAULT_CACHE_BUDGET, 4096, 0] {
+        let mut shared = EngineSession::new(session_fonts());
+        shared.set_cache_budget(budget);
+        for round in 0..2 {
+            for (i, source) in sources.iter().enumerate() {
+                for embed in [(i + round) % 2 == 0, (i + round) % 2 == 1] {
+                    let expected = fresh(source, embed);
+                    assert!(expected.0.is_ok(), "{source}: {expected:?}");
+                    shared.set_embed_fonts(embed);
+                    assert_eq!(render(&mut shared, source), expected, "{budget} {embed} {source}");
+                    assert!(shared.cache_bytes() <= budget);
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn edited_plain_labels_match_fresh_sessions_and_their_work_limits() {
     use crate::engine::WorkBudget;
@@ -337,6 +373,33 @@ fn edited_plain_labels_match_fresh_sessions_and_their_work_limits() {
             assert_eq!(shared.render_svg(source, "labels").unwrap(), expected);
         }
     }
+}
+
+/// Embedding the fonts is not charged to the work budget (jdi #360): a
+/// render that fits its budget without them keeps them, and spends the same
+/// units.
+#[test]
+fn embedding_is_outside_the_work_budget() {
+    use crate::engine::WorkBudget;
+    let source = "flowchart LR\nA[Ünïcödé label] -->|edge| B[Completed]\n";
+    let mut plain = EngineSession::new(session_fonts());
+    plain.set_embed_fonts(false);
+    let bare = plain.render_svg(source, "budget").unwrap();
+    let units = plain.last_render_work();
+    for budget in [WorkBudget::Unlimited, WorkBudget::Units(units)] {
+        let mut session = EngineSession::new(session_fonts());
+        session.set_embed_fonts(true);
+        session.set_work_budget(budget);
+        let svg = session.render_svg(source, "budget").unwrap();
+        assert!(svg.contains("@font-face"), "{budget:?}");
+        assert_ne!(svg, bare);
+        assert!(session.warnings().is_empty(), "{budget:?}: {:?}", session.warnings());
+        assert_eq!(session.last_render_work(), units, "{budget:?}");
+    }
+    let mut session = EngineSession::new(session_fonts());
+    session.set_embed_fonts(true);
+    session.set_work_budget(WorkBudget::Units(units - 1));
+    assert!(session.render_svg(source, "budget").is_err());
 }
 
 /// A session keeps a few resolved configurations by the render's
@@ -399,17 +462,17 @@ fn kept_configurations_render_like_fresh_ones() {
 #[test]
 fn new_fonts_render_like_a_fresh_session() {
     let source = "flowchart LR\nA[Start] --> B{Choice}\n";
-    // Liberation Mono alone (the Noto fallbacks follow it in a `noto`
-    // build): its first face takes the face ids Liberation Sans has in the
+    // Noto Sans Mono alone (the Noto fallbacks follow it in a `fallback-fonts`
+    // build): its first face takes the face ids Noto Sans has in the
     // bundled set, so stale shaped runs would keep Sans widths.
-    let mono: Vec<Vec<u8>> = session_fonts().bytes().skip(8).take(4).map(<[u8]>::to_vec).collect();
-    assert_eq!(mono.len(), 4);
+    let mono: Vec<Vec<u8>> = session_fonts().bytes().skip(8).take(2).map(<[u8]>::to_vec).collect();
+    assert_eq!(mono.len(), 2);
     let fresh = |fonts: crate::fonts::FontSet, site: &serde_json::Value| {
         let mut session = EngineSession::new(fonts);
         session.initialize(Some(site));
         session.render_svg(source, "a").map_err(|e| e.message)
     };
-    let site = json!({"fontFamily": "Liberation Sans, Liberation Mono"});
+    let site = json!({"fontFamily": "Noto Sans, Noto Sans Mono"});
     let mut session = EngineSession::new(session_fonts());
     session.initialize(Some(&site));
     let before = session.render_svg(source, "a").map_err(|e| e.message);
@@ -615,7 +678,11 @@ fn native_palettes_reach_graphs_notes_charts_and_zenuml() {
         // ZenUML is styled as a sequence diagram.
         let sheet = |svg: &str| {
             let doc = roxmltree::Document::parse(svg).unwrap();
-            doc.descendants().find(|n| n.has_tag_name("style")).unwrap().text().unwrap().to_owned()
+            // The diagram's stylesheet, not the embedded faces'.
+            let style = doc
+                .descendants()
+                .find(|n| n.has_tag_name("style") && !n.text().unwrap().starts_with("@font-face"));
+            style.unwrap().text().unwrap().to_owned()
         };
         assert_eq!(sheet(&zen), sheet(&seq), "{theme}");
     }
@@ -761,6 +828,39 @@ fn renders_report_their_fallbacks_as_warnings() {
         ]
     );
 }
+
+#[test]
+fn force_legacy_mathml_warns_for_formulas_only() {
+    let messages = |engine: &EngineSession| engine.warnings().iter().map(ToString::to_string).collect::<Vec<_>>();
+    let math = "flowchart LR\n  A[\"$$x^2$$\"] --> B\n";
+    let mut engine = EngineSession::new(crate::fonts::default());
+    engine.initialize(None);
+    let mathml = engine.render_svg(math, "m").unwrap();
+    assert!(engine.warnings().is_empty());
+    engine.initialize(Some(&json!({"forceLegacyMathML": true})));
+    // The formula is drawn as without the setting.
+    assert_eq!(engine.render_svg(math, "m").unwrap(), mathml);
+    assert_eq!(
+        messages(&engine),
+        ["forceLegacyMathML: KaTeX's HTML output is not supported; formulas are drawn from MathML [unsupported-setting]"]
+    );
+    // A directive sets it too.
+    engine.initialize(None);
+    engine
+        .render_svg(&format!("%%{{init: {{\"forceLegacyMathML\": true}}}}%%\n{math}"), "m")
+        .unwrap();
+    assert_eq!(messages(&engine).len(), 1);
+    // Without a formula the setting changes nothing.
+    engine
+        .render_svg("%%{init: {\"forceLegacyMathML\": true}}%%\nflowchart LR\n  A --> B\n", "m")
+        .unwrap();
+    assert!(engine.warnings().is_empty());
+    // `legacyMathML` applies only in a host without MathML; zonks assumes one with it.
+    engine.initialize(Some(&json!({"legacyMathML": true})));
+    assert_eq!(engine.render_svg(math, "m").unwrap(), mathml);
+    assert!(engine.warnings().is_empty());
+}
+
 #[test]
 fn unmeasured_label_styles_and_markup_warn_once_per_property() {
     let mut engine = EngineSession::new(crate::fonts::default());
@@ -798,4 +898,26 @@ fn collapsed_white_space_warns_once_per_family() {
         messages(&engine),
         ["tree view text draws tabs and line breaks as spaces [collapsed-white-space]"]
     );
+}
+/// The session's site configuration (what `Options::config`, the CLI's
+/// `--config`/`--theme` and the WebAssembly options' `config` initialize)
+/// and the render's own configuration are the explicit settings a render
+/// sees, resolved as `render_diagram` resolves them.
+#[test]
+fn renders_see_the_sessions_explicit_settings() {
+    let options = crate::Options {
+        config: json!({"theme": "dark", "flowchart": {"wrappingWidth": 300}}),
+        ..Default::default()
+    };
+    let mut session = EngineSession::new(vec![]);
+    session.initialize(Some(&options.config));
+    let source = "%%{init: {\"kanban\": {\"sectionWidth\": 120}}}%%\nkanban\n  todo[Todo]\n";
+    let code = preprocess(source).unwrap();
+    let resolved = crate::config::Resolved::from_code(&session.config_state, source, code, Some(&session.caches)).unwrap();
+    let explicit = resolved.explicit();
+    assert_eq!(explicit.get("flowchart.wrappingWidth"), Some(&json!(300)));
+    assert_eq!(explicit.get("kanban.sectionWidth"), Some(&json!(120)));
+    assert_eq!(explicit.get("theme"), Some(&json!("dark")));
+    assert!(!explicit.contains("kanban.padding"));
+    assert!(!explicit.contains("themeVariables.background"));
 }

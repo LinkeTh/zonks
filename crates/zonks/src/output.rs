@@ -391,8 +391,20 @@ pub(crate) fn simple_start_tag(svg: &str, lt: usize, attributes: &mut Vec<Attrib
 /// A byte of an element or attribute name in the form
 /// [`simple_start_tag`] reads.
 fn simple_name_byte(c: u8) -> bool {
-    c.is_ascii() && !c.is_ascii_whitespace() && !matches!(c, b'\x0b' | b'>' | b'/' | b'"' | b'\'' | b'=')
+    SIMPLE_NAME_BYTES[usize::from(c)]
 }
+
+/// [`simple_name_byte`] by byte.
+const SIMPLE_NAME_BYTES: [bool; 256] = {
+    let mut table = [false; 256];
+    let mut b = 0;
+    while b < 256 {
+        let c = b as u8;
+        table[b] = c.is_ascii() && !c.is_ascii_whitespace() && !matches!(c, b'\x0b' | b'>' | b'/' | b'"' | b'\'' | b'=');
+        b += 1;
+    }
+    table
+};
 
 /// Whether `tag`, written as `<tag`, starts a tag [`simple_start_tag`]
 /// reads with this element name.
@@ -481,6 +493,10 @@ pub(crate) fn tag_attribute_names(
     declarations.clear();
     declarations.resize(attributes.len(), false);
     for (k, a) in attributes.iter().enumerate() {
+        // Most names are no declaration: told from their bytes.
+        if !tag.as_bytes()[a.name.0..a.name.1].starts_with(b"xmlns:") {
+            continue;
+        }
         let (name, value) = name_value(a);
         let Some(prefix) = name.strip_prefix("xmlns:") else {
             continue;
@@ -514,6 +530,15 @@ pub(crate) fn tag_attribute_names(
     // stack for the usual few attributes, a set beyond.
     let mut seen: [(&str, &str); 16] = [("", ""); 16];
     let mut seen_len = 0;
+    // A bit per fingerprint of the listed names: a name whose bit is clear
+    // is not in the list (equal names have equal fingerprints).
+    let fingerprint = |(namespace, local): (&str, &str)| -> u64 {
+        let l = local.as_bytes();
+        let first = l.first().map_or(0, |&b| usize::from(b));
+        let last = l.last().map_or(0, |&b| usize::from(b));
+        1 << ((l.len() * 7 + namespace.len() * 3 + first + last * 5) % 64)
+    };
+    let mut seen_bits = 0u64;
     let many = attributes.len() > 16;
     let mut seen_set: Option<std::collections::HashSet<(&str, &str)>> = many.then(std::collections::HashSet::new);
     let mut dropped = vec![];
@@ -537,12 +562,16 @@ pub(crate) fn tag_attribute_names(
         let new = expanded.is_some_and(|e| {
             if let Some(seen_set) = &mut seen_set {
                 seen_set.insert(e)
-            } else if seen[..seen_len].contains(&e) {
-                false
             } else {
-                seen[seen_len] = e;
-                seen_len += 1;
-                true
+                let bit = fingerprint(e);
+                if seen_bits & bit != 0 && seen[..seen_len].contains(&e) {
+                    false
+                } else {
+                    seen_bits |= bit;
+                    seen[seen_len] = e;
+                    seen_len += 1;
+                    true
+                }
             }
         });
         if !new {
@@ -637,13 +666,40 @@ fn nc_name(name: &str) -> bool {
     !name.contains(':') && xml_name(name)
 }
 
+/// [`NAME_BYTES`]: an ASCII `NameStartChar`.
+const NAME_START: u8 = 2;
+
+/// Per byte: [`NAME_START`], 1 for the other ASCII `NameChar`s, 0 else.
+const NAME_BYTES: [u8; 256] = {
+    let mut table = [0u8; 256];
+    let mut b = 0;
+    while b < 128 {
+        let c = b as u8;
+        table[b] = if c == b':' || c == b'_' || c.is_ascii_alphabetic() {
+            NAME_START
+        } else if c == b'-' || c == b'.' || c.is_ascii_digit() {
+            1
+        } else {
+            0
+        };
+        b += 1;
+    }
+    table
+};
+
 /// The XML 1.0 (fifth edition) `Name` production.
 fn xml_name(name: &str) -> bool {
-    if name.is_ascii() {
-        // The production's ASCII part.
-        let start = |b: u8| b == b':' || b == b'_' || b.is_ascii_alphabetic();
-        let bytes = name.as_bytes();
-        return bytes.first().is_some_and(|&b| start(b)) && bytes[1..].iter().all(|&b| start(b) || b == b'-' || b == b'.' || b.is_ascii_digit());
+    // The production's ASCII part, in one pass over the bytes; a name with
+    // other characters takes the whole production.
+    let bytes = name.as_bytes();
+    let mut ascii = true;
+    let valid = bytes.first().is_some_and(|&b| NAME_BYTES[usize::from(b)] == NAME_START)
+        && bytes[1..].iter().all(|&b| {
+            ascii &= b.is_ascii();
+            NAME_BYTES[usize::from(b)] != 0
+        });
+    if ascii && (valid || bytes.first().is_none_or(u8::is_ascii)) {
+        return valid;
     }
     let start = |c: char| {
         matches!(c, ':' | 'A'..='Z' | '_' | 'a'..='z' | '\u{c0}'..='\u{d6}' | '\u{d8}'..='\u{f6}'
@@ -666,11 +722,12 @@ fn xml_name(name: &str) -> bool {
 /// `&#13;`), as `XMLSerializer` writes them and XML parsers keep them (a
 /// literal one normalizes to a space). Text, comments and CDATA sections
 /// are copied unchanged. The tree's serializer writes its own attributes so
-/// ([`dom::Dom::document`]); this is for markup it cannot see into (its
-/// verbatim fragments) and the renderers that write their document as
-/// text.
+/// ([`dom::Dom::document`]); this is for the markup it cannot see into,
+/// its verbatim fragments.
 pub(crate) fn attribute_whitespace(s: &str) -> std::borrow::Cow<'_, str> {
-    if !s.contains(['\t', '\n', '\r']) {
+    // The test over bytes: verbatim markup is long (icon bodies, data URIs).
+    let white = |b: u8| matches!(b, b'\t' | b'\n' | b'\r');
+    if scan::find(s.as_bytes(), 0, |w| scan::has_below(w, b'\r' + 1), white).is_none() {
         return std::borrow::Cow::Borrowed(s);
     }
     let mut out = String::with_capacity(s.len());

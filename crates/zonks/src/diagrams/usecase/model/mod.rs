@@ -94,6 +94,8 @@ pub(crate) struct Relationship {
     pub(crate) styles: Vec<String>,
     pub(crate) animate: bool,
     pub(crate) animation: Option<String>,
+    /// The parser input offset of the relationship (diagnostics).
+    pub(crate) at: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -101,6 +103,8 @@ pub(crate) struct Note {
     pub(crate) id: String,
     pub(crate) target: String,
     pub(crate) label: Label,
+    /// The parser input offset of the note's target (diagnostics).
+    pub(crate) at: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -124,6 +128,32 @@ pub(crate) struct Model {
     pub(crate) direction: String,
     pub(crate) acc_title: String,
     pub(crate) acc_description: String,
+    /// The first parser input offset of each actor, use case, boundary and
+    /// JSON node id (diagnostics).
+    pub(crate) declared: Vec<(String, usize)>,
+}
+
+impl Model {
+    /// The parser input offset where the layout element `id` of `kind` is
+    /// declared: an element or boundary where its id first appears, a note
+    /// at its target, a relationship or note edge at its statement.
+    pub(crate) fn declared_at(&self, kind: crate::diagnostics::Element, id: &str) -> Option<usize> {
+        use crate::diagnostics::Element;
+        match kind {
+            Element::Node | Element::Subgraph => self
+                .declared
+                .iter()
+                .find(|(k, _)| k == id)
+                .map(|(_, at)| *at)
+                .or_else(|| self.notes.get(id).map(|n| n.at)),
+            Element::Edge => self
+                .relationships
+                .iter()
+                .find(|r| r.id == id)
+                .map(|r| r.at)
+                .or_else(|| self.notes.get(id.strip_suffix("-edge")?).map(|n| n.at)),
+        }
+    }
 }
 
 /// A builder element state.

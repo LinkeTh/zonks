@@ -16,14 +16,12 @@ function fontDir(pkg: string, font: string): string {
 function fontLicenseFiles(font: string): string[] {
   if (font === 'dm-sans-latin-wght-normal.woff2') return ['DM-Sans-OFL.txt'];
   if (font === 'spectral-latin-500-italic.woff2') return ['Spectral-OFL.txt'];
-  // Liberation 2.1.5 (SIL OFL 1.1); the Regular Serif is the sequence
-  // diagrams' build, which keeps its package COPYRIGHT and GPL-2 notices.
-  if (/^Liberation(Sans|Serif|Mono)(-(Bold|Italic|BoldItalic))?\.ttf$/.test(font)) {
-    return font === 'LiberationSerif.ttf' ? ['LICENSE', 'LiberationSerif-Regular.COPYRIGHT', 'GPL-2'] : ['LICENSE'];
-  }
   // Noto (SIL OFL 1.1): one `OFL-<family>.txt` per family; the CJK faces of
-  // every region share one.
-  const noto = /^(Noto[A-Za-z0-9]+)-[A-Za-z]+\.(ttf|otf)$/.exec(font);
+  // every region share one. Subset files carry a suffix
+  // (`NotoSansCJKsc-Regular-subset.otf`). Noto Sans Devanagari is Noto
+  // Sans' Devanagari, renamed: Noto Sans' license.
+  if (font === 'NotoSansDevanagari-Regular.ttf') return ['OFL-NotoSans.txt'];
+  const noto = /^(Noto[A-Za-z0-9]+)-[A-Za-z]+(-[A-Za-z]+)?\.(ttf|otf)$/.exec(font);
   if (noto) return [`OFL-${noto[1].replace(/CJK(sc|tc|jp|kr|hk)$/, 'CJK')}.txt`];
   throw new Error(`font ${font}: no license rule (vite.config.ts fontLicenseFiles)`);
 }

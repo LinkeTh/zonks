@@ -370,7 +370,10 @@ pub(crate) fn assign_portals(attach: &Attach<'_>, placement: &mut Placement, ali
             // of its other portal where that one is placed already and the
             // line keeps the side's order and spacing: placement aligned
             // the two boxes by predicted slots, which their places rarely
-            // match, and the connector would jog.
+            // match, and the connector would jog. The line may lie as near
+            // a corner as docking puts a free peer (`ALIGNED`,
+            // `nearest_border_places`), as the other portal may: on a short
+            // side `spacing` reaches further in than that.
             let spacing = separation + marker_width / virtual_length;
             for slot in 0..peers.len() {
                 let p = peers[slot];
@@ -410,8 +413,12 @@ pub(crate) fn assign_portals(attach: &Attach<'_>, placement: &mut Placement, ali
                     continue;
                 }
                 let f = to_virtual(real);
-                let low = if slot == 0 { spacing } else { fractions[slot - 1] + spacing };
-                let high = fractions.get(slot + 1).map_or(1.0 - spacing, |&next| next - spacing);
+                let low = if slot == 0 {
+                    spacing.min(ALIGNED.0)
+                } else {
+                    fractions[slot - 1] + spacing
+                };
+                let high = fractions.get(slot + 1).map_or((1.0 - spacing).max(ALIGNED.1), |&next| next - spacing);
                 if (low - EPSILON..=high + EPSILON).contains(&f) && (to_real(f) - real).abs() <= EPSILON {
                     fractions[slot] = f;
                 }

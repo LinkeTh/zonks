@@ -354,6 +354,10 @@ fn starts_word(text: &str, prefix: &str) -> bool {
 
 /// `stripAnyComments`: `text.replace(/\s*%%.*\n/gm, '\n')`.
 fn strip_any_comments(text: &str) -> String {
+    // A text without `%%` has no line to change.
+    if !text.contains("%%") {
+        return text.to_owned();
+    }
     let mut out = String::with_capacity(text.len());
     for line in text.split_inclusive('\n') {
         match line.find("%%") {
@@ -576,13 +580,16 @@ pub(crate) fn max_text_size(config: &Value) -> Result<f64, String> {
 
 /// The text `Diagram.fromText` hands to the parser: `encodeEntities(source) + '\n'`.
 pub(crate) fn parser_input(source: &str) -> String {
-    let mut text = source.to_owned();
+    let mut text = std::borrow::Cow::Borrowed(source);
     for keyword in ["style", "classDef"] {
-        text = drop_declaration_semicolons(&text, keyword);
+        // A text without the keyword has no line to change.
+        if text.contains(keyword) {
+            text = std::borrow::Cow::Owned(drop_declaration_semicolons(&text, keyword));
+        }
     }
     // /#\w+;/g -> `ﬂ°°digits¶ß` or `ﬂ°name¶ß`.
     let mut out = String::with_capacity(text.len() + 1);
-    let mut rest = text.as_str();
+    let mut rest = &*text;
     while let Some(hash) = rest.find('#') {
         out.push_str(&rest[..hash]);
         let after = &rest[hash + 1..];
@@ -619,10 +626,13 @@ fn drop_declaration_semicolons(text: &str, keyword: &str) -> String {
             .find(['\n', '\r', '\u{2028}', '\u{2029}'])
             .map_or(rest.len(), |i| i + rest[i..].chars().next().unwrap().len_utf8());
         let line = &rest[..end];
-        out.push_str(&match declaration_semicolon(line, keyword) {
-            Some(semi) => format!("{}{}", &line[..semi], &line[semi + 1..]),
-            None => line.to_owned(),
-        });
+        match declaration_semicolon(line, keyword) {
+            Some(semi) => {
+                out.push_str(&line[..semi]);
+                out.push_str(&line[semi + 1..]);
+            }
+            None => out.push_str(line),
+        }
         rest = &rest[end..];
     }
     out

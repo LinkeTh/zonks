@@ -70,8 +70,8 @@ impl Measure<'_> {
     /// `addText(group, item, yOffset, styles)`.
     fn class_text(&self, text: &str, y_offset: f64, styles: &[&str]) -> Result<Text> {
         let base = TextStyle {
-            bold: styles.contains(&"font-weight: bolder"),
-            heavy: false,
+            // `bolder` of the normal weight.
+            weight: if styles.contains(&"font-weight: bolder") { 700 } else { 400 },
             italic: styles.contains(&"font-style:italic;"),
             ..TextStyle::default()
         };

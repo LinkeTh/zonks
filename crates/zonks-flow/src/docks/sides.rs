@@ -232,7 +232,11 @@ impl Diagonals {
 /// neighbours' spacing (what the allocation gave, or full marker room) and
 /// the side's usable part (`usable`). Item ends facing placed portals (a
 /// portal is shared with the adjacent scope and stays) take the portals'
-/// coordinates on the same terms. Sides with shared ports are left alone.
+/// coordinates on the same terms. Where the side does not take a whole
+/// bundle or every portal (one lies beyond its usable part, or would crowd
+/// a neighbour), each end a short step (under a clearance) off its line
+/// still moves alone on those terms: the connector would take a small Z
+/// step. Sides with shared ports are left alone.
 pub(super) fn align_facing(h: &Hierarchy, scene: &SceneIndex, facts: &EdgeFacts<'_>, sides: &mut [SidePorts], clearance: f64) {
     // Each side's ends by connector end: their order never changes here
     // (only fractions do).
@@ -341,9 +345,9 @@ pub(super) fn align_facing(h: &Hierarchy, scene: &SceneIndex, facts: &EdgeFacts<
         if sides[j].ends.len() < sides[i].ends.len() {
             tries.swap(0, 1);
         }
-        for (k, first, target) in tries {
-            // The moved ends with their proposed fractions (`fits` on the
-            // whole side, without rebuilding it for every bundle).
+        // The moved ends with their proposed fractions (`fits` on the
+        // whole side, without rebuilding it for every bundle).
+        let proposals = tries.map(|(k, first, target)| {
             let moved: Vec<(usize, f64)> = members
                 .iter()
                 .zip(&target)
@@ -352,18 +356,22 @@ pub(super) fn align_facing(h: &Hierarchy, scene: &SceneIndex, facts: &EdgeFacts<
                     (slot, fraction_of(scene.items[&sides[k].item].outline, across_x, at))
                 })
                 .collect();
-            let fits = {
-                let cross = cross_of(scene, &sides[k], across_x);
-                states[k]
-                    .get_or_insert_with(|| FitState::new(&sides[k], facts, clearance, &cross))
-                    .fits(&moved, clearance, &cross)
-            };
-            if fits {
-                for &(slot, f) in &moved {
-                    sides[k].ends[slot].2 = f;
+            (k, moved)
+        });
+        if proposals
+            .iter()
+            .any(|(k, moved)| follow(scene, facts, sides, &mut states, *k, moved, clearance))
+            || members.len() == 1
+        {
+            continue;
+        }
+        // Where neither side takes the whole bundle, each connector a short
+        // step off straight still straightens alone.
+        for m in 0..members.len() {
+            for (k, moved) in &proposals {
+                if short_step(scene, sides, *k, moved[m], clearance) && follow(scene, facts, sides, &mut states, *k, &moved[m..=m], clearance) {
+                    break;
                 }
-                states[k] = None;
-                break;
             }
         }
     }
@@ -376,21 +384,56 @@ pub(super) fn align_facing(h: &Hierarchy, scene: &SceneIndex, facts: &EdgeFacts<
         let across_x = matches!(sides[i].side, Side::Top | Side::Bottom);
         let o = scene.items[&sides[i].item].outline;
         let moved: Vec<(usize, f64)> = members.iter().map(|&(p, at)| (p, fraction_of(o, across_x, at))).collect();
-        let fits = {
+        let aligned = {
             let cross = cross_of(scene, &sides[i], across_x);
-            let aligned = members.iter().all(|&(p, at)| (cross(sides[i].ends[p].2) - at).abs() <= EPSILON);
-            !aligned
-                && states[i]
-                    .get_or_insert_with(|| FitState::new(&sides[i], facts, clearance, &cross))
-                    .fits(&moved, clearance, &cross)
+            members.iter().all(|&(p, at)| (cross(sides[i].ends[p].2) - at).abs() <= EPSILON)
         };
-        if fits {
-            for &(slot, f) in &moved {
-                sides[i].ends[slot].2 = f;
+        // Where the side does not take them all, each end a short step off
+        // its portal's line still straightens alone.
+        if !aligned && !follow(scene, facts, sides, &mut states, i, &moved, clearance) && moved.len() > 1 {
+            for &end in &moved {
+                if short_step(scene, sides, i, end, clearance) {
+                    follow(scene, facts, sides, &mut states, i, &[end], clearance);
+                }
             }
-            states[i] = None;
         }
     }
+}
+
+/// Moves side `k`'s ends `moved` (slot, proposed fraction) where the side
+/// keeps its ports valid (`FitState::fits`); whether it did.
+fn follow(
+    scene: &SceneIndex,
+    facts: &EdgeFacts<'_>,
+    sides: &mut [SidePorts],
+    states: &mut [Option<FitState>],
+    k: usize,
+    moved: &[(usize, f64)],
+    clearance: f64,
+) -> bool {
+    let fits = {
+        let across_x = matches!(sides[k].side, Side::Top | Side::Bottom);
+        let cross = cross_of(scene, &sides[k], across_x);
+        states[k]
+            .get_or_insert_with(|| FitState::new(&sides[k], facts, clearance, &cross))
+            .fits(moved, clearance, &cross)
+    };
+    if fits {
+        for &(slot, f) in moved {
+            sides[k].ends[slot].2 = f;
+        }
+        states[k] = None;
+    }
+    fits
+}
+
+/// Whether moving side `k`'s end (slot, proposed fraction) is a short step:
+/// more than nothing, less than a clearance.
+fn short_step(scene: &SceneIndex, sides: &[SidePorts], k: usize, (slot, f): (usize, f64), clearance: f64) -> bool {
+    let across_x = matches!(sides[k].side, Side::Top | Side::Bottom);
+    let cross = cross_of(scene, &sides[k], across_x);
+    let step = (cross(f) - cross(sides[k].ends[slot].2)).abs();
+    step > EPSILON && step < clearance
 }
 
 /// [`fits`] for one side, prepared once for many proposals that each move a
@@ -505,12 +548,22 @@ impl FitState {
 /// (what neighbouring lines keep apart, `FitState::pair_fits`), but at
 /// least a clearance from the span's ends (a rounded or sketched outline
 /// leaves its box there), and never narrower than the side's ends already
-/// are (`range`).
+/// are (`range`); each bound gives way by `SLACK`.
 fn usable(range: (f64, f64), width: f64, clearance: f64, (start, end): (f64, f64), length: f64) -> (f64, f64) {
     let reach = ((width + clearance) / 2.0).max(clearance);
-    let margin = (end - start) * (reach / length.max(EPSILON)).min(0.15);
+    let length = length.max(EPSILON);
+    let margin = (end - start) * ((reach / length).min(0.15) - SLACK * clearance / length).max(0.0);
     (range.0.min(start + margin), range.1.max(end - margin))
 }
+
+/// How far, in clearances, an end may follow a facing line beyond the part
+/// of the side `usable` gives it (a pixel at the default clearance). A
+/// group side spaces its portals by its own rule (two clearances and the
+/// widest marker, within [0.15, 0.85] of the side) and a node side spreads
+/// its docks over its central part: a member's dock and the portal facing
+/// it often miss each other by a fraction of a pixel there, and the
+/// connector would take a sub-pixel Z step.
+const SLACK: f64 = 0.125;
 
 fn cross_of(scene: &SceneIndex, side: &SidePorts, across_x: bool) -> impl Fn(f64) -> f64 {
     let o = scene.items[&side.item].outline;

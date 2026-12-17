@@ -1,7 +1,12 @@
 //! Mermaid's radar diagram (`diagrams/radar`): the radar grammar into
-//! `radarDb` (`parser.rs`), drawn as `radar/renderer.ts` does (no text measurement).
+//! `radarDb` (`parser.rs`), drawn as `radar/renderer.ts` does. Unset
+//! margins grow with the measured axis labels, legend and title
+//! ([`crate::config::zonks_defaults::radar_margin`]).
+use crate::config::zonks_defaults::radar_margin;
 use crate::output::dom::{Dom, NodeId, num};
-use anyhow::{Result, ensure};
+use crate::svg::Bounds;
+use crate::text::fonts::FontBook;
+use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 use std::f64::consts::PI;
 
@@ -143,6 +148,40 @@ fn draw_graticule(dom: &mut Dom, g: NodeId, count: usize, radius: f64, o: &Optio
     }
 }
 
+/// An axis label's place: position, `text-anchor` and `dominant-baseline`.
+struct AxisLabel {
+    x: f64,
+    y: f64,
+    anchor: &'static str,
+    baseline: &'static str,
+}
+
+fn axis_label(i: usize, count: usize, radius: f64, c: &Config) -> AxisLabel {
+    let a = angle_of(i, count);
+    let (cos_a, sin_a) = (cos(a), sin(a));
+    let anchor = if cos_a > 0.01 {
+        "start"
+    } else if cos_a < -0.01 {
+        "end"
+    } else {
+        "middle"
+    };
+    let baseline = if sin_a > 0.01 {
+        "hanging"
+    } else if sin_a < -0.01 {
+        "auto"
+    } else {
+        "central"
+    };
+    let pad = 4.0;
+    AxisLabel {
+        x: radius * c.axis_label_factor * cos_a + pad * cos_a,
+        y: radius * c.axis_label_factor * sin_a + pad * sin_a,
+        anchor,
+        baseline,
+    }
+}
+
 fn draw_axes(dom: &mut Dom, g: NodeId, axes: &[Axis], radius: f64, c: &Config) {
     let count = axes.len();
     for (i, axis) in axes.iter().enumerate() {
@@ -154,27 +193,13 @@ fn draw_axes(dom: &mut Dom, g: NodeId, axes: &[Axis], radius: f64, c: &Config) {
         dom.attr_num(l, "x2", radius * c.axis_scale_factor * cos_a);
         dom.attr_num(l, "y2", radius * c.axis_scale_factor * sin_a);
         dom.attr(l, "class", "radarAxisLine");
-        let anchor = if cos_a > 0.01 {
-            "start"
-        } else if cos_a < -0.01 {
-            "end"
-        } else {
-            "middle"
-        };
-        let baseline = if sin_a > 0.01 {
-            "hanging"
-        } else if sin_a < -0.01 {
-            "auto"
-        } else {
-            "central"
-        };
-        let pad = 4.0;
+        let label = axis_label(i, count, radius, c);
         let t = dom.append(g, "text");
         dom.text(t, &axis.label);
-        dom.attr_num(t, "x", radius * c.axis_label_factor * cos_a + pad * cos_a);
-        dom.attr_num(t, "y", radius * c.axis_label_factor * sin_a + pad * sin_a);
-        dom.attr(t, "text-anchor", anchor);
-        dom.attr(t, "dominant-baseline", baseline);
+        dom.attr_num(t, "x", label.x);
+        dom.attr_num(t, "y", label.y);
+        dom.attr(t, "text-anchor", label.anchor);
+        dom.attr(t, "dominant-baseline", label.baseline);
         dom.attr(t, "class", "radarAxisLabel");
     }
 }
@@ -212,12 +237,20 @@ fn draw_curves(dom: &mut Dom, g: NodeId, count: usize, curves: &[Curve], min: f6
     }
 }
 
+/// The legend's origin: Mermaid's place from the configured margins (a
+/// grown margin does not move it).
+fn legend_origin(c: &Config) -> (f64, f64) {
+    (
+        ((c.width / 2.0 + c.margin_right) * 3.0) / 4.0,
+        (-(c.height / 2.0 + c.margin_top) * 3.0) / 4.0,
+    )
+}
+
 fn draw_legend(dom: &mut Dom, g: NodeId, curves: &[Curve], show: bool, c: &Config) {
     if !show {
         return;
     }
-    let x = ((c.width / 2.0 + c.margin_right) * 3.0) / 4.0;
-    let y = (-(c.height / 2.0 + c.margin_top) * 3.0) / 4.0;
+    let (x, y) = legend_origin(c);
     for (index, curve) in curves.iter().enumerate() {
         let item = dom.append(g, "g");
         dom.attr(item, "transform", format!("translate({}, {})", num(x), num(y + index as f64 * 20.0)));
@@ -233,18 +266,102 @@ fn draw_legend(dom: &mut Dom, g: NodeId, curves: &[Curve], show: bool, c: &Confi
     }
 }
 
-pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfig) -> Result<crate::output::Rendered> {
+/// The margins the frame uses: Mermaid's, or for each one the user did not
+/// set, grown to the measured text ([`radar_margin`]).
+struct Margins {
+    top: f64,
+    right: f64,
+    bottom: f64,
+    left: f64,
+}
+
+/// The box of everything drawn, in the chart group's coordinates (origin
+/// at the centre): graticule (its outermost ring lies beyond the radius
+/// for a fractional tick count), axes, axis labels, the `legend` (the
+/// curves, or none when it is hidden) and title, measured in `font`'s
+/// book and family.
+fn content_bounds(font: (&FontBook, &str), cfg: &Value, axes: &[Axis], legend: &[Curve], ticks: f64, title: &str, c: &Config) -> Result<Bounds> {
+    let (book, family) = font;
+    let radius = c.width.min(c.height) / 2.0;
+    let rings = if ticks > 0.0 { radius * ticks.ceil() / ticks } else { 0.0 };
+    let reach = (radius * c.axis_scale_factor.max(1.0)).max(rings);
+    let mut bounds = Bounds {
+        x: -reach,
+        y: -reach,
+        w: 2.0 * reach,
+        h: 2.0 * reach,
+    };
+    let radar = &cfg["themeVariables"]["radar"];
+    let size = |key: &str| crate::config::number_or(radar.get(key), 12.0);
+    let mut text = |text: &str, size: f64, x: f64, y: f64, anchor: &str, baseline: &str| -> Result<()> {
+        let font = book.font_or_standard(family, 400, false, size)?;
+        let shift = crate::text::measure::dominant_baseline_shift(book, font, baseline)?;
+        if let Some(edges) = crate::text::measure::svg_line_edges(book, font, text, shift)? {
+            bounds.union(edges.bounds(x, y, anchor));
+        }
+        Ok(())
+    };
+    for (i, axis) in axes.iter().enumerate() {
+        let label = axis_label(i, axes.len(), radius, c);
+        text(&axis.label, size("axisLabelFontSize"), label.x, label.y, label.anchor, label.baseline)?;
+    }
+    let (lx, ly) = legend_origin(c);
+    for (index, curve) in legend.iter().enumerate() {
+        let y = ly + index as f64 * 20.0;
+        text(&curve.label, size("legendFontSize"), lx + 16.0, y, "start", "hanging")?;
+    }
+    let title_size = crate::config::js::parse_font_size(&cfg["themeVariables"]["fontSize"]).unwrap_or(16.0);
+    text(title, title_size, 0.0, -c.height / 2.0 - c.margin_top, "middle", "hanging")?;
+    if !legend.is_empty() {
+        bounds.union(Bounds {
+            x: lx,
+            y: ly,
+            w: 12.0,
+            h: 12.0 + (legend.len() - 1) as f64 * 20.0,
+        });
+    }
+    Ok(bounds)
+}
+
+pub(crate) fn render(
+    source: &str,
+    id: &str,
+    config: &crate::config::RenderConfig,
+    fonts: &crate::fonts::RenderFonts,
+) -> Result<crate::output::Rendered> {
     let cfg = &config.resolved.config;
     let db = parser::parse_db_with(&*config.code_for(source)?, cfg)?;
     let (common, axes, curves) = (db.common, db.axes, db.curves);
     let options = options(&db.options);
     let c = Config::new(&cfg["radar"])?;
 
+    // Mermaid's margins where the user set them; else grown to the text.
+    let set = |key: &str| config.explicit().contains(&format!("radar.{key}"));
+    let margins = if ["marginTop", "marginRight", "marginBottom", "marginLeft"].iter().all(|k| set(k)) {
+        Margins {
+            top: c.margin_top,
+            right: c.margin_right,
+            bottom: c.margin_bottom,
+            left: c.margin_left,
+        }
+    } else {
+        let family = cfg["themeVariables"]["fontFamily"].as_str().context("themeVariables.fontFamily")?;
+        let legend = if options.show_legend { &curves[..] } else { &[] };
+        let b = content_bounds((fonts.book()?, family), cfg, &axes, legend, options.ticks, &common.title, &c)?;
+        let grown = |key: &str, mermaid: f64, needed: f64| if set(key) { mermaid } else { radar_margin(mermaid, needed) };
+        Margins {
+            top: grown("marginTop", c.margin_top, -b.y - c.height / 2.0),
+            right: grown("marginRight", c.margin_right, b.x + b.w - c.width / 2.0),
+            bottom: grown("marginBottom", c.margin_bottom, b.y + b.h - c.height / 2.0),
+            left: grown("marginLeft", c.margin_left, -b.x - c.width / 2.0),
+        }
+    };
+
     let mut dom = crate::diagrams::document::svg_root(id, &config.stylesheet(id)?)?;
     let root = Dom::ROOT;
     // `drawFrame`.
-    let total_width = c.width + c.margin_left + c.margin_right;
-    let total_height = c.height + c.margin_top + c.margin_bottom;
+    let total_width = c.width + margins.left + margins.right;
+    let total_height = c.height + margins.top + margins.bottom;
     crate::diagrams::document::configure_size(&mut dom, root, c.use_max_width, total_width, total_height);
     dom.attr(root, "viewBox", format!("0 0 {} {}", num(total_width), num(total_height)));
     dom.attr(root, "overflow", "visible");
@@ -252,11 +369,7 @@ pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfi
     dom.attr(
         g,
         "transform",
-        format!(
-            "translate({}, {})",
-            num(c.margin_left + c.width / 2.0),
-            num(c.margin_top + c.height / 2.0)
-        ),
+        format!("translate({}, {})", num(margins.left + c.width / 2.0), num(margins.top + c.height / 2.0)),
     );
     let min = options.min;
     let max = match options.max {

@@ -49,25 +49,16 @@ fn crossings(graph: &MeasuredGraph, options: &LayoutOptions) -> usize {
     result.metrics.crossings
 }
 
-fn nested(options: &LayoutOptions) -> LayoutOptions {
-    LayoutOptions {
-        nested_groups: true,
-        ..options.clone()
-    }
-}
-
-/// At most 4 crossings (`geometry::route_crossings`, the engine metric), in
-/// both modes (the composites are closed in both). 3 without the rule that
+/// At most 4 crossings (`geometry::route_crossings`, the engine metric).
+/// 3 without the rule that
 /// a label whose corridor cannot follow it stays in place
 /// (`attach::align_labels`). The rule
 /// saves crossings and route search on dense layouts; this layout pays one.
 #[test]
 fn state_composites_order_across_their_ports() {
     let (g, o) = fixture("state-composites");
-    for o in [o.clone(), nested(&o)] {
-        let crossings = crossings(&g, &o);
-        assert!(crossings <= 4, "{crossings} crossings");
-    }
+    let crossings = crossings(&g, &o);
+    assert!(crossings <= 4, "{crossings} crossings");
 }
 
 /// No candidate of the state test case fails with `blocked-terminal`: a
@@ -77,30 +68,13 @@ fn state_composites_order_across_their_ports() {
 #[cfg(feature = "attribution")]
 fn state_composites_drop_no_candidate_on_a_blocked_terminal() {
     let (g, o) = fixture("state-composites");
-    for o in [o.clone(), nested(&o)] {
-        let r = layout(LayoutRequest::new(&g, &o)).expect("a layout");
-        let blocked: Vec<_> = (r.attribution.iter())
-            .filter(|c| c.outcome == "blocked-terminal")
-            .map(|c| (c.trial, c.alignment, c.failure.clone()))
-            .collect();
-        assert!(!r.attribution.is_empty());
-        assert!(blocked.is_empty(), "{blocked:?}");
-    }
-}
-
-/// The composites are closed groups (endpoints, not linked) in both
-/// modes: the switch changes nothing.
-#[test]
-fn state_composites_lay_out_alike_in_both_modes() {
-    let (g, o) = fixture("state-composites");
-    let scene = |o: &LayoutOptions| layout(LayoutRequest::new(&g, o)).unwrap().scene;
-    assert_eq!(scene(&o), scene(&nested(&o)));
-}
-
-#[test]
-fn two_subgraphs_cross_nothing_with_shared_layers() {
-    let (g, o) = fixture("two-subgraphs");
-    assert_eq!(crossings(&g, &o), 0);
+    let r = layout(LayoutRequest::new(&g, &o)).expect("a layout");
+    let blocked: Vec<_> = (r.attribution.iter())
+        .filter(|c| c.outcome == "blocked-terminal")
+        .map(|c| (c.trial, c.alignment, c.failure.clone()))
+        .collect();
+    assert!(!r.attribution.is_empty());
+    assert!(blocked.is_empty(), "{blocked:?}");
 }
 
 /// Nested groups' target: no crossing (border ports and the hierarchy
@@ -108,20 +82,18 @@ fn two_subgraphs_cross_nothing_with_shared_layers() {
 #[test]
 fn two_subgraphs_cross_nothing_nested() {
     let (g, o) = fixture("two-subgraphs");
-    assert_eq!(crossings(&g, &nested(&o)), 0);
+    assert_eq!(crossings(&g, &o), 0);
 }
 
 /// Every closed group's portal docks on a side the portal rule gives
 /// (`spacing::portal_face`) and on the side its parent's port order filed
 /// it on (`ScopeGeometry::portal_sides`): `attach::assign_portals` asserts
-/// both in debug builds, so this lays out both fixtures in both modes.
+/// both in debug builds, so this lays out both fixtures.
 #[test]
 fn closed_portals_dock_where_their_parents_ordered_them() {
     for name in ["state-composites", "two-subgraphs"] {
         let (g, o) = fixture(name);
-        for o in [o.clone(), nested(&o)] {
-            crossings(&g, &o);
-        }
+        crossings(&g, &o);
     }
 }
 
@@ -227,7 +199,6 @@ fn bunched_border_ports_take_the_spread_their_gap_was_sized_for() {
     let options = LayoutOptions {
         node_spacing: 50.0,
         rank_spacing: 50.0,
-        nested_groups: true,
         ..Default::default()
     };
     let result = layout(LayoutRequest::new(&g, &options)).expect("a layout");
@@ -289,10 +260,7 @@ fn an_edge_to_a_titled_group_docks_on_its_centre() {
                 EdgeMeasurement::new(3),
             );
         }
-        let options = LayoutOptions {
-            nested_groups: true,
-            ..Default::default()
-        };
+        let options = LayoutOptions::default();
         let result = layout(LayoutRequest::new(&g, &options)).expect("a layout");
         validate::scene(&g, &options, &result.scene).unwrap();
         let group = result.scene.groups.iter().find(|g| g.id == GroupId(0)).unwrap();
@@ -338,7 +306,6 @@ fn a_group_endpoint_follows_the_outside_order_between_transit_ports() {
             graph.add_edge(Edge::new(id, source, node(target)), EdgeMeasurement::new(id));
         }
         let options = LayoutOptions {
-            nested_groups: true,
             direction,
             ..Default::default()
         };

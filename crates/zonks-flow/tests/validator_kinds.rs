@@ -71,12 +71,13 @@ fn dust_nodes() -> MeasuredGraph {
     g
 }
 
-/// The outcome, nested or with shared layers, at the spacing these limits
-/// were found at (the defaults before 2026-12-07; the tighter defaults
-/// place the crowded siblings apart).
-fn outcome(g: &MeasuredGraph, nested_groups: bool) -> String {
+/// The outcome, nested or [`in_lane`] (shared layers), at the spacing these
+/// limits were found at (the defaults before 2026-12-07; the tighter
+/// defaults place the crowded siblings apart).
+fn outcome(g: &MeasuredGraph, lanes: bool) -> String {
+    let g = &if lanes { in_lane(g) } else { g.clone() };
     let options = LayoutOptions {
-        nested_groups,
+        lanes,
         node_spacing: 32.0,
         rank_spacing: 48.0,
         component_spacing: 48.0,
@@ -113,7 +114,7 @@ fn kind(e: &LayoutError) -> &'static str {
     }
 }
 
-/// The scenes' first failures in both modes, as explicit geometry failures
+/// The scenes' first failures nested and in a lane, as explicit geometry failures
 /// (also in debug builds, without an engine invariant panic).
 #[test]
 fn valid_inputs_fail_as_input_limits() {
@@ -126,19 +127,33 @@ fn valid_inputs_fail_as_input_limits() {
         ),
         ("dust_nodes", dust_nodes(), "InvalidGeometry/docking", "InvalidGeometry/docking"),
     ] {
-        assert_eq!(outcome(&g, false), shared, "{name} shared");
-        assert_eq!(outcome(&g, true), nested, "{name} nested");
+        assert_eq!(outcome(&g, true), shared, "{name} in a lane");
+        assert_eq!(outcome(&g, false), nested, "{name} nested");
     }
 }
 
 /// The crowded siblings, once an input limit with shared layers, lay out
-/// in both modes (a 228 high loop label once also landed a transit portal
+/// nested and in a lane (a 228 high loop label once also landed a transit portal
 /// on a group end, `transit-endpoint`).
 #[test]
 fn crowded_siblings_lay_out() {
     for label in [200.0, 228.0] {
         let g = crowded_siblings_with(label, 0.0);
-        assert_eq!(outcome(&g, false), "ok", "{label} shared");
-        assert_eq!(outcome(&g, true), "ok", "{label} nested");
+        assert_eq!(outcome(&g, true), "ok", "{label} in a lane");
+        assert_eq!(outcome(&g, false), "ok", "{label} nested");
     }
+}
+
+/// `g` with its top-level nodes and groups in one lane, group 999 (lane mode
+/// keeps shared layers: linked groups are open).
+fn in_lane(g: &MeasuredGraph) -> MeasuredGraph {
+    let mut g = g.clone();
+    for n in g.semantic.nodes.iter_mut().filter(|n| n.parent.is_none()) {
+        n.parent = Some(GroupId(999));
+    }
+    for x in g.semantic.groups.iter_mut().filter(|x| x.parent.is_none()) {
+        x.parent = Some(GroupId(999));
+    }
+    g.add_group(Group::new(999), GroupMeasurement::new(999));
+    g
 }

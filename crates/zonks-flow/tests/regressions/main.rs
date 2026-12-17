@@ -27,40 +27,77 @@ fn graph(sizes: &[(f64, f64)], edges: &[(u32, u32)]) -> MeasuredGraph {
     g
 }
 
-thread_local! {
-    /// The subgraph mode [`in_modes`] sets for [`solve`] and [`lays_out`].
-    static MODE: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+/// Where [`solve`] and [`lays_out`] lay out a graph.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Mode {
+    /// As given, with nested groups (the default).
+    Nested,
+    /// [`in_lane`] in lane mode: groups linked to the outside are open and
+    /// share the lane's layers.
+    Lane,
 }
 
-/// Runs `f` once with shared layers and once nested: [`solve`] and
-/// [`lays_out`] lay out in that mode (`LayoutOptions::nested_groups`).
+thread_local! {
+    /// The mode [`in_modes`] sets for [`solve`] and [`lays_out`].
+    static MODE: std::cell::Cell<Mode> = const { std::cell::Cell::new(Mode::Nested) };
+}
+
+/// Runs `f` once nested and once in a lane: [`solve`] and [`lays_out`]
+/// lay out in that mode.
 fn in_modes(f: impl Fn()) {
-    for nested in [false, true] {
-        eprintln!("nested_groups: {nested}");
-        MODE.with(|m| m.set(Some(nested)));
+    for mode in [Mode::Nested, Mode::Lane] {
+        eprintln!("mode: {mode:?}");
+        MODE.with(|m| m.set(mode));
         f();
     }
-    MODE.with(|m| m.set(None));
+    MODE.with(|m| m.set(Mode::Nested));
 }
 
-/// `options` in the mode [`in_modes`] set.
-fn in_mode(options: &LayoutOptions) -> LayoutOptions {
-    let mut options = options.clone();
-    if let Some(nested) = MODE.with(std::cell::Cell::get) {
-        options.nested_groups = nested;
+/// The mode [`in_modes`] set ([`Mode::Nested`] outside it).
+fn mode() -> Mode {
+    MODE.with(std::cell::Cell::get)
+}
+
+/// `graph` and `options` in `mode`.
+fn in_mode(mode: Mode, graph: &MeasuredGraph, options: &LayoutOptions) -> (MeasuredGraph, LayoutOptions) {
+    match mode {
+        Mode::Nested => (graph.clone(), options.clone()),
+        Mode::Lane => (
+            in_lane(graph),
+            LayoutOptions {
+                lanes: true,
+                ..options.clone()
+            },
+        ),
     }
-    options
 }
 
-/// Lays out with the default options in `direction` (nested, unless
-/// [`in_modes`] says otherwise).
+/// The lane [`in_lane`] adds.
+const LANE: u32 = 999;
+
+/// `graph` with its top-level nodes and groups in one lane, appended last,
+/// so that its own groups are open where they are linked (lane mode keeps
+/// shared layers).
+fn in_lane(graph: &MeasuredGraph) -> MeasuredGraph {
+    let mut g = graph.clone();
+    for n in g.semantic.nodes.iter_mut().filter(|n| n.parent.is_none()) {
+        n.parent = Some(GroupId(LANE));
+    }
+    for x in g.semantic.groups.iter_mut().filter(|x| x.parent.is_none()) {
+        x.parent = Some(GroupId(LANE));
+    }
+    g.add_group(Group::new(LANE), GroupMeasurement::new(LANE));
+    g
+}
+
+/// Lays out with the default options in `direction`, in the [`mode`].
 fn solve(graph: &MeasuredGraph, direction: Direction) -> LayoutResult {
-    solve_with(graph, direction, MODE.with(std::cell::Cell::get).unwrap_or(true))
+    solve_in(mode(), graph, direction, &LayoutOptions::default())
 }
 
-/// [`solve`] with shared layers (`nested_groups` off): linked groups open.
-fn solve_shared(graph: &MeasuredGraph, direction: Direction) -> LayoutResult {
-    solve_with(graph, direction, false)
+/// [`solve`] [`in_lane`]: linked groups open.
+fn solve_lane(graph: &MeasuredGraph, direction: Direction) -> LayoutResult {
+    solve_in(Mode::Lane, graph, direction, &LayoutOptions::default())
 }
 
 /// The spacing before 2026-12-07 (rank spacing above a connector's stubs),
@@ -76,21 +113,13 @@ fn spaced() -> LayoutOptions {
 
 /// [`solve`] at [`spaced`].
 fn solve_spaced(graph: &MeasuredGraph, direction: Direction) -> LayoutResult {
-    solve_from(graph, direction, MODE.with(std::cell::Cell::get).unwrap_or(true), &spaced())
+    solve_in(mode(), graph, direction, &spaced())
 }
 
-fn solve_with(graph: &MeasuredGraph, direction: Direction, nested_groups: bool) -> LayoutResult {
-    solve_from(graph, direction, nested_groups, &LayoutOptions::default())
-}
-
-fn solve_from(graph: &MeasuredGraph, direction: Direction, nested_groups: bool, base: &LayoutOptions) -> LayoutResult {
-    let options = LayoutOptions {
-        direction,
-        nested_groups,
-        ..base.clone()
-    };
-    let result = layout(LayoutRequest::new(graph, &options)).unwrap_or_else(|e| panic!("{direction:?}: {e}"));
-    validate::scene(graph, &options, &result.scene).unwrap();
+fn solve_in(mode: Mode, graph: &MeasuredGraph, direction: Direction, base: &LayoutOptions) -> LayoutResult {
+    let (graph, options) = in_mode(mode, graph, &LayoutOptions { direction, ..base.clone() });
+    let result = layout(LayoutRequest::new(&graph, &options)).unwrap_or_else(|e| panic!("{direction:?}: {e}"));
+    validate::scene(&graph, &options, &result.scene).unwrap();
     result
 }
 
@@ -132,7 +161,7 @@ fn random_multigraph(seed: u64, spread: u64, labeled: bool) -> MeasuredGraph {
 
 /// Lay out with the default budget; the result must validate.
 fn lays_out(g: &MeasuredGraph, options: &LayoutOptions) -> LayoutResult {
-    let options = &in_mode(options);
+    let (g, options) = &in_mode(mode(), g, options);
     let r = layout(LayoutRequest::new(g, options)).unwrap_or_else(|e| panic!("{e}"));
     validate::scene(g, options, &r.scene).unwrap();
     r

@@ -268,6 +268,9 @@ struct Node {
     children: Vec<NodeId>,
     text: Option<Val>,
     parent: Option<NodeId>,
+    /// The attribute values are written as they are, also in a trimmed
+    /// document ([`Dom::keep_values`]).
+    as_written: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -307,6 +310,7 @@ impl Dom {
                 children: vec![],
                 text: None,
                 parent: None,
+                as_written: false,
             }],
             values: String::new(),
             attrs: Runs::default(),
@@ -347,6 +351,7 @@ impl Dom {
             children: vec![],
             text: None,
             parent: Some(parent),
+            as_written: false,
         });
         self.nodes.len() - 1
     }
@@ -444,6 +449,7 @@ impl Dom {
             });
             let text = n.text.map(|v| self.store(source.val(v)));
             let copy = &mut self.nodes[id];
+            copy.as_written = n.as_written;
             copy.attrs = attrs;
             copy.style = style;
             copy.text = text;
@@ -477,6 +483,18 @@ impl Dom {
         self.remove(node);
         self.nodes[node].parent = Some(parent);
         self.nodes[parent].children.push(node);
+    }
+
+    /// `node` and its descendants keep their attribute values as written
+    /// when the document is trimmed ([`Self::document`]): as
+    /// [`Self::markup`] writes them, for content Mermaid inserts as markup.
+    pub(crate) fn keep_values(&mut self, node: NodeId) {
+        let mut stack = vec![node];
+        while let Some(node) = stack.pop() {
+            let n = &mut self.nodes[node];
+            n.as_written = true;
+            stack.extend_from_slice(&n.children);
+        }
     }
 
     /// The elements below `node` in document order (verbatim markup is not
@@ -633,6 +651,7 @@ impl Dom {
             children: vec![],
             text: None,
             parent: Some(parent),
+            as_written: self.nodes[node].as_written,
         };
         self.nodes.push(copy);
         let id = self.nodes.len() - 1;
@@ -858,6 +877,7 @@ impl Dom {
             }
             Kind::Element(t) => t,
         };
+        let trim = trim && !n.as_written;
         let start = out.len();
         if check.is_some() && !crate::output::simple_tag_name(tag) {
             *check = None;
@@ -897,11 +917,7 @@ impl Dom {
         }
         for (k, v) in self.attrs.get(n.attrs) {
             let v = self.val(*v);
-            let v = if trim && k != "value" {
-                v.trim_matches(crate::parse::js_space)
-            } else {
-                v
-            };
+            let v = if trim && k != "value" { crate::parse::trim(v) } else { v };
             attribute(out, k, &|out| push_escaped(out, v, document));
         }
         // Chrome synchronizes the inline style into the `style` attribute
@@ -932,6 +948,7 @@ impl Dom {
     }
 
     /// [`Self::document`]'s markup, untrimmed, unchecked.
+    #[cfg(test)]
     pub(crate) fn markup(&self, node: NodeId) -> String {
         let mut out = String::new();
         self.write(node, &mut out, false, true, false);

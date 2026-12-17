@@ -87,7 +87,7 @@ fn answer(renderer: &mut Renderer, request: Request) -> Value {
         Request::Init { fallback_fonts } => {
             let mut fonts = zonks::fonts::default();
             if !fallback_fonts {
-                let count = fonts.bytes().len() - zonks::fonts::NOTO_FILES.len();
+                let count = fonts.bytes().len() - zonks::fonts::FALLBACK_FILES.len();
                 fonts = zonks::fonts::FontSet::new(
                     fonts.bytes().take(count).map(<[u8]>::to_vec).collect(),
                 );

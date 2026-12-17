@@ -4,6 +4,165 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-12-17
+
+### Added
+
+- Themes: `containerColors: true` colours containers with the native themes: subgraphs, swimlanes, collapsed
+  subgraphs, composite states, use-case system boundaries, composite blocks and agentflow groups each take the next
+  colour in rotation, as under Mermaid's `redux-color` (which still colours them on its own). Borders are the palette's
+  twelve series colours (those of its pie and XY charts), fills the same colour mixed into the canvas (12 % in light
+  variants, 22 % in dark ones); `themeVariables.containerBorderColors` and `containerFillColors` override them, also
+  with a Mermaid theme. Without such colours the setting warns (`unsupported-setting`); a value other than `true` or
+  `false` warns `invalid-setting`. The command line takes `--container-colors`, the playground and the desktop app a
+  "Container colours" setting. Off by default: no output changes.
+- WebAssembly: `loadFonts({ fallback, from })` in `@zonks/wasm` (web and Node entries) reads the packaged fonts in the
+  order `setFonts` takes them, the Noto fallbacks included unless `fallback: false`: from `fonts/` beside the module
+  by default, or from a directory URL (a path in Node) or a reader function. The package's web entry is now
+  `index.js` (the glue and `loadFonts`). The Node entry's `init()` and `createInstance()` pass the Noto fallbacks by
+  default (`fallbackFonts: false` leaves them out).
+- Fonts: embedded faces are subset to the characters the SVG draws with them (skera, the fontations subsetter; the
+  glyphs those characters reach through the default layout features stay), so an embedded face is a few KiB instead
+  of its whole file: over the playground samples an SVG grows by 8 KB (median) instead of 470 KB, a flowchart with
+  CJK, emoji and math labels is 42 KB instead of 4.1 MB, and embedding costs about 0.4 ms per render. Chromium draws
+  the subsets with the advances of the whole files. Tabs and line breaks keep the space they draw as. CSS in the
+  diagram that changes the drawn characters widens the subsets: `text-transform` and small caps keep the case
+  variants, `content` and `quotes` strings, emphasis marks and `text-overflow: ellipsis` their characters,
+  `font-variant`/`font-feature-settings` every layout feature. Where the characters cannot be
+  determined (`content: attr(…)`, a `var()` in these properties), and for faces that cannot be subset (OS/2 `fsType`
+  forbidding it, OpenType-SVG glyphs, bitmap glyphs only, AAT or Graphite layout, kerning from a `kern` table without a
+  GPOS `kern` feature, a subsetting error), the face is embedded whole with the new `whole-font` warning
+  (`WarningKind::WholeFont`).
+
+- Fonts: the `fallback-fonts` feature also bundles Noto Sans Hebrew and Noto Sans Coptic (`NotoSansHebrew-Regular.ttf`,
+  `NotoSansCoptic-Regular.ttf` in `fonts::NOTO_FILES`, after the symbol faces and before the CJK subset; 103 KiB
+  together, the feature 3.6 MiB), so Hebrew and the Coptic letters the Liberation set had draw again with it. The
+  `@zonks/wasm` package and the desktop fonts ship them with their OFL texts.
+- Architecture: an `align` statement that conflicts with the earlier ones, the groups or the edge sides is left out
+  with the new `conflicting-constraint` warning (`WarningKind::ConflictingConstraint`) at its source position instead
+  of failing the render. The statements are added in declaration order, each kept while the layout still has a
+  solution; diagrams whose alignments all hold render as before.
+
+### Changed
+
+- `zonks-katex` 0.3.1: code cleanups for Clippy 1.100, no change in behaviour.
+
+- Fonts: the cargo feature `noto` is renamed `fallback-fonts` and is on by default in `zonks` and `zonks-cli`, so the
+  library and the command line draw math, emoji, symbols, Devanagari, Hebrew, Coptic and the CJK subset without a
+  supplied font (3.6 MiB more; `--no-default-features --features png` builds the CLI without them). `noto` stays as an
+  alias of `fallback-fonts`; `fonts::FALLBACK_FILES` and `fonts::BUNDLES_FALLBACKS` replace the deprecated
+  `fonts::NOTO_FILES` and `fonts::BUNDLES_NOTO`; the WebAssembly `version()` reports `fallbackFonts` (and still
+  `noto`), and `cargo xtask wasm build --fallback-fonts` replaces `--noto`. `zonks-wasm` still bundles no fonts by
+  default.
+
+- Fonts (breaking): font embedding is on by default (`Options::embed_fonts`, `EngineSession::set_embed_fonts`, the
+  WebAssembly `embedFonts` option), so an SVG draws as laid out in viewers without the fonts. The command line
+  embeds in SVG output and takes `--no-embed-fonts` to leave the fonts out (`--embed-fonts` is still accepted); PNG
+  output never embeds them. An SVG whose fonts cannot be embedded (a CSS value or selector the embedding cannot
+  resolve, a font collection, a face whose licence forbids embedding, more than 32 MiB of font data) is returned
+  without them and the new `fonts-not-embedded` warning (`WarningKind::FontsNotEmbedded`) instead of failing the
+  render. Embedding is not charged to the work budget, so a render that fits its budget keeps its fonts and spends
+  the same units with or without them. The playground and desktop previews still register the fonts with the page
+  and embed nothing; their exports embed subsets.
+
+- Fonts: the bundled Noto faces keep only the layout features and language systems zonks's shaping can reach
+  (harfrust's default features, each script's default language system; no user features, buffer language or vertical
+  text), and Noto Sans Math drops its MATH table, which zonks never reads: 1.8 MiB less in all (the CJK subset 1.4
+  instead of 2.5 MiB). Every character and its shaping stay as they were, so renders do not change; embedded faces
+  (`embed_fonts`) are smaller by as much.
+- Fonts (breaking): the bundled default set (`bundled-fonts`) is Noto Sans and Noto Serif (regular, bold, italic,
+  bold italic) and Noto Sans Mono (regular, bold) instead of Liberation Sans, Serif and Mono, subset to Latin, Greek
+  and Cyrillic (`crates/zonks/assets/fonts/core`, 3.7 MiB). The generic families and `Arial`, `Helvetica`, `Times`,
+  `Times New Roman`, `Courier` and `Courier New` resolve to them, in any font set (a set without the Noto families
+  leaves them unresolved). Noto is not metric-compatible with Arial, Times or Courier: text measures wider than in a
+  browser with those fonts, so every diagram with text changes width. Italic monospace is synthesized (Noto
+  Sans Mono has no italic). The default set no longer covers Hebrew, the Coptic letters of the Greek block, the
+  private-use glyphs and a few symbols Liberation had (∏ ∑ ∫ ∟ ∕ ↨ ⌂, ☺ ☻ ☼, the planet and gender signs, the card
+  suits, the notes); the Noto fallbacks draw the symbols, Hebrew and Coptic. The `fallback-fonts` feature's `NotoSans-Regular.ttf` becomes
+  `NotoSansDevanagari-Regular.ttf` (`fonts::NOTO_FILES`), Noto Sans' Devanagari, which the default faces leave out,
+  under its own family name Noto Sans Devanagari (a fallback face, never a face of the Noto Sans family);
+  the feature is 3.6 MiB instead of 5.2 MiB. The `@zonks/wasm` package and the desktop fonts ship the Noto files and
+  their OFL texts, 18 font files as before.
+- Fonts: the bundled default faces (Noto Sans, Noto Serif, Noto Sans Mono) carry Arial's line metrics (ascent 0.905,
+  descent 0.212, line gap 0.033 em in hhea and OS/2 typo metrics, instead of upstream Noto's 1.069 + 0.293 em), the
+  line box Mermaid's spacing assumes: `line-height: normal` is 18 px at 16 px again, and sequence, timeline, C4,
+  railroad, zenuml and other line-height-driven diagrams have the heights they had with Liberation. Accented capitals
+  reach slightly above the ascent, as in Arial. The Noto fallbacks keep their metrics.
+- Fonts: a character a label's families lack is drawn with a dedicated fallback face before a face of another
+  default family (`sans-serif`, `serif`, `monospace`: Noto Sans, Noto Serif, Noto Sans Mono). With the `fallback-fonts`
+  feature, arrows and math symbols (`→`, `∈`, `∞`) in Noto Sans and Noto Serif labels and math text come from Noto
+  Sans Math (or Noto Sans Symbols 2) instead of Noto Sans Mono; without it Noto Sans Mono still draws them.
+  Caller-supplied sets follow the same rule by family name; in a set without these families supply order decides as
+  before.
+- Git graphs: a theme lacking `gradientStart`, `gradientStop` or `dropShadow` falls back to the default theme's value
+  instead of writing Mermaid's `undefined` into `stop-color` or the branch labels' `filter`; a missing `filterColor`
+  (which the default theme lacks too) leaves `flood-color` out, so the drop shadow is SVG's black. Built-in themes
+  render as before.
+- Errors name where the failing element is declared (line and column) in every graph family: requirement, use case,
+  mindmap, ER, state and agentflow diagrams now do as flowcharts and class nodes did, and class diagrams also for
+  relation edges, notes and namespaces. Rendered SVG output is unchanged.
+- Treemap: a leaf label or value whose inline style Mermaid re-writes (`style("font-size", …)` to a new size, or
+  hidden) carries its colours as Chromium's CSSOM serializes them: hex and `hsl()` colours become `rgb()`/`rgba()`,
+  colour keywords lower case (`fill: rgb(255, 255, 255);` instead of `fill: #ffffff;`). Colour forms whose serialization zonks
+  does not port (`oklch()`, `lab()`, `color()`, `color-mix()`, relative colours) stay as written with an
+  `unsupported-style` warning.
+- Venn: subset ids named like `Object.prototype` members (`constructor`, `toString`, …) render as in Mermaid 12.4.1
+  instead of failing: venn.js finds them through the prototype chain, so the layout counts them as positioned early and
+  inside every label area, their venn.js colour is dropped, and an unlabelled one fails as Mermaid does
+  (`label.split is not a function`). `__proto__` still fails, as it does in Mermaid.
+- Venn: `fill-opacity` and `stroke-width` style values follow Chromium's CSSOM for comments, escapes, the newer length
+  units (`lh`, `cap`, `svh`, `cqw`, …), `var()` (kept as written) and `calc()`, `min()`, `max()`, `clamp()` (simplified
+  as Chromium serializes them, e.g. `calc(1in + 1em)` → `calc(1em + 96px)`) instead of failing. Values Chromium keeps
+  unsimplified (`min(1px, 2em)`, typed division, `pi`), other functions and typed products still fail explicitly.
+- Wrapped HTML labels keep their white space, as Chromium does under Mermaid's `white-space: break-spaces`: runs of
+  spaces, leading and trailing spaces and tabs (advanced to their tab stops, eight spaces apart) are measured and drawn,
+  a line may break between spaces and after a space before punctuation such as `!` or `)`, and segment breaks force a
+  line break. Labels at their natural width still collapse white space. Graph layouts with wrapped labels that hold
+  such white space can change.
+
+### Removed
+
+- The Liberation fonts, among them the GNU GPL Liberation Serif 1.07.4 regular face of the default set: the bundled
+  fonts are all under the SIL Open Font License 1.1. Liberation is gone entirely: no family name resolves to it any
+  more, and the tests compare against Chromium measurements made with the bundled Noto faces.
+- `zonks_flow::LayoutOptions::nested_groups` and the shared-layer group layout it switched to outside lane mode:
+  nested groups have been the default since 0.1.0, and every layered layout outside lane mode now nests linked groups.
+  Lane mode keeps shared layers (lanes, and the groups in them linked to the outside, stay open). Rendered output is
+  unchanged. Code that names the field (struct literals, field access) no longer compiles; an options JSON that still
+  carries `nested_groups` deserializes, the key ignored. Also removed: the tooling switch
+  `zonks::inspect::with_shared_groups` (feature `inspect`).
+
+### Fixed
+
+- Themes: a `theme` that names no built-in theme (`zonks render -t nope`, `theme: nope` in front matter or a directive,
+  or in a diagram's section) now warns `invalid-setting` and names the theme the render uses instead; it was ignored
+  silently. As in Mermaid, an unknown name at initialization draws the `default` theme, one in front matter or a
+  directive the theme that applies without it. `theme: null` stays silent.
+- Looks: a `look` that names neither a zonks look nor one of Mermaid's (`classic`, `handDrawn`, `neo`, which are
+  skipped silently as before: the site look, else `default`) now warns `invalid-setting` and names the look drawn instead; it was ignored silently.
+- Labels: a node label `font-weight` of any whole number from 1 to 1000, `bolder` or `lighter` (not only `normal`,
+  `bold`, 400 and 700) is measured and drawn with the face CSS font matching picks (with the bundled Regular and Bold
+  faces: up to 500 the regular face, from 600 the bold one; a variable face at the weight itself) instead of warning
+  `unsupported-style` and laying the label out regular; the SVG keeps the value. `<b>` and `<strong>` in such a label
+  are `bolder` than it. Class definitions accept any such weight (they failed for values other than the multiples of
+  100), and so do requirement styles, use case `actorFontWeight`/`usecaseFontWeight` and treemap classes.
+- Fonts: of two supplied faces of one family, weight and style, CSS font matching takes the first supplied also when
+  the requested weight falls back to a lighter face (it took the last; an exact or heavier match took the first).
+- Layout: a subgraph is only as large across its flow as its members and the edges crossing its border need. Each
+  side reserved room for every crossing edge's arrowhead plus two spare slots, so a subgraph with several edges
+  leaving it, or with one node fanning out through its border, stood far taller or wider than its nodes (a box of
+  66 px nodes was 347 px tall, now under 180 px). Graph layouts with subgraphs can change.
+- Layout: edges between nested subgraphs run straight through their borders where they can. The places where an
+  edge crosses a subgraph's border follow those of the subgraph inside it, and sibling subgraphs are aligned on the
+  edges' real crossing places instead of even slots below the title. Edges through several nested boxes no longer
+  zigzag at each border, and links between two subgraphs no longer take a small Z step.
+- Layout: an edge end a fraction of a clearance off the node or border place facing it moves onto that line instead
+  of taking a small Z step, also where the other edges of its side do not fit.
+- Layout: two edges that leave a subgraph through its border and meet at one node outside it are ordered at the
+  border as they arrive there, so they no longer cross inside the subgraph and loop around their shared node.
+- Layout: in grid layouts (architecture diagrams, forced `grid` layouts), two labelled edges sharing their groups'
+  sides find a straight path instead of detouring around the drawing.
+
 ## [0.2.6] - 2026-12-14
 
 ### Added

@@ -1,5 +1,6 @@
 //! Agentflow diagrams on the shared renderer (`agentflow/renderer.ts`).
 use crate::config::RenderConfig;
+use crate::config::zonks_defaults::GRAPH_NODE_WRAP;
 use crate::diagrams::flowchart::db::agentflow::AgentflowDb;
 use crate::diagrams::graph::general::{self, Front, render_front};
 use anyhow::Result;
@@ -30,8 +31,9 @@ pub(crate) fn render(
     let input = crate::diagrams::flowchart::parser::Dialect::Agentflow.parser_input(text);
     let map = crate::diagnostics::SourceMap::with_cleaned(code, text, &input);
     let db = AgentflowDb::from_input(&input, code.title.as_deref(), std::borrow::Cow::Borrowed(cfg)).map_err(|e| crate::parse::located(e, &map))?;
-    let data = db.data().map_err(anyhow::Error::msg)?;
-    let site = |_: crate::diagnostics::Element, _: &str| None;
+    let mut data = db.data().map_err(anyhow::Error::msg)?;
+    crate::diagrams::graph::wrap::grow_node_labels(&mut data.nodes, config, "agentflow.wrappingWidth", GRAPH_NODE_WRAP);
+    let site = |kind: crate::diagnostics::Element, id: &str| map.site(*db.flow.declared.get(&(kind, id.to_owned()))?);
     render_front(
         Front {
             data,

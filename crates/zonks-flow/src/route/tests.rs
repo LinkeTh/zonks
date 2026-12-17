@@ -60,6 +60,46 @@ fn a_search_keeps_off_another_ends_stub() {
     assert!(along <= EPSILON, "{path:?}");
 }
 #[test]
+fn a_search_keeps_off_the_line_of_a_port_still_to_route() {
+    // A port docks at (300, 100) on the left of an item, its stub at
+    // (280, 100): its route leaves left along y = 100. Of the two L-shaped
+    // routes from (100, 103) to (200, 250), the one along y = 103 would run
+    // 3 apart beside that line; the search turns down first. Once a track
+    // covers the stub (its route is committed), the line is free again.
+    let item = Rect::new(300.0, 80.0, 60.0, 40.0);
+    let mut space = space(vec![item]);
+    let (dock, stub) = (Point::new(300.0, 100.0), Point::new(280.0, 100.0));
+    space.set_stubs(vec![(dock, stub)]);
+    let mut router = Router::new(WorkBudget::default(), 8.0);
+    let (start, end) = (Point::new(100.0, 103.0), Point::new(200.0, 250.0));
+    let beside = |path: &[Point]| -> f64 {
+        path.windows(2)
+            .filter(|w| (w[0].y - w[1].y).abs() < EPSILON && (w[0].y - 100.0).abs() < 8.0)
+            .map(|w| (w[0].x - w[1].x).abs())
+            .sum()
+    };
+    let path = router.search(&space, None, space.region, start, end, None, None).unwrap();
+    assert_eq!(path, vec![start, Point::new(100.0, 250.0), end]);
+    assert!(beside(&path) <= EPSILON, "{path:?}");
+    space.commit(&[dock, stub, Point::new(240.0, 100.0)]);
+    let path = router.search(&space, None, space.region, start, end, None, None).unwrap();
+    assert_eq!(path, vec![start, Point::new(200.0, 103.0), end], "the port's own route is committed");
+}
+#[test]
+fn a_port_line_ends_at_the_first_item() {
+    // The port's line from (280, 100) leftwards meets an item at x = 200:
+    // beyond it, along y = 103 from x = 40 to 100, no route of that port
+    // can run, and the search takes that L as it would without the port.
+    let item = Rect::new(300.0, 80.0, 60.0, 40.0);
+    let between = Rect::new(150.0, 80.0, 50.0, 40.0);
+    let mut space = space(vec![item, between]);
+    space.set_stubs(vec![(Point::new(300.0, 100.0), Point::new(280.0, 100.0))]);
+    let mut router = Router::new(WorkBudget::default(), 8.0);
+    let (start, end) = (Point::new(40.0, 103.0), Point::new(100.0, 250.0));
+    let path = router.search(&space, None, space.region, start, end, None, None).unwrap();
+    assert_eq!(path, vec![start, Point::new(100.0, 103.0), end]);
+}
+#[test]
 fn probes_share_a_tenth_of_the_budget() {
     let space = space(vec![Rect::new(150.0, -10.0, 20.0, 390.0)]);
     let mut router = Router::new(
@@ -645,4 +685,48 @@ fn a_greedy_search_without_reopening_expands_less() {
     let (open, closed) = (run(true), run(false));
     assert!(open.1 > 10_000, "a greedy search: {open:?}");
     assert!(closed.0 < open.0, "{closed:?} against {open:?}");
+}
+#[test]
+fn a_search_keeps_a_separation_beside_another_routes_track() {
+    // The two L-shaped routes from (60, 20) to (140, 380) are equally long
+    // and bend once. Another route's track 0.8 beside one of their
+    // verticals (from y = 50 to 350) decides the tie: the search takes the
+    // other L, whichever side the track is on. The searched edge's own
+    // track does not count.
+    let p = |x: f64, y: f64| Point::new(x, y);
+    let (start, end) = (p(60.0, 20.0), p(140.0, 380.0));
+    let (left, right) = (vec![start, p(60.0, 380.0), end], vec![start, p(140.0, 20.0), end]);
+    for (x, other) in [(60.8, &right), (139.2, &left)] {
+        let mut space = space(vec![]);
+        space.commit_owned(&[p(x, 50.0), p(x, 350.0)], Some(EdgeId(1)));
+        let mut router = Router::new(WorkBudget::default(), 8.0);
+        let path = router.search(&space, Some(EdgeId(2)), space.region, start, end, None, None).unwrap();
+        assert_eq!(&path, other, "track at x = {x}");
+    }
+}
+#[test]
+fn a_direct_route_keeps_a_separation_beside_another_routes_track() {
+    // Edge 1's track runs down x = 100. With a separation of 4, a run of
+    // edge 2 1 beside it crowds it; 4 beside it, edge 1's own run, a run of
+    // a trunk's owner, a track past the first `committed` and any run
+    // without a separation do not. The direct route refuses a crowding run.
+    let p = |x: f64, y: f64| Point::new(x, y);
+    let mut space = space(vec![]);
+    space.commit_owned(&[p(100.0, 50.0), p(100.0, 350.0)], Some(EdgeId(1)));
+    let n = space.committed_len();
+    let crowds = |space: &RoutingSpace, edge: u32, x: f64, committed: usize, trunks: &[(EdgeId, (Point, Point))]| {
+        space.crowds(Some(EdgeId(edge)), committed, p(x, 0.0), p(x, 400.0), trunks)
+    };
+    let mut router = Router::new(WorkBudget::default(), 8.0);
+    let (start, end) = (p(101.0, 0.0), p(101.0, 400.0));
+    assert!(!crowds(&space, 2, 101.0, n, &[]));
+    assert_eq!(router.direct(&space, Some(EdgeId(2)), start, end, None, None), Some(vec![start, end]));
+    space.separation = 4.0;
+    assert!(crowds(&space, 2, 101.0, n, &[]));
+    assert!(crowds(&space, 2, 97.0, n, &[]));
+    assert_eq!(router.direct(&space, Some(EdgeId(2)), start, end, None, None), None);
+    assert!(!crowds(&space, 2, 104.0, n, &[]));
+    assert!(!crowds(&space, 1, 101.0, n, &[]));
+    assert!(!crowds(&space, 2, 101.0, 0, &[]));
+    assert!(!crowds(&space, 2, 101.0, n, &[(EdgeId(1), (p(100.0, 50.0), p(100.0, 60.0)))]));
 }

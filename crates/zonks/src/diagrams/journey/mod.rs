@@ -6,7 +6,7 @@ mod parser;
 use crate::output::dom::{Dom, num};
 use crate::text::fonts::{Font, FontBook};
 use anyhow::{Context, Result, ensure};
-use draw::{Bounds, actor_legend, draw_tasks, init_graphics};
+use draw::{Bounds, actor_legend, content_height, content_width, draw_tasks, init_graphics};
 #[cfg(test)]
 use serde::Serialize;
 use serde_json::Value;
@@ -141,6 +141,10 @@ struct Conf {
     box_text_margin: f64,
     width: f64,
     height: f64,
+    /// The height of the section and task boxes: `height`, or the zonks
+    /// default grown to their text
+    /// ([`crate::config::zonks_defaults::journey_task_height`]).
+    box_height: f64,
     diagram_margin_x: f64,
     diagram_margin_y: f64,
     task_margin: f64,
@@ -210,11 +214,20 @@ pub(crate) fn render(
     bounds.insert(0.0, 0.0, left_margin, legend.len() as f64 * 50.0);
     // `drawTasks`.
     let tasks = db.tasks.clone();
+    if !config.explicit().contains("journey.width") {
+        d.conf.width = crate::config::zonks_defaults::journey_task_width(content_width(&d, &tasks)?);
+    }
+    if !config.explicit().contains("journey.height") {
+        d.conf.box_height = crate::config::zonks_defaults::journey_task_height(d.conf.height, content_height(&d, &tasks)?);
+    }
+    // What the boxes grew by moves each row below them by as much.
+    let grow = d.conf.box_height - d.conf.height;
     draw_tasks(&mut d, &tasks, &names, &colours, left_margin, id, &mut bounds)?;
     let (ch, mx, my) = (d.conf.height, d.conf.diagram_margin_x, d.conf.diagram_margin_y);
     // The axis arrow below (stroke width 4) at `height * 4`: Mermaid's
     // bounds miss it when there are no tasks.
-    bounds.insert(0.0, 0.0, left_margin, ch * 4.0 + 2.0);
+    let axis_y = ch * 4.0 + 2.0 * grow;
+    bounds.insert(0.0, 0.0, left_margin, axis_y + 2.0);
     let box_ = bounds.0.expect("bounds");
     // `.attr('fill', titleColor)`: `String(value)`, absent removes it.
     let title_color = match &jc["titleColor"] {
@@ -222,41 +235,58 @@ pub(crate) fn render(
         Value::Bool(b) => Some(b.to_string()),
         _ => Some(js_attr(jc, "titleColor")),
     };
+    // The title's box: left, top, right, bottom.
+    let mut title_box = None;
     if !db.title.is_empty() {
+        let (size, family) = (js_attr(jc, "titleFontSize"), js_attr(jc, "titleFontFamily"));
         let t = d.dom.append(root, "text");
         d.dom.text(t, &db.title);
         d.dom.attr_num(t, "x", left_margin);
-        d.dom.attr(t, "font-size", js_attr(jc, "titleFontSize"));
+        d.dom.attr(t, "font-size", &size);
         d.dom.attr(t, "font-weight", "bold");
         d.dom.attr(t, "y", "25");
         if let Some(c) = title_color {
             d.dom.attr(t, "fill", c);
         }
-        d.dom.attr(t, "font-family", js_attr(jc, "titleFontFamily"));
+        d.dom.attr(t, "font-family", &family);
+        title_box = measure_title(d.book, (d.font, &d.family), &db.title, &size, &family, left_margin)?;
     }
     let height = box_[3] - box_[1] + 2.0 * my;
     let width = left_margin + box_[2] + 2.0 * mx;
-    if d.conf.use_max_width {
-        d.dom.attr(root, "style", format!("max-width: {}px;", num(width)));
-    } else {
-        d.dom.attr_num(root, "height", height);
-        d.dom.attr_num(root, "width", width);
-    }
-    let l = d.dom.append(root, "line");
-    d.dom.attr_num(l, "x1", left_margin);
-    d.dom.attr_num(l, "y1", ch * 4.0);
-    d.dom.attr_num(l, "x2", width - left_margin - 4.0);
-    d.dom.attr_num(l, "y2", ch * 4.0);
-    d.dom.attr(l, "stroke-width", "4");
-    d.dom.attr(l, "stroke", "black");
-    d.dom.attr(l, "marker-end", format!("url(#{id}-arrowhead)"));
     let extra = if db.title.is_empty() { 0.0 } else { 70.0 };
     // Mermaid's viewBox starts at y = -25 whatever the margin, so without
     // a title it ends 5 px above the drawing's bottom; it is extended to
     // reach it.
-    let view_height = (height + extra).max(box_[3] + 25.0);
-    d.dom
-        .attr(root, "viewBox", format!("{} -25 {} {}", num(box_[0]), num(width), num(view_height)));
+    let mut view = [box_[0], -25.0, width, (height + extra).max(box_[3] + 25.0)];
+    if let Some([left, top, right, bottom]) = title_box {
+        // Mermaid's view box leaves the title out; zonks grows it to
+        // hold the title, moving nothing inside.
+        let grow = crate::config::zonks_defaults::journey_title_overflow;
+        let (l, t) = (grow(view[0] - left), grow(view[1] - top));
+        let r = grow(right - (view[0] + view[2]));
+        let b = grow(bottom - (view[1] + view[3]));
+        view = [view[0] - l, view[1] - t, view[2] + l + r, view[3] + t + b];
+    }
+    let [view_x, view_y, view_width, view_height] = view;
+    if d.conf.use_max_width {
+        d.dom.attr(root, "style", format!("max-width: {}px;", num(view_width)));
+    } else {
+        d.dom.attr_num(root, "height", height);
+        d.dom.attr_num(root, "width", view_width);
+    }
+    let l = d.dom.append(root, "line");
+    d.dom.attr_num(l, "x1", left_margin);
+    d.dom.attr_num(l, "y1", axis_y);
+    d.dom.attr_num(l, "x2", width - left_margin - 4.0);
+    d.dom.attr_num(l, "y2", axis_y);
+    d.dom.attr(l, "stroke-width", "4");
+    d.dom.attr(l, "stroke", "black");
+    d.dom.attr(l, "marker-end", format!("url(#{id}-arrowhead)"));
+    d.dom.attr(
+        root,
+        "viewBox",
+        format!("{} {} {} {}", num(view_x), num(view_y), num(view_width), num(view_height)),
+    );
     d.dom.attr(root, "preserveAspectRatio", "xMinYMin meet");
     d.dom.attr_num(root, "height", view_height + 25.0);
     crate::diagrams::document::a11y(&mut d.dom, root, id, "journey", &db.acc_title, &db.acc_description);
@@ -287,6 +317,7 @@ impl Conf {
             },
             width: n("width"),
             height: n("height"),
+            box_height: n("height"),
             diagram_margin_x: n("diagramMarginX"),
             diagram_margin_y: n("diagramMarginY"),
             task_margin: n("taskMargin"),
@@ -303,6 +334,63 @@ impl Conf {
             "journey colour lists must not be empty"
         );
         Ok(conf)
+    }
+}
+
+/// The largest title font size zonks grows the view box for; a larger
+/// title keeps Mermaid's view box rather than an absurd one.
+const TITLE_SIZE_MAX: f64 = 1e4;
+
+/// The box (left, top, right, bottom) of the title `text` drawn at `x`
+/// with baseline 25 in bold `family` at the `font-size` attribute `size`;
+/// `page` is the SVG's font and `page_family` its family, which a
+/// `font-family` attribute a browser ignores leaves the title. `None`
+/// when the title has no width or is larger than [`TITLE_SIZE_MAX`].
+fn measure_title(book: &FontBook, (page, page_family): (Font, &str), text: &str, size: &str, family: &str, x: f64) -> Result<Option<[f64; 4]>> {
+    let size = title_font_size(size, book, page);
+    if size > TITLE_SIZE_MAX {
+        return Ok(None);
+    }
+    let family = if crate::text::fonts::parse_family_list(family).is_ok() {
+        family
+    } else {
+        page_family
+    };
+    let font = book.font_or_standard(family, 700, false, size)?;
+    let b = crate::text::measure::svg_text_box_at(book, &[(font, text.to_owned())], 25.0)?;
+    Ok((b.width > 0.0).then_some([x + b.start_x, b.y, x + b.start_x + b.width, b.y + b.height]))
+}
+
+/// The title's font size from its `font-size` attribute (`value`, e.g.
+/// `4ex` or `5rem`) as a browser resolves it, `page` being the SVG's font
+/// (`themeVariables.fontFamily` and `fontSize`, which the title inherits):
+/// a plain number and `px` as given, the absolute units in CSS pixels,
+/// `em` and `%` against the page font's size, `ex` against its x-height
+/// (usvg takes half the size instead, so the PNG title can be slightly
+/// smaller), `rem` against the root's 16 px. A value a browser ignores
+/// (no number, a negative one, another unit) inherits the page size.
+fn title_font_size(value: &str, book: &FontBook, page: Font) -> f64 {
+    let text = value.trim();
+    let unit_at = text.find(|c: char| !(c.is_ascii_digit() || c == '.' || c == '+')).unwrap_or(text.len());
+    let (number, unit) = text.split_at(unit_at);
+    let valid = !number.is_empty() && !number.ends_with('.') && number.matches('.').count() <= 1;
+    let Some(n) = number.parse::<f64>().ok().filter(|n| valid && n.is_finite()) else {
+        return page.size;
+    };
+    match unit.to_ascii_lowercase().as_str() {
+        "" | "px" => n,
+        "pt" => n * 4.0 / 3.0,
+        "pc" => n * 16.0,
+        "in" => n * 96.0,
+        "cm" => n * 96.0 / 2.54,
+        "mm" => n * 96.0 / 25.4,
+        "q" => n * 96.0 / 101.6,
+        "em" => n * page.size,
+        "%" => n / 100.0 * page.size,
+        // CSS: a font without an x-height takes 0.5 em.
+        "ex" => n * crate::text::measure::x_height(book, page).unwrap_or(page.size / 2.0),
+        "rem" => n * 16.0,
+        _ => page.size,
     }
 }
 

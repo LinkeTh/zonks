@@ -32,7 +32,9 @@
 //! working vertices like any other); placement spaces them by their lines
 //! (`Layered::ports`); along the flow the border layer lies on the border
 //! and takes only the room its stubs need beyond the padding
-//! (`position::along`); its places are the portals' (`port_points`,
+//! (`position::along`); across it the content spans the ports, so a side of
+//! border ports reserves no further room where docking keeps their places
+//! (`finish`); its places are the portals' (`port_points`,
 //! `attach::assign_portals`), and routing plans the corridor from the
 //! portal like any long connector's (`routing::plan::border_end`). A linked
 //! child orders its ports in one sweep with its parent's order of their
@@ -111,6 +113,9 @@ struct BorderPort {
     vertex: VertexIx,
     portal: PortalId,
     start: bool,
+    /// Held only because its inner end is a closed child, whose port
+    /// placement estimates (`Layered::held_ports`).
+    estimated: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -276,6 +281,10 @@ struct Scope<'a> {
     align_attachments: bool,
     /// `CandidateSpec::track_floor`.
     track_floor: crate::select::TrackFloor,
+    /// Whether placement aligns a closed child's side of border ports with
+    /// several outer ends, or none on an inner line, at the ports' own
+    /// places rather than at even slots (`ordering::ports` tries both).
+    real_places: bool,
 }
 impl Scope<'_> {
     /// The along-flow band a group's title takes, with its clearance.
@@ -313,6 +322,7 @@ struct Ranked {
 }
 
 /// Phase 2's result: the layered working graph and what refers into it.
+#[derive(Clone)]
 struct Layering {
     terms: Vec<Terminal>,
     clusters: crate::clusters::Clusters,
@@ -331,6 +341,10 @@ struct Layering {
     arc_links: Vec<Option<(usize, usize)>>,
     /// The border ports, in vertex order.
     ports: Vec<BorderPort>,
+    /// Whether the last port offsets put a closed child's side at even
+    /// slots where its border ports' own places would have done
+    /// (`ordering::certain_places`, `Scope::real_places`).
+    uncertain_places: bool,
 }
 
 /// Phase 5's result.
@@ -437,6 +451,7 @@ impl<'a> Scope<'a> {
             replay,
             align_attachments: spec.align_attachments,
             track_floor: spec.track_floor,
+            real_places: false,
         }
     }
 }

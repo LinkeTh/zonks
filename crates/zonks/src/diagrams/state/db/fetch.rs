@@ -53,6 +53,11 @@ impl StateDb<'_> {
                 if data.node.parent_id.is_none() {
                     data.node.parent_id = existing.node.parent_id.take();
                 }
+                // Diagnostics name the first statement.
+                data.at = match (existing.at, data.at) {
+                    (Some(a), Some(b)) => Some(a.min(b)),
+                    (a, b) => a.or(b),
+                };
                 *existing = data;
             }
             None => {
@@ -109,6 +114,7 @@ impl StateDb<'_> {
             let fetched = self.fetch_node(parent, item, alt, node_db)?;
             let count = self.graph_item_count;
             let mut data = Self::node_data(id, fetched, parent, look, count);
+            data.at = item.at;
             // Mermaid 12.4.1: a parent that is the state itself or one of its
             // descendants is dropped (an existing `parentId` then stays).
             if let Some(p) = data.node.parent_id.as_deref()
@@ -266,6 +272,7 @@ impl StateDb<'_> {
         NodeData {
             node,
             use_fetched_label: fetched.shape != "divider",
+            at: None,
             kind: fetched.is_group.then(|| "group".to_owned()),
         }
     }
@@ -291,6 +298,7 @@ impl StateDb<'_> {
                 ..LayoutNode::default()
             },
             use_fetched_label: false,
+            at: data.at,
             kind: Some("group".into()),
         };
         let note_node = NodeData {
@@ -310,9 +318,11 @@ impl StateDb<'_> {
                 ..LayoutNode::default()
             },
             use_fetched_label: false,
+            at: data.at,
             kind: Some("node".into()),
         };
         self.graph_item_count += 1;
+        let at = data.at;
         self.insert_or_update(group);
         self.insert_or_update(note_node);
         self.insert_or_update(data);
@@ -337,6 +347,7 @@ impl StateDb<'_> {
             label_undefined: true,
             ..LayoutEdge::default()
         });
+        self.edge_at.push(at);
     }
 
     /// `setupDoc(parent, doc, …)`: queues the visits of `doc`'s statements
@@ -387,8 +398,22 @@ impl StateDb<'_> {
             look: look.clone(),
             ..LayoutEdge::default()
         });
+        self.edge_at.push(state1.at);
         self.graph_item_count += 1;
         Ok(())
+    }
+
+    /// The parser input offset where the layout element `id` of `kind` is
+    /// declared: a state, note or composite state by its first statement, a
+    /// transition or note edge by its statement.
+    pub(crate) fn declared_at(&self, kind: crate::diagnostics::Element, id: &str) -> Option<usize> {
+        match kind {
+            crate::diagnostics::Element::Edge => {
+                let i = self.edges.iter().position(|e| e.id == id)?;
+                *self.edge_at.get(i)?
+            }
+            _ => self.nodes[*self.node_index.get(id)?].at,
+        }
     }
 
     /// `getData()` (nodes and edges) and its direction.

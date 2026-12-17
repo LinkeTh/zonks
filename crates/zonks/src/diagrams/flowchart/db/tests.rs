@@ -22,8 +22,15 @@ fn layout_settings_name_the_layout_that_runs() {
         "flowchart": {"nodeSpacing": 0, "rankSpacing": "100"}}))
     .unwrap();
     assert_eq!(s.layout_algorithm, "zonks-flow");
-    assert_eq!(s.node_spacing, Value::from(50));
+    // A configured 0 counts as unset, as under Mermaid's `|| 50`, but takes
+    // zonks' flowchart default 10, not 50 (jdi #329); so do `null`,
+    // `false` and `""`.
+    assert_eq!(s.node_spacing, Value::from(10));
     assert_eq!(s.rank_spacing, Value::from("100"));
+    for unset in [Value::Null, Value::Bool(false), Value::from("")] {
+        let s = settings(serde_json::json!({"flowchart": {"nodeSpacing": unset}})).unwrap();
+        assert_eq!(s.node_spacing, Value::from(10), "{unset}");
+    }
     // Mindmaps: the tidy tree.
     let mindmap = |layout: &str| LayoutSettings::new("mindmap", &serde_json::json!({"layout": layout}), "id").map(|s| s.layout_algorithm);
     assert_eq!(mindmap("cose-bilkent").as_deref(), Ok("tidy-tree"));

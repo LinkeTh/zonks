@@ -656,6 +656,7 @@ impl<'a> Parser<'a> {
     /// A note statement: the note's id.
     fn note(&mut self, db: &mut ClassDb) -> Result<String, ParseFailure> {
         let t = self.bump()?;
+        db.offset = t.at;
         let class = if t.kind == K::NoteFor { Some(self.name(true)?) } else { None };
         let text = self.expect(K::Str, "a note text")?.text;
         Ok(db.add_note(text, class.as_deref()))
@@ -709,6 +710,7 @@ impl<'a> Parser<'a> {
     /// A namespace's header up to its `{` (and line break).
     fn namespace_start(&mut self, db: &mut ClassDb) -> Result<OpenNamespace, ParseFailure> {
         let start = self.expect(K::Namespace, "`namespace`")?;
+        db.offset = start.at;
         let name = self.name(false)?;
         let label = self.label()?;
         let id = db.add_namespace(&name, label.as_deref());
@@ -810,6 +812,7 @@ impl<'a> Parser<'a> {
                         type2,
                         line_type,
                         title,
+                        at: t.at,
                     })
                     .map_err(fail)?;
                 } else if next == K::Label {

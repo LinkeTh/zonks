@@ -23,7 +23,7 @@ fn render_defaults_read_stdin_and_write_stdout() {
     assert_eq!((r.input.as_str(), r.output.as_str()), ("-", "-"));
     assert_eq!(r.id, "mermaid");
     assert!(r.config.is_none() && r.theme.is_none() && r.background.is_none());
-    assert!(r.fonts.is_empty() && r.width.is_none() && !r.embed_fonts);
+    assert!(r.fonts.is_empty() && r.width.is_none() && !r.no_embed_fonts);
 }
 
 #[test]
@@ -58,12 +58,15 @@ fn render_options_short_and_long() {
         "x",
         "--width",
         "900",
-        "--embed-fonts",
+        "--no-embed-fonts",
     ]);
     assert_eq!(r.fonts, ["a.ttf", "b.otf"].map(std::path::PathBuf::from));
     assert_eq!(r.id, "x");
     assert_eq!(r.width, Some(900.0));
-    assert!(r.embed_fonts);
+    assert!(r.no_embed_fonts);
+    // The former switch for what is now the default.
+    assert!(render(&["render", "--embed-fonts"]).embed_fonts);
+    assert!(parse(&["render", "--embed-fonts", "--no-embed-fonts"]).is_err());
 }
 
 #[test]

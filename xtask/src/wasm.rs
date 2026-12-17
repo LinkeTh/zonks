@@ -5,8 +5,8 @@
 //! into `target/wasm-pkg` and optimises the module with binaryen's
 //! `wasm-opt` (`--no-opt` skips it). The `wasm-bindgen` command must have the
 //! version `Cargo.lock` pins. The module bundles no fonts unless asked
-//! (`--bundled-fonts`, or `--noto` for the Noto fallbacks too); the
-//! Liberation set and the Noto fallbacks are written next to it,
+//! (`--bundled-fonts`, or `--fallback-fonts` for the Noto fallbacks too); the
+//! default Noto set and the Noto fallbacks are written next to it,
 //! `target/wasm-pkg/fonts` (the files in fallback order as `fonts.json` lists
 //! them, and their licenses), for hosts to pass in (`setFonts`). The
 //! directory is the npm package `@zonks/wasm`: `package.json`, the Node entry
@@ -44,12 +44,13 @@ pub(crate) struct BuildArgs {
     /// Skip binaryen's wasm-opt.
     #[arg(long)]
     no_opt: bool,
-    /// Bundle the Liberation fonts (`zonks/bundled-fonts`).
-    #[arg(long, conflicts_with = "noto")]
+    /// Bundle the default Noto fonts (`zonks/bundled-fonts`).
+    #[arg(long, conflicts_with = "fallback_fonts")]
     bundled_fonts: bool,
-    /// Bundle the Liberation fonts and the Noto fallbacks (`zonks/noto`).
-    #[arg(long)]
-    noto: bool,
+    /// Bundle the default Noto fonts and the Noto fallbacks
+    /// (`zonks/fallback-fonts`).
+    #[arg(long, alias = "noto")]
+    fallback_fonts: bool,
 }
 
 pub(crate) fn execute(action: &Action) -> Result<i32> {
@@ -65,8 +66,8 @@ pub(crate) fn execute(action: &Action) -> Result<i32> {
 
 fn build(args: &BuildArgs) -> Result<()> {
     let optimise = !args.no_opt;
-    let features = if args.noto {
-        Some("noto")
+    let features = if args.fallback_fonts {
+        Some("fallback-fonts")
     } else if args.bundled_fonts {
         Some("bundled-fonts")
     } else {
@@ -150,10 +151,14 @@ fn target_dir(repo: &Path) -> Result<PathBuf> {
         .context("cargo metadata has no target_directory")
 }
 
-/// The Node entry, the README, the license and the third-party notices (the
-/// module embeds assets derived from Mermaid and its libraries) beside
-/// `package.json`.
-const PACKAGE_FILES: [(&str, &str); 5] = [
+/// The web and Node entries, the font loader, the README, the license and
+/// the third-party notices (the module embeds assets derived from Mermaid
+/// and its libraries) beside `package.json`.
+const PACKAGE_FILES: [(&str, &str); 9] = [
+    ("crates/zonks-wasm/npm/index.js", "index.js"),
+    ("crates/zonks-wasm/npm/index.d.ts", "index.d.ts"),
+    ("crates/zonks-wasm/npm/fonts.js", "fonts.js"),
+    ("crates/zonks-wasm/npm/fonts.d.ts", "fonts.d.ts"),
     ("crates/zonks-wasm/npm/node.js", "node.js"),
     ("crates/zonks-wasm/npm/node.d.ts", "node.d.ts"),
     ("crates/zonks-wasm/README.md", "README.md"),
@@ -164,7 +169,8 @@ const PACKAGE_FILES: [(&str, &str); 5] = [
 /// Writes `package.json` and copies [`PACKAGE_FILES`] into `pkg`. Version,
 /// description, license, repository and homepage are `zonks-wasm`'s (the
 /// workspace's). ESM only: Node takes the Node entry (`init` reads the module
-/// and fonts from the package), everything else the web glue.
+/// and fonts from the package), everything else the web entry (the glue and
+/// `loadFonts`).
 fn write_package(repo: &Path, pkg: &Path) -> Result<()> {
     let metadata = metadata(repo)?;
     let krate = metadata["packages"]
@@ -190,14 +196,14 @@ fn write_package(repo: &Path, pkg: &Path) -> Result<()> {
   "exports": {{
     ".": {{
       "node": {{ "types": "./node.d.ts", "default": "./node.js" }},
-      "default": {{ "types": "./zonks_wasm.d.ts", "default": "./zonks_wasm.js" }}
+      "default": {{ "types": "./index.d.ts", "default": "./index.js" }}
     }},
     "./zonks_wasm_bg.wasm": "./{MODULE}",
     "./fonts/*": "./{FONTS}/*",
     "./package.json": "./package.json"
   }},
-  "types": "./zonks_wasm.d.ts",
-  "files": ["{MODULE}", "zonks_wasm_bg.wasm.d.ts", "zonks_wasm.js", "zonks_wasm.d.ts", "node.js", "node.d.ts", "THIRD_PARTY_NOTICES.md", "{FONTS}/"],
+  "types": "./index.d.ts",
+  "files": ["{MODULE}", "zonks_wasm_bg.wasm.d.ts", "zonks_wasm.js", "zonks_wasm.d.ts", "index.js", "index.d.ts", "fonts.js", "fonts.d.ts", "node.js", "node.d.ts", "THIRD_PARTY_NOTICES.md", "{FONTS}/"],
   "sideEffects": false
 }}
 "#,
@@ -216,34 +222,45 @@ fn write_package(repo: &Path, pkg: &Path) -> Result<()> {
 /// The font directory in the package.
 const FONTS: &str = "fonts";
 
-/// Writes the font files hosts pass in to `dir`, named `<PostScript
-/// name>.ttf|otf`, with their licenses and `fonts.json`: every file in
-/// fallback order with its family, CSS weight and style (for hosts that also
-/// register the faces with the page) and whether it is a Noto fallback
-/// (`fallback`). First the Liberation set (`zonks::fonts::default()`,
-/// which the tooling builds with), then the Noto fallbacks in the order the
-/// `noto` feature appends them (`zonks::fonts::NOTO_FILES`): (files,
-/// bytes).
+/// Writes the font files hosts pass in to `dir`, with their licenses and
+/// `fonts.json`: every file in fallback order with its family, CSS weight
+/// and style (for hosts that also register the faces with the page) and
+/// whether it is a Noto fallback (`fallback`). First the default set
+/// (`zonks::fonts::default()`, which the tooling builds with), named
+/// `<PostScript name>.ttf`, then the Noto fallbacks in the order the
+/// `fallback-fonts` feature appends them, under their names in `zonks::fonts::FALLBACK_FILES`
+/// (the CJK subset's name says it is one): (files, bytes).
 fn write_fonts(repo: &Path, dir: &Path) -> Result<(usize, u64)> {
     // Noto faces are appended explicitly below.
-    ensure!(!zonks::fonts::BUNDLES_NOTO, "the tooling bundles Noto: build xtask without `zonks/noto`");
+    ensure!(
+        !zonks::fonts::BUNDLES_FALLBACKS,
+        "the tooling bundles Noto: build xtask without `zonks/fallback-fonts`"
+    );
+    // Files of an earlier set (those of zonks 0.3) would be served
+    // and bundled too.
+    if dir.exists() {
+        std::fs::remove_dir_all(dir).with_context(|| dir.display().to_string())?;
+    }
     std::fs::create_dir_all(dir)?;
     let assets = repo.join("crates/zonks/assets/fonts");
-    let liberation = zonks::fonts::default().bytes().map(|data| (data.to_vec(), false)).collect::<Vec<_>>();
+    let default = zonks::fonts::default().bytes().map(|data| (data.to_vec(), None)).collect::<Vec<_>>();
     let mut noto = vec![];
-    for name in zonks::fonts::NOTO_FILES {
+    for name in zonks::fonts::FALLBACK_FILES {
         let path = assets.join("noto").join(name);
-        noto.push((std::fs::read(&path).with_context(|| path.display().to_string())?, true));
+        noto.push((std::fs::read(&path).with_context(|| path.display().to_string())?, Some(name)));
     }
     let mut names: Vec<String> = vec![];
     let mut manifest = vec![];
     let mut bytes = 0;
-    for (data, fallback) in liberation.into_iter().chain(noto) {
+    for (data, file) in default.into_iter().chain(noto) {
         let mut db = zonks::fonts::fontdb::Database::new();
         db.load_font_data(data.clone());
         let face = db.faces().next().context("a font file has no face")?;
-        let ext = if data.starts_with(b"OTTO") { "otf" } else { "ttf" };
-        let name = format!("{}.{ext}", face.post_script_name);
+        let fallback = file.is_some();
+        let name = match file {
+            Some(file) => file.to_owned(),
+            None => format!("{}.{}", face.post_script_name, if data.starts_with(b"OTTO") { "otf" } else { "ttf" }),
+        };
         ensure!(!names.contains(&name), "two font files are named {name}");
         std::fs::write(dir.join(&name), &data)?;
         bytes += data.len() as u64;
@@ -257,18 +274,14 @@ fn write_fonts(repo: &Path, dir: &Path) -> Result<(usize, u64)> {
         names.push(name);
     }
     std::fs::write(dir.join("fonts.json"), serde_json::to_string_pretty(&manifest)? + "\n")?;
-    for (from, to) in [
-        ("LICENSE", "LICENSE"),
-        ("sequence/COPYRIGHT", "LiberationSerif-Regular.COPYRIGHT"),
-        ("sequence/GPL-2", "GPL-2"),
-    ] {
-        std::fs::copy(assets.join(from), dir.join(to)).with_context(|| from.to_owned())?;
-    }
-    for entry in std::fs::read_dir(assets.join("noto"))? {
-        let path = entry?.path();
-        let file = path.file_name().unwrap_or_default().to_string_lossy();
-        if file.starts_with("OFL-") && file.ends_with(".txt") {
-            std::fs::copy(&path, dir.join(&*file))?;
+    // The licenses of both directories (`OFL-NotoSans.txt` is in both).
+    for directory in ["core", "noto"] {
+        for entry in std::fs::read_dir(assets.join(directory))? {
+            let path = entry?.path();
+            let file = path.file_name().unwrap_or_default().to_string_lossy();
+            if file.starts_with("OFL-") && file.ends_with(".txt") {
+                std::fs::copy(&path, dir.join(&*file))?;
+            }
         }
     }
     Ok((names.len(), bytes))

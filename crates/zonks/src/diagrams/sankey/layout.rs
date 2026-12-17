@@ -20,7 +20,11 @@ pub(super) struct Sankey {
 }
 
 impl Sankey {
-    pub(super) fn run(&mut self) -> Result<Vec<Vec<usize>>> {
+    /// The layout up to the node layers (`computeNodeLinks`,
+    /// `computeNodeValues`, `computeNodeDepths`/`Heights` and
+    /// `computeNodeLayers`): the columns, which depend on neither the
+    /// extent's height nor the node padding. [`Self::finish`] completes it.
+    pub(super) fn columns(&mut self) -> Result<Vec<Vec<usize>>> {
         // `computeNodeLinks`.
         for (i, l) in self.links.iter().enumerate() {
             self.nodes[l.source].source_links.push(i);
@@ -33,7 +37,13 @@ impl Sankey {
             n.value = out.max(inc);
         }
         self.depths_and_heights()?;
-        let columns = self.breadths()?;
+        self.layers()
+    }
+
+    /// The rest of the layout over [`Self::columns`]' result: the node
+    /// breadths, then the link breadths.
+    pub(super) fn finish(&mut self, mut columns: Vec<Vec<usize>>) -> Result<()> {
+        self.breadths(&mut columns)?;
         // `computeLinkBreadths`.
         for n in &self.nodes {
             let (mut y0, mut y1) = (n.y0, n.y0);
@@ -48,7 +58,7 @@ impl Sankey {
                 y1 += w;
             }
         }
-        Ok(columns)
+        Ok(())
     }
 
     /// Longest path from a source and to a sink, without changing node or link order.
@@ -133,18 +143,17 @@ impl Sankey {
     }
 
     /// `computeNodeBreadths`.
-    fn breadths(&mut self) -> Result<Vec<Vec<usize>>> {
-        let mut columns = self.layers()?;
+    fn breadths(&mut self, columns: &mut [Vec<usize>]) -> Result<()> {
         let longest = columns.iter().map(Vec::len).max().unwrap_or(0);
         self.py = self.dy.min((self.y1 - self.y0) / (longest as f64 - 1.0));
-        self.initialize(&columns);
+        self.initialize(columns);
         for i in 0..6 {
             let alpha = zonks_num::math::pow(0.99, f64::from(i));
             let beta = (1.0 - alpha).max(f64::from(i + 1) / 6.0);
-            self.relax_right_to_left(&mut columns, alpha, beta);
-            self.relax_left_to_right(&mut columns, alpha, beta);
+            self.relax_right_to_left(columns, alpha, beta);
+            self.relax_left_to_right(columns, alpha, beta);
         }
-        Ok(columns)
+        Ok(())
     }
 
     /// `initializeNodeBreadths`.

@@ -110,23 +110,20 @@ pub(crate) fn css_then_node_style(node: &LayoutNode) -> Option<String> {
     }
 }
 
-/// The node's label-wide `font-weight` (its span style): bold or not.
-pub(super) fn label_bold(node: &LayoutNode) -> bool {
+/// The node's label-wide computed `font-weight` (its span style; the
+/// span's parent has the normal weight, 400).
+pub(super) fn label_weight(node: &LayoutNode) -> u16 {
     // A use-case font's weight applies unless the node's own styles set
     // one (their `!important` inline style wins).
-    let configured = node.usecase.as_ref().and_then(|u| u.font.as_ref()).is_some_and(|f| f.2);
+    let configured = node.usecase.as_ref().and_then(|u| u.font.as_ref()).map_or(400, |f| f.2);
     let styles = style_map(node.css_compiled_styles.iter().chain(node.css_styles.iter().flatten()));
-    match styles
+    styles
         .iter()
         // `isLabelStyle` compares keys case-sensitively.
         .find(|(k, _)| k == "font-weight")
-        .map(|(_, v)| v.as_deref().unwrap_or(""))
-    {
-        Some("bold" | "700") => true,
-        Some("normal" | "400") => false,
-        // Absent or another weight: the configured one.
-        _ => configured,
-    }
+        .and_then(|(_, v)| crate::text::fonts::css_font_weight(v.as_deref()?.trim_end_matches("!important"), 400))
+        // Absent or unreadable: the configured weight.
+        .unwrap_or(configured)
 }
 
 /// The node's label-wide `font-family` (its span style), without `!important`.
@@ -195,7 +192,7 @@ pub(super) fn inert_style(style: &str) -> bool {
 /// Warns once per property for label styles that change the text's
 /// metrics but are not measured (`letter-spacing`, say); the label is laid
 /// out without them. Node labels (`edge: false`) measure `font-size`,
-/// `font-family`, `font-weight` (bold or normal), `font-style: italic` and
+/// `font-family`, `font-weight`, `font-style: italic` and
 /// `white-space: nowrap`; edge labels none of them.
 pub(super) fn warn_unmeasured_label_styles<'a>(styles: impl Iterator<Item = &'a String>, edge: bool) {
     for (key, value) in style_map(styles) {
@@ -207,7 +204,7 @@ pub(super) fn warn_unmeasured_label_styles<'a>(styles: impl Iterator<Item = &'a 
             _ if matches!(value, "" | "normal" | "none" | "initial" | "inherit" | "unset") => true,
             _ if edge => false,
             "font-size" | "font-family" => true,
-            "font-weight" => matches!(value, "bold" | "700" | "400"),
+            "font-weight" => crate::text::fonts::css_font_weight(value, 400).is_some(),
             "font-style" => value == "italic",
             "white-space" => value == "nowrap",
             _ => false,

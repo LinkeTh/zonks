@@ -4,7 +4,7 @@ Zonks Desktop edits Mermaid diagrams locally on Linux, Windows, and macOS. It us
 
 ## Build and run
 
-Install Rust, Bun, and the native Tauri prerequisites for your platform. Linux needs GTK 3 and WebKitGTK 4.1 (2.40 or later), Windows needs the MSVC build tools and WebView2, and macOS needs the Xcode command-line tools. On Debian or Ubuntu the packages are `libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev patchelf libfuse2 fonts-liberation`, plus `xvfb` for the headless checks below. A universal macOS build needs both targets (`rustup target add aarch64-apple-darwin x86_64-apple-darwin`) and `bun run bundle --target universal-apple-darwin --bundles app,dmg -- --locked`.
+Install Rust, Bun, and the native Tauri prerequisites for your platform. Linux needs GTK 3 and WebKitGTK 4.1 (2.40 or later), Windows needs the MSVC build tools and WebView2, and macOS needs the Xcode command-line tools. On Debian or Ubuntu the packages are `libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev patchelf libfuse2`, plus `xvfb` for the headless checks below. A universal macOS build needs both targets (`rustup target add aarch64-apple-darwin x86_64-apple-darwin`) and `bun run bundle --target universal-apple-darwin --bundles app,dmg -- --locked`.
 
 From this directory run:
 

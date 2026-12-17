@@ -5,7 +5,7 @@ module is the library itself: no browser measurement, no fallback renderer;
 inputs it does not support fail with the library's explicit errors.
 
 ```sh
-cargo xtask wasm build [--no-opt] [--bundled-fonts|--noto]   # -> target/wasm-pkg (wasm-bindgen --target web, wasm-opt -Os)
+cargo xtask wasm build [--no-opt] [--bundled-fonts|--fallback-fonts]   # -> target/wasm-pkg (wasm-bindgen --target web, wasm-opt -Os)
 ```
 
 `build` needs the `wasm32-unknown-unknown` target, the `wasm-bindgen` command
@@ -21,7 +21,7 @@ repository and homepage from the workspace's `Cargo.toml`): ESM only, one
 `wasm-bindgen --target web` build, no fonts bundled; `fonts/` (see Fonts)
 ships with it. `package.json` `exports` give Node the Node entry
 (`node.js`, kept in `crates/zonks-wasm/npm/`) and everything else the web
-glue (`zonks_wasm.js`); `@zonks/wasm/zonks_wasm_bg.wasm` and
+entry (`index.js`: the glue `zonks_wasm.js` and `loadFonts`); `@zonks/wasm/zonks_wasm_bg.wasm` and
 `@zonks/wasm/fonts/*` are exported for hosts that load them themselves.
 
 In Node, the glue's own `init()` fetches the module by a `file:` URL, which
@@ -31,7 +31,7 @@ the fonts from the package instead:
 ```js
 import init, { createInstance, render, Renderer } from '@zonks/wasm';
 
-const { fonts } = await init(); // the Liberation set; init({ fallbackFonts: true }) adds the Noto fallbacks
+const { fonts } = await init(); // the default Noto set and the Noto fallbacks; init({ fallbackFonts: false }) leaves them out
 render('flowchart LR\n A --> B'); // the free render, with those fonts
 const renderer = new Renderer();
 renderer.setFonts(fonts);
@@ -46,7 +46,7 @@ shape: `createInstance` loads a fresh copy of the glue (a distinct module
 URL) and returns its API (`api`) with the fonts it set (`fonts`). The
 module is compiled once and shared by every instance. Node's module cache
 keeps every instance, its memory and its fonts until the process exits
-(about 11 MiB each, 16 MiB with `fallbackFonts`), so recover sparingly and restart the process after
+(about 16 MiB each, 11 MiB with `fallbackFonts: false`), so recover sparingly and restart the process after
 repeated panics.
 
 TypeScript picks the types by the same conditions: `moduleResolution`
@@ -54,11 +54,12 @@ TypeScript picks the types by the same conditions: `moduleResolution`
 tsx) add `"customConditions": ["node"]` to `compilerOptions` for server
 code, or the import is typed as the web glue.
 
-In a browser or a bundler, use the web glue as in API below: its default
-`init()` fetches `zonks_wasm_bg.wasm` beside itself; a bundler that does not
-copy it takes `@zonks/wasm/zonks_wasm_bg.wasm` through its URL import (Vite's
-`?url`, as `tools/playground` does) for `init({ module_or_path })`, and the
-fonts the same way from `@zonks/wasm/fonts/`.
+In a browser or a bundler, use the web entry as in API below: its default
+`init()` fetches `zonks_wasm_bg.wasm` beside itself and `loadFonts()` the
+fonts from `fonts/` beside itself; a bundler that does not copy them takes
+`@zonks/wasm/zonks_wasm_bg.wasm` through its URL import (Vite's `?url`, as
+`tools/playground` does) for `init({ module_or_path })`, and serves
+`@zonks/wasm/fonts/` somewhere for `loadFonts({ from })`.
 
 The installed-tarball smoke test packs the package, installs it into a new
 directory and renders in Node (`import '@zonks/wasm'`) and in headless
@@ -77,25 +78,35 @@ node crates/zonks-wasm/npm/smoke.mjs [<new directory>]
 
 By default the module bundles no fonts. The build reports the module size and
 writes the fonts beside it, `target/wasm-pkg/fonts/`, to ship with the module:
-the Liberation set (12 files, 3.9 MiB), then the Noto fallbacks (math,
-symbols, emoji, a CJK subset: 6 files, 5.2 MiB) in the order the library's
-`noto` feature uses (`zonks::fonts::NOTO_FILES`); `fonts.json` lists
+the default set (Noto Sans, Noto Serif and Noto Sans Mono, Latin, Greek and
+Cyrillic: 10 files, 3.7 MiB), then the Noto fallbacks (math, Devanagari,
+emoji, symbols, Hebrew, Coptic, a CJK subset: 8 files, 3.6 MiB) in the order the library's
+`fallback-fonts` feature uses (`zonks::fonts::FALLBACK_FILES`); `fonts.json` lists
 them in that order, each `{file, family, weight, style, fallback}`
 (`fallback` marks the Noto files); the
-licenses (`LICENSE`: SIL OFL 1.1; Liberation Serif Regular's `COPYRIGHT` and
-`GPL-2`; `OFL-*.txt` for Noto). The host fetches the files it wants (the
-Liberation set, optionally the fallbacks after it) and passes them in once,
-in that order:
+licenses (SIL OFL 1.1, one `OFL-*.txt` per Noto family). The host passes the
+files in once, in that order; `loadFonts` reads them (both entries):
 
 ```ts
-const files: { file: string; fallback: boolean }[] = await (await fetch(`${base}/fonts/fonts.json`)).json();
-const get = async (n: string) => {
-  const response = await fetch(`${base}/fonts/${n}`);
-  if (!response.ok) throw new Error(`font ${n}: HTTP ${response.status}`);
-  return new Uint8Array(await response.arrayBuffer());
-};
-setFonts(await Promise.all(files.filter((f) => withNoto || !f.fallback).map(({ file }) => get(file))));
+import init, { loadFonts, setFonts } from '@zonks/wasm';
+await init();
+setFonts(await loadFonts()); // the default set and the Noto fallbacks
+
+await loadFonts({ fallback: false }); // the default set only
+await loadFonts({ from: '/assets/zonks-fonts/' }); // where the host serves `fonts/` (a path in Node)
+await loadFonts({ from: (file) => env.ASSETS.fetch(`https://assets/fonts/${file}`) }); // a reader per file, e.g. in a Worker
 ```
+
+`loadFonts({ fallback, from })` returns the files as `Uint8Array`s for the
+free `setFonts` or `Renderer.setFonts`, and throws on a file it cannot read.
+By default it reads `fonts/` beside its own module: by `fetch` in the web
+entry, from disk in the Node entry (whose `init` uses it). A bundler that
+moves the module without that directory needs `from`: a directory URL
+(relative to `location` where there is one, so absolute in a Cloudflare
+Worker; in Node also a path; a query is kept on every file) or a function that reads one
+file by its name in `fonts.json` and returns a `Response`, an `ArrayBuffer`
+or a `Uint8Array`. The fallbacks are included by default, as the library's
+default `fallback-fonts` feature includes them.
 
 `renderer.setFonts(files)` (or the free `setFonts` for the free `render`)
 replaces the fonts for every later render (returns the number of faces;
@@ -108,25 +119,26 @@ read once, as JavaScript numbers, and the bytes are copied from snapshots (`new 
 throwing getter or a revoked proxy, is a `ConfigurationError` too and the
 renderer stays usable (a host that patches the `Uint8Array` or `Array`
 globals is out of reach). Any fonts work, e.g. the web font a page also
-displays with (set `fontFamily` to it); the Liberation set gives the
+displays with (set `fontFamily` to it); the default set gives the
 library's own measurements. Until fonts are set, text fails explicitly ("no
 supplied font matches font-family …"); diagrams without text render. The
 page draws SVG text with its own fonts: `tools/playground` registers the
-Liberation files through `FontFace` under the CSS names the engine resolves
+default files through `FontFace` under the CSS names the engine resolves
 to them (Arial, Helvetica, Times, Courier and the theme fonts that fall
-through to Arial), so text displays as measured without `embedFonts`; other
-hosts need the same step. Characters only a Noto fallback covers draw with
-the browser's own fallback unless the fonts are embedded.
-`--bundled-fonts` compiles the Liberation set in instead (11.8 MiB, 5.4 MB
-gzipped; `version().bundledFonts`), `--noto` the Noto fallbacks too.
+through to Arial), so its previews display text as measured with
+`embedFonts: false`; other hosts need the same step. Characters only a Noto
+fallback covers draw with the browser's own fallback unless the fonts are
+embedded (the default).
+`--bundled-fonts` compiles the default set in instead (13.6 MiB, 6.1 MB
+gzipped; `version().bundledFonts`), `--fallback-fonts` (formerly `--noto`) the Noto fallbacks too.
 
 ## API
 
 ```ts
-import init, { Renderer, detect, version } from './zonks_wasm.js';
+import init, { Renderer, detect, loadFonts, version } from '@zonks/wasm';
 await init(); // or init({ module_or_path }) / initSync({ module })
 const renderer = new Renderer();
-renderer.setFonts(fontFiles); // Uint8Array[], see Fonts
+renderer.setFonts(await loadFonts()); // Uint8Array[], see Fonts
 renderer.registerIconifyPack('fa7-solid', iconifyJsonText); // once, not per render
 
 const svg = renderer.render(source, JSON.stringify({ id: 'd1', config: { theme: 'dark' } }));
@@ -162,7 +174,8 @@ const svg = renderer.render(source, JSON.stringify({ id: 'd1', config: { theme: 
   fonts (the free `setFonts`). `options` is a JSON string (or empty) with
   `id` (default `mermaid`), `config` (Mermaid site configuration, an object),
   `background` (CSS colour), `width` (layout width for gantt and C4),
-  `nowUnixMs` (integer; `Date.now()` when absent), `embedFonts`,
+  `nowUnixMs` (integer; `Date.now()` when absent), `embedFonts` (default
+  `true`: the faces the text uses, subset to its characters),
   `iconPacks` (resolved packs) and `workBudget` (the render's work units, a
   whole number up to 2^53, `null` for unlimited; when absent the library's
   default, 2^25 units per 50,000 characters of `maxTextSize`: a render beyond
@@ -176,7 +189,8 @@ const svg = renderer.render(source, JSON.stringify({ id: 'd1', config: { theme: 
   usable.
 - `detect(source)`: `{keyword, family}` or `null`.
 - `setFonts(files)`: the free `render`'s fonts, see Fonts.
-- `version()`: `{zonks, mermaidSyntax, bundledFonts, noto}`.
+- `version()`: `{zonks, mermaidSyntax, bundledFonts, fallbackFonts, noto}` (`noto`: the former name of
+  `fallbackFonts`).
 - `themes()`: the built-in theme names `config.theme` accepts (`zonks`, `zonks-dark`, …, then Mermaid's).
 - `looks()`: the look names `config.look` accepts, `default` first; any other value draws `default`.
 - `iconPackFromIconify(name, iconifyJsonText)`: a resolved pack for

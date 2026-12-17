@@ -1,7 +1,8 @@
 //! `diagrams/common/colorThemeGate.ts`: the per-item colour palette of the
 //! colour themes (`redux-color`, `redux-dark-color`).
+use crate::theme::stylesheet::Options;
 use crate::theme::stylesheet::sheet::check_substitution;
-use crate::theme::vars::{Res, V, to_string};
+use crate::theme::vars::{Res, V, key as K, to_string};
 use serde_json::Value;
 
 /// The palette's entries, when it is a non-empty array.
@@ -32,6 +33,23 @@ pub(super) fn palette(value: &V) -> Res<Option<Vec<String>>> {
 /// `isColorTheme(theme, palette)`.
 pub(super) fn is_color_theme(theme: &V, palette_value: &V) -> bool {
     matches!(theme, Some(Value::String(t)) if t == "redux-color" || t == "redux-dark-color") && entries(palette_value).is_some()
+}
+
+/// Slot borders and, if any, fills.
+pub(super) type Slots = (Vec<String>, Option<Vec<String>>);
+
+/// The container colours (borders, fills) of `containerColors`, when it is
+/// on, no colour theme colours the slots already and the theme names them
+/// (`containerBorderColors`; fills fall back to none). Only containers
+/// take these slots.
+pub(super) fn container_palette(o: &Options) -> Res<Option<Slots>> {
+    if crate::diagrams::graph::paint::container_colors(o.config).is_none() || is_color_theme(&o.get(K::THEME), &o.get(K::BORDER_COLOR_ARRAY)) {
+        return Ok(None);
+    }
+    let Some(borders) = palette(&o.get(K::CONTAINER_BORDER_COLORS))? else {
+        return Ok(None);
+    };
+    Ok(Some((borders, palette(&o.get(K::CONTAINER_FILL_COLORS))?)))
 }
 
 /// `colorSlotCount(themeColorLimit, palette)`.

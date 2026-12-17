@@ -465,6 +465,15 @@ pub struct LayoutOptions {
     /// horizontal ones (measured as drawn, so a rotated title's size is
     /// its rotated box). Every top-level item must be a lane; no edge or
     /// constraint may name a lane itself.
+    ///
+    /// Groups linked to the outside are closed and nested outside lane mode:
+    /// each is laid out in a scope of its own (its box the size of its
+    /// content), in its parent's direction (as in Mermaid, a linked group
+    /// ignores its own `direction`), and edges cross its border through
+    /// portals. Lanes need shared ranks, so in lane mode the layers are
+    /// shared instead: lanes and the groups in them linked to the outside
+    /// are open (their members join the layering outside them) and ignore
+    /// their direction, as in Mermaid's dagre layout.
     #[serde(default)]
     pub lanes: bool,
     /// Isolated items of a group that declares its direction, or lies in
@@ -474,18 +483,6 @@ pub struct LayoutOptions {
     /// and places its disconnected parts in rows.
     #[serde(default)]
     pub wrap_isolated: bool,
-    /// Nested groups (the default): outside lane mode every group linked to
-    /// the outside is closed and laid out in a scope of its own (its box the
-    /// size of its content), in its parent's direction (as in Mermaid, a
-    /// linked group ignores its own `direction`); edges cross its border
-    /// through portals. Unlike an unlinked group's, its isolated members do
-    /// not wrap into rows ([`LayoutOptions::wrap_isolated`] stops at linked
-    /// groups in both modes). Off (shared layers): a linked group
-    /// is open (its members join the layering outside it) and ignores its
-    /// direction, as in Mermaid's dagre layout. Lane mode ignores it: lanes
-    /// need shared ranks.
-    #[serde(default = "default_nested_groups")]
-    pub nested_groups: bool,
     /// How a scope places its children.
     #[serde(default, skip_serializing_if = "Placement::is_layered")]
     pub placement: Placement,
@@ -540,14 +537,11 @@ impl Placement {
         self != Self::Layered
     }
 }
-fn default_nested_groups() -> bool {
-    true
-}
 impl LayoutOptions {
-    /// Whether linked groups are nested ([`LayoutOptions::nested_groups`]
-    /// outside lane mode).
+    /// Whether linked groups are nested: always but in layered lane mode,
+    /// which keeps shared layers ([`LayoutOptions::lanes`]).
     pub(crate) fn nested(&self) -> bool {
-        self.placement.is_grid() || (self.nested_groups && !self.lanes)
+        self.placement.is_grid() || !self.lanes
     }
 }
 impl Default for LayoutOptions {
@@ -560,7 +554,6 @@ impl Default for LayoutOptions {
             component_spacing: 15.0,
             lanes: false,
             wrap_isolated: false,
-            nested_groups: default_nested_groups(),
             placement: Placement::Layered,
             cells: CellSpacing::default(),
             refinement: true,
@@ -795,4 +788,20 @@ impl LayoutResult {
     pub(crate) fn records(&self) -> crate::recorder::Recorded<&[crate::attribution::CandidateRecord]> {
         crate::recorder::Recorded::default()
     }
+}
+
+/// `graph` with its top-level nodes and groups in one more top-level group,
+/// `lane`, appended last: in lane mode its linked groups are open (lane mode
+/// keeps shared layers).
+#[cfg(test)]
+pub(crate) fn in_lane(graph: &MeasuredGraph, lane: u32) -> MeasuredGraph {
+    let mut g = graph.clone();
+    for n in g.semantic.nodes.iter_mut().filter(|n| n.parent.is_none()) {
+        n.parent = Some(GroupId(lane));
+    }
+    for x in g.semantic.groups.iter_mut().filter(|x| x.parent.is_none()) {
+        x.parent = Some(GroupId(lane));
+    }
+    g.add_group(Group::new(lane), GroupMeasurement::new(lane));
+    g
 }

@@ -27,12 +27,14 @@ wasm-bindgen = "0.2"
 js-sys = "0.3"
 
 [features]
-# The Liberation default set compiled in (`zonks/bundled-fonts`, about
-# 3.9 MiB); without it the host passes fonts in (`setFonts`).
+# The Noto default set compiled in (`zonks/bundled-fonts`, about
+# 3.7 MiB); without it the host passes fonts in (`setFonts`).
 bundled-fonts = ["zonks/bundled-fonts"]
-# The bundled Noto fallbacks (`zonks/noto`, about 5.2 MiB more; implies
-# `bundled-fonts`).
-noto = ["zonks/noto"]
+# The bundled Noto fallbacks (`zonks/fallback-fonts`, about 3.6 MiB more;
+# implies `bundled-fonts`).
+fallback-fonts = ["zonks/fallback-fonts"]
+# The former name of `fallback-fonts`.
+noto = ["fallback-fonts"]
 
 [dev-dependencies]
 # The tests render with the bundled set.

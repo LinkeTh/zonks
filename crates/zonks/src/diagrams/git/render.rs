@@ -15,6 +15,9 @@ mod arrows;
 mod bbox;
 mod branches;
 mod commits;
+mod spacing;
+#[cfg(test)]
+mod tests;
 
 const LAYOUT_OFFSET: f64 = 10.0;
 const COMMIT_STEP: f64 = 40.0;
@@ -115,6 +118,9 @@ pub(crate) struct Renderer<'a> {
     commit_pos: HashMap<String, Pos>,
     lanes: Vec<f64>,
     max_pos: f64,
+    /// The step between commits (Mermaid's [`COMMIT_STEP`], grown in
+    /// [`Renderer::grown_commit_step`]).
+    commit_step: f64,
     dir: String,
     theme: String,
     theme_vars: &'a Value,
@@ -136,6 +142,7 @@ impl<'a> Renderer<'a> {
             commit_pos: HashMap::new(),
             lanes: vec![],
             max_pos: 0.0,
+            commit_step: COMMIT_STEP,
             dir: db.direction.clone(),
             theme: cfg["theme"].as_str().unwrap_or("default").to_owned(),
             theme_vars,
@@ -172,15 +179,23 @@ impl<'a> Renderer<'a> {
         // Branch positions from their measured labels (the measuring groups
         // are removed again).
         let branches = db.branches_by_order();
+        let commits: Vec<&Commit> = db.commits.iter().map(|(_, c)| c).collect();
+        self.commit_step = self.grown_commit_step(&commits)?;
+        let drops = self.label_drops(&commits)?;
         let mut pos = 0.0;
         // The measuring label has only `.branch-label`, which sets no
         // font weight (the numbered classes do).
+        let widths = branches
+            .iter()
+            .map(|name| Ok(self.rows_box(name, 400)?.w))
+            .collect::<Result<Vec<f64>>>()?;
         for (index, name) in branches.iter().enumerate() {
-            let b = self.rows_box(name, 400)?;
+            let w = widths[index];
             self.branch_pos.insert(name.clone(), BranchPos { pos, index: index as i64 });
-            pos += 50.0 + if self.conf.rotate_commit_label { 40.0 } else { 0.0 } + if self.vertical() { b.w / 2.0 } else { 0.0 };
+            let mermaid = 50.0 + if self.conf.rotate_commit_label { 40.0 } else { 0.0 } + if self.vertical() { w / 2.0 } else { 0.0 };
+            let needs = self.lane_needs(drops.get(name).copied(), w, widths.get(index + 1).copied());
+            pos += crate::config::zonks_defaults::git_lane_pitch(mermaid, needs);
         }
-        let commits: Vec<&Commit> = db.commits.iter().map(|(_, c)| c).collect();
         self.draw_commits(&commits, false)?;
         if self.conf.show_branches {
             self.draw_branches(&branches)?;
@@ -208,7 +223,9 @@ impl<'a> Renderer<'a> {
             for (offset, key) in [("0%", "gradientStart"), ("100%", "gradientStop")] {
                 let stop = self.dom.append(g, "stop");
                 self.dom.attr(stop, "offset", offset);
-                self.dom.attr(stop, "stop-color", attr_string(&tv[key]));
+                if let Some(color) = theme_attr(tv, key) {
+                    self.dom.attr(stop, "stop-color", color);
+                }
                 self.dom.attr(stop, "stop-opacity", "1");
             }
         }
@@ -222,7 +239,9 @@ impl<'a> Renderer<'a> {
             for (k, v) in [("dx", "4"), ("dy", "4"), ("stdDeviation", "0"), ("flood-opacity", "0.06")] {
                 self.dom.attr(s, k, v);
             }
-            self.dom.attr(s, "flood-color", attr_string(&tv["filterColor"]));
+            if let Some(color) = theme_attr(tv, "filterColor") {
+                self.dom.attr(s, "flood-color", color);
+            }
         }
     }
 
@@ -366,10 +385,18 @@ fn commit_class_type(commit: &Commit) -> &'static str {
     }
 }
 
-fn attr_string(v: &Value) -> String {
-    match v {
-        Value::String(s) => s.clone(),
-        Value::Null => "undefined".into(),
-        other => other.to_string(),
-    }
+/// The theme variable `key` as d3's `attr` writes it. One the theme leaves
+/// unset falls back to the `default` theme's value, where Mermaid writes
+/// `undefined`; `None` when the `default` theme has none either (the caller
+/// then leaves the attribute out, as `attr(name, null)` does).
+fn theme_attr(theme_vars: &Value, key: &str) -> Option<String> {
+    let attr = |v: &Value| match v {
+        Value::Null => None,
+        Value::String(s) => Some(s.clone()),
+        other => Some(other.to_string()),
+    };
+    attr(&theme_vars[key]).or_else(|| {
+        let default = crate::theme::variables("default", None)?.ok()?;
+        attr(&default[key])
+    })
 }

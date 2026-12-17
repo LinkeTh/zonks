@@ -1,6 +1,7 @@
 //! Mindmaps on the shared renderer (`mindmapRenderer.ts`).
 use super::db::MindmapDb;
 use crate::config::RenderConfig;
+use crate::config::zonks_defaults::MINDMAP_NODE_WRAP;
 use crate::diagrams::graph::general::{self, Front, render_front};
 use anyhow::{Result, ensure};
 use serde_json::Value;
@@ -37,7 +38,8 @@ pub(crate) fn render(
             _ => {}
         }
     }
-    let site = |_: crate::diagnostics::Element, _: &str| None;
+    crate::diagrams::graph::wrap::grow_node_labels(&mut data.nodes, config, "mindmap.maxNodeWidth", MINDMAP_NODE_WRAP);
+    let site = |kind: crate::diagnostics::Element, id: &str| map.site(db.declared_at(kind, id)?);
     render_front(
         Front {
             data,

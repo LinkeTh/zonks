@@ -6,6 +6,7 @@ use super::data::{LayoutData, LayoutSettings};
 use super::measure::Measure;
 use super::placed::{NodeInput, PlacedEdge, PlacedNode};
 use crate::config::RenderConfig;
+use crate::config::zonks_defaults::GRAPH_NODE_WRAP;
 use crate::diagnostics::{At, Site};
 use anyhow::{Context, Result, ensure};
 
@@ -111,7 +112,11 @@ pub(crate) fn render_front_dom(
         icons,
         merged_svg: false,
         stylesheet: Some(&stylesheet),
-        overrides: Default::default(),
+        overrides: super::measure::Overrides {
+            wrapping_width: super::wrap::node_wrapping(config, "flowchart.wrappingWidth", GRAPH_NODE_WRAP),
+            edge_wrapping_width: Some(super::wrap::edge_wrapping(config)),
+            ..Default::default()
+        },
     };
     // The title's box, at the baseline `insertTitle` puts it on.
     let title_box = if front.title.is_empty() {
@@ -200,7 +205,10 @@ pub(crate) fn render_front_dom(
             && matches!(shape.painted, super::measure::Painted::Split { .. })
             && super::paint::grown_scale(shape, placed).is_some()
         {
-            *shape = measure.text_box(node, placed.grown).at_with(|| Site::Node { id: node.id.clone() })?;
+            *shape = measure
+                .text_box(node, placed.grown)
+                .at_with(|| Site::Node { id: node.id.clone() })
+                .at_some(|| site(Element::Node, &node.id))?;
             placed.grown = (0.0, 0.0);
         }
     }
@@ -226,13 +234,15 @@ pub(crate) fn render_front_dom(
         acc_description: &front.acc_description,
         swimlane: extras.as_ref(),
     });
-    // A painting failure names its element: add where it is declared.
-    painted
-        .map_err(|e| match crate::diagnostics::element_id(&e).and_then(|(k, id)| site(k, &id)) {
-            Some(position) => Err::<(), _>(e).at(position).unwrap_err(),
-            None => e,
-        })
-        .at(Site::Stage("flowchart painting"))
+    declared(painted, site).at(Site::Stage("flowchart painting"))
+}
+
+/// A painting failure names its element: adds where it is declared.
+fn declared<T>(painted: Result<T>, site: &dyn Fn(crate::diagnostics::Element, &str) -> Option<Site>) -> Result<T> {
+    painted.map_err(|e| match crate::diagnostics::element_id(&e).and_then(|(k, id)| site(k, &id)) {
+        Some(position) => Err::<(), _>(e).at(position).unwrap_err(),
+        None => e,
+    })
 }
 
 /// [`measure_nodes`]: the layout inputs, measured shapes and group titles.
@@ -381,6 +391,8 @@ fn paint_tree_layout(
     placed_nodes: &[PlacedNode],
     placed_edges: Vec<PlacedEdge>,
 ) -> Result<crate::output::dom::Dom> {
+    use crate::diagnostics::Element;
+    let site = front.site;
     let edge_labels = data
         .edges
         .iter()
@@ -392,12 +404,13 @@ fn paint_tree_layout(
             measure
                 .edge_label_box(edge)
                 .at_with(|| edge_site(edge))
+                .at_some(|| site(Element::Edge, &edge.id))
                 .at(Site::Stage("flowchart measurement"))
         })
         .collect::<Result<Vec<_>>>()?;
     let order: Vec<usize> = (0..data.nodes.len()).collect();
     let group_labels = vec![None; data.nodes.len()];
-    super::paint::paint(&super::paint::Painting {
+    let painted = super::paint::paint(&super::paint::Painting {
         id,
         config: cfg,
         stylesheet,
@@ -416,8 +429,8 @@ fn paint_tree_layout(
         title_box,
         acc_description: &front.acc_description,
         swimlane: None,
-    })
-    .at(Site::Stage("flowchart painting"))
+    });
+    declared(painted, site).at(Site::Stage("flowchart painting"))
 }
 
 /// The edge as a site.

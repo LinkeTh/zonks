@@ -237,24 +237,8 @@ impl Sheet {
         }
         if let Some(weight) = value("font-weight")? {
             out.weight = match weight.as_str() {
-                "normal" | "initial" => 400,
-                "bold" => 700,
-                "bolder" => match parent.weight {
-                    0..350 => 400,
-                    350..550 => 700,
-                    _ => 900,
-                },
-                "lighter" => match parent.weight {
-                    0..100 => parent.weight,
-                    100..550 => 100,
-                    550..750 => 400,
-                    _ => 700,
-                },
-                w => w
-                    .parse::<u16>()
-                    .ok()
-                    .filter(|w| (1..=1000).contains(w))
-                    .with_context(|| format!("font-weight {w:?} cannot be embedded"))?,
+                "initial" => 400,
+                w => crate::text::fonts::css_font_weight(w, parent.weight).with_context(|| format!("font-weight {w:?} cannot be embedded"))?,
             };
         }
         if let Some(style) = value("font-style")? {
@@ -344,6 +328,44 @@ pub(super) fn var_references(text: &str) -> BTreeSet<String> {
             out.insert(name);
         }
     }
+    out
+}
+
+/// Every declaration of the stylesheet `css`, also those inside at-rule
+/// blocks, nested rules and under any selector, in order. Selectors and
+/// statement at-rules are read as declarations of unknown names, which
+/// no caller looks for.
+pub(super) fn all_declarations(css: &str) -> Vec<Declaration> {
+    fn walk(css: &str, out: &mut Vec<Declaration>) {
+        let mut start = 0;
+        let mut quote = None;
+        let mut chars = css.char_indices();
+        while let Some((i, c)) = chars.next() {
+            match (quote, c) {
+                (Some(_), '\\') => {
+                    chars.next();
+                }
+                (Some(q), c) if c == q => quote = None,
+                (Some(_), _) => {}
+                (None, '"' | '\'') => quote = Some(c),
+                (None, ';') => {
+                    out.extend(declarations(&css[start..i]));
+                    start = i + 1;
+                }
+                (None, '{') => {
+                    // The text before is a selector or an at-rule prelude.
+                    let end = block_end(css, i + 1).unwrap_or(css.len());
+                    walk(&css[i + 1..end], out);
+                    start = (end + 1).min(css.len());
+                    while chars.next().is_some_and(|(j, _)| j < end) {}
+                }
+                _ => {}
+            }
+        }
+        out.extend(declarations(&css[start..]));
+    }
+    let mut out = vec![];
+    walk(&strip_comments(css), &mut out);
     out
 }
 

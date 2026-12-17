@@ -218,9 +218,9 @@ fn max_expansions() {
 fn deep_nesting() {
     nested(200, false);
 }
-/// 40 nested groups, one node in each, consecutive nodes linked:
-/// with shared layers every group is open (its layout scope's layering
-/// places it); nested, every group is closed.
+/// 40 nested groups, one node in each, consecutive nodes linked: in lane
+/// mode (the outermost group the lane; shared layers) every group is open
+/// (its layout scope's layering places it); nested, every group is closed.
 #[test]
 fn deep_open_nesting() {
     nested(40, true);
@@ -238,7 +238,7 @@ fn deep_linked_nesting_is_stack_safe() {
 }
 fn nested(depth: u32, linked: bool) {
     let shared = LayoutOptions {
-        nested_groups: false,
+        lanes: true,
         ..Default::default()
     };
     let modes = if linked {

@@ -2,12 +2,15 @@
 //! configuration steps of `mermaidAPI.initialize`/`render` (defaults, site
 //! configuration, frontmatter and `%%{init}%%` directives, sanitization and
 //! per-diagram appearance). Theme variables come from `crate::theme`.
+mod explicit;
 pub(crate) mod js;
 mod keys;
 pub(crate) mod merge;
 mod preprocess;
 mod sanitize;
+pub(crate) mod zonks_defaults;
 
+pub(crate) use explicit::Explicit;
 use keys::{config_key, is_config_key};
 use merge::assign;
 use serde_json::{Map, Value, json};
@@ -57,6 +60,21 @@ pub(crate) fn user_config(site: &Value, code: &Preprocessed) -> Value {
 }
 
 /// zonks's default configuration, compiled in from `defaults.json`.
+///
+/// It mirrors the pinned Mermaid's effective `defaultConfig`, keys that
+/// Mermaid's own renderers never read included, so that a configuration
+/// written for Mermaid sets the same keys here: `gitGraph.nodeLabel`,
+/// `timeline.width`, `c4.height` (the fallback for a shape that reports no
+/// height; every shape reports one), `c4.c4ShapeInRow`/`c4BoundaryInRow` (the
+/// `UpdateLayoutConfig` statement sets those), the `messageMargin` of
+/// `sequence`/`journey`/`timeline`, most of `state` (`dividerMargin`,
+/// `sizeUnit`, `textHeight`, `titleShift`, `forkWidth`, `forkHeight`,
+/// `miniPadding`, `fontSizeFactor`, `labelHeight`, `edgeLengthFactor`,
+/// `compositTitleSize`), `er.layoutDirection`, `er.minEntityHeight` and the
+/// `requirement.rect_*`/`text_color`/`line_height` keys. The keys of
+/// Mermaid's other layout engines (`elk.*`, `swimlane.*`'s lane options,
+/// `architecture`'s fcose settings) and of its host page (`logLevel`,
+/// `arrowMarkerAbsolute`) have no reader here either.
 static DEFAULT_CONFIG: LazyLock<Value> =
     LazyLock::new(|| serde_json::from_str(include_str!("defaults.json")).expect("bundled default configuration is valid JSON"));
 
@@ -364,7 +382,9 @@ fn usable_appearance(key: &str, value: &Value) -> bool {
 pub(crate) struct ConfigState {
     site: Site,
     site_delta: Value,
-    from_initialize: Value,
+    /// `initialize`'s options (`assign({}, options)`), before the theme's
+    /// variables are derived: what the user set at the site.
+    from_initialize: std::sync::Arc<Value>,
     /// The last renders' resolved configurations, most recent first: a
     /// pure function of this state, the render's configuration and its
     /// diagram type, so `initialize` (a new state) resets it.
@@ -382,6 +402,7 @@ struct ResolvedEntry {
     diagram_type: &'static str,
     config: crate::cache::JsonText,
     magnitude_error: Option<String>,
+    explicit: Explicit,
 }
 
 /// The site configuration: [`DEFAULT_SITE`], or what `setSiteConfig(conf)`
@@ -451,7 +472,7 @@ impl ConfigState {
         Self {
             site: Site::Default,
             site_delta: json!({}),
-            from_initialize: json!({}),
+            from_initialize: Default::default(),
             resolved: Default::default(),
         }
     }
@@ -462,13 +483,14 @@ impl ConfigState {
     }
 
     /// The kept entry for `input` and `diagram_type`, moved to the front.
-    fn recall(&self, input: &Value, diagram_type: &str) -> Option<(crate::cache::JsonText, Option<String>)> {
+    fn recall(&self, input: &Value, diagram_type: &str) -> Option<(crate::cache::JsonText, Option<String>, Explicit)> {
         let mut entries = self.resolved.borrow_mut();
         let i = entries
             .iter()
             .position(|e| e.diagram_type == diagram_type && crate::cache::same_text(&e.input, input))?;
         entries[..=i].rotate_right(1);
-        Some((entries[0].config.clone(), entries[0].magnitude_error.clone()))
+        let entry = &entries[0];
+        Some((entry.config.clone(), entry.magnitude_error.clone(), entry.explicit.clone()))
     }
 
     fn keep(&self, entry: ResolvedEntry) {
@@ -524,7 +546,7 @@ impl ConfigState {
         let derived = (!user_overrides && object.get("theme").is_some_and(is_theme)).then(|| variables.clone());
         object.insert("themeVariables".into(), variables);
         self.set_site(options, derived, caches)?;
-        self.from_initialize = from_initialize;
+        self.from_initialize = std::sync::Arc::new(from_initialize);
         Ok(())
     }
 
@@ -702,6 +724,8 @@ pub(crate) struct Resolved<'a> {
     key: crate::cache::JsonText,
     /// [`setting_magnitude_error`] of `config`.
     magnitude_error: Option<String>,
+    /// The settings the user set ([`Explicit`]).
+    explicit: Explicit,
     pub(crate) diagram_type: &'static str,
     /// The session's caches (theme variables, the stylesheet).
     caches: Option<&'a Caches>,
@@ -732,25 +756,27 @@ impl<'a> Resolved<'a> {
     /// Resolutions are kept on `state` (see [`ConfigState::recall`]) unless
     /// the session's cache budget keeps nothing.
     pub(crate) fn from_code(state: &ConfigState, source: &str, code: Preprocessed, caches: Option<&'a Caches>) -> Result<Self, String> {
-        let resolved = |key: crate::cache::JsonText, magnitude_error, diagram_type, code| Self {
+        let resolved = |key: crate::cache::JsonText, magnitude_error, explicit, diagram_type, code| Self {
             config: key.value.clone(),
             key,
             magnitude_error,
+            explicit,
             diagram_type,
             caches,
             source: source.to_owned(),
             code,
         };
         if let Some(diagram_type) = code.detected
-            && let Some((key, magnitude_error)) = state.recall(&code.config, diagram_type)
+            && let Some((key, magnitude_error, explicit)) = state.recall(&code.config, diagram_type)
         {
-            return Ok(resolved(key, magnitude_error, diagram_type, code));
+            return Ok(resolved(key, magnitude_error, explicit, diagram_type, code));
         }
         let (directive, scope) = state.render_layers(&code);
         if let Some(error) = theme_color_limit_error(&directive) {
             return Err(error);
         }
         let directives = [directive];
+        let explicit = Explicit::new(state.from_initialize.clone(), std::sync::Arc::new(directives[0].clone()));
         let mut config = state.effective_with(&directives, scope.as_deref(), caches)?;
         let diagram_type = code.detected.ok_or("no diagram type detected")?;
         match user_layout(state, &directives, diagram_type) {
@@ -771,9 +797,15 @@ impl<'a> Resolved<'a> {
                 diagram_type,
                 config: key.clone(),
                 magnitude_error: magnitude_error.clone(),
+                explicit: explicit.clone(),
             });
         }
-        Ok(resolved(key, magnitude_error, diagram_type, code))
+        Ok(resolved(key, magnitude_error, explicit, diagram_type, code))
+    }
+
+    /// The settings the user set for this render ([`Explicit`]).
+    pub(crate) fn explicit(&self) -> &Explicit {
+        &self.explicit
     }
 
     /// [`setting_magnitude_error`] of the configuration.
@@ -823,7 +855,7 @@ fn user_layout(state: &ConfigState, directives: &[Value], diagram_type: &str) ->
     directives
         .iter()
         .rev()
-        .chain(std::iter::once(&state.from_initialize))
+        .chain(std::iter::once(&*state.from_initialize))
         .find_map(|layer| match layer.get(section).and_then(|s| s.get("layout")) {
             Some(layout) => Some(UserLayout::Section(layout.clone())),
             None => layer.get("layout").map(|_| UserLayout::TopLevel),
@@ -853,6 +885,14 @@ impl std::ops::Deref for RenderConfig<'_> {
 }
 
 impl RenderConfig<'_> {
+    /// The settings the user set for this render: whether a key such as
+    /// `kanban.sectionWidth` was written (then it keeps Mermaid's meaning)
+    /// or comes from the defaults (then a [`zonks_defaults`] value may
+    /// apply). See [`Explicit`].
+    pub(crate) fn explicit(&self) -> &Explicit {
+        self.resolved.explicit()
+    }
+
     /// See [`Resolved::code_for`].
     pub(crate) fn code_for(&self, source: &str) -> anyhow::Result<Cow<'_, Preprocessed>> {
         self.resolved.code_for(source).map_err(anyhow::Error::msg)

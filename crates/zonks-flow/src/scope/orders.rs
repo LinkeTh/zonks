@@ -255,6 +255,7 @@ impl Hash for OrderInput<'_> {
             line_room,
             ports,
             held_ports: _,
+            port_fan: _,
             lanes,
         } = self.layered;
         hash_all(state, nodes.iter().map(node));
@@ -295,6 +296,7 @@ impl PartialEq for OrderInput<'_> {
             line_room,
             ports,
             held_ports: _,
+            port_fan: _,
             lanes,
         } = self.layered;
         let o = other.layered;

@@ -35,7 +35,7 @@ pub(crate) fn parse_db_with(code: &crate::config::Preprocessed, cfg: &std::sync:
 /// `source`: the normalized source, to place warnings.
 fn draw(mut db: SequenceDb, id: &str, config: &RenderConfig, fonts: &crate::fonts::RenderFonts, source: &str) -> Result<crate::output::Rendered> {
     let cfg = &config.resolved.config;
-    let conf = Conf::new(cfg)?;
+    let conf = Conf::new(cfg, config.explicit())?;
     let book = fonts.book()?;
     let mut dom = Dom::new("svg");
     let root = Dom::ROOT;

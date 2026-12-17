@@ -1,6 +1,6 @@
 //! `diagrams/block/styles.ts`.
 use super::flowchart::fade;
-use super::palette::{color_slot_count, is_color_theme, palette};
+use super::palette::{color_slot_count, container_palette, is_color_theme, palette};
 use super::{ICON_STYLES, Options, Res, Sheet};
 use crate::theme::vars::key as K;
 use crate::theme::vars::{nullish, or, to_string};
@@ -44,12 +44,16 @@ div.mermaidTooltip{position:absolute;text-align:center;max-width:200px;padding:2
 /// `genColor(options)`: a composite block's border (and fill) per palette slot.
 fn colors(s: &mut Sheet, o: &Options) -> Res<()> {
     let border = o.get(K::BORDER_COLOR_ARRAY);
-    if !is_color_theme(&o.get(K::THEME), &border) {
+    let (borders, fills, count) = if is_color_theme(&o.get(K::THEME), &border) {
+        let count = color_slot_count(&o.get(K::THEME_COLOR_LIMIT), &border);
+        (palette(&border)?.unwrap_or_default(), palette(&o.get(K::BKG_COLOR_ARRAY))?, count)
+    } else if let Some((borders, fills)) = container_palette(o)? {
+        let count = borders.len();
+        (borders, fills, count)
+    } else {
         return Ok(());
-    }
-    let borders = palette(&border)?.unwrap_or_default();
-    let fills = palette(&o.get(K::BKG_COLOR_ARRAY))?;
-    for i in 0..color_slot_count(&o.get(K::THEME_COLOR_LIMIT), &border) {
+    };
+    for i in 0..count {
         let fill = fills.as_ref().map_or(String::new(), |f| format!("fill:{};", f[i % f.len()]));
         s.rule(
             &format!(r#"[data-look][data-color-id="color-{i}"].node rect.composite"#),

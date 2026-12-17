@@ -34,6 +34,7 @@ export function SettingsPanel({ app, state }: { app: AppController; state: AppSt
 
   const theme = config.ok && typeof config.value.theme === "string" ? config.value.theme : AUTO;
   const look = config.ok && typeof config.value.look === "string" ? config.value.look : AUTO;
+  const containerColors = config.ok && config.value.containerColors === true;
   // The engine reports what `theme` and `look` accept once it is ready.
   const themes = engine.status === "ready" ? engine.themes : [];
   const looks = engine.status === "ready" ? engine.looks.filter((name) => name !== "default") : [];
@@ -45,7 +46,7 @@ export function SettingsPanel({ app, state }: { app: AppController; state: AppSt
     else { delete next.maxTextSize; delete next.maxEdges; }
     app.setSettings({ config: JSON.stringify(next, null, 2) });
   };
-  const setKey = (key: string, value: string | undefined) => {
+  const setKey = (key: string, value: unknown) => {
     if (!config.ok) return;
     const next = { ...config.value };
     if (value === undefined) delete next[key];
@@ -96,6 +97,11 @@ export function SettingsPanel({ app, state }: { app: AppController; state: AppSt
           {looks.map((name) => <option key={name} value={name}>{capitalized(name)}</option>)}
         </select>
       </label>
+      <label className="check">
+        <input type="checkbox" checked={containerColors} disabled={!config.ok}
+          onChange={(e) => setKey("containerColors", e.target.checked ? true : undefined)} />
+        <span>Container colours (subgraphs, composite states, lanes: <code>containerColors</code>)</span>
+      </label>
       <label>Background
         <input type="text" value={settings.background} placeholder="Automatic (theme canvas)" aria-label="Background CSS colour"
           onChange={(e) => app.setSettings({ background: e.target.value })} />
@@ -115,7 +121,7 @@ export function SettingsPanel({ app, state }: { app: AppController; state: AppSt
       </label>
       <label className="check">
         <input type="checkbox" checked={settings.fallbackFonts} onChange={(e) => app.setSettings({ fallbackFonts: e.target.checked })} />
-        <span>Fallback fonts (Noto: math, symbols, emoji, a CJK subset; 5.2 MiB more)</span>
+        <span>Fallback fonts (Noto: math, symbols, emoji, Hebrew, Coptic, a CJK subset; 3.6 MiB more)</span>
       </label>
       <label className="check">
         <input type="checkbox" checked={settings.fontAwesome} onChange={(e) => app.setSettings({ fontAwesome: e.target.checked })} />

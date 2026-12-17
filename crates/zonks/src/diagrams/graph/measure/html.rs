@@ -15,7 +15,9 @@ const IMAGE_PLACEHOLDER: f64 = 20.0;
 /// already character references (`decodeEntities`, by the caller), which
 /// the markup parse decodes in its text: `replaceIconSubstring` (Font Awesome references drawn
 /// from `icons`), `addHtmlSpan`'s `sanitizeText` and `innerHTML` parsing,
-/// then `white-space: nowrap` collapsing. Paragraphs get
+/// then `white-space: nowrap` collapsing, each line also as `white-space:
+/// break-spaces` keeps it ([`HtmlLine::preserved`], for a wrapped label).
+/// Paragraphs get
 /// `paragraph_padding` (an icon shape's `.icon-shape p`), which their
 /// lines then fill alone: text outside them fails.
 pub(super) fn html_lines(
@@ -43,6 +45,12 @@ pub(super) fn html_lines(
         let mut words = text.split_ascii_whitespace();
         let mut runs = Vec::new();
         let mut paints = Vec::new();
+        let style = TextStyle {
+            weight: base.weight,
+            italic: base.italic,
+            mono: base.mono,
+            ..TextStyle::default()
+        };
         if let Some(first) = words.next() {
             let mut collapsed = String::with_capacity(text.len());
             collapsed.push_str(first);
@@ -50,17 +58,17 @@ pub(super) fn html_lines(
                 collapsed.push(' ');
                 collapsed.push_str(word);
             }
-            let style = TextStyle {
-                bold: base.bold,
-                italic: base.italic,
-                mono: base.mono,
-                ..TextStyle::default()
-            };
             runs.push((collapsed, style));
             paints.push(Paint::default());
         }
+        let kept = preserve_white_space(text.chars().map(|c| (c, style, 0)));
+        let differs = !kept.iter().map(|&(c, _, _)| c).eq(runs.iter().flat_map(|(t, _)| t.chars()));
+        let preserved = differs.then(|| {
+            let (runs, _) = split_runs(kept);
+            runs.into_iter().map(|(t, s)| (t, s, Paint::default())).collect()
+        });
         let block = HtmlBlock {
-            lines: vec![HtmlLine { runs, paints }],
+            lines: vec![HtmlLine { runs, paints, preserved }],
             line_height: LineHeight::Inherited,
             margin_top: 0.0,
             margin_bottom: 0.0,
@@ -87,7 +95,7 @@ pub(super) fn html_lines(
     .unwrap_or(size);
     let mut walk = LineWalk {
         blocks: vec![BlockBuild::anonymous()],
-        bold: u32::from(base.bold),
+        weight: base.weight,
         italic: u32::from(base.italic),
         mono: u32::from(base.mono),
         script: Script::default(),
@@ -105,11 +113,21 @@ pub(super) fn html_lines(
     // with the style of the first collapsed character) and goes at line
     // starts and ends.
     let space = |c: char| matches!(c, '\t' | '\n' | ' ' | '\r' | '\u{c}');
-    let convert = |lines: Vec<Vec<(char, TextStyle)>>, paints: Vec<Vec<u32>>| -> Vec<HtmlLine> {
+    // Under `break-spaces` the white space stays, but Chromium gives no
+    // line box to white space beside a paragraph (`</p> <p>`): an
+    // anonymous block of white space only keeps none.
+    let paragraphs = walk.blocks.iter().any(|b| b.paragraph);
+    let convert = |lines: Vec<Vec<(char, TextStyle)>>, paints: Vec<Vec<u32>>, paragraph: bool| -> Vec<HtmlLine> {
+        let keep = paragraph || !paragraphs || !lines.iter().flatten().all(|&(c, _)| space(c));
         lines
             .into_iter()
             .enumerate()
             .map(|(index, line)| {
+                let kept = if keep {
+                    preserve_white_space(line.iter().zip(&paints[index]).map(|(&(c, s), &p)| (c, s, p)))
+                } else {
+                    vec![]
+                };
                 let mut out: Vec<(char, TextStyle, u32)> = vec![];
                 for (k, &(c, style)) in line.iter().enumerate() {
                     if space(c) {
@@ -123,33 +141,31 @@ pub(super) fn html_lines(
                 if out.last().is_some_and(|(c, _, _)| *c == ' ') {
                     out.pop();
                 }
-                // Runs split at style and paint changes.
-                let mut runs: Vec<(String, TextStyle)> = vec![];
-                let mut run_paints: Vec<u32> = vec![];
-                for (c, style, paint) in out {
-                    match (runs.last_mut(), run_paints.last()) {
-                        (Some((t, s)), Some(&p)) if *s == style && p == paint => t.push(c),
-                        _ => {
-                            runs.push((c.to_string(), style));
-                            run_paints.push(paint);
-                        }
-                    }
-                }
+                let preserved = (!kept.iter().map(|&(c, _, _)| c).eq(out.iter().map(|&(c, _, _)| c))).then(|| {
+                    let (runs, run_paints) = split_runs(kept);
+                    runs.into_iter()
+                        .zip(run_paints)
+                        .map(|((t, s), p)| (t, s, palette[p as usize].clone()))
+                        .collect()
+                });
+                let (runs, run_paints) = split_runs(out);
                 HtmlLine {
                     runs,
                     paints: run_paints.into_iter().map(|p| palette[p as usize].clone()).collect(),
+                    preserved,
                 }
             })
             .collect()
     };
     // Empty lines take a line's height except after a final `<br>`
     // (`html_label_box`). A single line of collapsed white space (`<p> </p>`)
-    // has no line box at all.
+    // has no line box at all, unless the label wraps (`break-spaces` keeps
+    // the space: `HtmlBlock::source_lines`).
     let blocks: Vec<HtmlBlock> = walk
         .blocks
         .into_iter()
         .map(|b| HtmlBlock {
-            lines: convert(b.lines, b.paints),
+            lines: convert(b.lines, b.paints, b.paragraph),
             line_height: b.line_height,
             margin_top: b.margin_top,
             margin_bottom: b.margin_bottom,
@@ -167,8 +183,46 @@ pub(super) fn html_lines(
     Ok((tree.inner_html(tree.fragment_root()), blocks))
 }
 
+/// A line's characters (each with its style and paint) as `white-space:
+/// break-spaces` keeps them: CR LF and lone CRs become segment breaks (the
+/// HTML parser's newline normalization); form feeds go (Chromium gives
+/// them no width and no break).
+fn preserve_white_space(line: impl Iterator<Item = (char, TextStyle, u32)>) -> Vec<(char, TextStyle, u32)> {
+    let mut out: Vec<(char, TextStyle, u32)> = vec![];
+    let mut after_cr = false;
+    for (c, style, paint) in line {
+        match c {
+            '\r' => out.push(('\n', style, paint)),
+            '\n' if after_cr => {}
+            '\u{c}' => {}
+            _ => out.push((c, style, paint)),
+        }
+        after_cr = c == '\r';
+    }
+    out
+}
+
+/// Characters as runs, split at style and paint changes, and each run's
+/// paint.
+fn split_runs(chars: Vec<(char, TextStyle, u32)>) -> (Vec<(String, TextStyle)>, Vec<u32>) {
+    let mut runs: Vec<(String, TextStyle)> = vec![];
+    let mut paints: Vec<u32> = vec![];
+    for (c, style, paint) in chars {
+        match (runs.last_mut(), paints.last()) {
+            (Some((t, s)), Some(&p)) if *s == style && p == paint => t.push(c),
+            _ => {
+                runs.push((c.to_string(), style));
+                paints.push(paint);
+            }
+        }
+    }
+    (runs, paints)
+}
+
 /// A block box being built by [`html_lines`]' walk.
 struct BlockBuild {
+    /// A paragraph (else an anonymous block).
+    paragraph: bool,
     /// Characters with the inline style in effect, per line.
     lines: Vec<Vec<(char, TextStyle)>>,
     /// Per character: its paint (an index into the walk's palette).
@@ -184,6 +238,7 @@ struct BlockBuild {
 impl BlockBuild {
     fn anonymous() -> Self {
         BlockBuild {
+            paragraph: false,
             lines: vec![vec![]],
             paints: vec![vec![]],
             line_height: LineHeight::Inherited,
@@ -198,8 +253,9 @@ impl BlockBuild {
 /// The state of [`html_lines`]' walk over a label's DOM.
 struct LineWalk<'a> {
     blocks: Vec<BlockBuild>,
-    /// The `strong`/`b` nesting depth (a bold base counts as one).
-    bold: u32,
+    /// The computed `font-weight` in effect (`strong` and `b` are
+    /// `bolder`).
+    weight: u16,
     italic: u32,
     /// The `code` nesting depth.
     mono: u32,
@@ -226,8 +282,7 @@ impl LineWalk<'_> {
     /// The inline style in effect (an image's when `object` is set).
     fn text_style(&self, object: Option<ObjectSize>) -> TextStyle {
         TextStyle {
-            bold: self.bold > 0,
-            heavy: self.bold > 1,
+            weight: self.weight,
             italic: self.italic > 0,
             mono: self.mono > 0,
             script: self.script,
@@ -358,6 +413,7 @@ impl LineWalk<'_> {
     fn paragraph(&mut self, tree: &crate::text::html_tree::Tree, id: usize, e: &crate::text::html_tree::Element) -> Result<()> {
         let (line_height, margin_top, margin_bottom, paint) = self.paragraph_style(e)?;
         self.blocks.push(BlockBuild {
+            paragraph: true,
             line_height,
             margin_top,
             margin_bottom,
@@ -495,12 +551,12 @@ impl LineWalk<'_> {
         if !inert {
             paint = Paint::default();
         }
-        let (mut bold, mut italic, mut mono, mut script) = (0, 0, 0, self.script);
+        let (mut weight, mut italic, mut mono, mut script) = (self.weight, 0, 0, self.script);
         match name {
             "p" => return self.paragraph(tree, id, e),
             "br" => self.new_line(),
-            // `font-weight: bolder`: 400 -> 700 -> 900.
-            "strong" | "b" => bold = 1,
+            // `font-weight: bolder`.
+            "strong" | "b" => weight = crate::text::fonts::bolder(self.weight),
             "em" | "i" => italic = 1,
             // The UA's `code { font-family: monospace }` (the size stays
             // inherited inside a label: probed in Mermaid 12.2.0).
@@ -515,13 +571,13 @@ impl LineWalk<'_> {
             _ => {}
         }
         paint.title = e.attrs.iter().find(|(n, _)| n == "title").map(|(_, v)| v.clone());
-        self.bold += bold;
+        let outer_weight = std::mem::replace(&mut self.weight, weight);
         self.italic += italic;
         self.mono += mono;
         let outer = std::mem::replace(&mut self.script, script);
         self.painted(&paint, |walk| walk.children(tree, id))?;
         self.script = outer;
-        self.bold -= bold;
+        self.weight = outer_weight;
         self.italic -= italic;
         self.mono -= mono;
         Ok(())

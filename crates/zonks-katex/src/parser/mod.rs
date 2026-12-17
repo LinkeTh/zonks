@@ -148,15 +148,11 @@ fn parse_size_with_unit(s: &str) -> Option<(f64, String)> {
 
     let mut unit = String::new();
     for _ in 0..2 {
-        if let Some(c) = chars.next() {
-            if c.is_ascii_lowercase() {
-                unit.push(c);
-            } else {
-                return None;
-            }
-        } else {
+        let c = chars.next()?;
+        if !c.is_ascii_lowercase() {
             return None;
         }
+        unit.push(c);
     }
 
     let number_val: f64 = number_str.parse().ok()?;

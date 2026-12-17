@@ -179,31 +179,145 @@ mod reroute {
         assert_eq!(space.crossings(&probe), 0);
     }
 
-    #[test]
-    fn a_reroute_that_crosses_no_less_leaves_the_route_and_its_tracks() {
-        // A box left of edge 1 between edge 2's ends, and one right of edge
-        // 2's loop: every way around crosses the other route twice.
-        let (space, mut routed) = crossed_twice(vec![
+    /// A box left of edge 2's loop between its ends, and one right of the
+    /// loop: searched alone, each route takes the way along the box and
+    /// crosses the other twice again.
+    fn boxed() -> (RoutingSpace, Vec<Routed>) {
+        crossed_twice(vec![
             (Rect::new(-10.0, 60.0, 140.0, 80.0), None),
             (Rect::new(165.0, -10.0, 45.0, 220.0), None),
-        ]);
-        let before = routed[1].1[0].2.clone();
+        ])
+    }
+
+    #[test]
+    fn a_pair_that_single_reroutes_leave_crossed_is_parted_jointly() {
+        let (space, mut routed) = boxed();
         let probe = [Point::new(140.0, 100.0), Point::new(160.0, 100.0)];
         assert_eq!(space.crossings(&probe), 1);
         let (space, methods) = reroute(space, &mut routed, &BTreeMap::new());
+        // Edge 2 alone hugs the box; edge 1 then passes outside its loop.
+        assert_eq!(methods.rerouted, 2);
+        for (_, parts) in &routed {
+            assert_eq!(space.crossings(&parts[0].2), 0, "{:?}", parts[0].2);
+        }
+        assert!(routed[1].1[0].2.iter().all(|q| q.x <= 130.0), "{:?}", routed[1].1[0].2);
+        // The old loop's tracks are gone.
+        assert_eq!(space.crossings(&probe), 0);
+    }
+
+    #[test]
+    fn a_pair_without_new_routes_keeps_its_routes_and_tracks() {
+        // A probe budget too small for any search.
+        let (space, mut routed) = boxed();
+        let before: Vec<_> = routed.iter().map(|r| r.1[0].2.clone()).collect();
+        let mut spaces = BTreeMap::from([(ScopeId(0), space)]);
+        let mut router = Router::new(
+            WorkBudget {
+                search_expansions: 50,
+                ..WorkBudget::default()
+            },
+            5.0,
+        );
+        let mut methods = RoutingMethods::default();
+        reroute_crossed_twice(&BTreeMap::new(), &mut spaces, &mut router, &mut routed, &mut methods);
+        let space = &spaces[&ScopeId(0)];
         assert_eq!(methods.rerouted, 0);
-        assert_eq!(routed[1].1[0].2, before);
-        assert_eq!(routed[0].1[0].2.len(), 2);
-        assert_eq!(space.crossings(&probe), 1);
+        assert_eq!(routed.iter().map(|r| r.1[0].2.clone()).collect::<Vec<_>>(), before);
+        assert_eq!(space.crossings(&[Point::new(140.0, 100.0), Point::new(160.0, 100.0)]), 1);
         assert_eq!(space.crossed(&routed[1].1[0].2)[&Some(EdgeId(1))], 2);
     }
 
     #[test]
     fn a_labeled_segment_keeps_its_route() {
-        let (space, mut routed) = crossed_twice(vec![]);
+        // Edge 2's carrier on its loop's far side: only edge 1 is searched
+        // again alone, and the pair jointly through that carrier; every
+        // search crosses the other route twice again.
+        let envelope = Rect::new(140.0, 90.0, 20.0, 20.0);
+        let label = LabelReservation::new(EdgeId(2), ScopeId(0), envelope, 5.0).directed(Direction::Down, 5.0);
+        let (space, mut routed) = crossed_twice(vec![(envelope.inflate(5.0), None)]);
         let before = routed[1].1[0].2.clone();
-        let label = LabelReservation::new(EdgeId(2), ScopeId(0), Rect::new(140.0, 90.0, 20.0, 20.0), 5.0);
-        let (_, _) = reroute(space, &mut routed, &BTreeMap::from([(EdgeId(2), label)]));
+        let (space, methods) = reroute(space, &mut routed, &BTreeMap::from([(EdgeId(2), label)]));
+        assert_eq!(methods.rerouted, 0);
         assert_eq!(routed[1].1[0].2, before);
+        assert_eq!(space.crossed(&before)[&Some(EdgeId(1))], 2);
+    }
+
+    /// Edges 1 and 2 leave at the top (x = 100 and 140) and arrive at the
+    /// bottom further left (x = 20 and 60), labeled or not. Edge 1 turns low
+    /// (at its target stub or carrier), edge 2 high (at its source stub):
+    /// each crosses the other once. Searched alone, each meets the other's
+    /// turn where it is: only the opposite order, 1 high and 2 low, parts
+    /// them.
+    fn jogs_crossed(labeled: bool) -> (RoutingSpace, Vec<Routed>, BTreeMap<EdgeId, LabelReservation>) {
+        let p = Point::new;
+        let dock = |point, stub| route::Dock { point, stub };
+        let c = 5.0;
+        let envelopes = [
+            (EdgeId(1), Rect::new(10.0, 150.0, 20.0, 20.0)),
+            (EdgeId(2), Rect::new(50.0, 150.0, 20.0, 20.0)),
+        ];
+        let reservations: BTreeMap<_, _> = (envelopes.iter())
+            .filter(|_| labeled)
+            .map(|&(e, r)| (e, LabelReservation::new(e, ScopeId(0), r, c).directed(Direction::Down, c)))
+            .collect();
+        let low = reservations.get(&EdgeId(1)).map_or(190.0, |l| l.carrier_start.y);
+        let a = vec![p(100.0, 0.0), p(100.0, low), p(20.0, low), p(20.0, 200.0)];
+        let b = vec![p(140.0, 0.0), p(140.0, 10.0), p(60.0, 10.0), p(60.0, 200.0)];
+        // The nodes' sides: no route passes above the sources or below the
+        // targets.
+        let sides = [Rect::new(-10.0, -10.0, 220.0, 15.0), Rect::new(-10.0, 195.0, 220.0, 15.0)];
+        let labels = reservations.values().map(|l| l.envelope.inflate(c));
+        let obstacles = sides.into_iter().chain(labels).map(|r| (r, None)).collect();
+        let mut space = RoutingSpace::new(Rect::new(0.0, 0.0, 200.0, 200.0), obstacles);
+        space.commit_owned(&a, Some(EdgeId(1)));
+        space.commit_owned(&b, Some(EdgeId(2)));
+        let routed = vec![
+            (
+                EdgeId(1),
+                vec![(ScopeId(0), [dock(a[0], p(100.0, 10.0)), dock(p(20.0, 200.0), p(20.0, 190.0))], a)],
+            ),
+            (
+                EdgeId(2),
+                vec![(ScopeId(0), [dock(b[0], p(140.0, 10.0)), dock(p(60.0, 200.0), p(60.0, 190.0))], b)],
+            ),
+        ];
+        (space, routed, reservations)
+    }
+
+    #[test]
+    fn a_pair_whose_single_reroutes_fail_is_searched_again_jointly() {
+        let (space, mut routed, reservations) = jogs_crossed(false);
+        assert_eq!(space.crossed(&routed[1].1[0].2)[&Some(EdgeId(1))], 2);
+        let (space, methods) = reroute(space, &mut routed, &reservations);
+        // Both routes replaced, in one consistent order: 1 high, 2 low.
+        assert_eq!(methods.rerouted, 2);
+        let (a, b) = (&routed[0].1[0].2, &routed[1].1[0].2);
+        assert_eq!(space.crossings(a), 0);
+        assert_eq!(space.crossings(b), 0);
+        assert!(a.iter().any(|q| q.x == 20.0 && q.y == 10.0), "{a:?}");
+        assert!(b.iter().any(|q| q.x == 140.0 && q.y == 190.0), "{b:?}");
+        // The old routes' tracks are gone.
+        let probe = [Point::new(110.0, 150.0), Point::new(90.0, 150.0)];
+        assert_eq!(space.crossings(&probe), 0);
+    }
+
+    #[test]
+    fn a_labeled_pair_is_searched_again_jointly_through_its_carriers() {
+        let (space, mut routed, reservations) = jogs_crossed(true);
+        assert_eq!(space.crossed(&routed[1].1[0].2)[&Some(EdgeId(1))], 2);
+        let (space, methods) = reroute(space, &mut routed, &reservations);
+        assert_eq!(methods.rerouted, 2);
+        for (edge, parts) in &routed {
+            let path = &parts[0].2;
+            assert_eq!(space.crossings(path), 0, "{path:?}");
+            // Each still runs down through its carrier.
+            let label = &reservations[edge];
+            let through = |w: &[Point]| {
+                let x = label.carrier_start.x;
+                w[0].x == x && w[1].x == x && w[0].y <= label.carrier_start.y && w[1].y >= label.carrier_end.y
+            };
+            assert!(path.windows(2).any(through), "{path:?}");
+        }
+        assert!(routed[0].1[0].2.iter().any(|q| q.x == 20.0 && q.y == 10.0));
     }
 }

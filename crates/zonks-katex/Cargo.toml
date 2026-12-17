@@ -6,7 +6,7 @@
 name = "zonks-katex"
 description = "Fork of katex-rs 0.3.0 for zonks: KaTeX's TeX parser and MathML builder with nesting and expansion bounds"
 readme = "README-VENDORED.md"
-version = "0.3.0"
+version = "0.3.1"
 edition.workspace = true
 license.workspace = true
 authors.workspace = true

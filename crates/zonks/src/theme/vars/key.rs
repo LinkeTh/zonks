@@ -70,6 +70,8 @@ keys! {
     COMPOSITE_BACKGROUND = "compositeBackground",
     COMPOSITE_BORDER = "compositeBorder",
     COMPOSITE_TITLE_BACKGROUND = "compositeTitleBackground",
+    CONTAINER_BORDER_COLORS = "containerBorderColors",
+    CONTAINER_FILL_COLORS = "containerFillColors",
     CONTRAST = "contrast",
     CRIT_BKG_COLOR = "critBkgColor",
     CRIT_BORDER_COLOR = "critBorderColor",

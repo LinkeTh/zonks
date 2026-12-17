@@ -719,6 +719,7 @@ fn own_part(shape: &Shape, outline: Rect, at: Side, diagonals: &Diagonals) -> f6
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct Reservations {
     pub terminals: Vec<Insets>,
     /// The longest arrowhead docking on each side of a terminal (connectors'

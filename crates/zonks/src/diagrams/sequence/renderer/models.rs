@@ -395,10 +395,12 @@ impl Renderer<'_> {
             let kind = msg.kind;
             let id = &msg.id;
             if kind.starts_titled_loop() {
+                let label = kind.start_label().context("a block start without its label")?;
                 entries.push(LoopWidth {
                     from: 9007199254740991.0,
                     to: -9007199254740991.0,
                     width: 0.0,
+                    tab: self.draw.label_box_width(label)?,
                 });
                 stack.push((id.clone(), entries.len() - 1));
             } else if kind.starts_section() {
@@ -419,7 +421,7 @@ impl Renderer<'_> {
                         let cur = &mut entries[*e];
                         cur.from = get_min(&[cur.from, from]);
                         cur.to = get_max(&[cur.to, to]);
-                        cur.width = get_max(&[cur.width, (cur.from - cur.to).abs()]) - c.label_box_width;
+                        cur.width = get_max(&[cur.width, (cur.from - cur.to).abs()]) - cur.tab;
                     }
                 }
                 let current = stack.pop().context("block end without a start")?;
@@ -458,14 +460,13 @@ impl Renderer<'_> {
     /// Builds the message's note or message model and widens the open
     /// loops (`stack`) of `calculateLoopBounds` by it.
     fn model_and_widen_loops(&self, msg: &mut Msg, stack: &[(String, usize)], entries: &mut [LoopWidth]) -> Result<()> {
-        let label_box_width = self.draw.conf.label_box_width;
         if msg.placement.is_some() {
             let note = self.build_note_model(msg)?;
             for (_, e) in stack {
                 let cur = &mut entries[*e];
                 cur.from = get_min(&[cur.from, note.startx]);
                 cur.to = get_max(&[cur.to, note.startx + note.width]);
-                cur.width = get_max(&[cur.width, (cur.from - cur.to).abs()]) - label_box_width;
+                cur.width = get_max(&[cur.width, (cur.from - cur.to).abs()]) - cur.tab;
             }
             msg.note_model = Some(note);
         } else {
@@ -480,11 +481,11 @@ impl Renderer<'_> {
                             let to = self.actor_req(msg.to.as_deref())?;
                             cur.from = get_min(&[from.x - m.width / 2.0, from.x - from.width / 2.0, cur.from]);
                             cur.to = get_max(&[to.x + m.width / 2.0, to.x + from.width / 2.0, cur.to]);
-                            cur.width = get_max(&[cur.width, (cur.to - cur.from).abs()]) - label_box_width;
+                            cur.width = get_max(&[cur.width, (cur.to - cur.from).abs()]) - cur.tab;
                         } else {
                             cur.from = get_min(&[m.startx, cur.from]);
                             cur.to = get_max(&[m.stopx, cur.to]);
-                            cur.width = get_max(&[cur.width, m.width]) - label_box_width;
+                            cur.width = get_max(&[cur.width, m.width]) - cur.tab;
                         }
                     }
                 }

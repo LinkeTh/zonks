@@ -1,5 +1,5 @@
 //! `diagrams/state/styles.js`.
-use super::palette::{is_color_theme, palette};
+use super::palette::{container_palette, is_color_theme, palette};
 use super::{Options, Res, Sheet};
 use crate::theme::stylesheet::drop_shadow;
 use crate::theme::vars::key as K;
@@ -88,11 +88,14 @@ g.stateGroup line{stroke:${lineColor};stroke-width:${stroke};}
 /// tint) per palette slot.
 fn colors(s: &mut Sheet, o: &Options) -> Res<()> {
     let border = o.get(K::BORDER_COLOR_ARRAY);
-    if !is_color_theme(&o.get(K::THEME), &border) {
+    let (borders, fills) = if is_color_theme(&o.get(K::THEME), &border) {
+        (palette(&border)?.unwrap_or_default(), palette(&o.get(K::BKG_COLOR_ARRAY))?)
+    } else if let Some(container) = container_palette(o)? {
+        container
+    } else {
         return Ok(());
-    }
-    let fills = palette(&o.get(K::BKG_COLOR_ARRAY))?;
-    for (i, color) in palette(&border)?.unwrap_or_default().iter().enumerate() {
+    };
+    for (i, color) in borders.iter().enumerate() {
         let tint = fills.as_ref().map_or(String::new(), |f| format!("fill:{};", f[i % f.len()]));
         let slot = format!(r#"[data-look][data-color-id="color-{i}"].statediagram-cluster"#);
         let stroke = format!("stroke:{color};");

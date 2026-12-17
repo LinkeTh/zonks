@@ -30,6 +30,8 @@ pub(crate) struct MindmapNode {
     pub(crate) icon: Option<String>,
     pub(crate) class: Option<String>,
     pub(crate) section: Option<usize>,
+    /// The parser input offset of the node's statement (diagnostics).
+    pub(crate) at: usize,
 }
 
 #[derive(Debug)]
@@ -58,8 +60,9 @@ impl<'c> MindmapDb<'c> {
         (0..self.nodes.len()).rev().find(|&i| self.nodes[i].level < level)
     }
 
-    /// `addNode(level, id, descr, type)`.
-    pub(super) fn add_node(&mut self, level: usize, id: &str, descr: &str, kind: u8) -> Res<()> {
+    /// `addNode(level, id, descr, type)`; `at` is the parser input offset of
+    /// the node (diagnostics).
+    pub(super) fn add_node(&mut self, level: usize, id: &str, descr: &str, kind: u8, at: usize) -> Res<()> {
         let mut level = level as i64;
         let is_root;
         if self.nodes.is_empty() {
@@ -97,6 +100,7 @@ impl<'c> MindmapDb<'c> {
             icon: None,
             class: None,
             section: None,
+            at,
         };
         // `count++` counts every node, also one that fails below.
         match self.parent(level) {
@@ -174,6 +178,18 @@ impl<'c> MindmapDb<'c> {
             DEFAULT => "defaultMindmapNode",
             _ => "rect",
         }
+    }
+
+    /// The parser input offset where the layout element `id` of `kind` is
+    /// declared: a node (by its index) or the edge to a child (by the
+    /// child's).
+    pub(crate) fn declared_at(&self, kind: crate::diagnostics::Element, id: &str) -> Option<usize> {
+        let index = match kind {
+            crate::diagnostics::Element::Node => id,
+            crate::diagnostics::Element::Edge => id.strip_prefix("edge_")?.rsplit_once('_')?.1,
+            crate::diagnostics::Element::Subgraph => return None,
+        };
+        self.nodes.get(index.parse::<usize>().ok()?).map(|n| n.at)
     }
 
     fn flatten(&self, node: usize, out: &mut Vec<LayoutNode>) {

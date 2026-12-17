@@ -51,6 +51,8 @@ pub(crate) struct Relation {
     pub(crate) type2: End,
     pub(crate) line_type: u8,
     pub(crate) title: Option<String>,
+    /// The parser input offset of the relation statement (diagnostics).
+    pub(crate) at: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -73,6 +75,8 @@ struct Note {
     text: String,
     index: usize,
     parent: Option<String>,
+    /// The parser input offset of the note statement (diagnostics).
+    at: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -81,6 +85,9 @@ struct Namespace {
     label: String,
     parent: Option<String>,
     explicit: bool,
+    /// The parser input offset of the namespace statement that first
+    /// named it (diagnostics).
+    at: usize,
 }
 
 /// `new ClassDB()` after a parse.
@@ -307,6 +314,7 @@ impl<'c> ClassDb<'c> {
             text: text.to_owned(),
             index,
             parent: None,
+            at: self.offset,
         });
         id
     }
@@ -437,6 +445,7 @@ impl<'c> ClassDb<'c> {
                         label: node_label,
                         parent: parent.clone(),
                         explicit: leaf,
+                        at: self.offset,
                     });
                 }
                 Some(&n) if leaf => self.namespaces[n].explicit = true,

@@ -39,17 +39,35 @@ const source = 'flowchart LR\n A --> B';
 writeFileSync(
   join(dir, 'node-smoke.mjs'),
   `import assert from 'node:assert/strict';
-import init, { createInstance, initSync, render, version } from '@zonks/wasm';
-const { fonts } = await init();
-assert.equal(fonts.length, 12);
+import init, { createInstance, initSync, loadFonts, render, setFonts, version } from '@zonks/wasm';
+const { fonts } = await init({ fallbackFonts: false });
+assert.equal(fonts.length, 10);
+// loadFonts: the fallbacks by default; a directory path or a reader.
+const all = await loadFonts();
+assert.equal(all.length, 18);
+assert.deepEqual(await loadFonts({ fallback: false }), fonts);
+const dir = new URL('./fonts/', import.meta.resolve('@zonks/wasm'));
+assert.equal((await loadFonts({ from: dir.pathname, fallback: false })).length, 10);
+const { readFile } = await import('node:fs/promises');
+assert.equal((await loadFonts({ from: (file) => readFile(new URL(file, dir)) })).length, 18);
+await assert.rejects(loadFonts({ from: '/nonexistent/fonts' }));
+// No trailing slash, a query kept on every file, a synchronous reader.
+assert.equal((await loadFonts({ from: dir.pathname.slice(0, -1), fallback: false })).length, 10);
+const seen = [];
+const { readFileSync } = await import('node:fs');
+await loadFonts({ fallback: false, from: (file) => (seen.push(file), readFileSync(new URL(file, dir))) });
+assert.equal(seen[0], 'fonts.json');
+assert.equal(seen.length, 11);
 const svg = render(${JSON.stringify(source)});
 assert.match(svg, /^<svg[^>]*>/);
 assert.match(svg, />B</);
-const fresh = await createInstance({ fallbackFonts: true });
+const fresh = await createInstance();
 assert.equal(fresh.fonts.length, 18);
 assert.notEqual(fresh.api.initSync().memory, initSync().memory);
 assert.equal(fresh.api.render(${JSON.stringify(source)}), svg);
-console.log('node: version', JSON.stringify(version()), 'svg', svg.length, 'chars; fresh instance renders the same');
+assert.equal(setFonts(all), fresh.api.setFonts(all));
+assert.equal(render(${JSON.stringify(source)}), svg);
+console.log('node: version', JSON.stringify(version()), 'svg', svg.length, 'chars; fresh instance renders the same; loadFonts', all.length, 'files');
 // A real trap: the memory grown to its limit from outside, a render that
 // needs new memory aborts the instance; a new one renders again.
 const { memory } = initSync();
@@ -58,7 +76,7 @@ for (let pages = 1024; pages >= 1; pages >>= 1) {
     for (;;) memory.grow(pages);
   } catch {}
 }
-const big = 'flowchart LR\\n' + Array.from({ length: 2000 }, (_, i) => \` n\${i} --> n\${i + 1}\`).join('\\n');
+const big = 'flowchart LR\\n' + Array.from({ length: 450 }, (_, i) => \` n\${i} --> n\${i + 1}\`).join('\\n');
 assert.throws(() => render(big), WebAssembly.RuntimeError);
 const recovered = await createInstance();
 assert.equal(recovered.api.render(${JSON.stringify(source)}), svg);
@@ -70,13 +88,14 @@ process.stdout.write(run('node', ['node-smoke.mjs'], dir));
 // The types, as a Node host resolves them.
 writeFileSync(
   join(dir, 'types.ts'),
-  `import init, { createInstance, Renderer, type Instance } from '@zonks/wasm';
+  `import init, { createInstance, loadFonts, Renderer, type Instance } from '@zonks/wasm';
 const a: Instance = await init({ fallbackFonts: false });
+const loaded: Uint8Array[] = await loadFonts({ fallback: false, from: async (file: string) => new Uint8Array(file.length) });
 const b: Instance = await createInstance();
 const r: Renderer = new b.api.Renderer();
 const n: number = r.setFonts(a.fonts);
 const svg: string = r.render('flowchart LR\\n A', JSON.stringify({ id: 'x' }));
-export { n, svg };
+export { loaded, n, svg };
 `,
 );
 run(join(repo, 'tools/playground/node_modules/.bin/tsc'), ['--noEmit', '--strict', '--module', 'nodenext', '--target', 'esnext', '--lib', 'esnext,dom', '--types', '', 'types.ts'], dir);
@@ -113,11 +132,15 @@ try {
     async ({ web, source }) => {
       const m = await import(`/${web.replace(/^\.\//, '')}`);
       await m.default(); // the glue's default: fetches zonks_wasm_bg.wasm beside itself
-      const files = await (await fetch('/fonts/fonts.json')).json();
-      const fonts = files.filter((f) => !f.fallback);
-      const bytes = await Promise.all(fonts.map(async ({ file }) => new Uint8Array(await (await fetch(`/fonts/${file}`)).arrayBuffer())));
-      if (m.setFonts(bytes) !== 12) throw new Error('setFonts did not take 12 faces');
-      return m.render(source);
+      // loadFonts: beside the module by default, or from a directory URL.
+      const fonts = await m.loadFonts({ fallback: false });
+      if (m.setFonts(fonts) !== 10) throw new Error('setFonts did not take 10 faces');
+      const plain = m.render(source);
+      const all = await m.loadFonts({ from: '/fonts?v=1' });
+      if (all.length !== 18) throw new Error(`loadFonts gave ${all.length} files, not 18`);
+      if (m.setFonts(all) <= 10) throw new Error('the fallbacks added no faces');
+      if (m.render(source) !== plain) throw new Error('the fallbacks changed a Latin render');
+      return plain;
     },
     { web, source },
   );

@@ -50,6 +50,9 @@ pub(crate) struct Render {
     /// Theme name, e.g. `zonks`, `nord-dark`, `tokyo-night`, `default`, or `forest`. Overrides the configuration file's theme.
     #[arg(short, long, value_name = "NAME")]
     pub(crate) theme: Option<String>,
+    /// Colour each container (subgraph, composite state, lane, …) from the native theme's palette (`containerColors: true`). Overrides the configuration file's setting.
+    #[arg(long)]
+    pub(crate) container_colors: bool,
     /// Background colour (CSS: a colour name, `#` hex, `rgb()`/`hsl()`); defaults to the native theme canvas or transparent for other themes.
     #[arg(short, long, value_name = "COLOR")]
     pub(crate) background: Option<String>,
@@ -62,8 +65,13 @@ pub(crate) struct Render {
     /// Layout width in pixels where a diagram needs one (gantt charts: 1200, C4 wrapping: 1440).
     #[arg(long, value_name = "PX")]
     pub(crate) width: Option<f64>,
-    /// Embed the fonts the text uses (whole font files) so viewers draw it as laid out.
+    /// Leave the fonts out of SVG output: by default it embeds the faces the text uses, subset to
+    /// its characters, so viewers draw it as laid out. PNG output never embeds them.
     #[arg(long)]
+    pub(crate) no_embed_fonts: bool,
+    /// The default since 0.3 (before it, the switch that embedded whole font files); kept so
+    /// scripts that pass it still run.
+    #[arg(long, hide = true, conflicts_with = "no_embed_fonts")]
     pub(crate) embed_fonts: bool,
     /// Iconify JSON icon set, registered under NAME or else its `prefix`; repeatable. Font Awesome
     /// labels (`fa:fa-user`) draw from `fa7-solid`, `fa7-regular`, `fa7-brands` (or a pack named `fa`, …).

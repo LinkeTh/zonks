@@ -1,6 +1,6 @@
 //! `diagrams/flowchart/styles.ts` (also the `flowchart-elk` and `swimlane`
 //! diagrams, `diagrams/swimlanes/styles.ts` adding the lane rules).
-use super::palette::{color_slot_count, is_color_theme, palette};
+use super::palette::{color_slot_count, container_palette, is_color_theme, palette};
 use super::{ICON_STYLES, Options, Res, Sheet};
 use crate::theme::khroma;
 use crate::theme::vars::key as K;
@@ -100,12 +100,17 @@ const SLOT_RULES: &str = r#"
 /// per palette slot.
 fn colors(s: &mut Sheet, o: &Options) -> Res<()> {
     let border = o.get(K::BORDER_COLOR_ARRAY);
-    if !is_color_theme(&o.get(K::THEME), &border) {
+    let (borders, fills, count) = if is_color_theme(&o.get(K::THEME), &border) {
+        let count = color_slot_count(&o.get(K::THEME_COLOR_LIMIT), &border);
+        (palette(&border)?.unwrap_or_default(), palette(&o.get(K::BKG_COLOR_ARRAY))?, count)
+    } else if let Some((borders, fills)) = container_palette(o)? {
+        // `containerColors`: the same rules, one per container colour.
+        let count = borders.len();
+        (borders, fills, count)
+    } else {
         return Ok(());
-    }
-    let borders = palette(&border)?.unwrap_or_default();
-    let fills = palette(&o.get(K::BKG_COLOR_ARRAY))?;
-    for i in 0..color_slot_count(&o.get(K::THEME_COLOR_LIMIT), &border) {
+    };
+    for i in 0..count {
         let color = &borders[i % borders.len()];
         let lane_fill = fills.as_ref().map(|f| &f[i % f.len()]);
         let i = i.to_string();

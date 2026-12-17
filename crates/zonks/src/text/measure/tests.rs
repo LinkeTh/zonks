@@ -1,6 +1,8 @@
 use super::*;
 use crate::output::svg_text::Paint;
 
+/// The bundled faces, the fonts of the Chromium measurements below
+/// (`tools/chromium-captures`); `sans-serif` resolves to Noto Sans.
 fn book() -> crate::text::fonts::FontBook<'static> {
     static SET: std::sync::LazyLock<crate::fonts::FontSet> = std::sync::LazyLock::new(crate::fonts::default);
     SET.book().unwrap()
@@ -18,6 +20,19 @@ fn repeated_measurements_share_the_shaped_runs() {
     cache.clear();
     let fresh = font_runs(&book, font, "office").unwrap();
     assert!(!std::sync::Arc::ptr_eq(&first, &fresh));
+}
+
+/// Any numeric weight measures with the face CSS font matching picks from
+/// Noto Sans' Regular and Bold (Chromium 159, `tools/chromium-captures`
+/// probes: a `white-space: pre` span's width).
+#[test]
+fn numeric_font_weights_measure_the_css_matched_face() {
+    let book = &book();
+    for (weight, chromium) in [(100, 112.34375), (500, 112.34375), (600, 119.5625), (900, 119.5625)] {
+        let font = book.font("Noto Sans", weight, false, 16.0).unwrap();
+        let width = advance(book, font, "Weighted label").unwrap();
+        assert!((width - chromium).abs() < 0.02, "{weight}: {width}, Chromium {chromium}");
+    }
 }
 
 #[test]
@@ -39,7 +54,7 @@ fn advances_are_unrounded_shaped_sums() {
 fn missing_hhea_ascent_keeps_the_hhea_descent() {
     use read_fonts::{FontRef, TableProvider, types::Tag};
 
-    let mut bytes = include_bytes!("../../../assets/fonts/LiberationSans-Regular.ttf").to_vec();
+    let mut bytes = include_bytes!("../../../assets/fonts/core/NotoSans-Regular.ttf").to_vec();
     let face = FontRef::new(&bytes).unwrap();
     let os2 = face.os2().unwrap();
     let ascent = f64::from(os2.s_typo_ascender());
@@ -63,7 +78,9 @@ fn missing_hhea_ascent_keeps_the_hhea_descent() {
 
 #[test]
 fn normal_line_spacing_rounds_each_metric_like_blink() {
-    // Headless Chromium with the bundled Liberation Sans: 18 px at 16 px, 16 px at 14 px.
+    // Headless Chromium with Noto Sans (Arial's line metrics, 0.905 +
+    // 0.212 + 0.033 em): 18 px at 16 px (14 + 3 + 1), 16 px at 14 px (13 +
+    // 3 + 0).
     let book = &book();
     for (size, line) in [(16.0, 18.0), (14.0, 16.0)] {
         let font = book.font("sans-serif", 400, false, size).unwrap();
@@ -139,6 +156,7 @@ fn text_block(text: &str) -> HtmlBlock {
         lines: vec![HtmlLine {
             runs: vec![(text.to_owned(), TextStyle::default())],
             paints: vec![Paint::default()],
+            preserved: None,
         }],
         line_height: LineHeight::Inherited,
         margin_top: 0.0,
@@ -161,14 +179,14 @@ fn break_spaces_keep_a_broken_line_s_trailing_space_for_centring() {
         // The left edge of the centred line.
         (text, (width - lines[0].width) / 2.0)
     };
-    // Chromium (16px sans-serif, 60px box, `text-align: center`): line 1
-    // starts at 9.97 under `break-spaces` and at 12.20 under `normal`.
+    // Chromium (16px Noto Sans, 60px box, `text-align: center`): line 1
+    // starts at 9.953 under `break-spaces` and at 12.047 under `normal`.
     let (text, x) = first_line(WhiteSpace::BreakSpaces);
     assert_eq!(text, "aaaa ");
-    assert!((x - 9.97).abs() < 0.02, "{x}");
+    assert!((x - 9.953).abs() < 0.02, "{x}");
     let (text, x) = first_line(WhiteSpace::Normal);
     assert_eq!(text, "aaaa");
-    assert!((x - 12.20).abs() < 0.01, "{x}");
+    assert!((x - 12.047).abs() < 0.01, "{x}");
 }
 
 #[test]
@@ -198,7 +216,7 @@ fn break_spaces_min_content_counts_the_space_after_a_long_word() {
     let fonts = |_: TextStyle| Ok(font);
     let label = "GITHUB_STEP_SUMMARY \u{b7} GITHUB_OUTPUT";
     let word = advance(book, font, "GITHUB_STEP_SUMMARY").unwrap();
-    // Shaped together: the face kerns "Y" and the space.
+    // Shaped together (Noto Sans does not kern "Y" and the space).
     let spaced = advance(book, font, "GITHUB_STEP_SUMMARY ").unwrap();
     assert!(spaced > word);
     let measure = |white_space| {
@@ -206,15 +224,15 @@ fn break_spaces_min_content_counts_the_space_after_a_long_word() {
         assert_eq!(layout, HtmlLayout::Wrapped);
         (width, lines[0].width)
     };
-    // Chromium: a 278px word makes the table 282.44px wide (one space more).
+    // Chromium: a 189.13px word makes the table 193.28px wide (one space more).
     let (table, line) = measure(WhiteSpace::BreakSpaces);
     assert!((table - spaced).abs() < 1e-9, "{table}");
     assert_eq!(line, table);
-    // Under `normal` the space hangs: one space narrower (the word kerned
-    // against it as Chromium shapes the run).
+    // Under `normal` the space hangs: one space narrower, the word's width
+    // (Chromium: 189.13px).
     let (table, _) = measure(WhiteSpace::Normal);
     assert!((spaced - table - advance(book, font, " ").unwrap()).abs() < 1e-9, "{table}");
-    assert!(table < word);
+    assert!((table - word).abs() < 1e-9, "{table} {word}");
 }
 
 #[test]
@@ -246,6 +264,7 @@ fn line_boxes_grow_for_scripts_and_images() {
         lines: vec![HtmlLine {
             paints: runs.iter().map(|_| Paint::default()).collect(),
             runs: runs.into_iter().map(|(t, s)| (t.to_owned(), s)).collect(),
+            preserved: None,
         }],
         line_height: LineHeight::Inherited,
         margin_top: 0.0,
@@ -304,10 +323,10 @@ fn line_breaks_split_on_javascript_white_space() {
     assert_eq!(split_line_breaks("<br>"), ["", ""]);
 }
 
-/// Liberation Sans with DejaVu Sans as the face for Hebrew and Arabic.
+/// Noto Sans with DejaVu Sans as the face for Hebrew and Arabic.
 fn rtl_set() -> crate::fonts::FontSet {
     crate::fonts::FontSet::new(vec![
-        include_bytes!("../../../assets/fonts/LiberationSans-Regular.ttf").to_vec(),
+        include_bytes!("../../../assets/fonts/core/NotoSans-Regular.ttf").to_vec(),
         include_bytes!("../../../fixtures/fonts/DejaVuSans.ttf").to_vec(),
     ])
 }
@@ -353,4 +372,150 @@ fn mixed_direction_text_measures_each_run_on_its_own() {
     let arabic = advance(book, font, "السعر 250 دينار").unwrap();
     let parts: f64 = ["السعر ", "250", " دينار"].iter().map(|t| advance(book, font, t).unwrap()).sum();
     assert_eq!(arabic, parts);
+}
+
+/// A one-line HTML block of `text` as `white-space: nowrap` collapses it,
+/// with `text` itself kept for `break-spaces`.
+fn spaced_block(text: &str) -> HtmlBlock {
+    let collapsed = text.split_ascii_whitespace().collect::<Vec<_>>().join(" ");
+    let mut block = text_block(&collapsed);
+    block.lines[0].preserved = Some(vec![(text.to_owned(), TextStyle::default(), Paint::default())]);
+    block
+}
+
+/// Each line of a wrapped `break-spaces` label of `text` in a box `width`
+/// wide (16px sans-serif): its text and the left edge of the centred line.
+fn spaced_lines(text: &str, width: f64) -> (f64, Vec<(String, f64)>) {
+    let book = &book();
+    let font = book.font("sans-serif", 400, false, 16.0).unwrap();
+    let fonts = |_: TextStyle| Ok(font);
+    let ((table, _, layout), (lines, _)) = html_blocks_text(book, &fonts, &[spaced_block(text)], width, 0.0, WhiteSpace::BreakSpaces).unwrap();
+    assert_eq!(layout, HtmlLayout::Wrapped);
+    let lines = lines
+        .iter()
+        .map(|l| (l.runs.iter().map(|r| r.text.as_str()).collect(), (table - l.width) / 2.0))
+        .collect();
+    (table, lines)
+}
+
+/// Asserts the lines' texts and left edges (Chromium's, to 0.02px).
+fn assert_lines(lines: &[(String, f64)], expected: &[(&str, f64)]) {
+    let texts: Vec<&str> = lines.iter().map(|(t, _)| t.as_str()).collect();
+    let wanted: Vec<&str> = expected.iter().map(|(t, _)| *t).collect();
+    assert_eq!(texts, wanted);
+    for ((_, x), (t, want)) in lines.iter().zip(expected) {
+        assert!((x - want).abs() < 0.02, "{t:?} starts at {x}, Chromium at {want}");
+    }
+}
+
+// The expected edges below are Chromium's (16px Noto Sans, a
+// `display: table` div `width` px wide, `white-space: break-spaces`,
+// `text-align: center`; jdi #280).
+
+#[test]
+fn break_spaces_keep_runs_of_spaces() {
+    let (_, lines) = spaced_lines("aaa  bbb  ccc  ddd", 60.0);
+    assert_lines(&lines, &[("aaa  ", 12.375), ("bbb  ", 11.078), ("ccc  ", 14.313), ("ddd", 15.234)]);
+}
+
+#[test]
+fn break_spaces_keep_leading_and_trailing_spaces() {
+    let (_, lines) = spaced_lines("  aaa bbb ccc ddd", 60.0);
+    assert_lines(&lines, &[("  aaa ", 10.281), ("bbb ", 13.156), ("ccc ddd", 1.625)]);
+    // The text's end takes its width too.
+    let (_, lines) = spaced_lines("aaa bbb ccc ddd  ", 60.0);
+    assert_lines(&lines, &[("aaa ", 14.453), ("bbb ", 13.156), ("ccc ", 16.391), ("ddd  ", 11.078)]);
+}
+
+#[test]
+fn break_spaces_break_between_spaces() {
+    let (_, lines) = spaced_lines("aaa      bbb", 40.0);
+    assert_lines(&lines, &[("aaa   ", 0.281), ("   ", 13.75), ("bbb", 5.234)]);
+    // A space at a line's start stays; the min-content width is the word
+    // with one space.
+    let (table, lines) = spaced_lines("aaa    bbb", 1.0);
+    assert!((table - 31.094).abs() < 0.01, "{table}");
+    assert_lines(&lines, &[("aaa ", 0.0), ("   ", 9.297), ("bbb", 0.781)]);
+    // Also before a character UAX #14 keeps with the space (`!`).
+    let (table, lines) = spaced_lines("aaa !!!", 1.0);
+    assert!((table - 31.094).abs() < 0.01, "{table}");
+    assert_lines(&lines, &[("aaa ", 0.0), ("!!!", 9.078)]);
+}
+
+#[test]
+fn break_spaces_advance_tabs_to_their_stops() {
+    // Stops every eight spaces (33.28px) from the line start.
+    let (_, lines) = spaced_lines("aaa\tbbb ccc ddd", 60.0);
+    assert_lines(&lines, &[("aaa\t", 13.359), ("bbb ", 13.156), ("ccc ddd", 1.625)]);
+    let (_, lines) = spaced_lines("aaa\t\tbbb ccc", 60.0);
+    assert_lines(&lines, &[("aaa\t", 13.359), ("\t", 13.359), ("bbb ccc", 1.625)]);
+    let (_, lines) = spaced_lines("\taaa bbb ccc ddd", 60.0);
+    assert_lines(&lines, &[("\t", 13.359), ("aaa ", 14.453), ("bbb ", 13.156), ("ccc ddd", 1.625)]);
+    // A stop less than half a space away is skipped (`aaaf` ends 0.85px
+    // before it; `aaai` 2.22px). Chromium's positions (33.28125 and
+    // 66.5625) are whole 1/64 px, the stops 8 * 4.16px.
+    let book = &book();
+    let font = book.font("sans-serif", 400, false, 16.0).unwrap();
+    let fonts = |_: TextStyle| Ok(font);
+    let width = |text: &str| {
+        let runs = [(text.to_owned(), TextStyle::default(), Paint::default())];
+        super::lines::text_line(book, &fonts, &runs, 0.0).unwrap().width
+    };
+    let b = advance(book, font, "b").unwrap();
+    assert!((width("aaai\tb") - b - 33.28125).abs() < 1.0 / 64.0);
+    assert!((width("aaaf\tb") - b - 66.5625).abs() < 1.0 / 64.0);
+    assert!((width("aaaa\tb") - b - 66.5625).abs() < 1.0 / 64.0);
+}
+
+#[test]
+fn break_spaces_draw_tabs_as_placed_runs() {
+    let book = &book();
+    let font = book.font("sans-serif", 400, false, 16.0).unwrap();
+    let fonts = |_: TextStyle| Ok(font);
+    let runs = [("aa\t\tb c".to_owned(), TextStyle::default(), Paint::default())];
+    let line = super::lines::text_line(book, &fonts, &runs, 0.0).unwrap();
+    let pieces: Vec<(&str, f64)> = line.runs.iter().map(|r| (r.text.as_str(), r.x)).collect();
+    assert_eq!(pieces.iter().map(|p| p.0).collect::<Vec<_>>(), ["aa", "\t\t", "b c"]);
+    // Chromium: 66.5625 (two stops, whole 1/64 px).
+    assert!((pieces[2].1 - 66.5625).abs() < 1.0 / 64.0, "{pieces:?}");
+}
+
+#[test]
+fn break_spaces_break_at_segment_breaks() {
+    let (_, lines) = spaced_lines("aaa \nbbb ccc ddd eee fff ggg hhh", 60.0);
+    assert_lines(
+        &lines,
+        &[
+            ("aaa ", 14.453),
+            ("bbb ", 13.156),
+            ("ccc ", 16.391),
+            ("ddd ", 13.156),
+            ("eee fff ", 4.047),
+            ("ggg ", 13.156),
+            ("hhh", 15.156),
+        ],
+    );
+    // A last segment break opens no line.
+    let (_, lines) = spaced_lines("aaaaaaaaaaaa bbb\n", 60.0);
+    assert_eq!(lines.len(), 2);
+}
+
+#[test]
+fn white_space_kept_only_when_breaking_spaces() {
+    let book = &book();
+    let font = book.font("sans-serif", 400, false, 16.0).unwrap();
+    let fonts = |_: TextStyle| Ok(font);
+    let block = spaced_block("aaa  bbb  ccc  ddd");
+    let text = |white_space| {
+        let (_, (lines, _)) = html_blocks_text(book, &fonts, std::slice::from_ref(&block), 60.0, 0.0, white_space).unwrap();
+        lines
+            .iter()
+            .map(|l| l.runs.iter().map(|r| r.text.as_str()).collect::<String>())
+            .collect::<Vec<_>>()
+    };
+    // Chromium (16px Noto Sans, `normal`): "aaa", "bbb ccc", "ddd".
+    assert_eq!(text(WhiteSpace::Normal), ["aaa", "bbb ccc", "ddd"]);
+    // At its natural width a label is `nowrap`: collapsed.
+    let (_, (lines, _)) = html_blocks_text(book, &fonts, &[spaced_block("a  b")], 100.0, 0.0, WhiteSpace::BreakSpaces).unwrap();
+    assert_eq!(lines[0].runs[0].text, "a b");
 }

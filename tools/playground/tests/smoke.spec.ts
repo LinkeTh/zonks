@@ -35,16 +35,16 @@ test('renders the default diagram with the fonts passed in and registered', asyn
   await expect(page.locator('#diagram-type')).toHaveText('Flowchart');
   await expect(page.locator('#status')).toContainText('Mermaid 12.4.1');
   await expect(page.locator('#render-metrics')).toHaveText(/^[\d.]+ ms · [\d.]+ KiB$/);
-  await expect(page.locator('#engine-metrics')).toContainText(/WebAssembly [\d.]+ MiB loaded in [\d.]+ ms · fonts 9\.2 MiB loaded in/);
+  await expect(page.locator('#engine-metrics')).toContainText(/WebAssembly [\d.]+ MiB loaded in [\d.]+ ms · fonts 7\.3 MiB loaded in/);
   // The page draws the families the SVG names with the faces the engine measured.
   const registered = await page.evaluate(() =>
     [...document.fonts].filter((f) => f.status === 'loaded').map((f) => f.family.replace(/"/g, '')));
-  for (const family of ['Trebuchet MS', 'Arial', 'Liberation Sans', 'Courier New', 'Times New Roman']) {
+  for (const family of ['Trebuchet MS', 'Arial', 'Noto Sans', 'Courier New', 'Times New Roman']) {
     expect(registered).toContain(family);
   }
   await openSettings(page);
-  // Liberation and the Noto fallbacks (on by default), passed in as files.
-  await expect(page.locator('#engine-info')).toContainText(/fonts 9\.2 MiB \(18 files/);
+  // The default Noto set and the fallbacks (on by default), passed in as files.
+  await expect(page.locator('#engine-info')).toContainText(/fonts 7\.3 MiB \(18 files/);
 });
 
 test('a phone stacks source above preview without sideways scrolling', async ({ page }) => {
@@ -255,6 +255,19 @@ test('settings: the look redraws the shapes and Default clears it', async ({ pag
   await expect(page.getByLabel('Mermaid configuration (JSON)')).not.toHaveValue(/"look"/);
 });
 
+test('settings: container colours colour the subgraphs and clear again', async ({ page }) => {
+  await start(page);
+  await typeSource(page, 'flowchart LR\n  subgraph S\n    A --> B\n  end\n  subgraph T\n    C\n  end\n  B --> C');
+  await openSettings(page);
+  await expect.poll(() => previewSvg(page)).not.toContain('data-color-id');
+  await page.getByLabel(/Container colours/).check();
+  await expect.poll(() => previewSvg(page)).toContain('data-color-id="color-1"');
+  await expect(page.getByLabel('Mermaid configuration (JSON)')).toHaveValue(/"containerColors": true/);
+  await page.getByLabel(/Container colours/).uncheck();
+  await expect.poll(() => previewSvg(page)).not.toContain('data-color-id');
+  await expect(page.getByLabel('Mermaid configuration (JSON)')).not.toHaveValue(/containerColors/);
+});
+
 test('an uploaded Iconify pack draws Font Awesome labels', async ({ page }) => {
   await start(page);
   await typeSource(page, 'flowchart LR\n    A["fa:fa-dot dot"] --> B');
@@ -400,17 +413,17 @@ test('a corrupted session field is reset and reported', async ({ page }) => {
   await expect(page.locator('#diagram-type')).toHaveText('Flowchart');
 });
 
-test('the Noto fallback fonts cover characters Liberation lacks', async ({ page }) => {
+test('the Noto fallback fonts cover characters the default set lacks', async ({ page }) => {
   await start(page);
-  await typeSource(page, 'flowchart LR\n    A["x ∈ S"] --> B["∑ ≤ ∞"]');
+  await typeSource(page, 'flowchart LR\n    A["x ∝ S"] --> B["∑ ≤ ∞"]');
   await expect(page.locator('#diagram-type')).toHaveText('Flowchart');
   await expect(page.locator('#error')).toBeHidden();
-  await expect.poll(() => previewSvg(page)).toContain('x ∈ S');
+  await expect.poll(() => previewSvg(page)).toContain('x ∝ S');
   await openSettings(page);
   await page.getByLabel(/Fallback fonts/).uncheck();
-  // Without them '∈' draws as the missing glyph, with a warning.
-  await expect(page.locator('#warning-message')).toContainText("no supplied font has a glyph for '∈'");
-  await expect(page.locator('#engine-info')).toContainText(/fonts 3\.9 MiB \(12 files/);
+  // Without them '∝' draws as the missing glyph, with a warning.
+  await expect(page.locator('#warning-message')).toContainText("no supplied font has a glyph for '∝'");
+  await expect(page.locator('#engine-info')).toContainText(/fonts 3\.7 MiB \(10 files/);
   await page.getByLabel(/Fallback fonts/).check();
   await expect(page.locator('#warnings')).toBeHidden();
 });
@@ -473,7 +486,6 @@ test('the production build ships every license with its fonts and icons', async 
   const fonts = new URL('../../../target/wasm-pkg/fonts/', import.meta.url);
   const licenses = [
     'fonts/DM-Sans-OFL.txt', 'fonts/Spectral-OFL.txt',
-    'fonts/LICENSE', 'fonts/GPL-2', 'fonts/LiberationSerif-Regular.COPYRIGHT',
     ...readdirSync(fonts).filter((file) => /^OFL-.*\.txt$/.test(file)).map((file) => `fonts/${file}`),
     ...readdirSync(new URL('../licenses/', import.meta.url)).map((file) => `licenses/${file}`),
   ];

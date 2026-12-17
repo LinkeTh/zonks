@@ -11,7 +11,7 @@ mod ports;
 mod sides;
 
 use ports::{Peer, tight};
-pub(crate) use ports::{PortAxis, PortSpec, allocate, crowded, fractions, packed_envelope, packed_gap, packs, pitch, port_fraction};
+pub(crate) use ports::{PortAxis, PortSpec, allocate, crowded, fractions, nest_loops, packed_envelope, packed_gap, packs, pitch, port_fraction};
 pub(crate) use sides::Diagonals;
 use sides::{SidePorts, align_facing, separate_corners};
 
@@ -173,6 +173,7 @@ impl Docks {
         let mut sides = Vec::new();
         for ((scope, item, side), mut list) in peers {
             list.sort_by(|a, b| a.key.total_cmp(&b.key).then(a.order.cmp(&b.order)).then(b.source.cmp(&a.source)));
+            nest_loops(&mut list, |p| p.key, |p| (p.edge, p.source), |e| facts.measured(e).label.is_some());
             // Placement aligned these ports in its order (exact where it
             // knew every opposite end, `scope::ports`): the real positions
             // can only differ by heuristics, and leaving the order would

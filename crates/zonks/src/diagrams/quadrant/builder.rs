@@ -1,7 +1,7 @@
 //! `QuadrantBuilder`: the configuration, the space of title, axes and
 //! quadrants, and the points, quadrants, axis labels and borders.
 
-use super::{Db, Label, theme};
+use super::{Anchor, Db, Label, theme};
 use anyhow::Result;
 use serde_json::Value;
 
@@ -18,7 +18,7 @@ pub(super) struct Config {
     y_axis_label_font_size: f64,
     quadrant_label_font_size: f64,
     quadrant_text_top_padding: f64,
-    point_text_padding: f64,
+    pub(super) point_text_padding: f64,
     point_label_font_size: f64,
     point_radius: f64,
     x_axis_position: String,
@@ -120,8 +120,31 @@ impl<'a> Layout<'a> {
     }
 }
 
+impl Layout<'_> {
+    /// The length of axis the axis label `label` belongs to: its half of
+    /// the axis when centred on it, else the whole axis (jdi #332).
+    pub(super) fn axis_extent(&self, label: &Label) -> f64 {
+        match (label.rotation == -90.0, label.anchor == Anchor::Middle) {
+            (true, true) => self.q_half_h,
+            (true, false) => self.q_height,
+            (false, true) => self.q_half_w,
+            (false, false) => self.q_width,
+        }
+    }
+
+    /// The quadrants' area, inside the external border's centre line.
+    pub(super) fn quadrant_area(&self) -> crate::svg::Bounds {
+        crate::svg::Bounds {
+            x: self.q_left,
+            y: self.q_top,
+            w: self.q_width,
+            h: self.q_height,
+        }
+    }
+}
+
 /// A data point: centre, fill, radius, label, stroke and stroke width.
-type PointShape = (f64, f64, String, f64, Label, String, String);
+pub(super) type PointShape = (f64, f64, String, f64, Label, String, String);
 
 /// `getQuadrantPoints`: `scaleLinear().domain([0, 1]).range([a, b])`,
 /// d3-interpolate's `a * (1 - t) + b * t`.
@@ -164,9 +187,11 @@ pub(super) fn points(db: &Db, c: &Config, tv: &Value, l: &Layout) -> Result<Vec<
                 x,
                 y: y + c.point_text_padding,
                 font_size: c.point_label_font_size,
-                left: false,
+                anchor: Anchor::Middle,
                 top: true,
                 rotation: 0.0,
+                lines: vec![],
+                stack_up: false,
             },
             st.stroke_color.clone().unwrap_or_else(|| point_fill.clone()),
             st.stroke_width.clone().unwrap_or_else(|| "0px".into()),
@@ -202,9 +227,11 @@ pub(super) fn quadrants(db: &Db, c: &Config, tv: &Value, l: &Layout) -> Result<V
                 x: x + l.q_half_w / 2.0,
                 y: ty,
                 font_size: c.quadrant_label_font_size,
-                left: false,
+                anchor: Anchor::Middle,
                 top,
                 rotation: 0.0,
+                lines: vec![],
+                stack_up: false,
             },
         ));
     }
@@ -231,9 +258,11 @@ pub(super) fn axis_labels(db: &Db, c: &Config, tv: &Value, l: &Layout) -> Result
             x: l.q_left + quarter(x_middle, l.q_half_w),
             y: x_label_y,
             font_size: c.x_axis_label_font_size,
-            left: !x_middle,
+            anchor: Anchor::left_or_middle(x_middle),
             top: true,
             rotation: 0.0,
+            lines: vec![],
+            stack_up: l.x_pos == "top",
         });
     }
     if !db.x_right.is_empty() && l.show_x {
@@ -243,9 +272,11 @@ pub(super) fn axis_labels(db: &Db, c: &Config, tv: &Value, l: &Layout) -> Result
             x: l.q_left + l.q_half_w + quarter(x_middle, l.q_half_w),
             y: x_label_y,
             font_size: c.x_axis_label_font_size,
-            left: !x_middle,
+            anchor: Anchor::left_or_middle(x_middle),
             top: true,
             rotation: 0.0,
+            lines: vec![],
+            stack_up: l.x_pos == "top",
         });
     }
     let y_label_x = if l.y_left_side {
@@ -260,9 +291,11 @@ pub(super) fn axis_labels(db: &Db, c: &Config, tv: &Value, l: &Layout) -> Result
             x: y_label_x,
             y: l.q_top + l.q_height - quarter(y_middle, l.q_half_h),
             font_size: c.y_axis_label_font_size,
-            left: !y_middle,
+            anchor: Anchor::left_or_middle(y_middle),
             top: true,
             rotation: -90.0,
+            lines: vec![],
+            stack_up: l.y_left_side,
         });
     }
     if !db.y_top.is_empty() && l.show_y {
@@ -272,9 +305,11 @@ pub(super) fn axis_labels(db: &Db, c: &Config, tv: &Value, l: &Layout) -> Result
             x: y_label_x,
             y: l.q_top + l.q_half_h - quarter(y_middle, l.q_half_h),
             font_size: c.y_axis_label_font_size,
-            left: !y_middle,
+            anchor: Anchor::left_or_middle(y_middle),
             top: true,
             rotation: -90.0,
+            lines: vec![],
+            stack_up: l.y_left_side,
         });
     }
     Ok(axis)

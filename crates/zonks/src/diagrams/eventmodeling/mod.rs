@@ -4,6 +4,7 @@
 mod draw;
 mod parser;
 
+use crate::config::zonks_defaults::eventmodeling_content_start;
 use crate::output::dom::bbox::Boxes;
 use crate::output::dom::{Dom, num};
 use crate::parse::substring;
@@ -24,6 +25,8 @@ const BOX_MIN_WIDTH: f64 = 80.0;
 const BOX_MAX_WIDTH: f64 = 450.0;
 const BOX_MIN_HEIGHT: f64 = 80.0;
 const BOX_MAX_HEIGHT: f64 = 750.0;
+/// Mermaid's x of the first box; zonks may move it right
+/// ([`eventmodeling_content_start`]).
 const CONTENT_START_X: f64 = 250.0;
 const TEXT_MAX_WIDTH: f64 = 450.0 - 2.0 * 10.0;
 const BOX_TEXT_PADDING: f64 = 10.0;
@@ -318,7 +321,8 @@ pub(crate) fn render(
     let measure = Text { book, config: cfg };
 
     // `getState`.
-    let state = get_state(&frames, &data, tv, &measure)?;
+    let mut state = get_state(&frames, &data, tv, &measure)?;
+    shift_content(&mut state, tv, book)?;
 
     // The DOM.
     let mut dom = crate::diagrams::document::svg_root(id, &config.stylesheet(id)?)?;
@@ -359,6 +363,39 @@ pub(crate) fn render(
 
     crate::diagrams::document::a11y(&mut dom, root, id, "eventmodeling", &common.acc_title, &common.acc_description);
     Ok(crate::diagrams::document::finish(&dom, root))
+}
+
+/// The lane labels' x (`<text x="30">`, also their room on the right).
+pub(super) const LANE_LABEL_X: f64 = 30.0;
+
+/// Moves the boxes right until each lane label keeps its room before the
+/// first box of its lane ([`eventmodeling_content_start`]): every box
+/// position is `CONTENT_START_X` plus offsets, so the layout only
+/// translates.
+fn shift_content(state: &mut State, tv: &Value, book: &FontBook) -> Result<()> {
+    let font = draw::lane_font(tv, book)?;
+    // The content start each lane asks for: where its first box would sit
+    // with the label's right edge plus `LANE_LABEL_X` before it.
+    let mut needed = CONTENT_START_X;
+    for (i, lane) in state.lanes.iter().enumerate() {
+        let first = state.boxes.iter().filter(|b| b.lane == i).map(|b| b.x).fold(f64::INFINITY, f64::min);
+        if let (Some(e), true) = (crate::text::measure::svg_line_edges(book, font, &lane.label, 0.0)?, first.is_finite()) {
+            let right = e.bounds(LANE_LABEL_X, 0.0, "start");
+            needed = needed.max(right.x + right.w + LANE_LABEL_X - (first - CONTENT_START_X));
+        }
+    }
+    let dx = eventmodeling_content_start(needed) - CONTENT_START_X;
+    if dx > 0.0 {
+        for b in &mut state.boxes {
+            b.x += dx;
+            b.r += dx;
+        }
+        for l in &mut state.lanes {
+            l.r += dx;
+        }
+        state.max_r += dx;
+    }
+    Ok(())
 }
 
 /// `getState`: the frames placed in their swimlanes, and their relations.

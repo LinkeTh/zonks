@@ -157,6 +157,10 @@ pub(crate) struct C4Node {
     pub(crate) font_weight: u16,
     /// `config.c4.wrap ?? true`.
     pub(crate) wrap: bool,
+    /// The wrap width when zonks' default applies
+    /// ([`crate::config::zonks_defaults::c4_wrap_width`]); `None` keeps
+    /// Mermaid's `width − 2 × c4ShapePadding`.
+    pub(crate) wrap_width: Option<f64>,
 }
 
 /// The block renderer's node fields (`getNodeFromBlock`).
@@ -190,9 +194,9 @@ pub(crate) struct UsecaseFields {
     pub(crate) json_rows: Option<Vec<(String, String, String)>>,
     pub(crate) boundary_type: Option<String>,
     pub(crate) folded_stereotype: bool,
-    /// The label font (family, pixel size, bold) the stylesheet's custom
+    /// The label font (family, pixel size, CSS weight) the stylesheet's custom
     /// properties give it.
-    pub(crate) font: Option<(String, f64, bool)>,
+    pub(crate) font: Option<(String, f64, u16)>,
     /// `annotateUsecaseElements`: `data-usecase-kind` and `aria-label`.
     pub(crate) kind: &'static str,
     pub(crate) accessible_name: String,
@@ -259,7 +263,8 @@ pub(crate) struct LayoutSettings {
     pub(crate) diagram_type: String,
     /// `getRegisteredLayoutAlgorithm(layout)`.
     pub(crate) layout_algorithm: String,
-    /// `conf?.nodeSpacing || 50`, kept as the configured JSON value.
+    /// `conf?.nodeSpacing || 50`, kept as the configured JSON value, with
+    /// the family's [`default_spacing`] in place of Mermaid's literal.
     pub(crate) node_spacing: Value,
     pub(crate) rank_spacing: Value,
     pub(crate) markers: &'static [&'static str],
@@ -308,6 +313,31 @@ pub(crate) fn layout_algorithm(diagram_type: &str, layout: &str) -> Result<&'sta
         ("mindmap", "zonks-flow") => Err("the zonks-flow layout for mindmaps is not implemented".into()),
         ("mindmap", _) => Ok("tidy-tree"),
         _ => Ok("zonks-flow"),
+    }
+}
+
+/// The `key` spacing (`nodeSpacing`, `rankSpacing`) a `diagram_type`
+/// render uses when its configuration sets none: the value an unset key
+/// renders with. Mermaid's renderers fall back to a literal (`conf?.nodeSpacing
+/// || 50`; `er`: 140 and 80) when a setting is falsy, so a configured 0,
+/// `null`, `false` or `""` counts as unset; zonks keeps that, but falls back
+/// to this family default instead of the literal (jdi #329,
+/// `config::zonks_defaults::GRAPH_SPACING`): zonks' 10 for flowcharts,
+/// swimlanes and the families that reach `flowchart`'s spacing, Mermaid's
+/// own defaults where they are the family's (agentflow and usecase 50, er
+/// 140/80; state, class, requirement and mindmap take the literal 50, as
+/// `defaults.json` has no `state` spacing). requirement (`?? 50`) and
+/// usecase (as given) pass a falsy value on to dagre's chain, which reaches
+/// `flowchart`'s spacing (`graph/layout.rs` `layout_spacing`), as in
+/// Mermaid. A negative spacing falls back to this default as well
+/// (`graph/layout.rs` `place`).
+pub(crate) fn default_spacing(diagram_type: &str, key: &str) -> u32 {
+    match (diagram_type, key) {
+        ("er", "rankSpacing") => 80,
+        ("er", _) => 140,
+        ("agentflow" | "usecase" | "classDiagram" | "stateDiagram" | "requirement" | "mindmap", _) => 50,
+        // A whole number: `defaults.json`'s `flowchart` value.
+        _ => crate::config::zonks_defaults::GRAPH_SPACING as u32,
     }
 }
 
@@ -361,24 +391,7 @@ impl LayoutSettings {
             // Mindmaps: `getData`'s `markers`.
             "mindmap" => ("mindmap", &["point"]),
             // `conf?.nodeSpacing || 140` (rank spacing `|| 80`) from `er`.
-            "er" => {
-                let spacing = |key: &str, default: i64| {
-                    config
-                        .get("er")
-                        .and_then(|f| f.get(key))
-                        .filter(|v| js::truthy(v))
-                        .cloned()
-                        .unwrap_or_else(|| Value::from(default))
-                };
-                return Ok(Self {
-                    diagram_type: diagram_type.to_owned(),
-                    layout_algorithm,
-                    node_spacing: spacing("nodeSpacing", 140),
-                    rank_spacing: spacing("rankSpacing", 80),
-                    markers: &["only_one_neo", "zero_or_one_neo", "one_or_more_neo", "zero_or_more_neo"],
-                    diagram_id: diagram_id.to_owned(),
-                });
-            }
+            "er" => ("er", &["only_one_neo", "zero_or_one_neo", "one_or_more_neo", "zero_or_more_neo"]),
             other => return Err(format!("no layout settings for diagram type {other}")),
         };
         let spacing = |key: &str| {
@@ -387,7 +400,7 @@ impl LayoutSettings {
                 .and_then(|f| f.get(key))
                 .filter(|v| js::truthy(v))
                 .cloned()
-                .unwrap_or_else(|| Value::from(50))
+                .unwrap_or_else(|| Value::from(default_spacing(diagram_type, key)))
         };
         Ok(Self {
             diagram_type: diagram_type.to_owned(),

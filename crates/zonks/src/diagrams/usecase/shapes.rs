@@ -385,15 +385,19 @@ const CELL_PADDING_Y: f64 = 4.0;
 
 impl Measure<'_> {
     /// `insertLabel(parent, text, { labelStyle, padding: 0, centerLabel:
-    /// true })`: an HTML label of `node` at `config.flowchart.wrappingWidth`,
-    /// in the node's label font.
+    /// true })`: an HTML label of `node` at `config.flowchart.wrappingWidth`
+    /// (or zonks' default, [`crate::diagrams::graph::wrap`]), in the node's
+    /// label font.
     fn usecase_inserted_label(&self, node: &LayoutNode, text: &str) -> Result<crate::diagrams::graph::measure::LabelBox> {
-        let width = Some(crate::config::number_or_default(
-            self.config["flowchart"].get("wrappingWidth"),
-            "flowchart.wrappingWidth",
-        ))
-        .filter(|w| *w > 0.0)
-        .unwrap_or(120.0);
+        let width = match self.overrides.wrapping_width {
+            Some(width) => width,
+            None => Some(crate::config::number_or_default(
+                self.config["flowchart"].get("wrappingWidth"),
+                "flowchart.wrappingWidth",
+            ))
+            .filter(|w| *w > 0.0)
+            .unwrap_or(120.0),
+        };
         let sanitized = self.resolve_label(text)?;
         if sanitized.is_empty() {
             // An empty span: a zero box.

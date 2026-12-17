@@ -7,6 +7,14 @@
 //! change. It is the ordering's last step, after the greedy switching and
 //! the sifting, which would otherwise cross such pairs twice again; a
 //! hierarchy's border ports are released for it and held again after.
+//!
+//! A pair that crosses once and then meets at one end vertex exchanges the
+//! run between the crossing and that end alike, where the run is border
+//! ports only: the hierarchy sweep enters a child's border-port layer in
+//! its parent's order of the outer ends, so two ports whose outer ends tie
+//! (two border ports of a sibling leading to one node) keep each other's
+//! order on both sides of the parent's window, crossing inside the child
+//! (vllm-project__semantic-router__1: a round trip around the shared end).
 use super::hierarchy::Nest;
 use super::*;
 
@@ -168,8 +176,28 @@ fn crossing_pairs(
         }
     }
     pairs.sort_unstable();
-    // Only a pair that crosses twice or more has a run to exchange.
-    (pairs.chunk_by(|x, y| x == y)).filter(|run| run.len() >= 2).map(|run| run[0]).collect()
+    // Only a pair that crosses twice or more, or once and then shares an
+    // end, has a run to exchange.
+    (pairs.chunk_by(|x, y| x == y))
+        .filter(|run| run.len() >= 2 || shares_end(nests, paths, run[0]))
+        .map(|run| run[0])
+        .collect()
+}
+
+/// Whether connectors `a` and `b` start or end at one vertex (not a
+/// closed child they pass), and both pass a border port.
+fn shares_end(nests: &[Nest], paths: &std::collections::HashMap<EdgeId, Vec<Slot>>, (a, b): (EdgeId, EdgeId)) -> bool {
+    let (Some(pa), Some(pb)) = (paths.get(&a), paths.get(&b)) else {
+        return false;
+    };
+    let same = |x: Option<&Slot>, y: Option<&Slot>| x.zip(y).is_some_and(|(x, y)| x == y && !x.2);
+    let ported = |p: &[Slot]| p.iter().any(|&(i, v, _)| is_port(nests, i, v));
+    (same(pa.first(), pb.first()) || same(pa.last(), pb.last())) && ported(pa) && ported(pb)
+}
+
+/// Whether vertex `v` of nest `i` is a border port.
+fn is_port(nests: &[Nest], i: usize, v: VertexIx) -> bool {
+    nests[i].g.ports.get(v).copied().unwrap_or(false)
 }
 
 /// The runs of shared slots, `(a's vertex, b's vertex)` per slot, where
@@ -207,11 +235,22 @@ fn runs(nests: &[Nest], scopes: &[Option<Scope>], a: &[Slot], b: &[Slot]) -> Vec
         g.border[v].is_none() && (g.transits.get(v).copied().unwrap_or(false) || g.ports.get(v).copied().unwrap_or(false) || label)
     };
     let groups: Vec<&[(usize, VertexIx, VertexIx, i8)]> = shared.chunk_by(|x, y| x.3 == y.3).collect();
+    // The shared end vertex, as the first or the last group: the two
+    // connectors meet there in no order, so a run between it and a
+    // crossing exchanges that crossing away (the sweeps keep such a run
+    // where border ports tie on both sides of a parent's window).
+    let end = |k: usize| (k == 0 || k + 1 == groups.len()) && groups[k].len() == 1 && groups[k][0].3 == 0 && groups[k][0].1 == groups[k][0].2;
     let mut out = Vec::new();
     for k in 1..groups.len().saturating_sub(1) {
         let (before, run, after) = (groups[k - 1], groups[k], groups[k + 1]);
         let sign = run[0].3;
-        if sign == 0 || before[0].3 != -sign || after[0].3 != -sign {
+        let bounds = |g: &[(usize, VertexIx, VertexIx, i8)], at: usize| g[0].3 == -sign || end(at);
+        if sign == 0 || !bounds(before, k - 1) || !bounds(after, k + 1) || (end(k - 1) && end(k + 1)) {
+            continue;
+        }
+        // Up to a shared end, only a run of border ports, which the sweeps
+        // order only from their outer ends: other vertices they settle.
+        if (end(k - 1) || end(k + 1)) && !run.iter().all(|s| is_port(nests, s.0, s.1) && is_port(nests, s.0, s.2)) {
             continue;
         }
         if run.iter().all(|s| movable(s.0, s.1) && movable(s.0, s.2)) {

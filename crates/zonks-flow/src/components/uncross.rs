@@ -634,11 +634,8 @@ mod tests {
     #[test]
     fn crossed_fan_keeps_endpoints_and_separates_elbows() {
         let (graph, scene) = crossed_fan();
-        for nested_groups in [true, false] {
-            let options = LayoutOptions {
-                nested_groups,
-                ..Default::default()
-            };
+        let options = LayoutOptions::default();
+        {
             let mut trial = scene.clone();
             validate::scene(&graph, &options, &trial).unwrap();
             let mut m = QualityMetrics::default();

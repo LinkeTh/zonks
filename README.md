@@ -28,25 +28,18 @@ out by zonks' own layout engine, [zonks-flow](https://github.com/LinkeTh/zonks/b
 [IDE plugin](https://plugins.jetbrains.com/plugin/36656-zonks-mermaid) ·
 [Changelog](https://github.com/LinkeTh/zonks/blob/main/CHANGELOG.md)
 
-> **Alpha (0.2.6).** Expect bugs. Output, the library API and the command line may still change.
+> **Alpha (0.3.0).** Expect bugs. Output, the library API and the command line may still change.
 
 ## Install
 
-The command line, from crates.io:
+| For | Install |
+|---|---|
+| The command line `zonks` | `cargo install zonks-cli` |
+| Rust programs | `zonks = "0.3.0"` in `Cargo.toml` |
+| JavaScript (browsers, Workers, Node) | `npm install @zonks/wasm` |
+| RustRover, IntelliJ IDEA and other JetBrains IDEs | [zonks Mermaid](https://plugins.jetbrains.com/plugin/36656-zonks-mermaid) from the Marketplace |
 
-```sh
-cargo install zonks-cli          # installs `zonks`
-cargo install zonks-cli --features noto   # also bundles the Noto fallback fonts (math, emoji, symbols, CJK subset)
-```
-
-The library:
-
-```toml
-[dependencies]
-zonks = "0.2.6"
-```
-
-JavaScript hosts (browsers, Web Workers, Node): `npm install @zonks/wasm`.
+The command line and the library bundle their fonts (see [Fonts](#fonts)); nothing else needs installing.
 
 ## Command line
 
@@ -76,7 +69,7 @@ let svg = zonks::render_with("pie title Pets\n\"Dogs\": 3\n\"Cats\": 2", &option
 ```
 
 For many renders, keep a `zonks::EngineSession`: it caches shaped text and stylesheets across renders. See the
-[library docs](https://docs.rs/zonks) for sessions, errors, fonts and diagram detection.
+[library docs](https://docs.rs/zonks) for sessions, warnings, errors, fonts and diagram detection.
 
 ## WebAssembly
 
@@ -85,13 +78,23 @@ In Node:
 ```js
 import init, { render } from '@zonks/wasm';
 
-await init(); // loads the module and the Liberation fonts shipped in the package
+await init(); // loads the module and the fonts shipped in the package
 const svg = render('flowchart LR\n A --> B');
 ```
 
-The package is ESM and also works in browsers, bundlers and Web Workers, where the host loads the fonts from
-`@zonks/wasm/fonts/` and passes them in; see
-[crates/zonks-wasm](https://github.com/LinkeTh/zonks/blob/main/crates/zonks-wasm/README.md).
+In a browser, a bundler or a Web Worker:
+
+```js
+import init, { loadFonts, render, setFonts } from '@zonks/wasm';
+
+await init();                  // fetches zonks_wasm_bg.wasm beside the module
+setFonts(await loadFonts());   // the package's fonts/; loadFonts({ from }) where you serve them elsewhere
+const svg = render('flowchart LR\n A --> B');
+```
+
+The module itself bundles no fonts, so they are cached separately and a page can reuse them for display. See
+[crates/zonks-wasm](https://github.com/LinkeTh/zonks/blob/main/crates/zonks-wasm/README.md) for bundlers, renderer
+instances and recovery after a panic.
 
 ## Playground and desktop app
 
@@ -120,8 +123,26 @@ architecture, radar, treemap, tree view, railroad (plain, EBNF, ABNF, PEG), Venn
 agent flow, swimlane, event modeling, Ishikawa, ZenUML, `info` and `error`.
 
 Mermaid's layout names (`dagre`, `elk`, …) are accepted as aliases: graph families always use zonks-flow, mindmaps a
-tidy tree. Native themes are `zonks`, `yeti`, `nord`, `dracula`, `tokyo-night` and `catppuccin`, each with a `-dark`
-variant; Mermaid's own themes work too.
+tidy tree.
+
+Native themes are `zonks`, `yeti`, `nord`, `dracula`, `tokyo-night` and `catppuccin`, each with a `-dark`
+variant; Mermaid's own themes work too. The `look` setting changes how node shapes are drawn: `askew`, `comic`,
+`cutwork`, `fillet`, `inline`, `pixel`, `relief`, `softform` and `weighted`, besides `default`.
+
+## Fonts
+
+Text is measured and drawn with bundled fonts, never with the fonts of the machine it runs on, so a diagram lays out
+the same everywhere:
+
+- **Default set:** Noto Sans, Noto Serif and Noto Sans Mono (Latin, Greek, Cyrillic). `Arial`, `Helvetica`, `Times`,
+  `Courier` and the generic families map to them.
+- **Fallbacks:** Noto Sans Math, Noto Emoji, Noto Sans Symbols, Devanagari, Hebrew, Coptic and a CJK subset, for the
+  characters the default set lacks. They are on by default (cargo feature `fallback-fonts`, 3.6 MiB);
+  `cargo install zonks-cli --no-default-features --features png` builds a smaller command line without them.
+- **Your own fonts** replace the bundled ones entirely (`--font`, `Options::fonts`, `setFonts`).
+
+SVG output embeds the faces its text uses, subset to the characters drawn (about 8 KB more per diagram at the median), so viewers draw it as
+laid out. `--no-embed-fonts`, `Options::embed_fonts` and the WebAssembly `embedFonts: false` leave them out.
 
 ## Design rules
 
@@ -130,8 +151,8 @@ variant; Mermaid's own themes work too.
   it and reports a warning.
 - **Safe output.** Labels are checked against an allowlist and links against a scheme policy under every
   `securityLevel`; labels are SVG text, never `<foreignObject>` HTML.
-- **Self-contained.** Fonts are bundled or passed in; nothing is read from the host or the network. Fonts can be
-  embedded in the SVG (`--embed-fonts`) so it looks the same everywhere.
+- **Self-contained.** Fonts are bundled or passed in, and the SVG embeds the subset faces it uses; nothing is read
+  from the host or the network.
 - **Bounded work.** Every render has a deterministic work budget, so hostile or huge inputs fail instead of running
   on.
 
@@ -153,5 +174,5 @@ zonks is alpha. Bug reports are welcome as
 ## License
 
 [MIT](https://github.com/LinkeTh/zonks/blob/main/LICENSE). zonks includes assets derived from Mermaid and its
-libraries, the Liberation and Noto fonts, and a fork of katex-rs; their licenses are listed in
+libraries, the Noto fonts, and a fork of katex-rs; their licenses are listed in
 [THIRD_PARTY_NOTICES.md](https://github.com/LinkeTh/zonks/blob/main/THIRD_PARTY_NOTICES.md).

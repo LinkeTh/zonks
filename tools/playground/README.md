@@ -37,12 +37,12 @@ Rebuild the package after library changes, then reload the page.
   appearance changes, or set a theme in the source for an individual diagram.
   Explicit themes and background overrides apply to exports too. PNG export paints the diagram over the preview surface at 2×,
   within 8192 px per side and 16 Mpx.
-- Fonts: the module bundles none; the Worker passes the package's Liberation
+- Fonts: the module bundles none; the Worker passes the package's default Noto
   files in (`Renderer.setFonts`), with the Noto fallbacks after them unless Settings →
-  Fallback fonts is off (it saves 5.2 MiB; a missing-glyph error points to it;
-  switching restarts the Worker). The page registers the Liberation files under the CSS
+  Fallback fonts is off (it saves 3.6 MiB; a missing-glyph error points to it;
+  switching restarts the Worker). The page registers the default files under the CSS
   names the engine resolves to them (`src/fonts.ts`: Arial, Helvetica,
-  Trebuchet MS, Verdana → Liberation Sans; Times → Serif; Courier → Mono), so
+  Trebuchet MS, Verdana → Noto Sans; Times → Noto Serif; Courier → Noto Sans Mono), so
   the preview draws text as measured. Exports embed the fonts.
 - Editor: line wrapping is on by default; the wrap button in the Source
   header or Alt+Z (where the layout
@@ -90,8 +90,7 @@ publish them (converted to Iconify JSON by the Iconify project), not
 modified further; the production build contains them, and the
 footer credits them ("Icons: Font Awesome Free by Fonticons, Inc., CC BY
 4.0"). `bun run build` writes `licenses/` to `dist/licenses/` and, to
-`dist/fonts/`, the diagram font licenses (Liberation:
-`LICENSE`, `LiberationSerif-Regular.COPYRIGHT`, `GPL-2`; Noto: its
+`dist/fonts/`, the diagram font licenses (Noto: its
 `OFL-*.txt`), derived from the font assets in the bundles
 (`vite.config.ts`); a font without a known license fails the build. The
 playground is a development tool; none of it is distributed with the

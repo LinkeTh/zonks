@@ -12,9 +12,11 @@ printf 'flowchart LR; A --> B' | zonks render > diagram.svg
 zonks detect diagram.mmd                  # prints e.g. flowchart-v2
 ```
 
-The bundled fonts are Liberation Sans, Serif and Mono. Built with `--features noto`, the binary also bundles Noto
-coverage fallbacks (math symbols, emoji, symbols, wider Latin/Greek/Cyrillic and a CJK subset; 5.2 MiB, see
-`crates/zonks/assets/fonts/noto/README.md`); without them such characters draw as the missing glyph with a
+The bundled fonts are Noto Sans, Noto Serif and Noto Sans Mono (Latin, Greek and Cyrillic; `Arial`, `Helvetica`,
+`Times`, `Courier` and the generic families resolve to them). The binary also bundles Noto coverage fallbacks (math
+symbols, emoji, symbols, Devanagari, Hebrew, Coptic and a CJK subset; 3.6 MiB, see
+`crates/zonks/assets/fonts/noto/README.md`; cargo feature `fallback-fonts`, on by default, formerly `noto`). Built
+without them (`--no-default-features --features png`), such characters draw as the missing glyph with a
 `missing-glyph` warning unless `--font` supplies a font covering them.
 
 ## `zonks render [INPUT]`
@@ -29,11 +31,12 @@ Mermaid.
 | `--scale FACTOR`          | PNG pixels per SVG pixel, above 0 and at most 16 (default 1); PNG output only                                                                                                                                                                                                                                                                                                                           |
 | `-c, --config FILE`       | Mermaid configuration, a JSON object as `mermaid.initialize` takes it                                                                                                                                                                                                                                                                                                                                   |
 | `-t, --theme NAME`        | Native palettes include `zonks`, `yeti`, `nord`, `dracula`, `tokyo-night`, and `catppuccin`. Append `-dark` for the dark variant. Overrides the configuration file's `theme`                                                                                                                                                                                                                            |
+| `--container-colors`      | Colours each container (subgraph, composite state, lane, system boundary, composite block) from the native palette (`containerColors: true`); overrides the configuration file's setting                                                                                                                                                                                                                |
 | `-b, --background COLOR`  | Background colour (a CSS Color 4/5 colour: name, `transparent`, `#` hex, `rgb()`, `hsl()`, `oklch()`, `color-mix()`, …; PNG output paints `rgb()`/`hsl()` only); defaults to the palette canvas for native themes and transparent for Mermaid themes                                                                                                                                                                                                                  |
 | `--font FILE`             | TrueType/OpenType font file, repeatable; replaces the bundled fonts entirely                                                                                                                                                                                                                                                                                                                            |
 | `--id ID`                 | The SVG's `id` and the prefix of its generated ids (default `mermaid`): an XML name of ASCII letters, digits, `_-.:`                                                                                                                                                                                                                                                                                    |
 | `--width PX`              | Layout width where a diagram needs one: gantt charts without `gantt.useWidth` (default 1200), C4 wrapping (default 1440)                                                                                                                                                                                                                                                                                |
-| `--embed-fonts`           | Embed the font files the text uses as `@font-face` rules, so viewers without them draw the text as laid out                                                                                                                                                                                                                                                                                             |
+| `--no-embed-fonts`        | Leave the fonts out of SVG output. By default it embeds the faces the text uses, subset to the characters drawn, as `@font-face` rules, so viewers without them draw the text as laid out; PNG output never embeds them                                                                                                                                                                                                                                                                                             |
 | `--icon-pack [NAME=]FILE` | An Iconify JSON icon set (e.g. an `@iconify-json/*` package's `icons.json`), registered under `NAME` (lowercase letters, digits, `-`) or else the set's `prefix`; repeatable. No icons are bundled: Font Awesome labels (`fa:fa-user`, `fab:fa-github`) need Font Awesome Free's `fa7-solid`, `fa7-regular`, `fa7-brands` sets or a set named by the label's prefix, Icon packs |
 
 `SOURCE_DATE_EPOCH` (seconds since the Unix epoch) pins the clock that date-relative output reads (gantt's today
@@ -45,11 +48,11 @@ pipes and devices).
 
 PNG output rasterizes the rendered SVG with [resvg](https://github.com/linebender/resvg) (cargo feature `png`, on
 by default; without it `--format png` fails). The text is drawn with the render's own fonts (the bundled set, the
-`noto` fallbacks when built with them, or the `--font` files) and never with system fonts, so a character those
+Noto fallbacks when built with them, or the `--font` files) and never with system fonts, so a character those
 fonts lack draws as a missing glyph, where a browser showing the SVG would fall back to a system font. Before
 rasterizing, the stylesheet is resolved into each element's `style` attribute (`zonks::inline_styles`; resvg
-matches only part of CSS's selectors), and a filter that references no `<filter>` element is dropped, as browsers
-ignore it. Images embedded as `data:` URIs (PNG, JPEG, GIF, WebP) are drawn; linked images are not loaded: a diagram with one (an `<img>` in a label or an image shape with a URL) fails for PNG output. The root's
+matches only part of CSS's selectors), a filter that references no `<filter>` element is dropped, as browsers
+ignore it, and `rem` lengths (which resvg does not read) become px against the page root's 16 px. Images embedded as `data:` URIs (PNG, JPEG, GIF, WebP) are drawn; linked images are not loaded: a diagram with one (an `<img>` in a label or an image shape with a URL) fails for PNG output. The root's
 background colour (`--background`, or the native palette's canvas) fills the image; without one it is
 transparent. A colour usvg cannot paint exactly (`hwb()`, `lab()`, `lch()`, `oklab()`, `oklch()`, `color()`,
 `color-mix()`, relative colours, `none` channels) fails for PNG output. Images above 67,108,864 pixels (256 MiB in memory) fail: lower `--scale`.

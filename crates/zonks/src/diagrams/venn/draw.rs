@@ -1,85 +1,13 @@
 //! `vennRenderer.ts`: the areas, the text nodes and the restyling of the
 //! circles and intersections.
 
+use super::cssom::cssom_value;
 use super::vennjs::{self, Circle};
 use super::{Db, StyleEntry, Subset, TextNode, as_area, theme};
 use crate::output::dom::{Dom, NodeId, num};
 use crate::parse::js_sort;
-use crate::svg::values::css_number;
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::Value;
-
-/// A user `fill-opacity` or `stroke-width` through CSSOM's `setProperty`,
-/// as Chromium serializes it: numbers in six significant digits (clamped
-/// to the `float` range), `stroke-width` lengths and percentages,
-/// `fill-opacity` percentages as numbers, the CSS-wide keywords. A value
-/// CSSOM rejects (`5 px`, the parser's reading of `5px`; a negative width;
-/// several tokens; injected declarations) is `None` with a warning: Mermaid
-/// draws without it. Escapes, comments, functions (`calc()`, `var()`) and
-/// newer units fail explicitly.
-fn cssom_value(property: &str, value: &str) -> Result<Option<String>> {
-    let unsupported = || format!("the venn style {property}:{value:?} is not implemented");
-    let v = value.trim_matches([' ', '\t', '\n', '\r', '\x0c']);
-    ensure!(!v.contains(['\\', '/', '(']), unsupported());
-    let keyword = v.to_ascii_lowercase();
-    if ["inherit", "initial", "unset", "revert", "revert-layer"].contains(&keyword.as_str()) {
-        return Ok(Some(keyword));
-    }
-    let width = property == "stroke-width";
-    let accepted = match css_dimension(v) {
-        None => None,
-        Some((x, unit)) => {
-            let x = x.clamp(-f64::from(f32::MAX), f64::from(f32::MAX));
-            let unit = unit.to_ascii_lowercase();
-            match unit.as_str() {
-                _ if width && x < 0.0 => None,
-                "" => Some(css_number(x)),
-                "%" if !width => Some(css_number(x / 100.0)),
-                "%" | "px" | "cm" | "mm" | "q" | "in" | "pt" | "pc" | "em" | "rem" | "ex" | "ch" | "vw" | "vh" | "vmin" | "vmax" if width => {
-                    Some(format!("{}{unit}", css_number(x)))
-                }
-                u if width && u.bytes().all(|b| b.is_ascii_alphabetic()) => bail!(unsupported()),
-                _ => None,
-            }
-        }
-    };
-    if accepted.is_none() {
-        crate::engine::warn(
-            crate::engine::WarningKind::UnsupportedStyle,
-            format!("the venn style {property}:{value:?} is no valid CSS value; it is dropped as in Mermaid"),
-        );
-    }
-    Ok(accepted)
-}
-
-/// A CSS number token at the start of `v` and the rest (its unit).
-fn css_dimension(v: &str) -> Option<(f64, &str)> {
-    let b = v.as_bytes();
-    let digits = |i: &mut usize| {
-        let start = *i;
-        while b.get(*i).is_some_and(u8::is_ascii_digit) {
-            *i += 1;
-        }
-        *i > start
-    };
-    let mut i = usize::from(matches!(b.first(), Some(b'+' | b'-')));
-    let int = digits(&mut i);
-    let mut j = i + 1;
-    let frac = b.get(i) == Some(&b'.') && digits(&mut j);
-    if frac {
-        i = j;
-    }
-    if !int && !frac {
-        return None;
-    }
-    if matches!(b.get(i), Some(b'e' | b'E')) {
-        let mut j = i + 1 + usize::from(matches!(b.get(i + 1), Some(b'+' | b'-')));
-        if digits(&mut j) {
-            i = j;
-        }
-    }
-    Some((v[..i].parse().ok()?, &v[i..]))
-}
 
 /// d3's `schemeCategory10` (venn.js's default colour scheme).
 const CATEGORY10: [&str; 10] = [
@@ -130,14 +58,20 @@ pub(super) fn draw_areas(
 ) -> Result<Vec<(NodeId, NodeId, NodeId)>> {
     let mut colour_map: Vec<(String, &'static str)> = vec![];
     let mut colour_index = 0;
-    let mut colours = |key: &str| -> &'static str {
+    // `key in colourMap`: an `Object.prototype` member's name finds the
+    // inherited function, which CSSOM rejects as a colour (`None`), and
+    // takes no colour of the scheme.
+    let mut colours = |key: &str| -> Option<&'static str> {
+        if super::inherited(key) {
+            return None;
+        }
         if let Some(c) = colour_map.iter().find(|c| c.0 == key) {
-            return c.1;
+            return Some(c.1);
         }
         let c = CATEGORY10[colour_index];
         colour_map.push((key.to_owned(), c));
         colour_index = (colour_index + 1) % CATEGORY10.len();
-        c
+        Some(c)
     };
     // `if (datum.label) labels[datum.sets] = datum.label`: empty labels
     // keep the identifier.
@@ -145,12 +79,18 @@ pub(super) fn draw_areas(
         .iter()
         .filter_map(|d| d.label.clone().filter(|l| !l.is_empty()).map(|l| (d.sets.join(","), l)))
         .collect();
-    let label_of = |d: &Subset| -> Option<String> {
+    // `d.sets in labels`: an unlabelled set named like an `Object.prototype`
+    // member finds the inherited function, and `wrapText` throws on it.
+    let label_of = |d: &Subset| -> Result<Option<String>> {
         let key = d.sets.join(",");
         if let Some(l) = labels.iter().rev().find(|l| l.0 == key) {
-            return Some(l.1.clone());
+            return Ok(Some(l.1.clone()));
         }
-        (d.sets.len() == 1).then(|| d.sets[0].clone())
+        ensure!(
+            !super::inherited(&key),
+            "label.split is not a function (venn set {key:?} without a label: venn.js finds Object.prototype.{key})"
+        );
+        Ok((d.sets.len() == 1).then(|| d.sets[0].clone()))
     };
     let mut groups: Vec<(NodeId, NodeId, NodeId)> = vec![];
     for d in data {
@@ -166,12 +106,16 @@ pub(super) fn draw_areas(
         dom.style(p, "fill-opacity", Some("0"))?;
         let key = d.sets.join(",");
         if d.sets.len() == 1 {
-            dom.style(p, "fill", Some(colours(&key)))?;
+            if let Some(c) = colours(&key) {
+                dom.style(p, "fill", Some(c))?;
+            }
             // CSSOM serializes d3's `.25`.
             dom.style(p, "fill-opacity", Some("0.25"))?;
         }
-        let text_fill = if d.sets.len() == 1 { colours(&key) } else { "#444" };
-        dom.style(t, "fill", Some(text_fill))?;
+        let text_fill = if d.sets.len() == 1 { colours(&key) } else { Some("#444") };
+        if let Some(c) = text_fill {
+            dom.style(t, "fill", Some(c))?;
+        }
         let cs = vennjs::area_circles(circles, &as_area(d))?;
         // The goldens' path data starts at the first command.
         dom.attr(p, "d", vennjs::area_path(&cs).trim_start_matches('\n'));
@@ -183,7 +127,7 @@ pub(super) fn draw_areas(
         dom.attr(t, "y", y.as_str());
         // `wrapText`: the chart's detached text measures 0, so the words
         // stay on one line.
-        let label = label_of(d).unwrap_or_default();
+        let label = label_of(d)?.unwrap_or_default();
         // `split(/\s+/)`: runs of white space split once.
         let mut words = split_ws(&label);
         words.reverse();
@@ -411,7 +355,7 @@ pub(super) fn render_text_nodes(
             // The `foreignObject`'s flex box: the text wrapped to its width
             // (`white-space: normal`), centred both ways, as SVG text.
             let size = 40.0 * scale;
-            let fonts = |style: crate::text::measure::TextStyle| book.font_or_standard(family, style.weight(), style.italic, size);
+            let fonts = |style: crate::text::measure::TextStyle| book.font_or_standard(family, style.weight, style.italic, size);
             let text = node.2.as_deref().unwrap_or(&node.1);
             let lines = vec![vec![(
                 crate::text::sanitize::text_value(text),

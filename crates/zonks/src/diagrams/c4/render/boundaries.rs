@@ -58,21 +58,19 @@ impl<'a> Renderer<'a> {
             y = 48.0;
         }
         let wrap = bag.truthy("wrap") && self.conf.wrap;
-        let mut label_font = self.conf.boundary.clone();
-        label_font.size += 2.0;
-        label_font.weight = "bold".into();
+        let [label_font, kind_font, descr_font] = &*self.conf.boundary;
         let limit = current.width_limit;
         // An object label: Mermaid's `calcC4ShapeTextWH` throws (`split`).
         ensure!(
             !matches!(bag.get("label"), Some(Val::Obj(_))),
             "C4 boundary labels given as $key=value fail in Mermaid"
         );
-        let mut label = self.text(bag.text("label").unwrap_or(""), &label_font, wrap, limit)?;
+        let mut label = self.text(bag.text("label").unwrap_or(""), label_font, wrap, limit)?;
         label.y = y + 8.0;
         y = label.y + label.height;
         let mut kind = None;
         if let Some(t) = bag.text("type").filter(|t| !t.is_empty()) {
-            let mut text = self.text(&format!("[{t}]"), &self.conf.boundary, wrap, limit)?;
+            let mut text = self.text(&format!("[{t}]"), kind_font, wrap, limit)?;
             text.y = y + 5.0;
             y = text.y + text.height;
             kind = Some(text);
@@ -83,9 +81,7 @@ impl<'a> Renderer<'a> {
         );
         let mut descr = None;
         if let Some(t) = bag.text("descr").filter(|t| !t.is_empty()) {
-            let mut font = self.conf.boundary.clone();
-            font.size -= 2.0;
-            let mut text = self.text(t, &font, wrap, limit)?;
+            let mut text = self.text(t, descr_font, wrap, limit)?;
             text.y = y + 20.0;
             y = text.y + text.height;
             descr = Some(text);
@@ -151,7 +147,7 @@ impl<'a> Renderer<'a> {
             .unwrap_or("#444444")
             .to_owned();
         let node_type = bag.truthy("nodeType");
-        let (label, kind, descr) = self.boundary_texts[b].clone().context("boundary texts")?;
+        let (label, kind, descr) = self.boundary_texts[b].take().context("boundary texts")?;
         let g = self.dom.append(Dom::ROOT, "g");
         // `svgDrawCommon.drawRect`.
         let rect = self.dom.append(g, "rect");
@@ -167,25 +163,35 @@ impl<'a> Renderer<'a> {
         if !node_type {
             self.dom.attr(rect, "stroke-dasharray", "7.0,7.0");
         }
-        let mut font = self.conf.boundary.clone();
-        font.weight = "bold".into();
-        font.size += 2.0;
+        let fonts = std::rc::Rc::clone(&self.conf.boundary);
+        let [label_font, kind_font, descr_font] = &*fonts;
         self.draw_text(
             g,
             &label.text,
             (geom.x, geom.y + label.y),
             (geom.width, geom.height),
             &[("fill", text)],
-            &font,
+            label_font,
         )?;
         if let Some(t) = kind {
-            let font = self.conf.boundary.clone();
-            self.draw_text(g, &t.text, (geom.x, geom.y + t.y), (geom.width, geom.height), &[("fill", text)], &font)?;
+            self.draw_text(
+                g,
+                &t.text,
+                (geom.x, geom.y + t.y),
+                (geom.width, geom.height),
+                &[("fill", text)],
+                kind_font,
+            )?;
         }
         if let Some(t) = descr {
-            let mut font = self.conf.boundary.clone();
-            font.size -= 2.0;
-            self.draw_text(g, &t.text, (geom.x, geom.y + t.y), (geom.width, geom.height), &[("fill", text)], &font)?;
+            self.draw_text(
+                g,
+                &t.text,
+                (geom.x, geom.y + t.y),
+                (geom.width, geom.height),
+                &[("fill", text)],
+                descr_font,
+            )?;
         }
         Ok(())
     }

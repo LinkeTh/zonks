@@ -79,6 +79,20 @@ impl EngineSession {
                 "securityLevel `sandbox` (Mermaid's iframe) renders as `strict`",
             );
         }
+        appearance_warnings(&config.user, &config.resolved.config);
+        container_colors_warnings(&config.resolved.config);
+        // Mermaid's `renderKatexUnsanitized` writes KaTeX's `htmlAndMathml`
+        // output under `forceLegacyMathML` (or under `legacyMathML` in a host
+        // without MathML; zonks assumes MathML, as the reference browser has
+        // it). zonks draws every formula from KaTeX's MathML.
+        if config.resolved.config.get("forceLegacyMathML").and_then(serde_json::Value::as_bool) == Some(true)
+            && crate::math::row::split(processed).is_some()
+        {
+            super::warn(
+                super::WarningKind::UnsupportedSetting,
+                "forceLegacyMathML: KaTeX's HTML output is not supported; formulas are drawn from MathML",
+            );
+        }
         let security = config.resolved.config.get("securityLevel");
         let known = security.is_none_or(|v| matches!(v.as_str(), Some("strict" | "antiscript" | "loose")));
         if !known {
@@ -147,17 +161,6 @@ struct Render<'a> {
     fonts: &'a RenderFonts<'a>,
 }
 
-/// A document a renderer wrote as text, not through the SVG tree: its
-/// attribute white space as references ([`crate::output::attribute_whitespace`]).
-fn text(result: anyhow::Result<String>) -> anyhow::Result<Rendered> {
-    result.map(|svg| {
-        Rendered::text(match crate::output::attribute_whitespace(&svg) {
-            std::borrow::Cow::Borrowed(_) => svg,
-            std::borrow::Cow::Owned(written) => written,
-        })
-    })
-}
-
 /// A renderer's failure as an unsupported input.
 fn unsupported(result: anyhow::Result<Rendered>) -> Svg {
     result.map_err(|e| failure(ErrorCategory::Unsupported, &e))
@@ -220,11 +223,11 @@ const FAMILIES: &[Family] = &[
     },
     Family {
         heads: Heads::List(&["packet", "packet-beta"]),
-        render: |r, _| unsupported(text(diagrams::packet::svg(r.source, r.render_id, r.config))),
+        render: |r, _| unsupported(diagrams::packet::render(r.source, r.render_id, r.config, r.fonts)),
     },
     Family {
         heads: Heads::List(&["radar-beta", "radar-beta:"]),
-        render: |r, _| unsupported(diagrams::radar::render(r.source, r.render_id, r.config)),
+        render: |r, _| unsupported(diagrams::radar::render(r.source, r.render_id, r.config, r.fonts)),
     },
     Family {
         heads: Heads::List(&["journey"]),
@@ -296,11 +299,11 @@ const FAMILIES: &[Family] = &[
     Family {
         // Mermaid's detector: the whole text is `error`, in any case.
         heads: Heads::IgnoreCase(&["error"]),
-        render: |r, _| unsupported(text(diagrams::error::svg(r.render_id, r.config))),
+        render: |r, _| unsupported(diagrams::error::render(r.render_id, r.config)),
     },
     Family {
         heads: Heads::List(&["info"]),
-        render: |r, _| unsupported(text(diagrams::info::svg(r.source, r.render_id, r.config))),
+        render: |r, _| unsupported(diagrams::info::render(r.source, r.render_id, r.config)),
     },
     Family {
         heads: Heads::IgnoreCase(&["ishikawa", "ishikawa-beta"]),
@@ -308,7 +311,7 @@ const FAMILIES: &[Family] = &[
     },
     Family {
         heads: Heads::List(&["quadrantChart"]),
-        render: |r, _| unsupported(diagrams::quadrant::render(r.source, r.render_id, r.config)),
+        render: |r, _| unsupported(diagrams::quadrant::render(r.source, r.render_id, r.config, r.fonts)),
     },
     Family {
         // Swimlanes are flowcharts with the swimlane layout.
@@ -321,7 +324,7 @@ const FAMILIES: &[Family] = &[
     },
     Family {
         heads: Heads::List(&["architecture-beta"]),
-        render: |r, _| unsupported(text(diagrams::architecture::svg(r.source, r.render_id, r.config, r.fonts, r.icons))),
+        render: |r, _| unsupported(diagrams::architecture::render(r.source, r.render_id, r.config, r.fonts, r.icons)),
     },
     Family {
         // Mermaid's sequence renderer, also for ZenUML.
@@ -378,5 +381,77 @@ impl Render<'_> {
                 now,
             },
         ))
+    }
+}
+
+/// A `theme` or `look` (top level or in a diagram's section) that names
+/// neither a built-in one nor one of Mermaid's is ignored, as in Mermaid: the
+/// render uses the one that applies without it, so each gets a warning naming
+/// that one. Mermaid's `classic`, `handDrawn` and `neo` looks are accepted
+/// silently and skipped the same way (`neo` is `default` renamed).
+fn appearance_warnings(user: &serde_json::Value, resolved: &serde_json::Value) {
+    use serde_json::Value;
+    const MERMAID_LOOKS: [&str; 3] = ["classic", "handDrawn", "neo"];
+    let Value::Object(object) = user else {
+        return;
+    };
+    for key in ["theme", "look"] {
+        let sections = object
+            .iter()
+            .filter_map(|(section, value)| Some((format!("{section}.{key}"), value.as_object()?.get(key)?)));
+        let used = if key == "theme" {
+            resolved.get("theme").and_then(Value::as_str).unwrap_or("default")
+        } else {
+            crate::looks::of(resolved).name
+        };
+        for (setting, value) in object.get(key).map(|v| (key.to_owned(), v)).into_iter().chain(sections) {
+            let known = match value {
+                Value::Null => true,
+                Value::String(name) if key == "theme" => name == "null" || crate::theme::is_builtin(name),
+                Value::String(name) => crate::looks::find(name).is_some() || MERMAID_LOOKS.contains(&name.as_str()),
+                _ => false,
+            };
+            if !known {
+                let name = value.as_str().map_or_else(|| value.to_string(), str::to_owned);
+                super::warn(
+                    super::WarningKind::InvalidSetting,
+                    format!("{setting} `{name}` is not a built-in {key}; it is ignored and `{used}` is used"),
+                );
+            }
+        }
+    }
+}
+
+/// `containerColors` takes `true` or `false`, and colours containers only
+/// with a theme that names container colours (the native themes, or
+/// `themeVariables.containerBorderColors`); the colour themes colour them
+/// anyway.
+fn container_colors_warnings(config: &serde_json::Value) {
+    use serde_json::Value;
+    match config.get("containerColors") {
+        None | Some(Value::Bool(false)) => {}
+        Some(Value::Bool(true)) => {
+            let theme = config.get("theme").and_then(Value::as_str);
+            let colour_theme = matches!(theme, Some("redux-color" | "redux-dark-color"));
+            let own = config.pointer("/themeVariables/containerBorderColors");
+            if !colour_theme && own.is_some_and(|v| v.as_array().is_none_or(Vec::is_empty)) {
+                super::warn(
+                    super::WarningKind::InvalidSetting,
+                    "themeVariables.containerBorderColors is not a list of colours; containers keep the theme's colours",
+                );
+            } else if !colour_theme && crate::diagrams::graph::paint::container_colors(config).is_none() {
+                super::warn(
+                    super::WarningKind::UnsupportedSetting,
+                    format!(
+                        "containerColors: the theme `{}` has no container colours: use a native theme or set themeVariables.containerBorderColors",
+                        theme.unwrap_or("default")
+                    ),
+                );
+            }
+        }
+        Some(other) => super::warn(
+            super::WarningKind::InvalidSetting,
+            format!("`containerColors` is {other}, not true or false; containers keep the theme's colours"),
+        ),
     }
 }

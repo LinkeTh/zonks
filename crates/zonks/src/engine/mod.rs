@@ -23,6 +23,8 @@ pub use crate::cache::DEFAULT_CACHE_BUDGET;
 pub(crate) use error::EngineError;
 pub use error::{EdgeSite, ErrorCategory, Location, RenderError, Sites};
 pub(crate) use preprocess::{diagram_head, preprocess};
+#[cfg(test)]
+pub(crate) use warning::collect as collect_warnings;
 pub use warning::{Warning, WarningKind};
 pub(crate) use warning::{position, warn, warn_at, warn_collapsed};
 
@@ -432,7 +434,7 @@ impl EngineSession {
             now_unix_ms: None,
             width: None,
             background: None,
-            embed_fonts: false,
+            embed_fonts: true,
             icon_packs: Default::default(),
             caches: crate::cache::Caches::new(DEFAULT_CACHE_BUDGET),
             work_budget: WorkBudget::Default,
@@ -608,9 +610,9 @@ impl EngineSession {
             self.initialization_error = self.config_state.initialize_in(&self.configuration, Some(&self.caches)).err();
         }
     }
-    /// Embeds the faces the SVG's text uses (whole font files, as
-    /// `@font-face` rules with `data:` URLs) so viewers draw it with the
-    /// fonts it was laid out with; off by default.
+    /// Embeds the faces the SVG's text uses (each subset to the characters
+    /// it draws, as `@font-face` rules with `data:` URLs) so viewers draw
+    /// it with the fonts it was laid out with; on by default.
     pub fn set_embed_fonts(&mut self, embed: bool) {
         self.embed_fonts = embed;
     }
@@ -679,11 +681,19 @@ impl EngineSession {
             roxmltree::Document::parse(&svg).is_ok(),
             "a renderer wrote SVG that is not well-formed XML"
         );
-        if self.embed_fonts
-            && let std::borrow::Cow::Owned(embedded) =
-                crate::output::embed_fonts(&svg, &self.fonts).map_err(|e| RenderError::new(ErrorCategory::Render, format!("{e:#}")))?
-        {
-            svg = embedded;
+        if self.embed_fonts && !zonks_flow::meter::current().is_some_and(|m| m.exceeded()) {
+            // Embedding is on by default: what it cannot resolve leaves the
+            // SVG as rendered, not the render failed. It is not charged to
+            // the work budget (jdi #360): it is linear in the output, which
+            // the `Output` charge above stands for, and its font data is
+            // bounded by `MAX_EMBEDDED_BYTES`, so a render that fits its
+            // budget keeps its fonts and spends the same units either way.
+            let fonts = crate::fonts::RenderFonts::new(&self.fonts, Some(&self.caches));
+            match zonks_flow::meter::scope(None, || crate::output::embed_fonts(&svg, &fonts)) {
+                Ok(std::borrow::Cow::Owned(embedded)) => svg = embedded,
+                Ok(std::borrow::Cow::Borrowed(_)) => {}
+                Err(e) => warn(WarningKind::FontsNotEmbedded, format!("the fonts are not embedded: {e:#}")),
+            }
         }
         Ok(svg)
     }

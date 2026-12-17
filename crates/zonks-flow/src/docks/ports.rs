@@ -2,6 +2,7 @@
 //! of crowded sides by marker need.
 use super::*;
 
+#[derive(Clone)]
 pub(super) struct Peer {
     pub(super) key: f64,
     pub(super) order: usize,
@@ -368,4 +369,51 @@ pub(crate) fn crowded(point: Point, width: f64, others: &[Point], clearance: f64
         let d = if across_x { (point.x - o.x).abs() } else { (point.y - o.y).abs() };
         d > EPSILON && d < width / 2.0 + clearance - EPSILON
     })
+}
+
+/// Loops on one side around a labeled one nest: in each run of `list` (a
+/// side's ends in port order) whose sort keys tie and whose loops include
+/// exactly one labeled loop, that loop's ends enclose the other loops'
+/// (its departure first, its arrival last); the other loops keep their
+/// order between. A labeled loop's route leaves through its label beyond
+/// the side and comes back around the label's end on its arrival's side:
+/// side by side, that return drops between the legs of a loop under the
+/// label. With several labeled loops on the side, all but one label go to
+/// the shelf, and loops nested around a far label wall the inner ones in:
+/// they keep their order. `end` names an entry's edge and whether it is
+/// the departure; an entry of an edge with only one end in the run is no
+/// loop and keeps its place.
+pub(crate) fn nest_loops<T: Clone>(list: &mut [T], key: impl Fn(&T) -> f64, end: impl Fn(&T) -> (EdgeId, bool), labeled: impl Fn(EdgeId) -> bool) {
+    let mut start = 0;
+    while start < list.len() {
+        let stop = (start + 1..list.len())
+            .find(|&i| !key(&list[i]).total_cmp(&key(&list[start])).is_eq())
+            .unwrap_or(list.len());
+        let run = &mut list[start..stop];
+        start = stop;
+        let ends: Vec<(EdgeId, bool)> = run.iter().map(&end).collect();
+        let slots: Vec<usize> = (0..run.len())
+            .filter(|&i| ends.iter().filter(|e| e.0 == ends[i].0).count() == 2)
+            .collect();
+        let mut loops: Vec<EdgeId> = vec![];
+        for &i in &slots {
+            if !loops.contains(&ends[i].0) {
+                loops.push(ends[i].0);
+            }
+        }
+        let (outer, inner): (Vec<EdgeId>, Vec<EdgeId>) = loops.iter().partition(|&&e| labeled(e));
+        let ([outer], false) = (outer.as_slice(), inner.is_empty()) else {
+            continue;
+        };
+        let order = [(*outer, true)]
+            .into_iter()
+            .chain(inner.iter().flat_map(|&e| [(e, true), (e, false)]))
+            .chain([(*outer, false)]);
+        let nested: Vec<T> = order
+            .map(|e| run[ends.iter().position(|x| *x == e).expect("a loop has both ends in its run")].clone())
+            .collect();
+        for (&i, entry) in slots.iter().zip(nested) {
+            run[i] = entry;
+        }
+    }
 }

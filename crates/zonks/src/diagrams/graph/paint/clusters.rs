@@ -2,7 +2,7 @@
 use super::Painting;
 use super::labels::append_html_label;
 use super::lanes::{swimlane_lane, usecase_boundary};
-use super::nodes::color_slot_id;
+use super::nodes::container_slot_id;
 use crate::output::dom::bbox::grow;
 use crate::output::dom::{Dom, NodeId};
 use crate::svg::Bounds as Rect;
@@ -57,7 +57,7 @@ pub(super) fn cluster(dom: &mut Dom, parent: NodeId, bbox: &mut Option<Rect>, p:
     let width = if placed.width <= bw + padding { bw + padding } else { placed.width };
     let height = placed.height;
     let (x, y) = (placed.x - width / 2.0, placed.y - height / 2.0);
-    let color = color_slot_id(p.config, node.color_index);
+    let color = container_slot_id(p.config, node.color_index);
     let top_margin = crate::config::number_at(
         p.config.pointer("/flowchart/subGraphTitleMargin/top"),
         0.0,
@@ -186,7 +186,7 @@ fn state_cluster(dom: &mut Dom, parent: NodeId, bbox: &mut Option<Rect>, p: &Pai
                     ("data-look", look),
                 ],
             );
-            if let Some(color) = color_slot_id(p.config, node.color_index) {
+            if let Some(color) = container_slot_id(p.config, node.color_index) {
                 dom.attr(g, "data-color-id", color);
             }
             let inner = dom.append(g, "g");
@@ -227,7 +227,7 @@ fn state_cluster(dom: &mut Dom, parent: NodeId, bbox: &mut Option<Rect>, p: &Pai
                     ("data-look", look),
                 ],
             );
-            if let Some(color) = color_slot_id(p.config, node.color_index) {
+            if let Some(color) = container_slot_id(p.config, node.color_index) {
                 dom.attr(g, "data-color-id", color);
             }
             let outer = dom.append(g, "g");

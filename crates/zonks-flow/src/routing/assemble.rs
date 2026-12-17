@@ -501,7 +501,8 @@ type Routed = (EdgeId, Vec<(ScopeId, [route::Dock; 2], Vec<Point>)>);
 /// their carriers. When neither search is taken, both are searched again
 /// with crossings at `REROUTE_CROSSING_COST`: at the usual cost two
 /// crossings are cheaper than the two bends and the length of a detour
-/// around the other's label or lane.
+/// around the other's label or lane. A pair still crossed twice after that
+/// is searched again jointly (`reroute_pair`).
 fn reroute_crossed_twice(
     reservations: &BTreeMap<EdgeId, LabelReservation>,
     spaces: &mut BTreeMap<ScopeId, RoutingSpace>,
@@ -593,8 +594,164 @@ fn reroute_crossed_twice(
                 }
                 space.unhide(&hidden);
             }
+            let (i, k) = at[&e];
+            if space.crossed(&routed[i].1[k].2).get(&Some(f)).is_some_and(|&n| n > 1) {
+                reroute_pair(reservations, scope, space, router, routed, &at, [e, f], methods);
+            }
         }
     }
+}
+
+/// Two segments in `scope` that still cross each other more than once after
+/// one-at-a-time reroutes: each such reroute meets the other's route where
+/// it is, and two jogs taken on a tie (one high, one low) block each
+/// other's way to the opposite order. Both are set aside and searched again
+/// one after the other, the later segment first, then the earlier one: the
+/// first finds its way with the other gone, the second keeps clear of it,
+/// which gives both one consistent order through their shared stretch.
+/// Only their crossed stretches (`crossed_stretch`) are searched first (a
+/// long route's whole search may not fit `REROUTE_EXPANSIONS`), then the
+/// whole routes (a parting may need a turn outside them). The first pair of
+/// new routes that together cross fewer routes more than once, then fewer
+/// routes, then bend less replaces the old one. A labeled stretch is
+/// searched through its carrier, so labels stay where they are.
+#[expect(clippy::too_many_arguments)]
+fn reroute_pair(
+    reservations: &BTreeMap<EdgeId, LabelReservation>,
+    scope: ScopeId,
+    space: &mut RoutingSpace,
+    router: &mut Router,
+    routed: &mut [Routed],
+    at: &BTreeMap<EdgeId, (usize, usize)>,
+    pair: [EdgeId; 2],
+    methods: &mut RoutingMethods,
+) {
+    let segment = |x: EdgeId| {
+        let (i, k) = at[&x];
+        &routed[i].1[k]
+    };
+    // Measured with both routes committed: their crossings with each other
+    // count from both sides, before and after alike.
+    let score = |space: &RoutingSpace, paths: &[Vec<Point>]| {
+        paths.iter().fold((0, 0, 0), |(doubles, crossings, bends), p| {
+            let c = space.crossed(p);
+            (
+                doubles + c.values().filter(|&&n| n > 1).count(),
+                crossings + c.values().sum::<usize>(),
+                bends + p.len().saturating_sub(2),
+            )
+        })
+    };
+    let old = pair.map(|x| segment(x).2.clone());
+    let before = score(space, &old);
+    let crossed = [crossed_stretch(&old[0], &old[1]), crossed_stretch(&old[1], &old[0])];
+    let whole = old.each_ref().map(|p| (0, p.len().saturating_sub(2)));
+    let hidden: Vec<usize> = pair.iter().flat_map(|&x| space.hide_owned(x)).collect();
+    let mark = space.committed_len();
+    // The whole routes are searched again only where they differ from their
+    // crossed stretches.
+    let stretches = if crossed == whole { &[crossed][..] } else { &[crossed, whole][..] };
+    let attempts = stretches.iter().flat_map(|&s| [(s, [1, 0]), (s, [0, 1])]);
+    for (stretches, order) in attempts {
+        let mut paths = Vec::with_capacity(2);
+        for j in order {
+            let x = pair[j];
+            let label = reservations.get(&x).filter(|l| l.scope == scope);
+            let Some(p) = search_again(router, space, x, segment(x).1, label, &old[j], stretches[j]) else {
+                break;
+            };
+            space.commit_owned(&p, Some(x));
+            paths.push(p);
+        }
+        if paths.len() == 2 && score(space, &paths) < before {
+            for (j, p) in order.into_iter().zip(paths) {
+                let (i, k) = at[&pair[j]];
+                router.probe.flag(pair[j], scope, "rerouted");
+                methods.rerouted += 1;
+                routed[i].1[k].2 = p;
+            }
+            return;
+        }
+        space.rollback(mark);
+    }
+    space.unhide(&hidden);
+}
+
+/// The first and the last segment of `path` (dock to dock) that cross
+/// `other`: the stretch a joint reroute searches again.
+fn crossed_stretch(path: &[Point], other: &[Point]) -> (usize, usize) {
+    let crossing = |w: &[Point]| other.windows(2).any(|v| route::proper_crossing(w[0], w[1], v[0], v[1]));
+    let first = path.windows(2).position(crossing).unwrap_or(0);
+    let last = path.windows(2).rposition(crossing).unwrap_or(path.len().saturating_sub(2));
+    (first, last)
+}
+
+/// A segment's route searched again between its `docks` against the tracks
+/// committed now, dock to dock, within `REROUTE_EXPANSIONS`: only the
+/// `stretch` of its old `path` (its first and last segment), the rest kept.
+/// The stretch runs from the corner before its first segment (or the
+/// source stub) to the corner after its last one (or the target stub),
+/// leaving and arriving as the kept parts do, which stay its tracks while it
+/// is searched; a stretch along its `label`'s carrier is searched through
+/// that carrier. `None` when no route is found within the cap or the probe
+/// budget.
+fn search_again(
+    router: &mut Router,
+    space: &mut RoutingSpace,
+    edge: EdgeId,
+    [a, b]: [route::Dock; 2],
+    label: Option<&LabelReservation>,
+    path: &[Point],
+    (first, last): (usize, usize),
+) -> Option<Vec<Point>> {
+    if router.probes == 0 || path.len() < 2 {
+        return None;
+    }
+    let end = last + 1;
+    let (head, entry) = if first == 0 {
+        (vec![a.point, a.stub], route::delta(a.point, a.stub))
+    } else {
+        (path[..=first].to_vec(), route::delta(path[first - 1], path[first]))
+    };
+    let (tail, exit) = if end + 1 >= path.len() {
+        (vec![b.stub, b.point], route::delta(b.stub, b.point))
+    } else {
+        (path[end..].to_vec(), route::delta(path[end], path[end + 1]))
+    };
+    let (from, to) = (*head.last().expect("a head ends at its stretch"), tail[0]);
+    // The carrier, when the stretch runs along it; a labeled route that
+    // runs along it nowhere else is not searched.
+    let along = |p: &[Point], l: &LabelReservation| {
+        p.windows(2)
+            .any(|w| route::shared_length(w[0], w[1], l.carrier_start, l.carrier_end) > EPSILON)
+    };
+    let stretch = [&[from][..], &path[first + 1..end], &[to]].concat();
+    let carrier = label.filter(|l| along(&stretch, l));
+    if label.is_some_and(|l| carrier.is_none() && !along(&head, l) && !along(&tail, l)) {
+        return None;
+    }
+    let mark = space.committed_len();
+    space.commit_owned(&head, Some(edge));
+    space.commit_owned(&tail, Some(edge));
+    let searched = router.at_docks([a, b], |r| {
+        r.capped(REROUTE_EXPANSIONS, |r| match carrier {
+            Some(l) => {
+                let along = route::delta(l.carrier_start, l.carrier_end);
+                let mut p = r.path(space, Some(edge), from, l.carrier_start, Some(entry), Some(along))?;
+                p.push(l.carrier_end);
+                space.commit(&p);
+                p.extend(r.path(space, Some(edge), l.carrier_end, to, Some(along), Some(exit))?);
+                Ok(p)
+            }
+            None => r.path(space, Some(edge), from, to, Some(entry), Some(exit)),
+        })
+    });
+    space.rollback(mark);
+    let mut full = head;
+    full.extend(searched.ok()?);
+    full.extend(&tail[1..]);
+    simplify(&mut full);
+    Some(full)
 }
 
 /// A labeled segment's route from its source stub to its target stub (the

@@ -29,10 +29,11 @@ impl Text {
     }
 }
 
-/// Whether the declarations of `style` set `font-weight: bold` (the
-/// cascade within one attribute: `!important` wins, else the last).
-fn font_weight_bold(style: &str) -> Result<bool> {
-    let mut weight: Option<(bool, bool)> = None;
+/// The computed `font-weight` the declarations of `style` set (the
+/// cascade within one attribute: `!important` wins, else the last; the
+/// parent's weight is normal), 400 when they set none.
+fn font_weight(style: &str) -> Result<u16> {
+    let mut weight: Option<(u16, bool)> = None;
     for declaration in style.split(';') {
         let Some((key, value)) = declaration.split_once(':') else {
             continue;
@@ -45,24 +46,22 @@ fn font_weight_bold(style: &str) -> Result<bool> {
             Some(v) => (v.trim(), true),
             None => (value, false),
         };
-        let bold = match value {
-            "bold" | "700" => true,
-            "normal" | "400" => false,
-            // Another weight is ignored.
-            _ => continue,
+        // An invalid weight is ignored.
+        let Some(value) = crate::text::fonts::css_font_weight(value, 400) else {
+            continue;
         };
         if weight.is_none_or(|(_, was_important)| important || !was_important) {
-            weight = Some((bold, important));
+            weight = Some((value, important));
         }
     }
-    Ok(weight.is_some_and(|(bold, _)| bold))
+    Ok(weight.map_or(400, |(value, _)| value))
 }
 
 impl Measure<'_> {
     /// `addText(shapeSvg, text, yOffset, style, alignment)`: `None` for an
     /// empty text (no label, height 0).
     fn requirement_text(&self, text: &str, y: f64, style: &str) -> Result<Option<Text>> {
-        let bold = font_weight_bold(style)?;
+        let weight = font_weight(style)?;
         if text.is_empty() {
             return Ok(None);
         }
@@ -76,8 +75,7 @@ impl Measure<'_> {
             width,
             0.0,
             crate::text::measure::TextStyle {
-                bold,
-                heavy: false,
+                weight,
                 italic: false,
                 ..Default::default()
             },

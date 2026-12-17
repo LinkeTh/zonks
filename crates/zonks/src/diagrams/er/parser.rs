@@ -571,6 +571,7 @@ impl<'a> Parser<'a> {
 
     fn statement(&mut self, db: &mut ErDb) -> Result<Vec<Item>, ParseFailure> {
         let t = self.peek()?;
+        db.offset = t.at;
         let db_error = |m: String| failure_at(t.at, m);
         let name = |s: &str| vec![Item::Name(s.to_owned())];
         Ok(match t.kind {
@@ -633,6 +634,8 @@ impl<'a> Parser<'a> {
                 db.subgraph_depth += 1;
                 let items = self.document(db, K::EndKw)?;
                 db.subgraph_depth = db.subgraph_depth.max(1) - 1;
+                // The document's statements moved the offset on.
+                db.offset = t.at;
                 name(&db.add_sub_graph(&id, &items, &title).map_err(db_error)?)
             }
             k if k.entity() => {

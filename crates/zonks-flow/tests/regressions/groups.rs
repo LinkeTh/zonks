@@ -3,8 +3,10 @@ use super::*;
 
 #[test]
 fn edges_enter_groups_on_the_flow_side_without_detours() {
+    // In a lane, where the linked group is open (lane mode keeps shared
+    // layers).
     for direction in DIRECTIONS {
-        let r = solve_shared(&group_entry(None), direction);
+        let r = solve_lane(&group_entry(None), direction);
         assert_eq!(r.scene.portals[0].side, direction.incoming(), "{direction:?}");
         assert_eq!(r.metrics.bends, 0, "{direction:?}");
     }
@@ -15,7 +17,7 @@ fn edges_enter_groups_on_the_flow_side_without_detours() {
     let title = Size::new(60.0, 20.0);
     let clearance = LayoutOptions::default().edge_clearance;
     for direction in DIRECTIONS {
-        let r = solve_shared(&group_entry(Some(title)), direction);
+        let r = solve_lane(&group_entry(Some(title)), direction);
         let group = &r.scene.groups[0];
         if !direction.horizontal() {
             let member = r.scene.nodes.iter().find(|n| n.id == NodeId(1)).unwrap();
@@ -36,7 +38,7 @@ fn group_boundaries_do_not_reserve_an_empty_rank() {
     // At a rank spacing above the docking lane (at the default, the lane
     // alone needs more than a rank gap).
     let options = spaced();
-    let r = solve_from(&group_entry(None), Direction::Down, false, &options);
+    let r = solve_in(Mode::Lane, &group_entry(None), Direction::Down, &options);
     let group = &r.scene.groups[0];
     let first = r.scene.nodes.iter().find(|n| n.id == NodeId(1)).unwrap();
     let padding = GroupMeasurement::new(0).padding.top;
@@ -113,7 +115,7 @@ fn group_roundtrip() -> MeasuredGraph {
 #[test]
 fn open_group_members_join_their_neighbours_flow() {
     for direction in DIRECTIONS {
-        let r = solve_shared(&group_roundtrip(), direction);
+        let r = solve_lane(&group_roundtrip(), direction);
         let route = |id: u32| r.scene.edges.iter().find(|e| e.id == EdgeId(id)).unwrap();
         let node = |id: u32| r.scene.nodes.iter().find(|n| n.id == NodeId(id)).unwrap();
         // The connector from upstream reaches the member straight, beside
@@ -188,7 +190,7 @@ fn an_unlinked_group_keeps_its_direction_and_a_linked_one_takes_its_parents() {
     assert!((node(2).center().y - node(3).center().y).abs() < 1e-6);
     assert!(node(3).x > node(2).right());
     // Linked to the outside, the group ignores its direction as in Mermaid:
-    // open with shared layers, laid out in its parent's direction nested.
+    // laid out in its parent's direction nested, open in a lane.
     let mut linked = g.clone();
     let mut m = EdgeMeasurement::new(9);
     m.target_marker = Marker {
@@ -197,10 +199,10 @@ fn an_unlinked_group_keeps_its_direction_and_a_linked_one_takes_its_parents() {
         stacks: false,
     };
     linked.add_edge(Edge::new(9, Endpoint::Node(NodeId(1)), Endpoint::Node(NodeId(2))), m);
-    for nested in [false, true] {
-        let r = solve_with(&linked, Direction::Down, nested);
+    for mode in [Mode::Nested, Mode::Lane] {
+        let r = solve_in(mode, &linked, Direction::Down, &LayoutOptions::default());
         let node = |id: u32| r.scene.nodes.iter().find(|n| n.id == NodeId(id)).unwrap().bounds;
-        assert!(node(3).y > node(2).bottom(), "nested {nested}");
+        assert!(node(3).y > node(2).bottom(), "{mode:?}");
     }
 }
 
@@ -356,7 +358,7 @@ fn open_group_boxes_do_not_take_a_tall_neighbours_height() {
     g.semantic.nodes[1].parent = Some(GroupId(0));
     let pad = GroupMeasurement::new(0).padding;
     for direction in DIRECTIONS {
-        let r = solve_shared(&g, direction);
+        let r = solve_lane(&g, direction);
         let group = r.scene.groups[0].bounds;
         let along = if direction.horizontal() { group.width } else { group.height };
         let member = if direction.horizontal() { 80.0 } else { 40.0 };
@@ -379,7 +381,7 @@ fn nested_open_boxes_pad_only_their_own_content() {
     g.add_group(child, GroupMeasurement::new(1));
     g.semantic.nodes[1].parent = Some(GroupId(0));
     g.semantic.nodes[2].parent = Some(GroupId(1));
-    let r = solve_shared(&g, Direction::Down);
+    let r = solve_lane(&g, Direction::Down);
     let group = |id: u32| r.scene.groups.iter().find(|x| x.id == GroupId(id)).unwrap().bounds;
     let node = |id: u32| r.scene.nodes.iter().find(|n| n.id == NodeId(id)).unwrap().bounds;
     let (p, c, n, m) = (group(0), group(1), node(1), node(2));
@@ -512,33 +514,36 @@ fn spilled_stubs_stay_inside_their_open_group() {
 
 /// A -> B -> C with B, C and an isolated I in a titled group, I ordered
 /// before B: the box widens against the entry at B, not against I, so a
-/// floated title clears the entry and the route stays straight.
+/// floated title clears the entry and the route stays straight: nested, and
+/// open in a lane.
 #[test]
 fn a_box_widens_beside_its_entry_for_a_floated_title() {
-    for direction in [Direction::Down, Direction::Up] {
-        let mut g = graph(&[(40.0, 40.0), (10.0, 40.0), (400.0, 40.0), (10.0, 40.0)], &[(0, 1), (1, 2)]);
-        let mut m = GroupMeasurement::new(0);
-        m.title = Some(Size::new(200.0, 20.0));
-        g.add_group(Group::new(0), m);
-        for n in &mut g.semantic.nodes[1..] {
-            n.parent = Some(GroupId(0));
-        }
-        let (i, b) = (Endpoint::Node(NodeId(3)), Endpoint::Node(NodeId(1)));
-        g.semantic.order_constraints.push(OrderConstraint {
-            before: i,
-            after: b,
-            provenance: None,
-        });
-        if direction == Direction::Up {
-            g.semantic.same_rank_constraints.push(SameRankConstraint {
-                first: i,
-                second: b,
+    in_modes(|| {
+        for direction in [Direction::Down, Direction::Up] {
+            let mut g = graph(&[(40.0, 40.0), (10.0, 40.0), (400.0, 40.0), (10.0, 40.0)], &[(0, 1), (1, 2)]);
+            let mut m = GroupMeasurement::new(0);
+            m.title = Some(Size::new(200.0, 20.0));
+            g.add_group(Group::new(0), m);
+            for n in &mut g.semantic.nodes[1..] {
+                n.parent = Some(GroupId(0));
+            }
+            let (i, b) = (Endpoint::Node(NodeId(3)), Endpoint::Node(NodeId(1)));
+            g.semantic.order_constraints.push(OrderConstraint {
+                before: i,
+                after: b,
                 provenance: None,
             });
+            if direction == Direction::Up {
+                g.semantic.same_rank_constraints.push(SameRankConstraint {
+                    first: i,
+                    second: b,
+                    provenance: None,
+                });
+            }
+            let r = solve(&g, direction);
+            assert_eq!(r.metrics.bends, 0, "{direction:?}");
         }
-        let r = solve_shared(&g, direction);
-        assert_eq!(r.metrics.bends, 0, "{direction:?}");
-    }
+    });
 }
 
 /// Both layerings predict two crossings at the settled group ports. The

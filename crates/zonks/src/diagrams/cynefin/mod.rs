@@ -1,6 +1,7 @@
 //! Mermaid's Cynefin framework (`diagrams/cynefin`): `cynefinDb`
 //! (`parser.rs`), drawn as `cynefinRenderer.ts` does with the
 //! boundaries of `cynefinBoundaries.ts`.
+use crate::config::zonks_defaults::{cynefin_item_height, cynefin_stack_pitch};
 use crate::output::dom::{Dom, num};
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
@@ -10,7 +11,6 @@ mod parser;
 const QUADRANTS: [&str; 4] = ["complex", "complicated", "chaotic", "clear"];
 const ALL: [&str; 5] = ["complex", "complicated", "chaotic", "clear", "confusion"];
 const MAX_CONFUSION_ITEMS: usize = 3;
-const ITEM_HEIGHT: f64 = 26.0;
 const ITEM_PADDING_X: f64 = 10.0;
 
 /// `DOMAIN_META`: `(model, practice)`.
@@ -168,6 +168,29 @@ pub(crate) fn render(
     let family = tv["fontFamily"].as_str().context("themeVariables.fontFamily")?;
     let book = fonts.book()?;
     let item_font = book.font_or_standard(family, 400, false, item_size)?;
+    // Mermaid's `ITEM_HEIGHT` 26, grown to the item font's line.
+    let item_height = cynefin_item_height(crate::text::measure::normal_line_spacing(book, item_font)?);
+    // The stacked texts of a domain: its bold label, the italic subtitles
+    // (`itemFontSize − 1`) and the first badge, at Mermaid's offsets from
+    // the label, moved apart where their lines would overlap.
+    let line = |weight: u16, italic: bool, size: f64| -> Result<f64> {
+        crate::text::measure::normal_line_spacing(book, book.font_or_standard(family, weight, italic, size)?)
+    };
+    let label_line = line(700, false, crate::config::number_or(theme("domainFontSize"), 16.0))?;
+    let subtitle_line = line(400, true, item_size - 1.0)?;
+    let (label_y, model_y, practice_y, items_y) = if descriptions {
+        let model = -30.0 + cynefin_stack_pitch(20.0, label_line, subtitle_line);
+        let practice = model + cynefin_stack_pitch(15.0, subtitle_line, subtitle_line);
+        (-30.0, model, practice, practice + cynefin_stack_pitch(20.0, subtitle_line, 0.0))
+    } else {
+        (0.0, 0.0, 0.0, cynefin_stack_pitch(15.0, label_line, 0.0))
+    };
+    let (confusion_label_y, confusion_subtitle_y, confusion_items_y) = if descriptions {
+        let subtitle = -10.0 + cynefin_stack_pitch(18.0, label_line, subtitle_line);
+        (-10.0, subtitle, subtitle + cynefin_stack_pitch(14.0, subtitle_line, 0.0))
+    } else {
+        (0.0, 0.0, cynefin_stack_pitch(14.0, label_line, 0.0))
+    };
 
     let total_width = width + padding * 2.0;
     let total_height = height + padding * 2.0;
@@ -239,10 +262,10 @@ pub(crate) fn render(
         let (cx, cy, ..) = layout(d, width, height);
         let mut name = d.to_owned();
         name[..1].make_ascii_uppercase();
-        let y = if descriptions { cy - 30.0 } else { cy };
+        let y = cy + label_y;
         text(&mut dom, labels, "cynefinDomainLabel", cx, y, &name);
     }
-    let y = if descriptions { height / 2.0 - 10.0 } else { height / 2.0 };
+    let y = height / 2.0 + confusion_label_y;
     text(&mut dom, labels, "cynefinDomainLabel", width / 2.0, y, "Confusion");
     // 6. Subtitles.
     if descriptions {
@@ -251,15 +274,15 @@ pub(crate) fn render(
         for d in QUADRANTS {
             let (cx, cy, ..) = layout(d, width, height);
             let (model, practice) = meta(d);
-            text(&mut dom, subtitles, "cynefinSubtitle", cx, cy - 10.0, model);
-            text(&mut dom, subtitles, "cynefinSubtitle", cx, cy + 5.0, practice);
+            text(&mut dom, subtitles, "cynefinSubtitle", cx, cy + model_y, model);
+            text(&mut dom, subtitles, "cynefinSubtitle", cx, cy + practice_y, practice);
         }
         text(
             &mut dom,
             subtitles,
             "cynefinSubtitle",
             width / 2.0,
-            height / 2.0 + 8.0,
+            height / 2.0 + confusion_subtitle_y,
             meta("confusion").1,
         );
     }
@@ -282,7 +305,7 @@ pub(crate) fn render(
             ("x", "0".into()),
             ("y", "0".into()),
             ("width", num(badge_width)),
-            ("height", num(ITEM_HEIGHT)),
+            ("height", num(item_height)),
             ("rx", "4".into()),
             ("ry", "4".into()),
             ("fill", fill.to_owned()),
@@ -293,7 +316,7 @@ pub(crate) fn render(
         let t = dom.append(item, "text");
         dom.attr(t, "class", "cynefinItemText");
         dom.attr_num(t, "x", badge_width / 2.0);
-        dom.attr_num(t, "y", ITEM_HEIGHT / 2.0);
+        dom.attr_num(t, "y", item_height / 2.0);
         dom.attr(t, "text-anchor", "middle");
         dom.attr(t, "dominant-baseline", "central");
         dom.text(t, label);
@@ -313,18 +336,14 @@ pub(crate) fn render(
         } else {
             (&items[..], 0)
         };
-        let start = if is_confusion {
-            cy + if descriptions { 22.0 } else { 14.0 }
-        } else {
-            cy + if descriptions { 25.0 } else { 15.0 }
-        };
+        let start = cy + if is_confusion { confusion_items_y } else { items_y };
         let fill = bg(d);
         for (i, label) in shown.iter().enumerate() {
-            let y = start + i as f64 * (ITEM_HEIGHT + 4.0);
+            let y = start + i as f64 * (item_height + 4.0);
             badge(&mut dom, label, cx, y, "cynefinItem", &fill, "0.95")?;
         }
         if overflow > 0 {
-            let y = start + shown.len() as f64 * (ITEM_HEIGHT + 4.0);
+            let y = start + shown.len() as f64 * (item_height + 4.0);
             let label = format!("+{overflow} more");
             badge(&mut dom, &label, cx, y, "cynefinItemOverflow", &fill, "0.6")?;
         }

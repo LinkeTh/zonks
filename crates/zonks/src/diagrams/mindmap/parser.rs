@@ -191,7 +191,7 @@ fn statement(p: &mut P<'_>, db: &mut MindmapDb) -> Result<(), ParseFailure> {
         }
         K::NodeId | K::NodeStart => {
             let (id, descr, kind) = node_rule(p)?;
-            db.add_node(level, id, descr, kind).map_err(db_error)
+            db.add_node(level, id, descr, kind, t.at).map_err(db_error)
         }
         // `statement -> SPACELIST`.
         _ if level > 0 => Ok(()),

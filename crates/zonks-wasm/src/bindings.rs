@@ -28,7 +28,7 @@ use zonks::fonts::FontSet;
 
 thread_local! {
     /// The free functions' font set: the build's default (the bundled
-    /// Liberation set, or empty without `bundled-fonts`) until `setFonts`.
+    /// Noto set, or empty without `bundled-fonts`) until `setFonts`.
     static FONTS: RefCell<FontSet> = RefCell::new(zonks::fonts::default());
 }
 
@@ -286,8 +286,8 @@ pub struct Renderer {
 
 #[wasm_bindgen]
 impl Renderer {
-    /// A renderer with the build's default fonts (the bundled Liberation
-    /// set, or none without `bundled-fonts`: call `setFonts`) and no icon
+    /// A renderer with the build's default fonts (the bundled Noto set, or
+    /// none without `bundled-fonts`: call `setFonts`) and no icon
     /// packs.
     #[wasm_bindgen(constructor)]
     #[expect(clippy::new_without_default)]
@@ -400,7 +400,7 @@ pub fn detect(#[wasm_bindgen(unchecked_param_type = "string")] source: JsValue) 
     Ok(to_js(&api::detect(&source)))
 }
 
-/// `{zonks, mermaidSyntax, bundledFonts, noto}`.
+/// `{zonks, mermaidSyntax, bundledFonts, fallbackFonts, noto}`.
 #[wasm_bindgen]
 pub fn version() -> JsValue {
     to_js(&api::version())

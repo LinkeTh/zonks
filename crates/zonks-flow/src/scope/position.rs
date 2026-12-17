@@ -380,8 +380,8 @@ pub(super) fn along(cx: &Scope<'_>, l: &Layering, x: &IxVec<VertexIx, f64>) -> A
     }
     let at = |rank: i64| at_rank.get(&rank).map_or(&[][..], Vec::as_slice);
     let crossings = Crossings::new(layered);
-    // Shared layers and authored lanes keep their common alignment.
-    let alignment = (o.nested_groups && !o.lanes).then(|| terminal_alignment(cx, l, x));
+    // Lanes (shared layers) keep their common alignment.
+    let alignment = (!o.lanes).then(|| terminal_alignment(cx, l, x));
     // A border layer (`layering::border_ports`) lies on the group's border:
     // it is no layer of its own along the flow. The room between it and
     // the first (or last) layer is the group's padding, grown where the

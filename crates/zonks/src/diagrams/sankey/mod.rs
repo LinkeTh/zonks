@@ -5,6 +5,7 @@ mod draw;
 mod layout;
 pub(crate) mod parser;
 
+use crate::config::zonks_defaults::{SANKEY_LABEL_OFFSET, sankey_height, sankey_node_padding, sankey_width};
 use crate::output::dom::bbox::Boxes;
 use crate::output::dom::{Dom, num};
 use crate::svg::Bounds as Rect;
@@ -153,6 +154,40 @@ impl Conf {
     }
 }
 
+/// Widens the layout so that each inner column gap holds its labels
+/// ([`crate::config::zonks_defaults::sankey_width`]). d3-sankey places
+/// columns `(width − nodeWidth) / (columns − 1)` apart and lays out the
+/// breadths by layer alone, so a wider layout only moves the nodes along x.
+fn widen(conf: &mut Conf, nodes: &mut [Node], widths: &[f64], central: usize) {
+    let columns = nodes.iter().map(|n| n.layer).max().map_or(0, |l| l + 1);
+    if columns < 2 {
+        return;
+    }
+    // Per gap between column `g` and `g + 1`: the widest label reaching
+    // into it from either side.
+    let (mut from_left, mut from_right) = (vec![0.0_f64; columns - 1], vec![0.0_f64; columns - 1]);
+    for (n, &w) in nodes.iter().zip(widths) {
+        let demand = w + 2.0 * SANKEY_LABEL_OFFSET;
+        match draw::label_position(conf, n, central).1 {
+            "start" if n.layer + 1 < columns => from_left[n.layer] = from_left[n.layer].max(demand),
+            "end" if n.layer > 0 => from_right[n.layer - 1] = from_right[n.layer - 1].max(demand),
+            _ => {}
+        }
+    }
+    let gap = from_left.iter().zip(&from_right).map(|(l, r)| l + r).fold(0.0, f64::max);
+    let needed = gap * (columns - 1) as f64 + columns as f64 * conf.node_width;
+    let width = sankey_width(conf.width, needed);
+    if width == conf.width {
+        return;
+    }
+    let kx = (width - conf.node_width) / (columns - 1) as f64;
+    for n in nodes.iter_mut() {
+        n.x0 = n.layer as f64 * kx;
+        n.x1 = n.x0 + conf.node_width;
+    }
+    conf.width = width;
+}
+
 pub(crate) fn render(
     source: &str,
     id: &str,
@@ -162,7 +197,7 @@ pub(crate) fn render(
     let cfg = &config.resolved.config;
     let db = parser::parse_db_with(&*config.code_for(source)?, cfg)?;
     let (nodes, links) = graph(db)?;
-    let conf = Conf::new(&cfg["sankey"])?;
+    let mut conf = Conf::new(&cfg["sankey"])?;
     let pad = conf.node_padding + if conf.show_values { 15.0 } else { 0.0 };
     let mut sankey = Sankey {
         nodes,
@@ -176,8 +211,20 @@ pub(crate) fn render(
         py: pad,
         align: conf.align,
     };
-    sankey.run()?;
-    let Sankey { nodes, links, .. } = sankey;
+    let columns = sankey.columns()?;
+    // Neighbouring labels keep a line apart where the user set no padding.
+    if !conf.show_values && !config.explicit().contains("sankey.nodePadding") {
+        let book = fonts.book()?;
+        let line = crate::text::measure::normal_line_spacing(book, draw::label_font(cfg, book)?)?;
+        let padding = sankey_node_padding(conf.node_padding, line);
+        let longest = columns.iter().map(Vec::len).max().unwrap_or(0);
+        if padding > conf.node_padding && longest > 1 && !config.explicit().contains("sankey.height") {
+            sankey.y1 = sankey_height(conf.height, conf.height + (longest - 1) as f64 * (padding - conf.node_padding));
+        }
+        (sankey.dy, sankey.py) = (padding, padding);
+    }
+    sankey.finish(columns)?;
+    let Sankey { mut nodes, links, .. } = sankey;
     // `findCentralNodeLayer`.
     let (mut max_value, mut central) = (0.0, 0usize);
     for n in &nodes {
@@ -185,6 +232,10 @@ pub(crate) fn render(
             max_value = n.value;
             central = n.layer;
         }
+    }
+    if !config.explicit().contains("sankey.width") {
+        let widths = draw::label_widths(&conf, &nodes, cfg, fonts)?;
+        widen(&mut conf, &mut nodes, &widths, central);
     }
     let mut d = Draw {
         dom: crate::diagrams::document::svg_root(id, &config.stylesheet(id)?)?,

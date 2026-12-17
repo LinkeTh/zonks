@@ -62,6 +62,7 @@ pub(super) fn layer(cx: &Scope<'_>, ranked: Ranked) -> Result<Layering, LayoutEr
         line_room: IxVec::new(),
         ports: IxVec::new(),
         held_ports: IxVec::new(),
+        port_fan: IxVec::new(),
         lanes: IxVec::from_raw(clusters.lanes.clone()),
     };
     ranks.truncate(n);
@@ -110,12 +111,12 @@ pub(super) fn layer(cx: &Scope<'_>, ranked: Ranked) -> Result<Layering, LayoutEr
         .collect();
     let reservations = spacing::plan(graph, h, id, &terms, &ranks, &open_ranks, clearance, repairs, cx.faces);
     let arc_links = link_long_edges(cx, &clusters, &arcs, &label_vertex, &occupied, &mut layered)?;
-    // Shared layers (the default) keep counting a closed group's links at
+    // Shared layers (lane mode) keep counting a closed group's links at
     // its centre: a reorder that ports buy there moves open groups' members
     // apart and stretches their boxes (one public diagram, crossing-neutral,
-    // grew 29 % in area); with nested groups every linked group is closed
-    // and the ports are what its parent orders against.
-    // `nested`: lane mode ignores the switch, as the hierarchy does.
+    // grew 29 % in area, when shared layers were the default); nested,
+    // every linked group is closed and the ports are what its parent
+    // orders against.
     if cx.o.nested() {
         link_ports(cx, &segment_arc, &arcs, &arc_links, &mut layered);
     }
@@ -135,6 +136,7 @@ pub(super) fn layer(cx: &Scope<'_>, ranked: Ranked) -> Result<Layering, LayoutEr
         reservations,
         arc_links,
         ports,
+        uncertain_places: false,
     })
 }
 
@@ -149,7 +151,8 @@ pub(super) fn layer(cx: &Scope<'_>, ranked: Ranked) -> Result<Layering, LayoutEr
 /// port is ordered by it (`ordering::port_offsets`). The sweeps order the
 /// ports with every other vertex: the border layer's order is the port
 /// order, and coordinate assignment places the ports, spaced by their
-/// lines alone (`Layered::ports`, `place::pair_gap`); their places are the
+/// lines alone (`Layered::ports`, `place::pair_gap`; a lone item's fan by
+/// clearances, `Layered::port_fan`); their places are the
 /// portals' (`ScopeGeometry::ports`). Along the flow a border layer takes
 /// only the room its stubs and markers need beyond the group's padding
 /// (`position::along`). A portal beside the group or on a side across its
@@ -195,6 +198,12 @@ fn border_ports(
     let (Some(&first), Some(&last)) = (ranks[..n].iter().min(), ranks[..n].iter().max()) else {
         return ports;
     };
+    // Whether each item is the only one on its rank.
+    let mut per_rank = rustc_hash::FxHashMap::<i64, usize>::default();
+    for &rank in &ranks[..n] {
+        *per_rank.entry(rank).or_default() += 1;
+    }
+    let alone: Vec<bool> = ranks[..n].iter().map(|r| per_rank[r] == 1).collect();
     for (order, segment) in scope.segments.iter().enumerate() {
         // An invisible edge docks nowhere (`spacing::plan`, the border's
         // capacity): it takes no port either.
@@ -245,10 +254,10 @@ fn border_ports(
             // a closed child at an even slot of its side
             // (`ordering::port_offsets`), not at the offset placement sees:
             // their ports are held too.
-            let to_group = matches!(edge.source, Endpoint::Group(_))
-                || matches!(edge.target, Endpoint::Group(_))
-                || matches!(scope.items[inner], Endpoint::Group(_));
-            layered.held_ports.push(held[usize::from(start)] || to_group);
+            let to_group = matches!(edge.source, Endpoint::Group(_)) || matches!(edge.target, Endpoint::Group(_));
+            let at_child = matches!(scope.items[inner], Endpoint::Group(_));
+            let estimated = at_child && !(held[usize::from(start)] || to_group);
+            layered.held_ports.push(held[usize::from(start)] || to_group || at_child);
             // Neighbouring ports keep their markers and a clearance each
             // apart, as portal assignment spaces them.
             let measured = graph.edge(segment.edge);
@@ -257,6 +266,16 @@ fn border_ports(
                 layered.line_room.resize(vertex.index() + 1, 0.0);
             }
             layered.line_room[vertex] = marker / 2.0 + cx.clearance;
+            // A fan of an item alone on its rank stretches the box across
+            // the flow by its ports' spread: its ports keep a clearance
+            // each apart, as portal assignment keeps their places
+            // (`attach::keep_border_places`), not their markers too (a
+            // transit draws none at its portal). Packed beside other items
+            // on the rank, they moved the parent's connectors into new
+            // crossings (jdi #371); held ports take their places later.
+            let fan = alone[inner] && !layered.held_ports[vertex];
+            layered.port_fan.resize(vertex.index(), None);
+            layered.port_fan.push(fan.then_some((VertexIx::new(inner), cx.clearance)));
             ranks.push(rank);
             let (source, target) = if start { (vertex.index(), inner) } else { (inner, vertex.index()) };
             segment_arc[order] = Some(arcs.len());
@@ -272,6 +291,7 @@ fn border_ports(
                 vertex,
                 portal: portal_id,
                 start,
+                estimated,
             });
         }
     }

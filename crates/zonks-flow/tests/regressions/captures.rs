@@ -26,7 +26,18 @@ fn metrics(name: &str, refinement: bool) -> (usize, usize, usize) {
 /// routes cross twice (crossings 12, a double).
 #[test]
 fn a_gap_counts_border_ports_at_their_places() {
-    assert_eq!(metrics("fuzz-elk-random-308", false), (10, 114, 0));
+    assert_eq!(metrics("fuzz-elk-random-308", false), (10, 98, 0));
+}
+
+/// Border ports whose inner ends are a closed child's ports follow those
+/// ports' places where every peer of the child's side has one and leads
+/// to a border port: held where compaction packed them, the connectors
+/// through three nested boxes zigzagged at each border (138 bends; 82
+/// before the scopes also tried their boxes' ports at their own places,
+/// `scope::ordering::ports`).
+#[test]
+fn border_ports_follow_a_closed_childs_ports() {
+    assert_eq!(metrics("fuzz-elk-random-221", false), (1, 60, 0));
 }
 
 /// A side whose free peers do not fit between its border ports moves those
@@ -42,7 +53,7 @@ fn a_crowded_side_keeps_its_border_ports_near_their_places() {
 /// that connector's lane would leave it (84 bends).
 #[test]
 fn a_label_keeps_off_another_connectors_dummy() {
-    assert_eq!(metrics("fuzz-elk-random-115", true), (13, 84, 0));
+    assert_eq!(metrics("fuzz-elk-random-115", true), (13, 76, 0));
 }
 
 /// A lane moving onto a port's line keeps off the loops beside the items
@@ -57,7 +68,7 @@ fn a_lane_keeps_off_a_loop_beside_its_run() {
 /// (crossings 7).
 #[test]
 fn a_search_pays_for_pending_runs() {
-    assert_eq!(metrics("fuzz-elk-random-512", false), (5, 92, 0));
+    assert_eq!(metrics("fuzz-elk-random-512", false), (5, 74, 0));
 }
 
 /// A connector whose transit passes a label on one side, while both its
@@ -67,7 +78,7 @@ fn a_search_pays_for_pending_runs() {
 /// 8, two pairs crossing twice).
 #[test]
 fn a_transit_beside_a_label_splits_its_connector() {
-    assert_eq!(metrics("fuzz-elk-random-543", false), (4, 54, 0));
+    assert_eq!(metrics("fuzz-elk-random-543", false), (4, 52, 0));
 }
 
 /// A lane does not move onto a port's line past a label in its exit gap:
@@ -76,7 +87,7 @@ fn a_transit_beside_a_label_splits_its_connector() {
 /// back (crossings 4, a pair crossing twice).
 #[test]
 fn a_lane_keeps_its_side_of_a_label_in_its_exit_gap() {
-    assert_eq!(metrics("fuzz-elk-random-894", false), (2, 58, 0));
+    assert_eq!(metrics("fuzz-elk-random-894", false), (2, 50, 0));
 }
 
 /// `nclamvn__Viet-ERP__2` under `layout: grid` (20 nodes, 56 labeled
@@ -100,9 +111,41 @@ fn a_grid_whose_labels_walled_routes_in_lays_them_out_at_once() {
 /// An edge between two sibling boxes on adjacent layers, ending on each box
 /// itself, docks on the line of its other portal where that fits: the parent
 /// aligned the boxes by predicted slots their places did not match, and the
-/// link jogged once (bends 6 in the base layout, 4 in the default).
+/// link jogged once (bends 4 in both layouts). In boxes only as tall as
+/// their members need (`scope::finish`) that line can lie nearer a corner
+/// than the side's port spacing: it still fits as near as docking puts the
+/// other portal (`visual-check-71` and `-67` jogged, bends +2).
 #[test]
 fn a_box_link_docks_on_its_facing_portal() {
+    assert_eq!(metrics("e2e-flowchart-visual-check-70", false), (0, 2, 0));
+    assert_eq!(metrics("e2e-flowchart-visual-check-70", true), (0, 2, 0));
     assert_eq!(metrics("e2e-flowchart-visual-check-71", false), (0, 4, 0));
     assert_eq!(metrics("e2e-flowchart-visual-check-71", true), (0, 2, 0));
+    assert_eq!(metrics("e2e-flowchart-visual-check-67", false), (0, 0, 0));
+    assert_eq!(metrics("e2e-flowchart-visual-check-67", true), (0, 0, 0));
+}
+
+/// Two loops on one side of a node, a labeled one declared first and an
+/// unlabeled one: side by side, the labeled loop's return around its label
+/// came down between the other loop's legs, and the two crossed twice
+/// (crossings 2, 46 bends; at a narrower node the label left for the shelf,
+/// crossing two other routes twice). Nested, the labeled loop's ports
+/// enclose the other's (`docks::nest_loops`).
+#[test]
+fn loops_on_one_side_nest_around_a_labeled_one() {
+    assert_eq!(metrics("fuzz-elk-random-452", false), (0, 40, 0));
+}
+
+/// A nested box whose side of border ports has several outer ends: the
+/// parent aligned it by even slots, which its compact side's places did
+/// not match, and both connectors through it jogged twice, once inside
+/// the outer box and once between the two (bends 12 in both layouts).
+/// Placed again with the ports' own places, the box lines up with the
+/// run of corridors below its sibling (`scope::ordering::ports`; the
+/// default layout took 6 bends before a lone member's fan packed by its
+/// clearance, jdi #372).
+#[test]
+fn a_box_side_of_several_outer_ends_tries_its_own_places() {
+    assert_eq!(metrics("fuzz-elk-random-370", false), (0, 10, 0));
+    assert_eq!(metrics("fuzz-elk-random-370", true), (0, 10, 0));
 }

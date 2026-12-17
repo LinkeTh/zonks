@@ -34,8 +34,8 @@ use serde_json::Value;
 /// For the marker envelope check (`layout::markers`).
 #[cfg(test)]
 pub(crate) use edges::{marker_id, marker_offset};
-pub(crate) use labels::{append_html_label, append_svg_text_lines, node_label_text_style, svg_text_lines};
-pub(crate) use nodes::{color_slot, grown_scale, paint_node};
+pub(crate) use labels::{append_html_label, append_svg_text_lines, node_label_text_style};
+pub(crate) use nodes::{color_slot, container_colors, grown_scale, paint_node};
 
 /// A group's `class` attribute: `base`, a space and `classes`, trimmed at
 /// both ends as the final DOMPurify pass trims it (spaces inside stay, as

@@ -186,8 +186,7 @@ pub(crate) fn svg_markdown_lines(text: &str) -> Result<Vec<Vec<SvgWord>>> {
     let word = |content: &str, emphasis: Option<Emphasis>| SvgWord {
         content: content.to_owned(),
         style: TextStyle {
-            bold: emphasis == Some(Emphasis::Strong),
-            heavy: false,
+            weight: if emphasis == Some(Emphasis::Strong) { 700 } else { 400 },
             italic: emphasis == Some(Emphasis::Em),
             ..TextStyle::default()
         },

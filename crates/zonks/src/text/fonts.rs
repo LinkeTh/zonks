@@ -1,14 +1,21 @@
 //! CSS `font-family` resolution over the supplied fonts (no host fonts).
 //!
 //! Each listed family resolves to the supplied faces carrying its name; the
-//! generic families and a few metric-compatible names resolve to the bundled
-//! Liberation families ([`family_aliases`]). Families the supplied fonts
+//! generic families and a few common font names resolve to the bundled
+//! Noto families ([`family_aliases`]). Families the supplied fonts
 //! cannot satisfy are skipped; when none resolves, resolution fails.
 //! Within a family, CSS weight and style matching picks the face.
 //!
-//! Characters the faces of the list do not cover fall back per glyph to the
-//! supplied face that covers them and matches the requested style best
-//! ([`FaceSet::fallback_face`]); a character no supplied face covers
+//! Characters the faces of the list do not cover fall back per glyph to a
+//! supplied face that covers them ([`FaceSet::fallback_face`]): the
+//! dedicated fallback faces (those outside the standard families) before
+//! the faces of the standard families, then the requested style, then the
+//! nearest weight, then supply order. The standard families are those the
+//! generic `sans-serif`, `serif` and `monospace` resolve to in the set
+//! (Noto Sans, Noto Serif and Noto Sans Mono in the bundled set), so the
+//! rule is the same for the bundled set and a caller-supplied one: in a
+//! set without them every face is a fallback face and supply order
+//! decides among equal styles. A character no supplied face covers
 //! measures as the primary face's missing glyph, with a `missing-glyph`
 //! warning (`measure::font_runs`).
 use anyhow::{Context, Result, ensure};
@@ -21,24 +28,59 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 mod cmap;
 
-/// The generic families and the names the Liberation families are
-/// metric-compatible with, resolved to the bundled Liberation families.
+/// The generic families and the common sans, serif and monospace font
+/// names, resolved to the bundled Noto families (which are not
+/// metric-compatible with the named fonts).
 const ALIASES: &[(&str, &str)] = &[
-    ("arial", "Liberation Sans"),
-    ("helvetica", "Liberation Sans"),
-    ("courier", "Liberation Mono"),
-    ("courier new", "Liberation Mono"),
-    ("times", "Liberation Serif"),
-    ("times new roman", "Liberation Serif"),
-    ("sans-serif", "Liberation Sans"),
-    ("serif", "Liberation Serif"),
-    ("monospace", "Liberation Mono"),
+    ("arial", SANS),
+    ("helvetica", SANS),
+    ("courier", MONO),
+    ("courier new", MONO),
+    ("times", SERIF),
+    ("times new roman", SERIF),
+    ("sans-serif", SANS),
+    ("serif", SERIF),
+    ("monospace", MONO),
 ];
+const SANS: &str = "Noto Sans";
+const SERIF: &str = "Noto Serif";
+const MONO: &str = "Noto Sans Mono";
 
-/// The metric-compatible aliases and generic families (lower case) with
-/// the family each resolves to.
+/// The aliased font names and generic families (lower case) with the
+/// family each resolves to.
 pub(crate) fn family_aliases() -> &'static [(&'static str, &'static str)] {
     ALIASES
+}
+
+/// The computed CSS `font-weight` for the declared `value` on an element
+/// whose parent's weight is `parent`: the keywords (ASCII case
+/// insensitive; `bolder` and `lighter` relative to `parent`) and the
+/// whole numbers 1 to 1000. `None` for another value.
+pub(crate) fn css_font_weight(value: &str, parent: u16) -> Option<u16> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "normal" => Some(400),
+        "bold" => Some(700),
+        "bolder" => Some(bolder(parent)),
+        // CSS Fonts 4, "Relative Weights".
+        "lighter" => Some(match parent {
+            0..100 => parent,
+            100..550 => 100,
+            550..750 => 400,
+            _ => 700,
+        }),
+        number => number.parse::<u16>().ok().filter(|w| (1..=1000).contains(w)),
+    }
+}
+
+/// `font-weight: bolder` on an element whose parent's weight is `parent`
+/// (CSS Fonts 4, "Relative Weights"): what `strong` and `b` compute to.
+pub(crate) fn bolder(parent: u16) -> u16 {
+    match parent {
+        0..350 => 400,
+        350..550 => 700,
+        550..900 => 900,
+        _ => parent,
+    }
 }
 
 /// Families after the first a `Font` keeps for per-glyph fallback (each
@@ -136,6 +178,9 @@ impl std::ops::Deref for FontBook<'_> {
 struct Slot {
     file: usize,
     index: u32,
+    /// Whether the face belongs to a standard family (one the generic
+    /// families resolve to): it falls back after the other faces.
+    standard: bool,
     parsed: OnceLock<Option<Face>>,
 }
 
@@ -251,6 +296,7 @@ impl FaceSet {
                     Slot {
                         file: i,
                         index,
+                        standard: false,
                         parsed: OnceLock::new(),
                     },
                 );
@@ -266,13 +312,30 @@ impl FaceSet {
                 }
             }
         }
-        Ok(Self {
+        let mut set = Self {
             database,
             files: files.to_vec(),
             faces,
             families,
             lists: Mutex::default(),
-        })
+        };
+        // The standard families: every face sharing a family name with the
+        // face a generic family resolves to.
+        let mut standard = vec![];
+        for generic in ["sans-serif", "serif", "monospace"] {
+            let Some(id) = set.family_face(generic, 400, false) else {
+                continue;
+            };
+            for named in set.families.values().filter(|named| named.iter().any(|f| f.0 == id)) {
+                standard.extend(named.iter().map(|f| f.0));
+            }
+        }
+        for id in standard {
+            if let Some(slot) = set.faces.get_mut(&id) {
+                slot.standard = true;
+            }
+        }
+        Ok(set)
     }
 
     /// Face `id` parsed for shaping and metrics; `None` for a face not in
@@ -367,19 +430,26 @@ impl FaceSet {
     /// CSS font matching within one family (aliases applied): the
     /// requested slope if the family has it, then the weight (exact; for
     /// 400 to 500 heavier up to 500, then lighter, then heavier; below 400
-    /// lighter first; above 500 heavier first).
+    /// lighter first; above 500 heavier first). Of faces of equal weight,
+    /// the first supplied.
     fn family_face(&self, family: &str, weight: u16, italic: bool) -> Option<ID> {
         let lower = family.to_lowercase();
-        let name = ALIASES.iter().find(|(alias, _)| *alias == lower).map_or(family, |(_, target)| target);
         // The faces with a family name equal to `name` ignoring ASCII case.
-        let candidates: &[(ID, u16, bool)] = self.families.get(&name.to_ascii_lowercase()).map_or(&[], Vec::as_slice);
+        let named = |name: &str| self.families.get(&name.to_ascii_lowercase()).map(Vec::as_slice);
+        let candidates: &[(ID, u16, bool)] = match ALIASES.iter().find(|(alias, _)| *alias == lower) {
+            Some((_, target)) => named(target),
+            None => named(family),
+        }
+        .unwrap_or_default();
         let styled: Vec<(ID, u16)> = candidates.iter().filter(|f| f.2 == italic).map(|f| (f.0, f.1)).collect();
         let pool: Vec<(ID, u16)> = if styled.is_empty() {
             candidates.iter().map(|f| (f.0, f.1)).collect()
         } else {
             styled
         };
-        let lighter = || pool.iter().filter(|f| f.1 < weight).max_by_key(|f| f.1);
+        // Equal weights: the first supplied face (`max_by_key` keeps the
+        // last maximum, so the lighter faces are searched in reverse).
+        let lighter = || pool.iter().filter(|f| f.1 < weight).rev().max_by_key(|f| f.1);
         let heavier = || pool.iter().filter(|f| f.1 > weight).min_by_key(|f| f.1);
         pool.iter()
             .find(|f| f.1 == weight)
@@ -418,14 +488,17 @@ impl FaceSet {
     }
 
     /// The supplied face that draws `c` when no face of the CSS family
-    /// list covers it: of the faces covering `c`, the one with the
-    /// requested style, then the nearest weight; the first supplied on a
-    /// tie.
+    /// list covers it: of the faces covering `c`, a dedicated fallback face
+    /// before a face of a standard family (Noto Sans Math draws `→` in a
+    /// Noto Sans label before Noto Sans Mono does; see the module
+    /// documentation), then the one with the requested style, then the
+    /// nearest weight; the first supplied on a tie.
     pub(crate) fn fallback_face(&self, c: char, weight: u16, italic: bool) -> Result<Option<ID>> {
-        let mut best: Option<((bool, u16), ID)> = None;
+        let mut best: Option<((bool, bool, u16), ID)> = None;
         for face in self.covering_faces(c)? {
             let info = self.database.face(face).context("unknown face")?;
-            let key = ((info.style != Style::Normal) != italic, info.weight.0.abs_diff(weight));
+            let standard = self.faces.get(&face).is_some_and(|slot| slot.standard);
+            let key = (standard, (info.style != Style::Normal) != italic, info.weight.0.abs_diff(weight));
             if best.is_none_or(|(k, _)| key < k) {
                 best = Some((key, face));
             }

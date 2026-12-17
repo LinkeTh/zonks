@@ -169,7 +169,22 @@ impl Router {
         let mut tracks = TrackLines::default();
         let trunks = Trunks::new(self.docks, start, end);
         let [mut departures, mut arrivals] = [TrackLines::default(), TrackLines::default()];
-        space.tracks_near(window.inflate(2.0 * EPSILON), |_, a, b| {
+        // Other routes' tracks off the trunks: a move beside one, closer
+        // than the separation, runs a hair beside it (`SideLines`). Ports
+        // packed beside the route's own docks are exempt: their routes'
+        // runs out of the port pass the route's own anyway (`beside_own`).
+        let mut crowded = SideLines::default();
+        let mut packed: Vec<Point> = vec![];
+        for dock in self.docks.into_iter().flatten() {
+            space.stubs_near(Rect::new(dock.point.x, dock.point.y, 0.0, 0.0).inflate(c), |p, q| {
+                if p.distance(dock.point) > EPSILON && self.beside_own(p, q) {
+                    packed.push(p);
+                }
+                false
+            });
+        }
+        let from_packed = |a: Point, b: Point| packed.iter().any(|p| p.distance(a) <= EPSILON || p.distance(b) <= EPSILON);
+        space.tracks_near(window.inflate(2.0 * EPSILON), |i, a, b| {
             if touches(segment_bounds(a, b), window) {
                 for p in [a, b] {
                     xs.extend([p.x - c, p.x + c]);
@@ -179,7 +194,12 @@ impl Router {
             match trunks.of(a, b) {
                 Trunk::Departure => departures.add(a, b),
                 Trunk::Arrival => arrivals.add(a, b),
-                Trunk::No => tracks.add(a, b),
+                Trunk::No => {
+                    tracks.add(a, b);
+                    if edge.is_none_or(|e| space.owners[i] != Some(e)) && !from_packed(a, b) {
+                        crowded.add(a, b);
+                    }
+                }
             }
             false
         });
@@ -187,6 +207,10 @@ impl Router {
         // past the stub: their routes will start there, so a move across
         // one (or through its stub) costs a crossing.
         let mut stubs = TrackLines::default();
+        // Their port lines beyond the stub, up to the first item: a move
+        // along one, or beside it within a clearance, takes the run its
+        // route leaves on (`SideLines`).
+        let mut ports = SideLines::default();
         space.stubs_near(window, |p, q| {
             let bounds = segment_bounds(p, q);
             if self.own_stub(p, q, start, end) || p.distance(q) <= EPSILON {
@@ -195,6 +219,9 @@ impl Router {
             if !space.tracks_near(bounds, |_, a, b| shared_length(p, q, a, b) > EPSILON) {
                 let d = p.distance(q);
                 stubs.add(p, Point::new(q.x + (q.x - p.x) / d * c, q.y + (q.y - p.y) / d * c));
+                if !self.beside_own(p, q) {
+                    ports.add(q, port_reach(space, window, p, q));
+                }
             }
             false
         });
@@ -217,6 +244,8 @@ impl Router {
         for lines in [&mut tracks, &mut departures, &mut arrivals, &mut stubs, &mut pending, &mut own] {
             lines.sort();
         }
+        ports.sort();
+        crowded.sort();
         let lines = |mut v: Vec<f64>, low: f64, high: f64| {
             v.retain(|x| *x >= low - EPSILON && *x <= high + EPSILON);
             v.sort_by(f64::total_cmp);
@@ -245,6 +274,7 @@ impl Router {
             &mut scratch,
             window,
             (&xs, &ys, [&tracks, &departures, &arrivals, &stubs, &pending, &own]),
+            [&ports, &crowded],
             trunks.headings,
             [source, target],
             [start, end],
@@ -265,12 +295,14 @@ impl Router {
         scratch: &mut Scratch,
         window: Rect,
         (xs, ys, [tracks, departures, arrivals, stubs, pending, own]): (&[f64], &[f64], [&TrackLines; 6]),
+        [ports, crowded]: [&SideLines; 2],
         headings: [Option<Point>; 2],
         [source, target]: [usize; 2],
         [start, end]: [Point; 2],
         [inbound, outbound]: [Option<Point>; 2],
     ) -> Result<Vec<Point>, LayoutError> {
         let c = self.clearance;
+        let separation = c * SEPARATION;
         let (nx, ny) = (xs.len(), ys.len());
         let vertex = |x: usize, y: usize| y * nx + x;
         let point = |v: usize| Point::new(xs[v % nx], ys[v / nx]);
@@ -418,7 +450,8 @@ impl Router {
                     (false, true) => Trunk::Arrival,
                     (true, true) => return None,
                 };
-                Some((congestion + touches as f64 * crossing_cost / 2.0, trunk))
+                let beside = ports.beside(a, b, c) * PORT_LINE_COST + crowded.beside(a, b, separation) * CROWDED_COST;
+                Some((congestion + touches as f64 * crossing_cost / 2.0 + beside, trunk))
             })
         };
         let mut finish = None;
@@ -868,6 +901,111 @@ impl TrackLines {
             || scan(&self.vertical, self.from[self.rows + low.0], r.right())
             || self.other.iter().any(|&(p, q)| near(p, q) && visit(p, q))
     }
+}
+
+/// What a move along an unrouted port's line, or beside it within a
+/// clearance, costs per unit of its length (`SideLines`).
+const PORT_LINE_COST: f64 = 1.0;
+/// What a move beside another route's committed track, closer than the
+/// separation (`SEPARATION`), costs per unit of its length (`SideLines`).
+/// The Hanan grid holds obstacle borders a fraction of a pixel from a
+/// track, which tie with the track's clearance line: a hundredth of the
+/// length decides such ties without steering searches far. Only a run beside
+/// a track for over 3,000 units outweighs a crossing (`CROSSING_COST`); at a
+/// tenth, an 1,800-unit run beside one traded for five crossings
+/// (fuzz-elk-random-710, base layout), at a whole unit per unit the suite
+/// lost crossings elsewhere too.
+const CROWDED_COST: f64 = 0.01;
+
+/// Axis-parallel lines a move pays for running along or beside:
+/// - the lines of the ports whose routes are still to come, from their stub
+///   outward to the first item (or the search window): the route of such a
+///   port leaves along its line, so another route running along it, or
+///   beside it closer than a clearance, takes that route's way out of its
+///   port (it must then turn off its lane, or run a hair beside the other);
+/// - other routes' committed tracks (off merged ports' trunks): a move
+///   beside one closer than the separation reads as one line with it (a
+///   move along one is blocked anyway).
+#[derive(Default)]
+pub(super) struct SideLines {
+    /// Horizontal lines by y, vertical ones by x, with their extent along.
+    horizontal: Vec<(f64, f64, f64)>,
+    vertical: Vec<(f64, f64, f64)>,
+}
+impl SideLines {
+    /// The line from `stub` to `reach` (one axis apart; others are left out).
+    fn add(&mut self, stub: Point, reach: Point) {
+        if (stub.y - reach.y).abs() < EPSILON {
+            self.horizontal.push((stub.y, stub.x.min(reach.x), stub.x.max(reach.x)));
+        } else if (stub.x - reach.x).abs() < EPSILON {
+            self.vertical.push((stub.x, stub.y.min(reach.y), stub.y.max(reach.y)));
+        }
+    }
+    fn sort(&mut self) {
+        self.horizontal.sort_by(|p, q| p.0.total_cmp(&q.0));
+        self.vertical.sort_by(|p, q| p.0.total_cmp(&q.0));
+    }
+    /// The length of the move `a`-`b` that runs along a line or beside it
+    /// closer than `clearance` (summed over the lines).
+    fn beside(&self, a: Point, b: Point, clearance: f64) -> f64 {
+        let (lines, at, low, high) = if (a.y - b.y).abs() < EPSILON {
+            (&self.horizontal, a.y, a.x.min(b.x), a.x.max(b.x))
+        } else if (a.x - b.x).abs() < EPSILON {
+            (&self.vertical, a.x, a.y.min(b.y), a.y.max(b.y))
+        } else {
+            return 0.0;
+        };
+        let near = clearance - EPSILON;
+        let from = lines.partition_point(|l| l.0 <= at - near);
+        lines[from..]
+            .iter()
+            .take_while(|l| l.0 < at + near)
+            .map(|&(_, lo, hi)| (high.min(hi) - low.max(lo)).max(0.0))
+            .sum()
+    }
+}
+
+/// Where the line of the port docked at `dock` with its stub at `stub`
+/// meets the first fixed obstacle beyond the stub, or leaves `window`.
+fn port_reach(space: &RoutingSpace, window: Rect, dock: Point, stub: Point) -> Point {
+    let d = dock.distance(stub);
+    let u = Point::new((stub.x - dock.x) / d, (stub.y - dock.y) / d);
+    // How far the line runs before it leaves the window.
+    let exit = |p: f64, v: f64, lo: f64, hi: f64| {
+        if v > EPSILON {
+            (hi - p) / v
+        } else if v < -EPSILON {
+            (lo - p) / v
+        } else {
+            f64::INFINITY
+        }
+    };
+    let mut far = exit(stub.x, u.x, window.x, window.right())
+        .min(exit(stub.y, u.y, window.y, window.bottom()))
+        .max(0.0);
+    let end = Point::new(stub.x + u.x * far, stub.y + u.y * far);
+    space.obstacles.query(segment_bounds(stub, end), |i| {
+        if space.tags[i] != Tag::Fixed {
+            return false;
+        }
+        let r = space.obstacles.rect(i);
+        // Only a rectangle the line runs into, not one it grazes.
+        let (across, lo, hi, near, far_side) = if u.x.abs() > u.y.abs() {
+            (stub.y, r.y, r.bottom(), r.x, r.right())
+        } else {
+            (stub.x, r.x, r.right(), r.y, r.bottom())
+        };
+        if across <= lo + EPSILON || across >= hi - EPSILON {
+            return false;
+        }
+        let (p, v) = if u.x.abs() > u.y.abs() { (stub.x, u.x) } else { (stub.y, u.y) };
+        let entry = if v > 0.0 { near - p } else { p - far_side };
+        if entry >= -EPSILON {
+            far = far.min(entry.max(0.0));
+        }
+        false
+    });
+    Point::new(stub.x + u.x * far, stub.y + u.y * far)
 }
 
 /// Whether `m`, an end of the move `a`-`b`, lies inside the run `p`-`q`

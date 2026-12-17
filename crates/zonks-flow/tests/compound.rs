@@ -99,14 +99,12 @@ fn projected_group_cycles_are_handled_locally() {
             EdgeMeasurement::new(i),
         );
     }
-    // Both modes: the linked group is open with shared layers.
-    for nested_groups in [false, true] {
-        let options = LayoutOptions {
-            nested_groups,
-            ..Default::default()
-        };
+    // Nested, and in a lane, where the linked group is open.
+    for lanes in [false, true] {
+        let g = if lanes { in_lane(&g) } else { g.clone() };
+        let options = LayoutOptions { lanes, ..Default::default() };
         let r = layout(LayoutRequest::new(&g, &options)).unwrap();
-        assert!(r.metrics.feedback_arcs >= 1, "{nested_groups}");
+        assert!(r.metrics.feedback_arcs >= 1, "lanes {lanes}");
         assert_eq!(r.scene.edges.len(), 2);
     }
 }
@@ -226,4 +224,18 @@ fn a_self_loop_does_not_choose_which_group_comes_first() {
     let r = layout(LayoutRequest::new(&g, &LayoutOptions::default())).unwrap();
     let top = |id| r.scene.nodes.iter().find(|n| n.id == NodeId(id)).unwrap().bounds.y;
     assert!(top(3) < top(2), "B's b1 at {} must lie above A's a1 at {}", top(3), top(2));
+}
+
+/// `g` with its top-level nodes and groups in one lane, group 999 (lane mode
+/// keeps shared layers: linked groups are open).
+fn in_lane(g: &MeasuredGraph) -> MeasuredGraph {
+    let mut g = g.clone();
+    for n in g.semantic.nodes.iter_mut().filter(|n| n.parent.is_none()) {
+        n.parent = Some(GroupId(999));
+    }
+    for x in g.semantic.groups.iter_mut().filter(|x| x.parent.is_none()) {
+        x.parent = Some(GroupId(999));
+    }
+    g.add_group(Group::new(999), GroupMeasurement::new(999));
+    g
 }

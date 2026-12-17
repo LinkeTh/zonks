@@ -75,6 +75,10 @@ pub(crate) struct RoutingSpace {
     pending_index: Index,
     /// Owners whose pending runs are taken (`retire`): every query skips them.
     retired: FxHashSet<EdgeId>,
+    /// The least distance between parallel runs of two routes that is not
+    /// one line (`SEPARATION` clearances; zero tests nothing): a direct
+    /// route closer beside another route's track is refused (`crowds`).
+    pub separation: f64,
 }
 impl RoutingSpace {
     /// Obstacles tagged with an edge do not block that edge.
@@ -110,6 +114,7 @@ impl RoutingSpace {
             pending: vec![],
             pending_index: Index::new(vec![]),
             retired: FxHashSet::default(),
+            separation: 0.0,
         }
     }
     fn ends(&self, e: EdgeId, g: GroupId) -> Ends {
@@ -330,6 +335,21 @@ impl RoutingSpace {
                     })
             })
     }
+    /// Whether the run `p`-`q` runs beside one of the first `committed`
+    /// tracks of another route closer than `separation` (but not along it):
+    /// the two would read as one line. The tracks of the edges whose trunks
+    /// the run may share (`trunks`) are exempt.
+    pub fn crowds(&self, edge: Option<EdgeId>, committed: usize, p: Point, q: Point, trunks: &[(EdgeId, (Point, Point))]) -> bool {
+        let apart = self.separation;
+        apart > EPSILON
+            && self.tracks_near(segment_bounds(p, q).inflate(apart), |i, a, b| {
+                let owner = self.owners[i];
+                i < committed
+                    && (edge.is_none() || owner != edge)
+                    && !trunks.iter().any(|&(o, _)| owner == Some(o))
+                    && beside_length(p, q, a, b, apart) > EPSILON
+            })
+    }
 }
 /// A snapshot of a space's visible committed tracks for crossing counts
 /// (`RoutingSpace::crossing_lines`).
@@ -507,6 +527,23 @@ impl Router {
             _ => stub.distance(start) <= EPSILON || stub.distance(end) <= EPSILON,
         }
     }
+    /// Whether the dock-to-stub run `dock`-`stub` leaves in the direction of
+    /// one of the segment's own (`at_docks`), closer than a clearance beside
+    /// it: a neighbouring port whose line the route's own run out of or into
+    /// its port passes anyway (`search::SideLines` skips it).
+    fn beside_own(&self, dock: Point, stub: Point) -> bool {
+        let u = delta(dock, stub);
+        self.docks.iter().flatten().any(|own| {
+            let v = delta(own.point, own.stub);
+            let parallel = (u.x * v.y - u.y * v.x).abs() <= EPSILON * (u.x.abs() + u.y.abs() + v.x.abs() + v.y.abs()) && u.x * v.x + u.y * v.y > 0.0;
+            let apart = if u.x.abs() > u.y.abs() {
+                (dock.y - own.point.y).abs()
+            } else {
+                (dock.x - own.point.x).abs()
+            };
+            parallel && apart < self.clearance - EPSILON
+        })
+    }
     /// Route from `start` to `end` for `edge`. `entry` is the travel direction
     /// arriving at `start` and `exit` the direction leaving `end`; the path
     /// never turns back against either, so joined legs cannot double back.
@@ -610,6 +647,33 @@ pub(crate) fn proper_crossing(a: Point, b: Point, c: Point, d: Point) -> bool {
         proper_crossing(c, d, a, b)
     } else {
         false
+    }
+}
+/// The least distance, in clearances, between parallel runs of two routes
+/// that do not share one line: closer, two runs read as one line (or a
+/// line drawn twice). Half a clearance, the least spacing the channel
+/// planner gives tracks in a tight band (`channel::TRACK_SPACING`); the
+/// router's own grid keeps a clearance beside committed tracks. A search
+/// pays for moves closer than this beside another route's track
+/// (`search::CROWDED_COST`), a direct route is refused there
+/// (`RoutingSpace::crowds`), and the channel planner orders verticals this
+/// close like verticals on one line (`channel::levels_with`). Lane and
+/// channel acceptance do not test it: refusing those runs sent so many
+/// connectors to the general search that large graphs ran out of their
+/// search budget (jdi #337).
+pub(crate) const SEPARATION: f64 = 0.5;
+
+/// The length along which the runs `a`-`b` and `c`-`d` lie parallel, more
+/// than `EPSILON` and less than `apart` beside each other (runs on one line
+/// share their length instead, `shared_length`).
+pub(crate) fn beside_length(a: Point, b: Point, c: Point, d: Point, apart: f64) -> f64 {
+    let near = |gap: f64| gap > EPSILON && gap < apart - EPSILON;
+    if (a.x - b.x).abs() < EPSILON && (c.x - d.x).abs() < EPSILON && near((a.x - c.x).abs()) {
+        (a.y.max(b.y).min(c.y.max(d.y)) - a.y.min(b.y).max(c.y.min(d.y))).max(0.0)
+    } else if (a.y - b.y).abs() < EPSILON && (c.y - d.y).abs() < EPSILON && near((a.y - c.y).abs()) {
+        (a.x.max(b.x).min(c.x.max(d.x)) - a.x.min(b.x).max(c.x.min(d.x))).max(0.0)
+    } else {
+        0.0
     }
 }
 pub(crate) fn shared_length(a: Point, b: Point, c: Point, d: Point) -> f64 {

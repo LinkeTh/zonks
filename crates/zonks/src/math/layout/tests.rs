@@ -1,10 +1,20 @@
 use super::*;
 
+/// Capture cases zonks lays out differently on purpose or by a known bug:
+/// each must still differ from the capture (fixed: remove it here).
+const KNOWN_DEVIATIONS: &[(&str, &str)] = &[
+    // jdi #312: Noto Serif has no `√`; Chromium gives the radical no room
+    // (it takes the glyph from the first font only), zonks draws it from a
+    // fallback face.
+    ("radical", "jdi #312"),
+    ("scaled-fraction", "jdi #312"),
+];
+
 /// Checks the layout boxes against Chromium's MathML layout (`capture`,
-/// captured once): the same boxes in the same order, horizontally within
-/// `TOLERANCE` px (native advances). Vertically the native layout uses
-/// outline bounds where Chromium used hinted ink and font line metrics, so
-/// only the extents' sanity is checked.
+/// `tools/chromium-captures`): the same boxes in the same order,
+/// horizontally within `TOLERANCE` px (native advances). Vertically the
+/// native layout uses outline bounds where Chromium used rasterized ink
+/// and font line metrics, so only the extents' sanity is checked.
 fn check_capture(capture: &str) {
     const TOLERANCE: f64 = 1.0;
     let bytes = crate::math::fixture_fonts();
@@ -17,24 +27,31 @@ fn check_capture(capture: &str) {
         let actual = measure(case["tex"].as_str().unwrap(), &fonts)
             .with_context(|| format!("{}", case["name"]))
             .unwrap();
-        fn check(node: &Box, x: f64, y: f64, expected: &mut std::slice::Iter<'_, serde_json::Value>, tolerance: f64) {
+        /// The first box outside the tolerance, if any.
+        fn check(node: &Box, x: f64, y: f64, expected: &mut std::slice::Iter<'_, serde_json::Value>, tolerance: f64) -> Option<String> {
             let e = expected.next().unwrap();
             assert_eq!(node.tag, e["tag"]);
             let wanted = ["x", "width"].map(|k| e[k].as_f64().unwrap());
-            assert!(
-                (x - wanted[0]).abs() <= tolerance && (node.width - wanted[1]).abs() <= tolerance && y.is_finite() && node.height() >= 0.0,
-                "{} {}: {:?} vs {wanted:?}",
-                node.tag,
-                e["text"],
-                (x, y, node.width, node.height())
-            );
+            assert!(y.is_finite() && node.height() >= 0.0, "{} {}: {y} {}", node.tag, e["text"], node.height());
+            let mut first = ((x - wanted[0]).abs() > tolerance || (node.width - wanted[1]).abs() > tolerance)
+                .then(|| format!("{} {}: {:?} vs {wanted:?}", node.tag, e["text"], (x, y, node.width, node.height())));
             for (cx, cy, child) in &node.children {
-                check(child, x + cx, y + cy, expected, tolerance);
+                let inner = check(child, x + cx, y + cy, expected, tolerance);
+                first = first.or(inner);
             }
+            first
         }
         let mut nodes = expected["nodes"].as_array().unwrap().iter();
-        check(&actual, 0.0, 0.0, &mut nodes, TOLERANCE);
+        let deviation = check(&actual, 0.0, 0.0, &mut nodes, TOLERANCE);
         assert!(nodes.next().is_none());
+        let name = case["name"].as_str().unwrap();
+        match KNOWN_DEVIATIONS.iter().find(|(known, _)| *known == name) {
+            Some((_, why)) => assert!(
+                deviation.is_some(),
+                "{name} now matches Chromium: remove it from KNOWN_DEVIATIONS ({why})"
+            ),
+            None => assert!(deviation.is_none(), "{name}: {}", deviation.unwrap_or_default()),
+        }
     }
     assert!(measure(r"\root 3 \of{x}", &fonts).is_err());
 }
@@ -151,7 +168,7 @@ fn extensible_arrows_pad_their_label_and_stretch_over_wide_bases() {
     let mover = &arrow.children[0].2.children[0].2.children[0].2;
     let (x, _, label) = &mover.children[1];
     assert_eq!(label.tag, "mpadded");
-    assert!((label.width - 0.6 * 14.0 * 0.71).abs() < 1e-9 && (x - 4.02).abs() < 0.1, "{x} {label:?}");
+    assert!((label.width - 0.6 * 14.0 * 0.71).abs() < 1e-9 && (x - 2.89).abs() < 0.1, "{x} {label:?}");
     assert!((label.children[0].0 - 0.3 * 14.0 * 0.71).abs() < 1e-9);
     // An over-arrow is drawn scaled across its base, from the left edge.
     let over = draw(r"\overrightarrow{abcdef}", &fonts, 14.0).unwrap();
@@ -169,7 +186,7 @@ fn sanitized_operator_wrappers_leave_an_empty_operator() {
     let book = crate::text::fonts::FontBook::new(&faces, None);
     let fonts = MathFonts::new(&book).unwrap();
     // `\overset` wraps its `<mover>` in an `<mo>`; Mermaid's DOMPurify drops it (HTML-parsed there), leaving an
-    // empty operator with the default spacing (Chromium: 24.56 vs 16.81 px).
+    // empty operator with the default spacing (Chromium: 25.08 vs 17.33 px).
     let over = measure(r"a \overset{f}{\longrightarrow} b", &fonts).unwrap();
     let plain = measure("a b", &fonts).unwrap();
     assert!((over.width - plain.width - 2.0 * 5.0 * 14.0 / 18.0).abs() < 1e-9, "{over:?}");

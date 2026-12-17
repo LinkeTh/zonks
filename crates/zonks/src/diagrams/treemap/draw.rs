@@ -3,6 +3,7 @@
 
 use super::{HNode, Item, Rect, SECTION_HEADER_HEIGHT, ValueFormat, e, n};
 use crate::config::js::number_truthy;
+use crate::config::zonks_defaults::treemap_value_space;
 use crate::diagrams::graph::data::LayoutNode;
 use crate::diagrams::graph::measure::{border_and_background_styles, is_label_style, styles_to_strings};
 use crate::output::dom::bbox::{grow, rect};
@@ -61,7 +62,8 @@ fn grow_drawn(bounds: &mut Option<Rect>, b: Rect) {
 }
 
 /// An inline `style` that CSSOM edits re-serialize: the original text
-/// until `font-size` changes or `display: none` is set.
+/// until `font-size` changes or `display: none` is set, then the
+/// declarations as Chromium writes them (colours as `rgb()`).
 struct InlineStyle {
     original: String,
     /// The `font-size` the original declares: its last one, a class's
@@ -105,7 +107,7 @@ impl InlineStyle {
             }
             None => self.original.clone(),
         };
-        let mut out = crate::theme::classes::serialize_inline_style(&edited).map_err(anyhow::Error::msg)?;
+        let mut out = crate::theme::classes::reserialize_inline_style(&edited).map_err(anyhow::Error::msg)?;
         if self.hidden {
             out.push_str(" display: none;");
         }
@@ -149,17 +151,11 @@ impl Draw<'_> {
             .filter(|v| !v.is_empty())
             .map_or_else(|| self.family.to_owned(), str::to_owned);
         // `bolder` and `lighter` are relative to the inherited normal weight.
-        let weight = match declared("font-weight").map(str::to_ascii_lowercase).as_deref() {
+        let weight = match declared("font-weight") {
             None => None,
-            Some("normal") => Some(400),
-            Some("bold" | "bolder") => Some(700),
-            Some("lighter") => Some(100),
-            Some(v) => Some(
-                v.parse::<u16>()
-                    .ok()
-                    .filter(|w| (100..=900).contains(w) && w % 100 == 0)
-                    .with_context(|| format!("treemap class font-weight {v:?} is not implemented"))?,
-            ),
+            Some(v) => {
+                Some(crate::text::fonts::css_font_weight(v, 400).with_context(|| format!("treemap class font-weight {v:?} is not implemented"))?)
+            }
         };
         let italic = match declared("font-style").map(str::to_ascii_lowercase).as_deref() {
             None => None,
@@ -242,12 +238,18 @@ impl Draw<'_> {
                     label_styles.replacen("color:", "fill:", 1)
                 )
             };
+            let value_text = if number_truthy(node.value) {
+                self.format.format(node.value)?
+            } else {
+                String::new()
+            };
             // The section label, truncated with an ellipsis to fit.
             let mut label = String::new();
             if !root {
                 let original = self.name(i).to_owned();
                 let space = if self.show_values && number_truthy(node.value) {
-                    w - 10.0 - 30.0 - 10.0 - 6.0
+                    let value = text_length(self.book, family, face.over(400, true), value_size, &value_text)?;
+                    w - 10.0 - treemap_value_space(value) - 10.0 - 6.0
                 } else {
                     w - 6.0 - 6.0
                 };
@@ -280,11 +282,6 @@ impl Draw<'_> {
                     grow_drawn(bounds, rect(node.x0 + b.x, node.y0 + b.y, b.w, b.h));
                 }
             }
-            let value_text = if number_truthy(node.value) {
-                self.format.format(node.value)?
-            } else {
-                String::new()
-            };
             write!(
                 sections_svg,
                 "<g class=\"treemapSection\" transform=\"translate({},{})\"><rect width=\"{}\" height=\"25\" class=\"treemapSectionHeader\" fill=\"none\" fill-opacity=\"0.6\" stroke-width=\"0.6\" style=\"{}\"></rect><clipPath id=\"clip-section-{id}-{k}\"><rect width=\"{}\" height=\"25\"></rect></clipPath><rect width=\"{}\" height=\"{}\" class=\"treemapSection section{k}\" fill=\"{}\" fill-opacity=\"0.6\" stroke=\"{}\" stroke-width=\"2\" stroke-opacity=\"0.4\" style=\"{}\"></rect><text class=\"treemapSectionLabel\" x=\"6\" y=\"12.5\" dominant-baseline=\"middle\" font-weight=\"bold\" clip-path=\"url(#clip-section-{id}-{k})\" style=\"{}\">{}</text>",

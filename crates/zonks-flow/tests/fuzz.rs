@@ -11,9 +11,9 @@
 //! direction wrap into rows; the graphs are the plain fuzz's),
 //! `FUZZ_BASE=1` the base layout (`LayoutOptions::refinement` off; the graphs are the
 //! plain fuzz's),
-//! `FUZZ_SHARED=1` shared layers (`LayoutOptions::nested_groups` off: a linked group
-//! joins its parent's layering; the graphs are the plain fuzz's). Every other mode lays
-//! out the default, nested groups (lane mode keeps shared layers).
+//! Every mode but lane mode lays out nested groups (lane mode keeps shared layers:
+//! a linked group joins its parent's layering; `in_one_lane` lays a seed's graph
+//! out so).
 //! `FUZZ_GRID=1` generates architecture grids with mixed sides, junctions, group ends,
 //! edge labels, nested titles and declared alignments.
 //! `FUZZ_CELLS=1` authored cells (`Placement::Cells`): the plain fuzz's graphs without
@@ -53,8 +53,7 @@ pub fn direction(r: &mut Rng) -> Direction {
     [Direction::Down, Direction::Up, Direction::Right, Direction::Left][r.below(4) as usize]
 }
 
-/// A seed's graph, options and budget: in the default mode (nested groups),
-/// with shared layers under `FUZZ_SHARED`.
+/// A seed's graph, options and budget.
 pub fn generate(seed: u64) -> (MeasuredGraph, LayoutOptions, WorkBudget) {
     let mut r = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
     if std::env::var("FUZZ_GRID").is_ok() {
@@ -239,7 +238,6 @@ pub fn generate(seed: u64) -> (MeasuredGraph, LayoutOptions, WorkBudget) {
         add_cells(seed, &mut g, &mut o);
     }
     o.wrap_isolated = std::env::var("FUZZ_WRAP").is_ok();
-    o.nested_groups = std::env::var("FUZZ_SHARED").is_err();
     o.refinement = std::env::var("FUZZ_BASE").is_err();
     (g, o, budget)
 }
@@ -389,6 +387,27 @@ pub fn add_lanes(seed: u64, g: &mut MeasuredGraph, o: &mut LayoutOptions) {
             }
         }
     }
+}
+
+/// All top-level items in one untitled lane: the seed's graph with shared
+/// layers (lane mode keeps them), so linked groups are open.
+pub fn in_one_lane(g: &mut MeasuredGraph, o: &mut LayoutOptions) {
+    o.lanes = true;
+    let lane = GroupId(30_000);
+    for n in g.semantic.nodes.iter_mut().filter(|n| n.parent.is_none()) {
+        n.parent = Some(lane);
+    }
+    for x in g.semantic.groups.iter_mut().filter(|x| x.parent.is_none()) {
+        x.parent = Some(lane);
+    }
+    g.add_group(Group::new(lane.0), GroupMeasurement::new(lane.0));
+}
+
+/// A seed's graph [`in_one_lane`].
+fn shared_seed(seed: u64) -> (MeasuredGraph, LayoutOptions, WorkBudget) {
+    let (mut g, mut o, budget) = generate(seed);
+    in_one_lane(&mut g, &mut o);
+    (g, o, budget)
 }
 
 /// Authored cells (drawn from a stream of their own): layered constraints and
@@ -1122,15 +1141,14 @@ fn the_label_shelf_keeps_clear_of_stubs_below_the_items() {
     validate::scene(&g, &o, &r.scene).unwrap();
 }
 
-/// `FUZZ_SHARED` seed 6976 (a labeled edge into an open group whose box a
+/// Seed 6976 in one lane (a labeled edge into an open group whose box a
 /// loop label beside a member grows toward the edge's label) lays out
 /// without the relaxed retry: the target's stub is blocked by the label in
 /// the label layer before the group, and the space repair widens that gap,
 /// beside the blocked end, not the one after the source's rank.
 #[test]
 fn a_blocked_end_widens_the_gap_beside_it() {
-    let (g, mut o, budget) = generate(6976);
-    o.nested_groups = false;
+    let (g, o, budget) = shared_seed(6976);
     let mut request = LayoutRequest::new(&g, &o);
     request.budget = budget;
     request.budget.retry_relaxed = false;
@@ -1240,13 +1258,11 @@ fn authored_cells_lay_out_in_the_documented_loops_pass() {
 /// Closed groups' portals dock where their parents' port orders filed
 /// them, beside a group too (`attach::assign_portals` asserts it in debug
 /// builds, with the faces before placement against the placed ranks): a
-/// sample of seeds in both modes, whatever their outcome.
+/// sample of seeds nested and in one lane, whatever their outcome.
 #[test]
 fn closed_portals_dock_as_ordered_in_both_modes() {
     for seed in 0..80 {
-        let (g, mut o, budget) = generate(seed);
-        for nested in [false, true] {
-            o.nested_groups = nested;
+        for (g, o, budget) in [generate(seed), shared_seed(seed)] {
             let mut request = LayoutRequest::new(&g, &o);
             request.budget = budget;
             let _ = layout(request);
@@ -1256,16 +1272,14 @@ fn closed_portals_dock_as_ordered_in_both_modes() {
 
 /// Contract-valid input never yields `InvalidGeometry`: the engine must not
 /// build a scene its own validator rejects (search and budget failures are
-/// expected failure modes, an invalid scene is an engine bug). Both modes:
-/// nested and shared layers.
+/// expected failure modes, an invalid scene is an engine bug). Nested and
+/// in one lane (shared layers).
 #[test]
 fn valid_inputs_never_yield_invalid_geometry() {
     let mut new = vec![];
     let mut fixed = vec![];
     for seed in PROPERTY_SEEDS {
-        let (g, mut o, budget) = generate(seed);
-        for nested in [true, false] {
-            o.nested_groups = nested;
+        for (nested, (g, o, budget)) in [(true, generate(seed)), (false, shared_seed(seed))] {
             let mut request = LayoutRequest::new(&g, &o);
             request.budget = budget;
             let invalid = match layout(request) {
@@ -1361,13 +1375,12 @@ fn seed_1168_lays_out() {
     validate::scene(&g, &o, &result.scene).expect("a success validates");
 }
 
-/// Shared-layer seed 5071 lays out without `shared-track`: a planned route
+/// Seed 5071 in one lane lays out without `shared-track`: a planned route
 /// keeps off another end's dock-to-stub run (an edge from its group to a
 /// member docks on the line another connector reaches that member on).
 #[test]
 fn planned_routes_keep_off_other_ends_stubs() {
-    let (g, mut o, budget) = generate(5071);
-    o.nested_groups = false;
+    let (g, o, budget) = shared_seed(5071);
     let mut request = LayoutRequest::new(&g, &o);
     request.budget = budget;
     let r = layout(request).unwrap_or_else(|e| panic!("seed 5071: {}", code(&e)));
@@ -1414,15 +1427,18 @@ fn a_carrier_end_on_another_stub_keeps_that_stub_closed() {
 /// Seeds whose loop label beside a member of an open group would grow the
 /// group's box over another connector's label lay out without
 /// `label-group`: such a label goes to the shelf (lane mode 4685, 5060,
-/// 6201, 6258; shared layers 6198).
+/// 6201, 6258; in one lane 6198).
 #[test]
 fn a_loop_label_grows_no_open_box_over_another_label() {
     for (seed, lanes) in [(4685, true), (5060, true), (6201, true), (6258, true), (6198, false)] {
         let (mut g, mut o, budget) = generate(seed);
-        if lanes && !o.lanes {
-            add_lanes(seed, &mut g, &mut o);
+        if !o.lanes {
+            if lanes {
+                add_lanes(seed, &mut g, &mut o);
+            } else {
+                in_one_lane(&mut g, &mut o);
+            }
         }
-        o.nested_groups = lanes;
         let mut request = LayoutRequest::new(&g, &o);
         request.budget = budget;
         let r = layout(request).unwrap_or_else(|e| panic!("seed {seed}: {}", code(&e)));
@@ -1432,18 +1448,20 @@ fn a_loop_label_grows_no_open_box_over_another_label() {
 
 /// Seeds with several labeled loops on one small node lay out without
 /// `label-overlap`: the shelf row clears the labels already placed beside
-/// the node's docks (plain and base layout 4444, 6633; lane mode and shared
-/// layers 671).
+/// the node's docks (plain and base layout 4444, 6633; lane mode and in
+/// one lane 671).
 #[test]
 fn the_shelf_clears_labels_beside_docks() {
     for seed in [4444, 6633, 671] {
-        for (refinement, lanes, nested) in [(true, false, true), (false, false, true), (true, true, true), (true, false, false)] {
+        for (refinement, lanes, one) in [(true, false, false), (false, false, false), (true, true, false), (true, false, true)] {
             let (mut g, mut o, budget) = generate(seed);
             if lanes && !o.lanes {
                 add_lanes(seed, &mut g, &mut o);
             }
+            if one && !o.lanes {
+                in_one_lane(&mut g, &mut o);
+            }
             o.refinement = refinement;
-            o.nested_groups = nested;
             let mut request = LayoutRequest::new(&g, &o);
             request.budget = budget;
             let r = layout(request).unwrap_or_else(|e| panic!("seed {seed}: {}", code(&e)));
@@ -1455,12 +1473,11 @@ fn the_shelf_clears_labels_beside_docks() {
 /// Seeds where another connector's stub ends where a segment's own stub
 /// does (facing it on one line) lay out without `shared-track`: only a
 /// merged port's run, from the same dock, is open to the segment's search
-/// (plain 2352, 6529; shared layers 5501).
+/// (plain 2352, 6529; in one lane 5501).
 #[test]
 fn a_stub_meeting_another_stub_stays_closed() {
-    for (seed, nested) in [(2352, true), (6529, true), (5501, false)] {
-        let (g, mut o, budget) = generate(seed);
-        o.nested_groups = nested;
+    for (seed, one) in [(2352, false), (6529, false), (5501, true)] {
+        let (g, o, budget) = if one { shared_seed(seed) } else { generate(seed) };
         let mut request = LayoutRequest::new(&g, &o);
         request.budget = budget;
         let r = layout(request).unwrap_or_else(|e| panic!("seed {seed}: {}", code(&e)));
@@ -1521,7 +1538,7 @@ fn hard_rank_cycles_are_contradictory_constraints() {
     }
 }
 
-/// Seeds that lay out with the default budget, in shared layers: a group
+/// Seeds that lay out with the default budget in one lane: a group
 /// loop docked on its reserved side (1144), a stub that a label could block
 /// at the end the space demand does not name (713), arrowheads of anchors
 /// close to their markers (1988; tiny spacing), a candidate whose content
@@ -1531,8 +1548,7 @@ fn hard_rank_cycles_are_contradictory_constraints() {
 #[test]
 fn default_budget_failures_lay_out() {
     let relaxed = |seed: u64| {
-        let (g, mut o, _) = generate(seed);
-        o.nested_groups = false;
+        let (g, o, _) = shared_seed(seed);
         let result = layout(LayoutRequest::new(&g, &o)).unwrap_or_else(|e| panic!("{seed}: {e}"));
         result.diagnostics.iter().any(|d| d.code == "budget-relaxed")
     };
@@ -1547,11 +1563,10 @@ fn default_budget_failures_lay_out() {
 
 /// The relaxed retry's result counts the failed first attempt's work too:
 /// more candidates than the retry alone (the layout with the relaxed
-/// budget and no retry), with shared layers (`default_budget_failures_lay_out`).
+/// budget and no retry), in one lane (`default_budget_failures_lay_out`).
 #[test]
 fn a_relaxed_retry_counts_the_failed_attempt() {
-    let (g, mut o, _) = generate(145);
-    o.nested_groups = false;
+    let (g, o, _) = shared_seed(145);
     let both = layout(LayoutRequest::new(&g, &o)).unwrap();
     assert!(both.diagnostics.iter().any(|d| d.code == "budget-relaxed"));
     let mut request = LayoutRequest::new(&g, &o);
@@ -1711,7 +1726,7 @@ fn a_lane_shelf_keeps_room_for_its_loop() {
 fn a_side_portal_keeps_its_stub_in_the_lane() {
     lane_seed_lays_out(658);
 }
-/// Shared-layer seeds 2403 and 3823, lane-mode seeds 3823 and 5629: a loop
+/// Seeds 2403 and 3823 in one lane, lane-mode seeds 3823 and 5629: a loop
 /// label beside a member goes to the shelf when the open owner's box,
 /// grown over it (past its title band), or a box around that would take
 /// in an item or another box (`node-overlap`, `label-group` otherwise;
@@ -1719,8 +1734,7 @@ fn a_side_portal_keeps_its_stub_in_the_lane() {
 #[test]
 fn a_box_grows_over_a_loop_label_only_where_it_covers_nothing() {
     for seed in [2403, 3823] {
-        let (g, mut o, budget) = generate(seed);
-        o.nested_groups = false;
+        let (g, o, budget) = shared_seed(seed);
         let mut request = LayoutRequest::new(&g, &o);
         request.budget = budget;
         request.budget.retry_relaxed = false;
@@ -1848,14 +1862,13 @@ fn a_point_like_node_with_unequal_ends_grows() {
     }
 }
 
-/// Shared-layer seed 3942 (default and base layout): an 8.9 px arrowhead
+/// Seed 3942 in one lane (default and base layout): an 8.9 px arrowhead
 /// on the 4.2 px tall side of a node overhung it into a 0.3 px node gap,
 /// where the stub of the node beside it ran through it (`route-marker`). A
 /// side narrower than its widest marker grows to it (`grow`).
 #[test]
 fn a_side_grows_to_its_widest_arrowhead() {
-    let (g, mut o, budget) = generate(3942);
-    o.nested_groups = false;
+    let (g, mut o, budget) = shared_seed(3942);
     for refinement in [true, false] {
         o.refinement = refinement;
         let mut request = LayoutRequest::new(&g, &o);

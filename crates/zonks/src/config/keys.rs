@@ -175,6 +175,10 @@ const CONFIG_KEYS: &[&str] = &[
     "compositeTitleBackground",
     "confusionBg",
     "considerModelOrder",
+    // zonks' own: native themes' container colours (`containerColors`).
+    "containerBorderColors",
+    "containerColors",
+    "containerFillColors",
     "containerFont",
     "containerFontFamily",
     "containerFontSize",

@@ -200,7 +200,52 @@ type Ported = (PortFractions, PortOrder, PortalSides, OuterOrder, IxVec<VertexIx
 /// and placement repeats until the order holds (at most `PORT_ORDER_ROUNDS`
 /// times; a side the last coordinates would still reorder is not exact).
 /// Docking keeps the exact sides' order.
+///
+/// Where a closed child's side of border ports had uncertain places
+/// (`certain_places`) and docking keeps border ports' places (aligned
+/// attachments), placement is tried again with those places. The even
+/// slots only guessed where the ports dock, so both placements are judged
+/// at the ports' places: the try is kept where more of its links run
+/// straight, none the first ran straight bends, and its jogs are no
+/// longer in all; else (ties too) the first placement stays. A compact
+/// box's side can then line up with a run of outer ends the slots missed
+/// (fuzz-elk-random-370: two connectors through a nested box each jogged
+/// twice).
 pub(super) fn ports(cx: &Scope<'_>, l: &mut Layering, box_links: &BTreeSet<EdgeId>) -> Result<Ported, LayoutError> {
+    let bordered = cx.align_attachments
+        && (cx.scope.items.iter()).any(|&item| match item {
+            Endpoint::Group(g) => cx.completed.get(&cx.h.scope(Some(g))).is_some_and(|c| !c.border_ports.is_empty()),
+            Endpoint::Node(_) => false,
+        });
+    let fresh = bordered.then(|| l.clone());
+    let guessed = place_ports(cx, l, box_links)?;
+    let Some(mut tried) = fresh.filter(|_| l.uncertain_places) else {
+        return Ok(guessed);
+    };
+    let real = Scope { real_places: true, ..*cx };
+    let placed = place_ports(&real, &mut tried, box_links)?;
+    // Both layerings hold the same links; the try's offsets are the places
+    // docking gives the ports in either placement.
+    let tried_links = &tried.layered.links;
+    let jog = |x: &IxVec<VertexIx, f64>, e: &crate::order::Link| (x[e.source] + e.source_offset - x[e.target] - e.target_offset).abs();
+    let bent = |x: &IxVec<VertexIx, f64>| tried_links.iter().filter(|e| jog(x, e) > EPSILON).count();
+    let length = |x: &IxVec<VertexIx, f64>| tried_links.iter().map(|e| jog(x, e)).sum::<f64>();
+    let (first, try_x) = (&guessed.4, &placed.4);
+    // Straighter, bending no link the first placement ran straight, and
+    // with jogs no longer in all: a try that only trades jogs, or lengthens
+    // them where it straightens a few, leaves corridors as far from their
+    // ports as before (dev-performance-flowcharts-medium3: two boxes' long
+    // links crossed twice).
+    let keeps = (tried_links.iter()).all(|e| jog(first, e) > EPSILON || jog(try_x, e) <= EPSILON);
+    if keeps && bent(try_x) < bent(first) && length(try_x) <= length(first) + EPSILON {
+        *l = tried;
+        return Ok(placed);
+    }
+    Ok(guessed)
+}
+
+/// `ports` with the places `cx` admits.
+fn place_ports(cx: &Scope<'_>, l: &mut Layering, box_links: &BTreeSet<EdgeId>) -> Result<Ported, LayoutError> {
     // Coordinate assignment adds title separations; a repeat starts afresh.
     let separations = l.layered.separation.len();
     let (mut ports, mut order, mut ties) = port_offsets(cx, l, box_links, None, true);
@@ -400,6 +445,193 @@ pub(super) fn score_placed_ports(
 /// Placements repeated at most for an exact port order (`ports`).
 const PORT_ORDER_ROUNDS: usize = 3;
 
+/// One end on an item side, as `port_offsets` orders them: its key
+/// across the flow, its segment, whether its source end, its link (with
+/// whether from the link's source), its spec and its closed child's key.
+type Peer = (f64, usize, bool, Option<(usize, bool)>, PortSpec, Option<crate::scope::PortalSideKey>);
+
+/// The places of a closed child's side, as fractions of the side, where
+/// they are certain, with the side's outer end where that is a closed
+/// child too (`port_offsets` then wants that box's facing side certain as
+/// well). A border port's place is where portal assignment docks the
+/// portal (`attach::assign_portals`): the outer end aligns with it, not
+/// with an even slot, where that end is one vertex whose links on this
+/// layer side all end here. The alignment then puts it at one of these
+/// places, as no other link of its pulls it elsewhere. With several outer
+/// ends only one aligns, and the side's places, often packed far tighter
+/// than those ends can stand, would shift the box for one link.
+///
+/// The last element tells whether the places are certain. Uncertain places
+/// (several outer ends, none of them a closed child, or no port on its
+/// inner end's line) are where docking keeps the ports all the same: the
+/// even slots only guess the alignment's lines, and the box can line up
+/// with a run of outer ends the guess misses (`ports` tries both).
+fn certain_places(
+    cx: &Scope<'_>,
+    terms: &[Terminal],
+    layered: &Layered,
+    v: usize,
+    side: Side,
+    peers: &[Peer],
+) -> Option<(Vec<f64>, Option<VertexIx>, bool)> {
+    let Scope {
+        h,
+        scope,
+        completed,
+        clearance,
+        ..
+    } = *cx;
+    let Terminal::Item(Endpoint::Group(g)) = terms[v] else {
+        return None;
+    };
+    let child = &completed[&h.scope(Some(g))];
+    let extent = if matches!(side, Side::Top | Side::Bottom) {
+        child.size.width
+    } else {
+        child.size.height
+    };
+    let outer = |p: &Peer| {
+        p.3.map(|(l, from_source)| {
+            let link = &layered.links[l];
+            if from_source { link.target } else { link.source }
+        })
+    };
+    let from_source = peers.first()?.3.is_some_and(|(_, s)| s);
+    // Cheap checks first; the links are counted only for a side that
+    // passes them.
+    let o = outer(&peers[0])?;
+    let is_group = |o: VertexIx| matches!(terms.get(o.index()), Some(Terminal::Item(Endpoint::Group(_))));
+    let one_end = peers.iter().all(|p| outer(p) == Some(o))
+        && (layered.links.iter())
+            .filter(|k| if from_source { k.target == o } else { k.source == o })
+            .take(peers.len() + 1)
+            .count()
+            == peers.len();
+    // A box facing this side wants its own side's places too
+    // (`facing_certain`), which only one outer end can tell.
+    if !one_end && peers.iter().any(|p| outer(p).is_none_or(is_group)) {
+        return None;
+    }
+    let places: Vec<f64> = peers
+        .iter()
+        .map(|p| match scope.segments[p.1].terminal(p.2) {
+            Terminal::Boundary(portal) => child.border_ports.get(&portal).map(|at| across_side(side, *at)),
+            Terminal::Item(_) => None,
+        })
+        .collect::<Option<_>>()?;
+    // One certain peer admits the side: an uncertain one can still be the
+    // peer the outer end aligns with (the price of the straight lone ends).
+    if !places.windows(2).all(|w| (w[1] - w[0]) * extent >= clearance * 2.0 - EPSILON) {
+        return None;
+    }
+    let certain = one_end
+        && peers.iter().zip(&places).any(|(p, &place)| {
+            matches!(scope.segments[p.1].terminal(p.2),
+                Terminal::Boundary(portal) if on_inner_line(h, completed, g, portal, side, place))
+        });
+    let group = (one_end && is_group(o)).then_some(o);
+    Some((places, group, certain))
+}
+
+/// A closed child's side's outer ends that are border ports of the scope
+/// (one per peer, `None` for another end), and the child's places they
+/// follow (`ported_places`), if any.
+type Following = (Vec<Option<VertexIx>>, Option<Vec<f64>>);
+
+/// The places of closed child `g`'s `side` (fractions of the side) where
+/// every peer has a border port's place in the child, in the peers' order
+/// and a clearance's two sides apart.
+fn ported_places(cx: &Scope<'_>, g: GroupId, side: Side, peers: &[Peer]) -> Option<Vec<f64>> {
+    let Scope {
+        h,
+        scope,
+        completed,
+        clearance,
+        ..
+    } = *cx;
+    let child = completed.get(&h.scope(Some(g)))?;
+    let extent = if matches!(side, Side::Top | Side::Bottom) {
+        child.size.width
+    } else {
+        child.size.height
+    };
+    let places: Vec<f64> = peers
+        .iter()
+        .map(|p| match scope.segments[p.1].terminal(p.2) {
+            Terminal::Boundary(portal) => child.border_ports.get(&portal).map(|at| across_side(side, *at)),
+            Terminal::Item(_) => None,
+        })
+        .collect::<Option<_>>()?;
+    places
+        .windows(2)
+        .all(|w| (w[1] - w[0]) * extent >= clearance * 2.0 - EPSILON)
+        .then_some(places)
+}
+
+/// A point's coordinate along a side (across the flow for the sides along it).
+fn across_side(side: Side, at: Point) -> f64 {
+    match side {
+        Side::Top | Side::Bottom => at.x,
+        Side::Left | Side::Right => at.y,
+    }
+}
+
+/// Whether the place where closed group `g`'s `portal` docks for certain
+/// is `place` (a fraction of the group's `side`): a border port on its
+/// inner node's centre line (a node's middle dock lies there), or on the
+/// line of a closed grandchild's border port that the edge continues
+/// through and that docks there for certain in turn. Elsewhere (off a
+/// node's centre, where its dock spreads beside other connectors) portal
+/// assignment can move the portal off it (`attach::onto_docks`), and the
+/// place may change with the child's alignment.
+fn on_inner_line(h: &Hierarchy, completed: &BTreeMap<ScopeId, ScopeGeometry>, g: GroupId, portal: PortalId, side: Side, place: f64) -> bool {
+    let Some(child) = completed.get(&h.scope(Some(g))) else {
+        return false;
+    };
+    let at = Terminal::Boundary(portal);
+    let Some(segment) = (h[h.scope(Some(g))].segments.iter()).find(|s| s.source == at || s.target == at) else {
+        return false;
+    };
+    let inner = if segment.source == at { segment.target } else { segment.source };
+    let extent = if matches!(side, Side::Top | Side::Bottom) {
+        child.size.width
+    } else {
+        child.size.height
+    };
+    let on_line = |line: f64| (line - place * extent).abs() <= EPSILON;
+    match inner {
+        Terminal::Item(item @ Endpoint::Node(_)) => {
+            let line = child
+                .children
+                .iter()
+                .find(|c| c.item == item)
+                .map(|c| across_side(side, c.bounds.center()));
+            line.is_some_and(on_line)
+        }
+        Terminal::Boundary(inner) => {
+            // A grandchild's border port at the same line. Border ports lie
+            // only on the incoming and outgoing sides, and a linked child
+            // has its parent's direction, so the grandchild's port shares
+            // `side`'s axis (its place is inside the box, at the corridor's
+            // end, so only the coordinate across the side is compared).
+            let grand = h.portals[inner.0 as usize].group;
+            let Some(port) = completed.get(&h.scope(Some(grand))).and_then(|c| c.border_ports.get(&inner)) else {
+                return false;
+            };
+            let fraction = across_side(side, *port);
+            let Some(c) = child.children.iter().find(|c| c.item == Endpoint::Group(grand)) else {
+                return false;
+            };
+            let line = match side {
+                Side::Top | Side::Bottom => c.bounds.x + fraction * c.bounds.width,
+                Side::Left | Side::Right => c.bounds.y + fraction * c.bounds.height,
+            };
+            on_line(line) && on_inner_line(h, completed, grand, inner, side, fraction)
+        }
+        Terminal::Item(_) => false,
+    }
+}
+
 /// Size/port-aware alignment uses the offsets the routed docks will use: one
 /// side per segment end and ports ordered by their opposite end after
 /// crossing reduction, so aligned blocks meet the real attachments. With
@@ -430,6 +662,8 @@ fn port_offsets(
         layered,
         arc_links,
         reservations,
+        ports: border,
+        uncertain_places: uncertain,
         ..
     } = l;
     let loops = &reservations.loops;
@@ -533,8 +767,9 @@ fn port_offsets(
         };
         Some(crate::scope::portal_side_key(child, portal, side, other, between_groups))
     };
-    type Peer = (f64, usize, bool, Option<(usize, bool)>, PortSpec, Option<crate::scope::PortalSideKey>);
     let mut sides = BTreeMap::<(usize, Side), Vec<Peer>>::new();
+    // The sides in their final peer order, for the offsets (`apply`).
+    let mut settled = Vec::new();
     for (order, segment) in scope.segments.iter().enumerate() {
         if !visible(segment.edge) {
             continue;
@@ -639,6 +874,8 @@ fn port_offsets(
             };
             by_group.then(x.0.total_cmp(&y.0)).then(x.1.cmp(&y.1)).then(y.2.cmp(&x.2))
         });
+        // Loops around a labeled one nest, as docking orders them.
+        crate::docks::nest_loops(&mut peers, |p| p.0, |p| (scope.segments[p.1].edge, p.2), |e| measured(e).label.is_some());
         if let Terminal::Item(item) = terms[v] {
             // A closed child's side by its other ends alone, with ties
             // (ordered by declaration only): the order its border ports
@@ -703,9 +940,67 @@ fn port_offsets(
                 ),
             );
         }
-        if !apply {
-            continue;
+        if apply {
+            settled.push(((v, side), peers));
         }
+    }
+    if !apply {
+        return (ports, sides_order, ties);
+    }
+    // A closed child's side whose outer ends are this scope's own border
+    // ports, one per peer: those ports, and the child's ports' places where
+    // the ports can follow them (`ported_places`). Outer ends that stand
+    // apart by their lines alone can each follow its peer's place, which
+    // portal assignment keeps (where it does not move it onto an inner
+    // dock's line), better than an even slot or where compaction packs them.
+    let mut follows: BTreeMap<(usize, Side), Following> = BTreeMap::new();
+    for ((v, side), peers) in &settled {
+        let Terminal::Item(Endpoint::Group(g)) = terms[*v] else {
+            continue;
+        };
+        let outer_ports: Vec<Option<VertexIx>> = (peers.iter())
+            .map(|p| {
+                let (_, from_source) = p.3?;
+                let (first, last) = arc_links[segment_arc[p.1]?]?;
+                let o = if from_source {
+                    layered.links[last].target
+                } else {
+                    layered.links[first].source
+                };
+                layered.ports.get(o).copied().unwrap_or(false).then_some(o)
+            })
+            .collect();
+        let places = (outer_ports.iter().all(Option::is_some))
+            .then(|| ported_places(cx, g, *side, peers))
+            .flatten();
+        follows.insert((*v, *side), (outer_ports, places));
+    }
+    // A closed child's side whose ports' places are certain, with them
+    // (`certain_places`); its outer end where that is a closed child too.
+    // Uncertain places count only where the scope tries them
+    // (`Scope::real_places`); elsewhere their side is marked for that try,
+    // unless its border ports follow those places anyway (`follows`): the
+    // try would place it alike.
+    let mut certain: BTreeMap<(usize, Side), (Vec<f64>, Option<VertexIx>)> = BTreeMap::new();
+    for ((v, side), peers) in &settled {
+        if let Some((places, outer, sure)) = certain_places(cx, terms, layered, *v, *side, peers) {
+            if sure || cx.real_places {
+                certain.insert((*v, *side), (places, outer));
+            } else if follows.get(&(*v, *side)).is_none_or(|(_, ported)| ported.is_none()) {
+                *uncertain = true;
+            }
+        }
+    }
+    // Two boxes align their facing sides' places only where both sides
+    // have them: against the other box's even slots the line would only
+    // move its jog.
+    let facing_certain = |v: usize, outer: VertexIx| {
+        certain
+            .iter()
+            .any(|(&(w, _), (_, back))| w == outer.index() && *back == Some(VertexIx::new(v)))
+    };
+    let estimated: BTreeSet<VertexIx> = (border.iter()).filter(|b| b.estimated).map(|b| b.vertex).collect();
+    for ((v, side), peers) in settled {
         // Same capacity rule as docking, so merged ports align as one port.
         // A node's ports lie on its outline, without its margins.
         let length = match terms[v] {
@@ -740,88 +1035,22 @@ fn port_offsets(
                 })
                 .fold(0.0, f64::max);
             let even = crate::docks::fractions(peers.len());
-            // A border port's place is where portal assignment docks the
-            // portal (`attach::assign_portals`): the outer end aligns with
-            // it, not with an even slot, where that end is one vertex (no
-            // closed child) whose links on this layer side all end here.
-            // The alignment then puts it at one of these places, as no
-            // other link of its pulls it elsewhere. With several outer ends
-            // only one aligns, and the side's places, often packed far
-            // tighter than those ends can stand, would shift the box for
-            // one link.
-            let extent = if matches!(side, Side::Top | Side::Bottom) {
-                child.size.width
-            } else {
-                child.size.height
-            };
-            let outer = |p: &Peer| {
-                p.3.map(|(l, from_source)| {
-                    let link = &layered.links[l];
-                    if from_source { link.target } else { link.source }
-                })
-            };
-            let from_source = peers[0].3.is_some_and(|(_, s)| s);
-            // Cheap checks first; the links are counted only for a side
-            // that passes them.
-            let one_end = outer(&peers[0]).is_some_and(|o| {
-                !matches!(terms.get(o.index()), Some(Terminal::Item(Endpoint::Group(_))))
-                    && peers.iter().all(|p| outer(p) == Some(o))
-                    && (layered.links.iter())
-                        .filter(|k| if from_source { k.target == o } else { k.source == o })
-                        .take(peers.len() + 1)
-                        .count()
-                        == peers.len()
-            });
-            // The place where the portal docks for certain: a border port on
-            // its inner node's centre line (a node's middle dock lies there).
-            // Elsewhere (an inner end through a closed grandchild, or off a
-            // node's centre, where its dock spreads beside other connectors)
-            // portal assignment can move the portal off it
-            // (`attach::onto_docks`), and the place may change with the
-            // child's alignment, so the outer end keeps the even slot. One
-            // certain peer admits the side: an uncertain one can still be
-            // the peer the outer end aligns with (the price of the straight
-            // lone ends).
-            let child_scope = &h[h.scope(Some(g))];
-            let on_inner_centre = |portal: PortalId, place: f64| {
-                let at = Terminal::Boundary(portal);
-                let Some(segment) = (child_scope.segments.iter()).find(|s| s.source == at || s.target == at) else {
-                    return false;
-                };
-                let inner = if segment.source == at { segment.target } else { segment.source };
-                let Terminal::Item(item @ Endpoint::Node(_)) = inner else {
-                    return false;
-                };
-                child.children.iter().find(|c| c.item == item).is_some_and(|c| {
-                    let centre = c.bounds.center();
-                    let centre = match side {
-                        Side::Top | Side::Bottom => centre.x,
-                        Side::Left | Side::Right => centre.y,
-                    };
-                    (centre - place * extent).abs() <= EPSILON
-                })
-            };
-            let places: Option<Vec<f64>> = one_end
-                .then(|| {
-                    peers
-                        .iter()
-                        .map(|p| match scope.segments[p.1].terminal(p.2) {
-                            Terminal::Boundary(portal) => child.border_ports.get(&portal).map(|at| match side {
-                                Side::Top | Side::Bottom => at.x,
-                                Side::Left | Side::Right => at.y,
-                            }),
-                            Terminal::Item(_) => None,
-                        })
-                        .collect()
-                })
-                .flatten()
-                .filter(|f: &Vec<f64>| {
-                    f.windows(2).all(|w| (w[1] - w[0]) * extent >= clearance * 2.0 - EPSILON)
-                        && peers.iter().zip(f).any(|(p, &place)| {
-                            matches!(scope.segments[p.1].terminal(p.2),
-                                Terminal::Boundary(portal) if on_inner_centre(portal, place))
-                        })
-                });
+            let places = certain
+                .get(&(v, side))
+                .filter(|(_, outer)| outer.is_none_or(|o| facing_certain(v, o)))
+                .map(|(places, _)| places.clone());
+            // Else where its border ports can follow the child's places
+            // (`follows`).
+            let (outer_ports, ported) = follows.remove(&(v, side)).unwrap_or_default();
+            let places = places.or(ported);
+            // Such ports are held (`Layered::held_ports`) only while their
+            // offsets are estimates; the rounds can change a side's verdict.
+            let ported = places.is_some();
+            for &o in outer_ports.iter().flatten() {
+                if estimated.contains(&o) {
+                    layered.held_ports[o] = !ported;
+                }
+            }
             if let Some(places) = places {
                 places
             } else {

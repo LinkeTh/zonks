@@ -7,6 +7,30 @@ use super::{Draw, Node};
 use crate::output::dom::Dom;
 use anyhow::{Context, Result};
 
+/// The width of the task and event nodes and the column pitch, as
+/// [`crate::config::zonks_defaults::timeline_node_width`] grows Mermaid's
+/// literal 150 for the content: the widest task or event, and each
+/// section's title over its columns.
+fn node_width(d: &mut Draw, tasks: &[Task], sections: &[String]) -> Result<f64> {
+    let mut width = 0.0_f64;
+    for task in tasks {
+        width = width.max(d.natural_width(&task.task)?);
+        for event in &task.events {
+            width = width.max(d.natural_width(event)?);
+        }
+    }
+    for section in sections {
+        // A section spans its columns: `(w + 50) · n − 50` wide.
+        let columns = tasks.iter().filter(|t| t.section == *section).count().max(1) as f64;
+        width = width.max((d.natural_width(section)? + GAP) / columns - GAP);
+    }
+    Ok(crate::config::zonks_defaults::timeline_node_width(width))
+}
+
+/// The gap between two columns' nodes, their padding included: Mermaid's
+/// column pitch 200 less the node width 150.
+const GAP: f64 = 50.0;
+
 pub(super) fn horizontal(
     d: &mut Draw,
     tasks: &[Task],
@@ -16,6 +40,8 @@ pub(super) fn horizontal(
     title_text: &str,
     id: &str,
 ) -> Result<()> {
+    let node_width = node_width(d, tasks, sections)?;
+    let pitch = node_width + GAP;
     let mut max_section_height = 0.0_f64;
     let mut max_task_height = 0.0_f64;
     let mut master_x = 50.0 + left_margin;
@@ -25,7 +51,7 @@ pub(super) fn horizontal(
     for section in sections {
         let h = d.virtual_height(&Node {
             descr: section.clone(),
-            width: 150.0,
+            width: node_width,
             padding: 20.0,
             max_height: max_section_height,
         })?;
@@ -37,7 +63,7 @@ pub(super) fn horizontal(
         // `[object Object]`); the intent is the task's text.
         let h = d.virtual_height(&Node {
             descr: task.task.clone(),
-            width: 150.0,
+            width: node_width,
             padding: 20.0,
             max_height: max_task_height,
         })?;
@@ -46,7 +72,7 @@ pub(super) fn horizontal(
         for event in &task.events {
             temp += d.virtual_height(&Node {
                 descr: event.clone(),
-                width: 150.0,
+                width: node_width,
                 padding: 20.0,
                 max_height: 50.0,
             })?;
@@ -72,7 +98,7 @@ pub(super) fn horizontal(
                 g,
                 &Node {
                     descr: task.task.clone(),
-                    width: 150.0,
+                    width: node_width,
                     padding: 20.0,
                     max_height: max_task_height,
                 },
@@ -91,7 +117,7 @@ pub(super) fn horizontal(
                     eg,
                     &Node {
                         descr: event.clone(),
-                        width: 150.0,
+                        width: node_width,
                         padding: 20.0,
                         max_height: 50.0,
                     },
@@ -102,7 +128,8 @@ pub(super) fn horizontal(
                 y = y + 10.0 + eh;
             }
             master_y -= 100.0;
-            let x = master_x + 190.0 / 2.0;
+            // The node's centre: its width with both paddings (`190 / 2`).
+            let x = master_x + (node_width + 2.0 * 20.0) / 2.0;
             let l = d.line(
                 lw,
                 x,
@@ -114,7 +141,7 @@ pub(super) fn horizontal(
             d.dom.attr(l, "stroke", "black");
             d.dom.attr(l, "marker-end", marker.clone());
             d.dom.attr(l, "stroke-dasharray", "5,5");
-            master_x += 200.0;
+            master_x += pitch;
             if without_sections && multicolor {
                 section_color += 1;
             }
@@ -129,7 +156,7 @@ pub(super) fn horizontal(
                 g,
                 &Node {
                     descr: section.clone(),
-                    width: 200.0 * (for_section.len().max(1) as f64) - 50.0,
+                    width: pitch * (for_section.len().max(1) as f64) - GAP,
                     padding: 20.0,
                     max_height: max_section_height,
                 },
@@ -142,7 +169,7 @@ pub(super) fn horizontal(
             if !for_section.is_empty() {
                 draw_tasks(d, &for_section, section_number, master_x, master_y, max_task_height, false)?;
             }
-            master_x += 200.0 * (for_section.len().max(1) as f64);
+            master_x += pitch * (for_section.len().max(1) as f64);
             section_number += 1;
         }
     } else {
@@ -165,3 +192,6 @@ pub(super) fn horizontal(
     d.dom.attr(l, "marker-end", marker);
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

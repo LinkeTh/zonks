@@ -355,6 +355,7 @@ impl<'c> AgentflowDb<'c> {
         let title = trim(&title_obj.text).to_owned();
         let resolved = if title.is_empty() { id.clone() } else { self.flow.sanitize(&title)? };
         let f = &mut self.flow;
+        f.declared.entry((crate::diagnostics::Element::Node, id.clone())).or_insert(f.offset);
         if !self.connectors.contains(&id) {
             // `connectors.set` and `vertices.set` (a vertex of the same id
             // is replaced in place).
@@ -699,6 +700,10 @@ impl<'c> AgentflowDb<'c> {
             .and_then(Value::as_array)
             .map_or(0, Vec::len);
         let slots = (palette.saturating_sub(KINDS.len())).max(1);
+        // `containerColors` (no colour theme): the groups take the container
+        // colours in order, from the first.
+        let colour_theme = matches!(config.get("theme").and_then(Value::as_str), Some("redux-color" | "redux-dark-color"));
+        let containers = (!colour_theme).then(|| crate::diagrams::graph::paint::container_colors(config)).flatten();
         let mut fallback = order.len();
         for node in &mut nodes {
             if node.is_group || node.shape == "collapsedGroup" {
@@ -709,8 +714,13 @@ impl<'c> AgentflowDb<'c> {
                         fallback - 1
                     }
                 };
-                let slot = KINDS.len() + n % slots;
-                node.color_index = Some(if palette > 0 { slot % palette } else { slot });
+                node.color_index = Some(match containers {
+                    Some(count) => n % count,
+                    None => {
+                        let slot = KINDS.len() + n % slots;
+                        if palette > 0 { slot % palette } else { slot }
+                    }
+                });
                 continue;
             }
             if let Some(kind) = self.kind_of(&node.id) {

@@ -21,13 +21,7 @@ pub(crate) fn render(
     let input = crate::config::parser_input(text);
     let map = crate::diagnostics::SourceMap::new(code, &input);
     let db = ClassDb::from_input(&input, code.title.as_deref(), std::borrow::Cow::Borrowed(cfg)).map_err(|e| crate::parse::located(e, &map))?;
-    let site = |kind: Element, id: &str| -> Option<Site> {
-        if kind != Element::Node {
-            return None;
-        }
-        let (line, column) = map.position(*db.declared.get(id)?)?;
-        Some(Site::Source { line, column })
-    };
+    let site = |kind: Element, id: &str| -> Option<Site> { map.site(db.declared_at(kind, id)?) };
     let data = db.data().map_err(anyhow::Error::msg)?;
     let svg = render_front(
         Front {

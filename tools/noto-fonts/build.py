@@ -1,5 +1,7 @@
-"""Builds the faces of the opt-in `noto` font feature
-(crates/zonks/assets/fonts/noto) from pinned upstream files.
+"""Builds the bundled Noto faces from pinned upstream files: the default
+set (crates/zonks/assets/fonts/core: Noto Sans, Noto Serif and Noto Sans
+Mono, the `bundled-fonts` feature) and the coverage fallbacks of the default
+`fallback-fonts` feature (crates/zonks/assets/fonts/noto).
 
 Run once per refresh (network through the HTTP proxy; urllib honours
 HTTPS_PROXY), with the pinned fontTools:
@@ -7,15 +9,50 @@ HTTPS_PROXY), with the pinned fontTools:
     uv run --no-project --with fonttools==4.68.0 python -I tools/noto-fonts/build.py
 
 Downloads land in target/noto-sources/ and are checked against the SHA-256
-values below; the outputs are written to crates/zonks/assets/fonts/noto/
-and their sizes and SHA-256 printed for the README. Every face is a static
-instance (variable sources are instanced at their regular default), without
-hinting (the renderer never rasterizes), with all layout features and
-without the control characters (C0, DEL, C1: the output draws them as
-U+FFFD, so no face may measure them as their own glyphs). Only the CJK face
-is subset further, to the character set of `cjk_unicodes`.
+values below; the outputs are written to crates/zonks/assets/fonts/{core,noto}/
+and their sizes and SHA-256 printed for the READMEs. Every face is a static
+instance (variable sources are instanced at `wdth` 100 and the face's weight,
+regular 400 or bold 700, with the instance's names and weight class),
+without hinting (the renderer never rasterizes) and without the control
+characters (C0, DEL, C1: the output draws them as U+FFFD, so no face may
+measure them as their own glyphs).
+
+Layout: every face keeps only what zonks's shaping can reach
+(`trim_layout`). zonks shapes with harfrust, horizontally, with no user
+features and no buffer language (`text::fonts::Face::shape_plan` passes
+`&[]`; harfrust's `guess_segment_properties` sets no language). So the
+faces keep the features harfrust applies on its own (`HARFRUST_FEATURES`)
+and only each script's default language system (and a `dflt` one), and
+lose the glyphs only the other features (`smcp`, `onum`, `aalt`, `vert`,
+`ssty`, ...) or the language-specific `locl` forms reach. Noto Sans Math
+loses its MATH table, which zonks never reads (`math::metrics` uses no
+MATH table). The character set is not trimmed: a label may name any
+supplied family, so every character a face covers stays reachable. Rebuild
+with more features or language systems if zonks ever passes user features,
+sets a buffer language or shapes vertically.
+
+Character sets: the default faces keep every character of their source but
+the Devanagari blocks (`DEVANAGARI`): Noto Sans, Serif and Sans Mono are the
+Latin/Greek/Cyrillic members of Noto, so what remains is Latin, Greek,
+Cyrillic, their combining marks, punctuation and symbols. Noto Sans' own
+Devanagari moves to the Noto fallbacks as a face of its own
+(`devanagari_unicodes`), so the `fallback-fonts` build covers what the full Noto Sans
+covers. That face is renamed Noto Sans Devanagari (`RENAMED`, Google's
+name for Noto's Devanagari face; the OFL allows it, Noto has no Reserved
+Font Name): under Noto Sans' own names it would be a second upright 400
+face of the Noto Sans family, which CSS matching may pick for a Noto Sans
+label. The CJK face is subset to `cjk_unicodes`; the other fallbacks keep
+their whole character set.
+
+Line metrics: the default faces get Arial's line metrics (`LINE_METRICS`,
+written to hhea and OS/2 sTypo*; `set_line_metrics`). Mermaid's spacing
+constants assume Arial's line box, and upstream Noto's (1.362 em) made every
+line-height-driven diagram taller. Accented capitals reach about 0.039 em above
+the ascent and ordinary descenders 0.028 em below the descent, as in Arial;
+SVG text is never clipped. The fallbacks keep their upstream metrics.
 """
 import hashlib
+import io
 import pathlib
 import sys
 import urllib.request
@@ -35,6 +72,22 @@ SOURCES = {
         f"{GOOGLE_FONTS}/notosans/NotoSans%5Bwdth,wght%5D.ttf",
         "bfb7bb691513f12e734dc346c03a03f784912432d7e3fa8e56efcf906fe86b3d",
     ),
+    "NotoSans-Italic[wdth,wght].ttf": (
+        f"{GOOGLE_FONTS}/notosans/NotoSans-Italic%5Bwdth,wght%5D.ttf",
+        "58e6e0ebd1931b29a365aa2d3e2ee9a9e831a3af7cf3ad1462d4e72154f0b291",
+    ),
+    "NotoSerif[wdth,wght].ttf": (
+        f"{GOOGLE_FONTS}/notoserif/NotoSerif%5Bwdth,wght%5D.ttf",
+        "4d8e6761424656867019081a1a01336f3cb086982682698714054fc33f782713",
+    ),
+    "NotoSerif-Italic[wdth,wght].ttf": (
+        f"{GOOGLE_FONTS}/notoserif/NotoSerif-Italic%5Bwdth,wght%5D.ttf",
+        "e87acbc6c0efd0d9a20d6a8cbbda2b266c14be3a3a6f5af8ec9d7b2460570ad1",
+    ),
+    "NotoSansMono[wdth,wght].ttf": (
+        f"{GOOGLE_FONTS}/notosansmono/NotoSansMono%5Bwdth,wght%5D.ttf",
+        "2cb2adb378a8f574213e23df697050b83c54c27df465a2015552740b2769a081",
+    ),
     "NotoSansMath-Regular.ttf": (
         f"{GOOGLE_FONTS}/notosansmath/NotoSansMath-Regular.ttf",
         "3f495fe933c06786e4d5f6d86b8ee70b6753a68ee3b9d87528726de0f6e2c47d",
@@ -51,31 +104,137 @@ SOURCES = {
         f"{GOOGLE_FONTS}/notosanssymbols2/NotoSansSymbols2-Regular.ttf",
         "7d5fb73b7ca67a6798101741f5d280a3d016a56a197afcd4199dbb57b4b82a21",
     ),
+    "NotoSansHebrew[wdth,wght].ttf": (
+        f"{GOOGLE_FONTS}/notosanshebrew/NotoSansHebrew%5Bwdth,wght%5D.ttf",
+        "7ef36a2c3593758cdb622e1bdef4f84523e92fbc3ccc667438dd80ff54c2de88",
+    ),
+    "NotoSansCoptic-Regular.ttf": (
+        f"{GOOGLE_FONTS}/notosanscoptic/NotoSansCoptic-Regular.ttf",
+        "51990af1bb0df7be8bfe98fda97769cecfa36eee15381e5504df400276abd735",
+    ),
     "NotoSansCJKsc-Regular.otf": (
         f"{NOTO_CJK}/Sans/OTF/SimplifiedChinese/NotoSansCJKsc-Regular.otf",
         "2c76254f6fc379fddfce0a7e84fb5385bb135d3e399294f6eeb6680d0365b74b",
     ),
     # The licenses, copied next to the faces.
     "OFL-NotoSans.txt": (f"{GOOGLE_FONTS}/notosans/OFL.txt", "cee9892f9f0cc8fe882c9e9537ee6a89621d86ee7ceaf70b02e2b2b1c25c061a"),
+    "OFL-NotoSerif.txt": (f"{GOOGLE_FONTS}/notoserif/OFL.txt", "cee9892f9f0cc8fe882c9e9537ee6a89621d86ee7ceaf70b02e2b2b1c25c061a"),
+    "OFL-NotoSansMono.txt": (f"{GOOGLE_FONTS}/notosansmono/OFL.txt", "cee9892f9f0cc8fe882c9e9537ee6a89621d86ee7ceaf70b02e2b2b1c25c061a"),
     "OFL-NotoSansMath.txt": (f"{GOOGLE_FONTS}/notosansmath/OFL.txt", "403a95275b469061b7d4371c328e0ada3bc7d63328abe2e88aad5cd243b2fe21"),
     "OFL-NotoEmoji.txt": (f"{GOOGLE_FONTS}/notoemoji/OFL.txt", "500bb1ccf43df7bbb522112f9133a52b16e1c35e809632f5d8609b179152de5b"),
     "OFL-NotoSansSymbols.txt": (f"{GOOGLE_FONTS}/notosanssymbols/OFL.txt", "b118dd41337806a5d4797052c77caf3bd096aed783e5eb21b4d11154351e1ac0"),
     "OFL-NotoSansSymbols2.txt": (f"{GOOGLE_FONTS}/notosanssymbols2/OFL.txt", "b118dd41337806a5d4797052c77caf3bd096aed783e5eb21b4d11154351e1ac0"),
+    "OFL-NotoSansHebrew.txt": (f"{GOOGLE_FONTS}/notosanshebrew/OFL.txt", "9b9fe028b5ba74d231659a1bbaf0ed09b11e759d1ca6a070999e16d151616b47"),
+    "OFL-NotoSansCoptic.txt": (f"{GOOGLE_FONTS}/notosanscoptic/OFL.txt", "322570ceef6e9935b2422470682e42481903eb444fc416455c32c2c3c888c78c"),
     "OFL-NotoSansCJK.txt": (
         f"{NOTO_CJK}/LICENSE",
         "6a73f9541c2de74158c0e7cf6b0a58ef774f5a780bf191f2d7ec9cc53efe2bf2",
     ),
 }
 
-# output -> (source, axis location of the static instance or None, unicodes or None for all)
+# The licenses of each output directory.
+LICENSES = {
+    "core": ["OFL-NotoSans.txt", "OFL-NotoSerif.txt", "OFL-NotoSansMono.txt"],
+    "noto": [
+        "OFL-NotoSans.txt",
+        "OFL-NotoSansMath.txt",
+        "OFL-NotoEmoji.txt",
+        "OFL-NotoSansSymbols.txt",
+        "OFL-NotoSansSymbols2.txt",
+        "OFL-NotoSansHebrew.txt",
+        "OFL-NotoSansCoptic.txt",
+        "OFL-NotoSansCJK.txt",
+    ],
+}
+
+# The default set's order (`fonts::default()`) and the Noto fallbacks'
+# (`fonts::FALLBACK_FILES`): (directory, output, source, axis location of the
+# static instance or None, character set: None for all, or "core",
+# "devanagari" or "cjk").
+REGULAR = {"wdth": 100, "wght": 400}
+BOLD = {"wdth": 100, "wght": 700}
 FACES = [
-    ("NotoSansMath-Regular.ttf", "NotoSansMath-Regular.ttf", None, None),
-    ("NotoSans-Regular.ttf", "NotoSans[wdth,wght].ttf", {"wdth": 100, "wght": 400}, None),
-    ("NotoEmoji-Regular.ttf", "NotoEmoji[wght].ttf", {"wght": 400}, None),
-    ("NotoSansSymbols-Regular.ttf", "NotoSansSymbols[wght].ttf", {"wght": 400}, None),
-    ("NotoSansSymbols2-Regular.ttf", "NotoSansSymbols2-Regular.ttf", None, None),
-    ("NotoSansCJKsc-Regular-subset.otf", "NotoSansCJKsc-Regular.otf", None, "cjk"),
+    ("core", "NotoSans-Regular.ttf", "NotoSans[wdth,wght].ttf", REGULAR, "core"),
+    ("core", "NotoSans-Bold.ttf", "NotoSans[wdth,wght].ttf", BOLD, "core"),
+    ("core", "NotoSans-Italic.ttf", "NotoSans-Italic[wdth,wght].ttf", REGULAR, "core"),
+    ("core", "NotoSans-BoldItalic.ttf", "NotoSans-Italic[wdth,wght].ttf", BOLD, "core"),
+    ("core", "NotoSerif-Regular.ttf", "NotoSerif[wdth,wght].ttf", REGULAR, "core"),
+    ("core", "NotoSerif-Bold.ttf", "NotoSerif[wdth,wght].ttf", BOLD, "core"),
+    ("core", "NotoSerif-Italic.ttf", "NotoSerif-Italic[wdth,wght].ttf", REGULAR, "core"),
+    ("core", "NotoSerif-BoldItalic.ttf", "NotoSerif-Italic[wdth,wght].ttf", BOLD, "core"),
+    ("core", "NotoSansMono-Regular.ttf", "NotoSansMono[wdth,wght].ttf", REGULAR, "core"),
+    ("core", "NotoSansMono-Bold.ttf", "NotoSansMono[wdth,wght].ttf", BOLD, "core"),
+    ("noto", "NotoSansMath-Regular.ttf", "NotoSansMath-Regular.ttf", None, None),
+    ("noto", "NotoSansDevanagari-Regular.ttf", "NotoSans[wdth,wght].ttf", REGULAR, "devanagari"),
+    ("noto", "NotoEmoji-Regular.ttf", "NotoEmoji[wght].ttf", {"wght": 400}, None),
+    ("noto", "NotoSansSymbols-Regular.ttf", "NotoSansSymbols[wght].ttf", {"wght": 400}, None),
+    ("noto", "NotoSansSymbols2-Regular.ttf", "NotoSansSymbols2-Regular.ttf", None, None),
+    # The Hebrew source's default instance is Thin: instanced as the
+    # default faces are, with the regular names and weight class.
+    ("noto", "NotoSansHebrew-Regular.ttf", "NotoSansHebrew[wdth,wght].ttf", REGULAR, None),
+    ("noto", "NotoSansCoptic-Regular.ttf", "NotoSansCoptic-Regular.ttf", None, None),
+    ("noto", "NotoSansCJKsc-Regular-subset.otf", "NotoSansCJKsc-Regular.otf", None, "cjk"),
 ]
+
+# The line metrics of the default faces, in em: (ascent, descent, line gap),
+# Arial's (and Liberation Sans') hhea values, the line box Mermaid's spacing
+# constants assume (1.150 em: 14/16/18 px at 12/14/16 px). Upstream Noto is
+# 1.069, 0.293, 0 (1.362 em). Noto Serif and Noto Sans Mono get the same
+# numbers (Liberation Mono's 0.833 + 0.300 gives the same whole pixels).
+LINE_METRICS = (0.905, 0.212, 0.033)
+
+
+def set_line_metrics(font):
+    """Writes `LINE_METRICS` to hhea and OS/2 sTypo*. The faces set
+    USE_TYPO_METRICS, so every engine reads the same numbers; usWin* keep
+    their upstream values (the glyph bounds, Windows' clipping box), which no
+    engine reads while USE_TYPO_METRICS is set."""
+    os2 = font["OS/2"]
+    assert os2.version >= 4 and os2.fsSelection & (1 << 7), "USE_TYPO_METRICS expected"
+    ascent, descent, gap = (round(v * font["head"].unitsPerEm) for v in LINE_METRICS)
+    hhea = font["hhea"]
+    hhea.ascent, hhea.descent, hhea.lineGap = ascent, -descent, gap
+    os2.sTypoAscender, os2.sTypoDescender, os2.sTypoLineGap = ascent, -descent, gap
+
+
+# The Devanagari blocks (Devanagari, Vedic Extensions, Devanagari Extended):
+# the only script of the sources outside Latin, Greek and Cyrillic.
+DEVANAGARI = set(range(0x0900, 0x0980)) | set(range(0x1CD0, 0x1D00)) | set(range(0xA8E0, 0xA900))
+
+
+def devanagari_unicodes():
+    """The Devanagari face: the Devanagari blocks, the joiners (they stay
+    with their base character) and the dotted circle (the shaper's base of
+    a mark without one)."""
+    return DEVANAGARI | {0x200C, 0x200D, 0x25CC}
+
+# Faces renamed from their source's family: output -> (family, PostScript
+# family prefix). Only the names change: the family (name ID 1, and 16 if
+# present), the full and PostScript names (4, 6), the unique ID (3) and
+# the variations PostScript prefix (25) take the new family where they
+# hold the source's (`Noto Sans`, `NotoSans`).
+RENAMED = {
+    "NotoSansDevanagari-Regular.ttf": ("Noto Sans Devanagari", "NotoSansDevanagari"),
+}
+RENAMED_IDS = (1, 3, 4, 6, 16, 25)
+
+
+def rename(font, family, prefix):
+    old_family = font["name"].getDebugName(16) or font["name"].getDebugName(1)
+    old_prefix = font["name"].getDebugName(6).split("-")[0]
+    for record in font["name"].names:
+        if record.nameID in RENAMED_IDS:
+            text = record.toUnicode()
+            if record.nameID in (3, 6, 25):
+                text = text.replace(old_prefix, prefix)
+            else:
+                text = text.replace(old_family, family)
+            record.string = text
+    for name_id in RENAMED_IDS:
+        text = font["name"].getDebugName(name_id)
+        if text is not None:
+            assert (prefix if name_id in (3, 6, 25) else family) in text, (name_id, text)
+
 
 # Copyright notices the upstream license file lacks (from the font's name
 # table), prepended so the license file is self-contained.
@@ -123,6 +282,37 @@ def cjk_unicodes():
     return out
 
 
+# The features harfrust 0.16 applies without user features in horizontal
+# text (`planner::collect_features` and the shapers' `collect_features`):
+# the common, horizontal and direction features, automatic fractions,
+# `rand`, `trak`, HarfBuzz's own `Harf`/`Buzz` tags, and the features of the
+# Arabic, Indic, Khmer, Myanmar, USE and Hangul shapers. Recheck on a
+# harfrust upgrade.
+HARFRUST_FEATURES = sorted(
+    {
+        *("rvrn", "ltra", "ltrm", "rtla", "rtlm", "frac", "numr", "dnom", "rand", "trak", "Harf", "HARF", "Buzz", "BUZZ"),
+        *("abvm", "blwm", "ccmp", "locl", "mark", "mkmk", "rlig"),
+        *("calt", "clig", "curs", "dist", "kern", "liga", "rclt"),
+        *("isol", "fina", "fin2", "fin3", "medi", "med2", "init", "mset", "stch"),
+        *("nukt", "akhn", "rphf", "rkrf", "pref", "blwf", "abvf", "half", "pstf", "vatu", "cjct", "cfar"),
+        *("pres", "abvs", "blws", "psts", "haln"),
+        *("ljmo", "vjmo", "tjmo"),
+    }
+)
+
+
+def trim_layout(font):
+    """Drops the language systems but `dflt` from GSUB and GPOS: without a
+    buffer language harfrust selects a script's default language system (or
+    one tagged `dflt`), never another."""
+    for tag in ("GSUB", "GPOS"):
+        if tag in font and font[tag].table.ScriptList:
+            for record in font[tag].table.ScriptList.ScriptRecord:
+                kept = [r for r in record.Script.LangSysRecord if r.LangSysTag == "dflt"]
+                record.Script.LangSysRecord = kept
+                record.Script.LangSysCount = len(kept)
+
+
 def sha256(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -141,15 +331,46 @@ def fetch(cache, name):
     return path, actual
 
 
-def build(source, location, unicodes, out):
+def instance(source, location):
+    """The static instance of `source` at `location` (the font itself
+    without one), reloaded: subsetting an instance in memory fails."""
     font = TTFont(source, recalcTimestamp=False)
-    if location is not None:
+    if location is None:
+        return font
+    if "wdth" in location:
+        # The default faces: the names and weight class of the instance.
+        # The italic sources' PostScript prefix is `NotoSansItalic`; as the
+        # upstream static faces, the instances are `NotoSans-Italic`.
+        name = font["name"]
+        prefix = name.getDebugName(25)
+        if prefix and prefix.endswith("Italic"):
+            name.setName(prefix.removesuffix("Italic"), 25, 3, 1, 0x409)
+        font = instancer.instantiateVariableFont(font, location, static=True, updateFontNames=True)
+        font["OS/2"].usWeightClass = location["wght"]
+    else:
         font = instancer.instantiateVariableFont(font, location, static=True)
-    cmap = font.getBestCmap()
-    wanted = set(cmap) if unicodes is None else cjk_unicodes() & set(cmap)
+    buffer = io.BytesIO()
+    font.save(buffer)
+    buffer.seek(0)
+    return TTFont(buffer, recalcTimestamp=False)
+
+
+def build(source, location, unicodes, out, renamed=None):
+    font = instance(source, location)
+    cmap = set(font.getBestCmap())
+    if unicodes == "core":
+        wanted = cmap - DEVANAGARI
+    elif unicodes == "devanagari":
+        wanted = cmap & devanagari_unicodes()
+    elif unicodes == "cjk":
+        wanted = cmap & cjk_unicodes()
+    else:
+        wanted = cmap
     wanted -= set(range(0x20)) | set(range(0x7F, 0xA0))
+    trim_layout(font)
     options = subset.Options()
-    options.layout_features = ["*"]
+    options.layout_features = HARFRUST_FEATURES
+    options.drop_tables = [*options.drop_tables, "MATH"]
     options.name_IDs = ["*"]
     options.name_languages = ["*"]
     options.name_legacy = True
@@ -160,6 +381,10 @@ def build(source, location, unicodes, out):
     subsetter = subset.Subsetter(options=options)
     subsetter.populate(unicodes=sorted(wanted))
     subsetter.subset(font)
+    if renamed:
+        rename(font, *renamed)
+    if unicodes == "core":
+        set_line_metrics(font)
     font.recalcTimestamp = False
     font.save(out)
     return len(wanted)
@@ -171,19 +396,19 @@ def main():
     root = pathlib.Path(__file__).resolve().parents[2]
     cache = root / "target" / "noto-sources"
     cache.mkdir(parents=True, exist_ok=True)
-    out_dir = root / "crates" / "zonks" / "assets" / "fonts" / "noto"
-    out_dir.mkdir(parents=True, exist_ok=True)
+    fonts = root / "crates" / "zonks" / "assets" / "fonts"
     for name in SOURCES:
         path, digest = fetch(cache, name)
         print(f"source {name} {path.stat().st_size} {digest}")
-    for name in SOURCES:
-        if name.startswith("OFL-"):
+    for directory, names in LICENSES.items():
+        (fonts / directory).mkdir(parents=True, exist_ok=True)
+        for name in names:
             notice = COPYRIGHT.get(name, "").encode()
-            (out_dir / name).write_bytes(notice + (cache / name).read_bytes())
-    for out, source, location, unicodes in FACES:
-        path = out_dir / out
-        count = build(cache / source, location, unicodes, path)
-        print(f"face {out} {path.stat().st_size} {sha256(path)} chars={count}")
+            (fonts / directory / name).write_bytes(notice + (cache / name).read_bytes())
+    for directory, out, source, location, unicodes in FACES:
+        path = fonts / directory / out
+        count = build(cache / source, location, unicodes, path, RENAMED.get(out))
+        print(f"face {directory}/{out} {path.stat().st_size} {sha256(path)} chars={count}")
 
 
 if __name__ == "__main__":

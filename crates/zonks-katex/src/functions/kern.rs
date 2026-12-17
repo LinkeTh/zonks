@@ -121,9 +121,7 @@ fn html_builder(node: &ParseNode, options: &Options, ctx: &KatexContext) -> Resu
 fn mathml_builder(node: &ParseNode, options: &Options, ctx: &KatexContext) -> Result<MathDomNode, ParseError> {
     if let ParseNode::Kern(kern_node) = node {
         // Use calculate_size to properly convert the measurement to ems
-        let dimension = ctx
-            .calculate_size(&kern_node.dimension, options)
-            .map_or(kern_node.dimension.number, |d| d);
+        let dimension = ctx.calculate_size(&kern_node.dimension, options).unwrap_or(kern_node.dimension.number);
 
         Ok(SpaceNode::new(dimension).into())
     } else {

@@ -162,6 +162,8 @@ pub(crate) struct Edge {
 pub(crate) struct Alignment {
     pub(crate) direction: String,
     pub(crate) members: Vec<String>,
+    /// The byte offset of its `align` keyword in the parser input.
+    pub(crate) at: usize,
 }
 
 /// The parsed diagram.
@@ -309,7 +311,7 @@ pub(crate) fn parse(input: &str) -> Result<Ast, ParseFailure> {
                 ast.junctions.push(j);
             }
             Kind::Keyword("align") => {
-                p.bump();
+                let at = p.bump().at;
                 let direction = match p.peek() {
                     Some(Kind::Keyword(d @ ("row" | "column"))) => {
                         p.bump();
@@ -322,7 +324,7 @@ pub(crate) fn parse(input: &str) -> Result<Ast, ParseFailure> {
                     members.push(t.text.to_owned());
                 }
                 eol(&mut p)?;
-                ast.alignments.push(Alignment { direction, members });
+                ast.alignments.push(Alignment { direction, members, at });
             }
             Kind::Id => ast.edges.push(edge(&mut p)?),
             _ => return Err(p.expected("a statement")),

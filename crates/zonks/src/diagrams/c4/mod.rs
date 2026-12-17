@@ -26,3 +26,6 @@ fn parse_db_with(code: &crate::config::Preprocessed, cfg: &std::sync::Arc<serde_
     crate::parse::langium_input_with(code, cfg, |input| parser::parse(input, &mut db))?;
     Ok(db)
 }
+
+#[cfg(test)]
+mod tests;

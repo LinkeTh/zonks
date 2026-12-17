@@ -63,7 +63,9 @@ pub(super) fn layout(db: &Db, conf: &Conf, painter: &Painter<'_>, services: &[Se
         let mut group = flow::Group::new(gi as u32);
         group.parent = g.parent.as_deref().and_then(group_of).map(|p| flow::GroupId(p as u32));
         group.label = g.title.clone().unwrap_or_default();
-        let (_, title) = painter.group_title(g, (0.0, 0.0), LABEL_WIDTH)?;
+        // Drawn apart (the icon's warnings come in this order), only the box kept.
+        let mut scratch = crate::output::dom::Fragment::new();
+        let title = painter.group_title(&mut scratch, crate::output::dom::Fragment::ROOT, g, (0.0, 0.0), LABEL_WIDTH)?;
         let mut m = flow::GroupMeasurement::new(gi as u32);
         m.title = title.map(|b| flow::Size::new(b.x + b.w, b.y + b.h));
         m.padding = flow::Insets::uniform(conf.padding / 2.0);
@@ -140,25 +142,35 @@ pub(super) fn layout(db: &Db, conf: &Conf, painter: &Painter<'_>, services: &[Se
         m.label = drawn[k].map(|(b, _)| flow::Size::new(b.w, b.h));
         graph.add_edge(edge, m);
     }
-    for hint in &db.hints {
-        for pair in hint.members.windows(2) {
-            graph.semantic.align_constraints.push(flow::AlignConstraint {
-                first: node(node_of(&pair[0])?),
-                second: node(node_of(&pair[1])?),
-                row: hint.row,
-            });
-        }
-    }
+    // Per `align` statement its chain of pairs.
+    let hints = db
+        .hints
+        .iter()
+        .map(|hint| {
+            hint.members
+                .windows(2)
+                .map(|pair| {
+                    Ok(flow::AlignConstraint {
+                        first: node(node_of(&pair[0])?),
+                        second: node(node_of(&pair[1])?),
+                        row: hint.row,
+                    })
+                })
+                .collect::<Result<Vec<_>>>()
+        })
+        .collect::<Result<Vec<_>>>()?;
+    graph.semantic.align_constraints = hints.concat();
     let options = flow::LayoutOptions {
         placement: flow::Placement::Grid,
         node_spacing: conf.padding,
         rank_spacing: conf.padding,
         ..Default::default()
     };
-    // The render's work meter, passed on explicitly.
-    let mut request = flow::LayoutRequest::new(&graph, &options);
-    request.meter = flow::meter::current();
-    let result = flow::layout(request).context("architecture layout (zonks-flow)")?;
+    let result = match grid_layout(&graph, &options) {
+        Err(flow::LayoutError::ConstraintConflict(d)) if !hints.is_empty() => relax(db, &mut graph, &options, &hints, d),
+        result => result,
+    }
+    .context("architecture layout (zonks-flow)")?;
     #[cfg(feature = "trace")]
     crate::inspect::record_candidates(&result);
     // zonks-flow validates every scene it returns in a debug build (`validate::scene`); a release build trusts it.
@@ -208,15 +220,70 @@ pub(super) fn layout(db: &Db, conf: &Conf, painter: &Painter<'_>, services: &[Se
         edges.push(EdgePath { points, label });
     }
     mermaid_labels(db, &drawn, &nodes, &group_rects, &mut edges, options.edge_clearance);
-    record(db, &nodes, &group_rects, &edges, &ends, scene);
+    record(db, &nodes, &group_rects, &edges, &ends, &drawn);
     Ok(Placement { nodes, groups, edges })
 }
 
-/// `drawEdges` centres a label on its edge's midpoint, a mixed-side one
-/// diagonally off its corner. A label moves there from its laid-out place
-/// when its edge is straight (one corner for mixed sides) and the box keeps
-/// `clear` off the nodes, group borders and titles, the other labels and the
-/// other routes.
+/// One zonks-flow layout, charged to the render's work meter (passed on
+/// explicitly).
+fn grid_layout(graph: &flow::MeasuredGraph, options: &flow::LayoutOptions) -> Result<flow::LayoutResult, flow::LayoutError> {
+    let mut request = flow::LayoutRequest::new(graph, options);
+    request.meter = flow::meter::current();
+    flow::layout(request)
+}
+
+/// The layout of `graph` whose `align` statements (`hints`, one chain of
+/// pairs per `db.hints` entry) conflict: without the alignments, then
+/// adding the statements in declaration order, each kept when the layout
+/// still has a solution with it and the ones kept before. A statement left
+/// out warns `conflicting-constraint` at its source position. When the
+/// diagram has no layout even without alignments, its `conflict` stands.
+/// Only conflicting diagrams get here, so every diagram that lays out with
+/// all its alignments keeps its layout.
+fn relax(
+    db: &Db,
+    graph: &mut flow::MeasuredGraph,
+    options: &flow::LayoutOptions,
+    hints: &[Vec<flow::AlignConstraint>],
+    conflict: flow::Diagnostic,
+) -> Result<flow::LayoutResult, flow::LayoutError> {
+    graph.semantic.align_constraints.clear();
+    let mut result = match grid_layout(graph, options) {
+        Err(flow::LayoutError::ConstraintConflict(_)) => return Err(flow::LayoutError::ConstraintConflict(conflict)),
+        result => result?,
+    };
+    for (hint, pairs) in db.hints.iter().zip(hints) {
+        let kept = graph.semantic.align_constraints.len();
+        graph.semantic.align_constraints.extend_from_slice(pairs);
+        match grid_layout(graph, options) {
+            Ok(r) => result = r,
+            Err(flow::LayoutError::ConstraintConflict(_)) => {
+                graph.semantic.align_constraints.truncate(kept);
+                let direction = if hint.row { "row" } else { "column" };
+                crate::engine::warn_at(
+                    crate::engine::WarningKind::ConflictingConstraint,
+                    format!(
+                        "`align {direction} {}` conflicts with the earlier alignments, the groups or the edge sides; the layout leaves it out",
+                        hint.members.join(" ")
+                    ),
+                    hint.location,
+                );
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(result)
+}
+
+/// `drawEdges` puts a label beside its edge's midpoint (below, right of a
+/// turned one), a mixed-side one diagonally inside its corner. A label moves
+/// there from its laid-out place when its edge is straight (one corner for
+/// mixed sides) and the box keeps `clear` off the nodes, group borders and
+/// titles, the other labels and the other routes; when that spot is taken,
+/// to the mirrored spot on the edge's other side under the same test. The
+/// laid-out place, zonks-flow's box centred on the route, is the last resort:
+/// architecture labels have no background, so their edge runs through them
+/// there (jdi #321).
 fn mermaid_labels(
     db: &Db,
     drawn: &[Option<(Bounds, (f64, f64))>],
@@ -234,27 +301,29 @@ fn mermaid_labels(
         let Some(mid) = midpoint(&edges[k].points, e.lhs_dir.x() != e.rhs_dir.x()) else {
             continue;
         };
-        let center = (mid.0 + dx, mid.1 + dy);
-        let candidate = rect(center, b);
-        let r = candidate.inflate(clear);
-        let segment = |a: &(f64, f64), b: &(f64, f64)| {
-            let (a, b) = (flow::Point::new(a.0, a.1), flow::Point::new(b.0, b.1));
-            let span = flow::Rect::new(a.x.min(b.x), a.y.min(b.y), (a.x - b.x).abs(), (a.y - b.y).abs());
-            // A loop's diagonal segments count where their extent meets the box.
-            (r.overlaps(span) || r.contains(a)) && r.intersects_segment(a, b)
-        };
-        let free = nodes.iter().all(|n| !r.overlaps(flow::Rect::new(n.x, n.y, n.w, n.h)))
-            && groups
-                .iter()
-                .all(|g| (g.bounds.contains_rect(r) || !g.bounds.overlaps(r)) && g.title.is_none_or(|t| !t.overlaps(r)))
-            && boxes.iter().enumerate().all(|(j, o)| j == k || o.is_none_or(|o| !o.overlaps(r)))
-            && edges
-                .iter()
-                .enumerate()
-                .all(|(j, p)| j == k || !p.points.windows(2).any(|w| segment(&w[0], &w[1])));
-        if free {
-            edges[k].label = center;
-            boxes[k] = Some(candidate);
+        for center in [(mid.0 + dx, mid.1 + dy), (mid.0 - dx, mid.1 - dy)] {
+            let candidate = rect(center, b);
+            let r = candidate.inflate(clear);
+            let segment = |a: &(f64, f64), b: &(f64, f64)| {
+                let (a, b) = (flow::Point::new(a.0, a.1), flow::Point::new(b.0, b.1));
+                let span = flow::Rect::new(a.x.min(b.x), a.y.min(b.y), (a.x - b.x).abs(), (a.y - b.y).abs());
+                // A loop's diagonal segments count where their extent meets the box.
+                (r.overlaps(span) || r.contains(a)) && r.intersects_segment(a, b)
+            };
+            let free = nodes.iter().all(|n| !r.overlaps(flow::Rect::new(n.x, n.y, n.w, n.h)))
+                && groups
+                    .iter()
+                    .all(|g| (g.bounds.contains_rect(r) || !g.bounds.overlaps(r)) && g.title.is_none_or(|t| !t.overlaps(r)))
+                && boxes.iter().enumerate().all(|(j, o)| j == k || o.is_none_or(|o| !o.overlaps(r)))
+                && edges
+                    .iter()
+                    .enumerate()
+                    .all(|(j, p)| j == k || !p.points.windows(2).any(|w| segment(&w[0], &w[1])));
+            if free {
+                edges[k].label = center;
+                boxes[k] = Some(candidate);
+                break;
+            }
         }
     }
 }
@@ -305,14 +374,16 @@ fn self_loop(e: &super::db::Edge, placed: Bounds, service: Option<Bounds>, size:
     }
 }
 
-/// Tooling: the drawn services and the laid-out boxes and routes.
+/// Tooling: the drawn services, the laid-out boxes and routes, and each edge
+/// label's box where it is drawn (`drawn`, the turned box's bounds, centred
+/// on the label's final spot after [`mermaid_labels`]), not zonks-flow's.
 fn record(
     db: &Db,
     nodes: &[Bounds],
     groups: &[&flow::GroupPlacement],
     edges: &[EdgePath],
     endpoints: &[(flow::Endpoint, flow::Endpoint)],
-    scene: &flow::LayoutScene,
+    drawn: &[Option<(Bounds, (f64, f64))>],
 ) {
     crate::inspect::record_graph(|| {
         let name = |end| match end {
@@ -395,18 +466,18 @@ fn record(
             nodes: list,
             edges: endpoints
                 .iter()
-                .enumerate()
                 .zip(edges)
-                .map(|((k, e), path)| PlacedEdge {
+                .zip(drawn)
+                .map(|((e, path), d)| PlacedEdge {
                     points: path.points.clone(),
                     from: Some(index(e.0)),
                     to: Some(index(e.1)),
-                    label: scene.labels.iter().find(|l| l.edge.0 == k as u32).map(|l| {
-                        let c = l.bounds.center();
-                        (c.x, c.y, l.bounds.width, l.bounds.height)
-                    }),
+                    label: d.map(|(b, _)| (path.label.0, path.label.1, b.w, b.h)),
                 })
                 .collect(),
         }
     });
 }
+
+#[cfg(test)]
+mod tests;

@@ -13,8 +13,12 @@ pub(crate) fn render(
 ) -> Result<crate::output::Rendered> {
     let cfg = &config.resolved.config;
     let (src, settings) = general::source(config, source, id, &["er"], "general ER")?;
-    let db = super::db::parse_db_with(&src.code, cfg)?;
-    let site = |_: crate::diagnostics::Element, _: &str| None;
+    let (code, text) = (&src.code, src.text());
+    let input = crate::config::parser_input(text);
+    let map = crate::diagnostics::SourceMap::new(code, &input);
+    let db =
+        super::db::ErDb::from_input(&input, code.title.as_deref(), std::borrow::Cow::Borrowed(cfg)).map_err(|e| crate::parse::located(e, &map))?;
+    let site = |kind: crate::diagnostics::Element, id: &str| map.site(db.declared_at(kind, id)?);
     let data = db.data().map_err(anyhow::Error::msg)?;
 
     render_front(

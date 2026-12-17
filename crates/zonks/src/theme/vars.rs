@@ -281,6 +281,18 @@ pub(crate) fn invert(value: &V, weight: f64) -> Res<V> {
 pub(crate) fn is_dark(value: &V) -> Res<bool> {
     khroma::is_dark(color(value)?)
 }
+/// `color` mixed into `base` at `weight` (0: `base`, 1: `color`), per RGB
+/// channel, as `#rrggbb`.
+pub(crate) fn mix(base: &V, color: &V, weight: f64) -> Res<V> {
+    let (base, color) = (self::color(base)?, self::color(color)?);
+    let mut hex = String::from("#");
+    for name in ["r", "g", "b"] {
+        let (a, b) = (khroma::channel(base, name)?, khroma::channel(color, name)?);
+        let value = (a + (b - a) * weight).round().clamp(0.0, 255.0);
+        hex.push_str(&format!("{:02x}", value as u8));
+    }
+    Ok(s(&hex))
+}
 pub(crate) fn rgba_numbers(r: f64, g: f64, b: f64, a: f64) -> V {
     s(&khroma::rgba_numbers(r, g, b, a))
 }

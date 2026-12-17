@@ -4,7 +4,7 @@
 //! their layout data, [`place`] resolves the family-specific parts (marker
 //! sizes from the family's marker definitions, group padding from its
 //! configuration), and the painter reads the [`Placed`] geometry.
-use super::data::{LayoutData, LayoutSettings};
+use super::data::{LayoutData, LayoutSettings, default_spacing};
 use super::measure::Outline;
 use super::placed::{NodeInput, Placed};
 use crate::config::js;
@@ -67,12 +67,24 @@ pub(crate) fn place(data: &LayoutData, settings: &LayoutSettings, direction: Opt
     );
     // dagre's precedence (`dagre::graph::prepare`): the top-level
     // `config.nodeSpacing`, the family's setting, then `config.flowchart`;
-    // 10 by default (zonks's own, `config/defaults.json`, not Mermaid's 50).
-    // A negative spacing is none (zonks-flow keeps its own clearances). A
-    // numeric string reads as its number; another value warns and is 10.
+    // 10 by default (zonks's own, `config/defaults.json`, not Mermaid's 50:
+    // `zonks_defaults::GRAPH_SPACING`). A chain without a truthy value, a
+    // numeric string "0" and a negative spacing (with a warning) take the
+    // family's default (`default_spacing`), never a literal 0: zonks-flow's
+    // work grows as the spacing nears 0 (jdi #333). A numeric string reads
+    // as its number; another value warns and is 10.
     let spacing = |value: &Value, key: &str| {
-        let n = crate::config::number_at(layout_spacing(config, key, value).as_ref(), 10.0, Some(key));
-        crate::config::warn_negative(n, key, "0 is used").max(0.0)
+        let default = f64::from(default_spacing(&settings.diagram_type, key));
+        let Some(value) = layout_spacing(config, key, value) else {
+            return default;
+        };
+        let n = crate::config::number_at(Some(&value), crate::config::zonks_defaults::GRAPH_SPACING, Some(key));
+        // A numeric string "0" reads as 0, which is unset as well.
+        if n <= 0.0 {
+            crate::config::warn_negative(n, key, &format!("{default} is used"));
+            return default;
+        }
+        n
     };
     let diagram_type = settings.diagram_type.as_str();
     let table = markers::table(diagram_type).with_context(|| format!("zonks-flow does not lay out {diagram_type} diagrams"))?;
@@ -222,7 +234,6 @@ pub(crate) fn place(data: &LayoutData, settings: &LayoutSettings, direction: Opt
         // Mermaid's ELK flowcharts only: a state's composite always carries
         // its document's direction, and swimlanes have a layout of their own.
         wrap_isolated: diagram_type == "flowchart-v2",
-        nested_groups: crate::inspect::nested_groups(),
         refinement: crate::engine::layout_refinement(),
         ..Default::default()
     };
@@ -377,14 +388,14 @@ fn direction_of(value: Option<&str>) -> Direction {
 
 /// A layout's `key` spacing (`nodeSpacing`, `rankSpacing`) given the
 /// family's own setting `own`: `config.nodeSpacing || data4Layout.nodeSpacing
-/// || flowchart.nodeSpacing`, the first truthy operand, else the last one
-/// (`None` for `undefined`).
+/// || flowchart.nodeSpacing`, the first truthy operand; `None` where
+/// JavaScript's `||` would end on a falsy last operand (0, `null`, `false`,
+/// `""`, `undefined`): the caller takes the family's default then, not
+/// that value (jdi #329).
 fn layout_spacing(config: &Value, key: &str, own: &Value) -> Option<Value> {
-    let last = config.get("flowchart").and_then(|f| f.get(key));
-    [config.get(key), Some(own)]
+    [config.get(key), Some(own), config.get("flowchart").and_then(|f| f.get(key))]
         .into_iter()
         .flatten()
         .find(|v| js::truthy(v))
-        .or(last)
         .cloned()
 }

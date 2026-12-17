@@ -60,6 +60,19 @@ impl Draw<'_> {
         Ok(())
     }
 
+    /// The width of a block's label tab drawing `label` (`loop`, `alt`, …):
+    /// `sequence.labelBoxWidth` when the user set it, else the zonks
+    /// default that fits the label
+    /// ([`crate::config::zonks_defaults::sequence_label_box_width`]).
+    pub(crate) fn label_box_width(&self, label: &str) -> Result<f64> {
+        let c = self.conf;
+        if !c.label_box_grows {
+            return Ok(c.label_box_width);
+        }
+        let (width, _, _) = self.dims(label, &c.message_font)?;
+        Ok(crate::config::zonks_defaults::sequence_label_box_width(c.label_box_width, width))
+    }
+
     /// `drawLoop(elem, loopModel, labelText, conf, msg)`; returns the
     /// loop's height and updates the sections' heights.
     pub(crate) fn draw_loop(&mut self, l: &mut LoopModel, label: &str, msg_id: &str) -> Result<()> {
@@ -97,6 +110,7 @@ impl Draw<'_> {
             }
         }
         let font = &c.message_font;
+        let label_box_width = self.label_box_width(label)?;
         let mut txt = TextData {
             text: label.to_owned(),
             x: sx,
@@ -105,7 +119,7 @@ impl Draw<'_> {
             anchor: Some("middle".into()),
             valign: Some("middle".into()),
             tspan: false,
-            width: Some(c.label_box_width.max(50.0)),
+            width: Some(label_box_width.max(50.0)),
             height: Some({
                 let h = c.label_box_height + 15.0;
                 if h == 0.0 || h.is_nan() { 20.0 } else { h }
@@ -118,7 +132,7 @@ impl Draw<'_> {
         let title = l.title.clone().unwrap_or_default();
         let mut txt = TextData {
             text: if l.title.is_some() { title } else { "undefined".into() },
-            x: sx + c.label_box_width / 2.0 + (ex - sx) / 2.0,
+            x: sx + label_box_width / 2.0 + (ex - sx) / 2.0,
             y: sy + c.box_margin + c.box_text_margin,
             anchor: Some("middle".into()),
             valign: Some("middle".into()),

@@ -44,14 +44,26 @@ fn invisible_boundary_links_do_not_request_physical_docks() {
     let mut edge = Edge::new(0, Endpoint::Node(NodeId(0)), Endpoint::Node(NodeId(1)));
     edge.visible = false;
     graph.add_edge(edge, EdgeMeasurement::new(0));
-    // Both modes: the linked groups are open with shared layers.
-    for nested_groups in [false, true] {
-        let options = LayoutOptions {
-            nested_groups,
-            ..Default::default()
-        };
+    // Nested, and in a lane, where the linked groups are open.
+    for lanes in [false, true] {
+        let graph = if lanes { in_lane(&graph) } else { graph.clone() };
+        let options = LayoutOptions { lanes, ..Default::default() };
         let result = layout(LayoutRequest::new(&graph, &options)).unwrap();
         assert!(result.scene.edges.is_empty());
         validate::scene(&graph, &options, &result.scene).unwrap();
     }
+}
+
+/// `g` with its top-level nodes and groups in one lane, group 999 (lane mode
+/// keeps shared layers: linked groups are open).
+fn in_lane(g: &MeasuredGraph) -> MeasuredGraph {
+    let mut g = g.clone();
+    for n in g.semantic.nodes.iter_mut().filter(|n| n.parent.is_none()) {
+        n.parent = Some(GroupId(999));
+    }
+    for x in g.semantic.groups.iter_mut().filter(|x| x.parent.is_none()) {
+        x.parent = Some(GroupId(999));
+    }
+    g.add_group(Group::new(999), GroupMeasurement::new(999));
+    g
 }

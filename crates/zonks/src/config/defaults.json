@@ -16,6 +16,8 @@
     "padding": 15,
     "wrappingWidth": 120,
     "minNodeWidth": 120,
+    "stepDuration": 1,
+    "stepNumbers": false,
     "inheritDir": false
   },
   "swimlane": {
@@ -594,6 +596,20 @@
   "layout": "elk",
   "maxTextSize": 50000,
   "maxEdges": 500,
+  "grid": {
+    "lineHops": "arc",
+    "placements": {},
+    "columns": 0,
+    "rowGap": 50,
+    "columnGap": 50,
+    "cellGap": 20,
+    "containerPadding": 20,
+    "titleGap": 8,
+    "horizontalAlign": "center",
+    "verticalAlign": "center",
+    "curve": "rounded",
+    "edgeCornerRadius": 5
+  },
   "darkMode": false,
   "fontFamily": "\"trebuchet ms\", verdana, arial, sans-serif;",
   "logLevel": 5,

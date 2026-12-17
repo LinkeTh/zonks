@@ -69,7 +69,7 @@ fn subpaths(dom: &Dom, node: NodeId) -> Option<Vec<Subpath>> {
             .filter(|s| !s.is_empty())
             .map(|s| s.parse::<f64>().ok().filter(|v| v.is_finite()))
             .collect::<Option<_>>()?;
-        let points: Vec<(f64, f64)> = values.chunks_exact(2).map(|p| (p[0], p[1])).collect();
+        let points: Vec<(f64, f64)> = values.as_chunks::<2>().0.iter().map(|&[x, y]| (x, y)).collect();
         (points.len() >= 2).then(|| vec![Subpath { points, closed }])
     };
     match dom.tag(node)? {

@@ -2,7 +2,7 @@
 use super::Painting;
 use super::clusters::rotated_minus_90;
 use super::labels::append_html_label;
-use super::nodes::color_slot_id;
+use super::nodes::container_slot_id;
 use crate::output::dom::bbox::grow;
 use crate::output::dom::{Dom, NodeId};
 use crate::svg::Bounds as Rect;
@@ -117,7 +117,7 @@ pub(super) fn swimlane_lane(dom: &mut Dom, parent: NodeId, bbox: &mut Option<Rec
     if let Some(look) = look {
         dom.attr(g, "data-look", look);
     }
-    if let Some(color) = color_slot_id(p.config, node.color_index) {
+    if let Some(color) = container_slot_id(p.config, node.color_index) {
         dom.attr(g, "data-color-id", color);
     }
     for band in [body, title] {
@@ -188,7 +188,7 @@ pub(super) fn usecase_boundary(dom: &mut Dom, parent: NodeId, bbox: &mut Option<
             ("data-look", look),
         ],
     );
-    if let Some(color) = color_slot_id(p.config, node.color_index) {
+    if let Some(color) = container_slot_id(p.config, node.color_index) {
         dom.attr(g, "data-color-id", color);
     }
     // A `<rect>`; its box.

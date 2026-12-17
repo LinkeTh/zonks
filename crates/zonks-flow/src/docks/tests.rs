@@ -20,6 +20,18 @@ fn aligned_ports_keep_out_of_a_wide_marker() {
     assert!(!fits(&fractions, &both, &widths, &[2, 3], 8.0, (0.0, 1.0), false, &side));
 }
 #[test]
+fn aligned_ports_follow_a_line_a_pixel_beyond_the_central_part() {
+    // A 45-long side's two docks spread over its central part, 6.75 from
+    // either end; a portal 6.5 from the end (a quarter pixel beyond) is
+    // followed, one 5.5 from it (a pixel and a quarter beyond) is not.
+    let side = |f: f64| f * 45.0;
+    let fractions = [0.15, 0.85];
+    let widths = [14.0, 14.0];
+    let fits_at = |at: f64| fits(&fractions, &[at / 45.0, 0.85], &widths, &[0], 8.0, (0.0, 1.0), false, &side);
+    assert!(fits_at(6.5));
+    assert!(!fits_at(5.5));
+}
+#[test]
 fn aligned_ports_leave_shared_ports_alone() {
     // Interleaved roles share one port per role: [a, b, a, b].
     let side = |f: f64| f * 80.0;
@@ -459,4 +471,25 @@ fn a_place_on_the_title_holes_edge_keeps_its_side_at_every_scale() {
         }
     }
     assert!(moved.is_empty(), "{moved:?}");
+}
+
+/// Loops on one side nest around a labeled one (its departure first, its
+/// arrival last); a connector tied with them keeps its slot, and a side
+/// without a labeled loop, or with two, keeps its order.
+#[test]
+fn loops_nest_around_a_labeled_one() {
+    let e = |id, source| (0.5, EdgeId(id), source);
+    let labeled = |e: EdgeId| e == EdgeId(2);
+    let mut side = vec![e(1, true), e(1, false), e(9, false), e(2, true), e(2, false), e(3, true), e(3, false)];
+    nest_loops(&mut side, |p| p.0, |p| (p.1, p.2), labeled);
+    let order: Vec<_> = side.iter().map(|p| (p.1.0, p.2)).collect();
+    assert_eq!(order, [(2, true), (1, true), (9, false), (1, false), (3, true), (3, false), (2, false)]);
+    let plain = vec![e(1, true), e(1, false), e(3, true), e(3, false)];
+    let mut same = plain.clone();
+    nest_loops(&mut same, |p| p.0, |p| (p.1, p.2), labeled);
+    assert_eq!(same, plain);
+    let two = |e: EdgeId| e == EdgeId(1) || e == EdgeId(3);
+    let mut same = plain.clone();
+    nest_loops(&mut same, |p| p.0, |p| (p.1, p.2), two);
+    assert_eq!(same, plain);
 }

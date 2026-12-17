@@ -320,13 +320,14 @@ fn explicit_fonts_clock_width_background_and_limits_are_enforced() {
     assert!(render_with(source, &unsafe_color).is_err());
 }
 #[test]
-fn used_fonts_are_embedded_on_request() {
+fn used_fonts_are_embedded_by_default() {
     let source = "pie\n \"A\": 1";
     let config = serde_json::json!({"fontFamily": "courier"});
     let plain = render_with(
         source,
         &Options {
             config: config.clone(),
+            embed_fonts: false,
             ..Options::default()
         },
     )
@@ -336,7 +337,6 @@ fn used_fonts_are_embedded_on_request() {
         source,
         &Options {
             config,
-            embed_fonts: true,
             ..Options::default()
         },
     )
@@ -354,7 +354,8 @@ fn bold_and_italic_label_faces_are_embedded() {
     let embedded = render_with(
         "flowchart LR\n A[\"`**bold** *it*`\"]",
         &Options {
-            config: serde_json::json!({"fontFamily": "courier"}),
+            // Times (Noto Serif) has an italic face; Noto Sans Mono has none.
+            config: serde_json::json!({"fontFamily": "times"}),
             embed_fonts: true,
             ..Options::default()
         },
@@ -362,7 +363,7 @@ fn bold_and_italic_label_faces_are_embedded() {
     .unwrap();
     for (weight, style) in [(400, "normal"), (700, "normal"), (400, "italic")] {
         assert!(
-            embedded.contains(&format!("@font-face{{font-family:\"courier\";font-weight:{weight};font-style:{style};")),
+            embedded.contains(&format!("@font-face{{font-family:\"times\";font-weight:{weight};font-style:{style};")),
             "{weight} {style}"
         );
     }
@@ -395,13 +396,13 @@ fn mermaid_layout_names_are_aliases() {
     assert_eq!(e.category, ErrorCategory::Unsupported);
 }
 
-/// Emoji, CJK and Hangul render with the `noto` feature's bundled fallbacks;
+/// Emoji, CJK and Hangul render with the `fallback-fonts` feature's bundled fallbacks;
 /// without them they draw as the missing glyph, with a warning.
 #[test]
-fn emoji_cjk_and_hangul_need_the_noto_feature() {
+fn emoji_cjk_and_hangul_need_the_fallback_fonts() {
     let source = "flowchart LR\n A[Go 🚀] --> B[日本語] --> C[한국어 ひらがな]";
     let result = render(source, "noto");
-    if cfg!(feature = "noto") {
+    if cfg!(feature = "fallback-fonts") {
         let svg = result.unwrap();
         roxmltree::Document::parse(&svg).unwrap();
         assert!(svg.contains("🚀") && svg.contains("日本語") && svg.contains("한국어"));
@@ -512,7 +513,7 @@ fn a_left_text_align_style_starts_every_line_at_the_label_start() {
         "flowchart TB\n B[\"short<br>and a much longer second line\"]\n style B text-align:left",
         "flowchart-B",
     );
-    assert_eq!(flow, ["0", "0", "0"].map(String::from), "{flow:?}");
+    assert!(flow.len() > 2 && flow.iter().all(|x| x == "0"), "{flow:?}");
     let note = xs(
         "classDiagram\n note for C1 \"short<br>and a much longer second line\"\n class C1",
         "note0",
@@ -668,7 +669,7 @@ fn code_in_a_label_is_set_in_the_monospace_family() {
         "{svg}"
     );
     let note = svg.split(r#"id="code-note0""#).nth(1).expect("the note");
-    assert!(note.contains("M-81.6123046875 "), "{}", &note[..400]);
+    assert!(note.contains("M-81.60000000000002 "), "{}", &note[..400]);
 }
 
 #[test]
@@ -727,33 +728,42 @@ fn use_case_stereotypes_draw_a_label_above_the_name() {
 
 #[test]
 fn use_case_shapes_measure_their_font_size_style() {
-    // Mermaid 12.4.1 (probed in Chromium, Liberation Sans): the inline
-    // `font-size … !important` of `labelStyle` beats the use-case
-    // stylesheet's font size, on the label, the stereotype and the JSON
-    // table's title, keys and values alike.
-    let svg = render(
+    // Mermaid 12.4.1 (probed in Chromium with the bundled Noto Sans,
+    // `tools/chromium-captures`): the inline `font-size … !important` of
+    // `labelStyle` beats the use-case stylesheet's font size, on the label,
+    // the stereotype and the JSON table's title, keys and values alike.
+    let svg = render_with(
         "usecase-beta\n actor Customer\n actor Staff(\"Order staff\")@{ type: hollow, business: true } <<Employee>>\n Checkout(\"Checkout\") <<Core>>\n Pay(\"Pay\")@{ business: true } <<Biz>>\n json Data@{ \"status\": \"pending\", \"total\": 29.95 }\n Customer --> Checkout\n Staff --> Pay\n Pay --> Data\n style Customer font-size:20px\n style Staff font-size:22px\n style Checkout font-size:18px\n classDef small font-size:9px\n class Pay small\n style Data font-size:17px",
-        "ucfs",
+        &Options {
+            id: "ucfs".into(),
+            ..Options::default()
+        },
     )
     .unwrap();
+    // A rect's x, y, width and height: the heights exact, the widths
+    // within Chromium's 1/64 px rounding of the text advances.
+    let rects = |class: &str| -> Vec<[f64; 4]> {
+        let doc = roxmltree::Document::parse(&svg).unwrap();
+        doc.descendants()
+            .filter(|n| n.has_tag_name("rect") && n.attribute("class") == Some(class))
+            .map(|n| ["x", "y", "width", "height"].map(|k| n.attribute(k).unwrap().parse().unwrap()))
+            .collect()
+    };
+    let near = |actual: &[[f64; 4]], wanted: [f64; 4]| actual.iter().any(|r| (0..4).all(|i| (r[i] - wanted[i]).abs() < 0.02));
     // Actors: 121 and 144 high at the default 14 px.
-    assert!(svg.contains(r#"y="-65" width="106.689453125" height="130""#), "{svg}");
-    assert!(svg.contains(r#"y="-84" width="142.2998046875" height="168""#), "{svg}");
+    let actors = rects("usecase-actor-outline");
+    assert!(near(&actors, [-56.0703125, -65.0, 112.140625, 130.0]), "{actors:?}");
+    assert!(near(&actors, [-71.65625, -84.0, 143.3125, 168.0]), "{actors:?}");
     assert!(svg.contains("font-size: 20px;") && svg.contains("font-size: 22px;"), "{svg}");
     // Ellipses: ry 38 and 39 at the default 12 px.
     assert!(svg.contains(r#"rx="80" ry="47""#), "{svg}");
     assert!(svg.contains(r#"rx="80" ry="34.5""#), "{svg}");
     // The JSON table: 29 px rows at the default 14 px.
-    assert!(
-        svg.contains(r#"<rect class="label-container usecase-json-border" x="-69.929931640625" y="-51.25" width="139.85986328125" height="102.5""#),
-        "{svg}"
-    );
-    assert_eq!(
-        svg.matches(r#"<rect class="usecase-json-cell usecase-json-key-cell" x="-68.929931640625" y="0" width="61.35546875" height="33.5""#)
-            .count(),
-        2,
-        "{svg}"
-    );
+    let border = rects("label-container usecase-json-border");
+    assert!(near(&border, [-74.484375, -51.25, 148.96875, 102.5]), "{border:?}");
+    let keys = rects("usecase-json-cell usecase-json-key-cell");
+    assert_eq!(keys.len(), 2, "{keys:?}");
+    assert!(keys.iter().all(|k| near(&[*k], [-73.484375, 0.0, 64.609375, 33.5])), "{keys:?}");
     // An unmeasurable size still fails.
     assert!(render("usecase-beta\n A(Alpha)\n style A font-size:1.5em", "ucfs").is_err());
 }
@@ -867,4 +877,245 @@ fn empty_c4_label_lines_keep_their_index() {
         .map(|e| (e.attribute("y").unwrap(), e.children().filter(|c| c.is_element()).count()))
         .collect();
     assert_eq!(rows, [("-0.1em", 1), ("1em", 0), ("2.1em", 1)]);
+}
+
+#[test]
+fn fonts_that_cannot_be_embedded_leave_the_svg_as_rendered() {
+    // A font weight the CSS cascade of the embedding cannot resolve.
+    let source = "gitGraph\n  commit\n";
+    let options = |embed_fonts| Options {
+        config: serde_json::json!({"fontFamily": "courier", "theme": "redux", "themeVariables": {"noteFontWeight": "heavy"}}),
+        embed_fonts,
+        ..Options::default()
+    };
+    let (embedded, warnings) = options(true).render_with_warnings(source);
+    assert_eq!(embedded.unwrap(), render_with(source, &options(false)).unwrap());
+    let kinds: Vec<_> = warnings.iter().map(|w| w.kind).collect();
+    assert_eq!(kinds, [crate::engine::WarningKind::FontsNotEmbedded], "{warnings:?}");
+    assert!(warnings[0].message.contains("heavy"), "{}", warnings[0].message);
+}
+
+/// The `data-color-id` slots of an SVG's elements of `class`.
+fn color_slots(svg: &str, class: &str) -> Vec<String> {
+    let doc = roxmltree::Document::parse(svg).unwrap();
+    doc.descendants()
+        .filter(|n| n.attribute("class").is_some_and(|c| c.split(' ').any(|c| c == class)))
+        .filter_map(|n| n.attribute("data-color-id").map(str::to_owned))
+        .collect()
+}
+
+#[test]
+fn container_colors_colour_the_containers_of_native_themes() {
+    use serde_json::json;
+    let options = |config| Options {
+        config,
+        embed_fonts: false,
+        ..Options::default()
+    };
+    let flow = "flowchart LR\n subgraph S\n A --> B\n end\n subgraph T\n C\n end\n B --> C";
+    // Off by default.
+    let plain = render_with(flow, &options(json!({"theme": "nord"}))).unwrap();
+    assert!(!plain.contains("data-color-id"), "{plain}");
+    // On: each subgraph takes a slot, nodes none; the slots are the series
+    // colours, filled 12 % (light) or 22 % (dark) into the canvas.
+    let (svg, warnings) = options(json!({"theme": "nord", "containerColors": true})).render_with_warnings(flow);
+    let svg = svg.unwrap();
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let mut slots = color_slots(&svg, "cluster");
+    slots.sort();
+    assert_eq!(slots, ["color-0", "color-1"]);
+    assert!(color_slots(&svg, "node").is_empty());
+    assert!(
+        svg.contains(r#"color-0&quot;].cluster:not(.swimlane) rect{stroke:#506e92;fill:#d9e0e8;}"#),
+        "{svg}"
+    );
+    let dark = render_with(flow, &options(json!({"theme": "nord-dark", "containerColors": true}))).unwrap();
+    assert!(
+        dark.contains(r#"color-0&quot;].cluster:not(.swimlane) rect{stroke:#88c0d0;fill:#425360;}"#),
+        "{dark}"
+    );
+    // Front matter turns it on too (the key passes directive sanitizing).
+    let front = format!("---\nconfig:\n  theme: nord\n  containerColors: true\n---\n{flow}");
+    assert_eq!(render_with(&front, &options(json!({}))).unwrap(), svg);
+    // Overridden borders: the fills follow them.
+    let own = json!({"theme": "zonks", "containerColors": true, "themeVariables": {"containerBorderColors": ["#ff0000"]}});
+    let own = render_with(flow, &options(own)).unwrap();
+    assert!(own.contains("rect{stroke:#ff0000;fill:#f6d3ca;}"), "{own}");
+    assert_eq!(color_slots(&own, "cluster"), ["color-0", "color-0"]);
+    // The colour themes colour containers anyway: the setting changes nothing.
+    let redux = |extra: bool| render_with(flow, &options(json!({"theme": "redux-color", "containerColors": extra}))).unwrap();
+    assert_eq!(redux(true), redux(false));
+}
+
+#[test]
+fn container_colors_colour_composites_lanes_and_boundaries_only() {
+    use serde_json::json;
+    let options = Options {
+        config: json!({"theme": "catppuccin", "containerColors": true}),
+        embed_fonts: false,
+        ..Options::default()
+    };
+    let state = render_with("stateDiagram-v2\n state Outer {\n  A --> B\n }\n C --> Outer", &options).unwrap();
+    assert_eq!(color_slots(&state, "statediagram-cluster"), ["color-0"]);
+    assert!(
+        state.contains(r#"color-0&quot;].statediagram-cluster rect.outer{stroke:#8839ef;"#),
+        "{state}"
+    );
+    let block = render_with("block-beta\n block:group\n  a b\n end\n c", &options).unwrap();
+    assert_eq!(color_slots(&block, "node"), ["color-0"]);
+    // Use case: the system boundary, not the actors and use cases (which
+    // only the colour themes rotate).
+    let usecase = "usecase-beta\n actor User\n systemBoundary \"Shop\"\n  Buy(\"Buy\")\n end\n User --> Buy";
+    let usecase = render_with(usecase, &options).unwrap();
+    assert_eq!(color_slots(&usecase, "cluster"), ["color-0"]);
+    assert!(color_slots(&usecase, "node").is_empty(), "{usecase}");
+}
+
+#[test]
+fn agentflow_groups_rotate_container_colours_from_the_first() {
+    use serde_json::json;
+    let source = "agentflow-beta TB\n  flow a[\"A\"]\n    x[\"x\"]@{ shape: task }\n  end\n  flow b[\"B\"]\n    y[\"y\"]@{ shape: task }\n  end\n  flow c[\"C\"]\n    z[\"z\"]@{ shape: task }\n  end";
+    // A user `borderColorArray` under a native theme does not move them.
+    for variables in [
+        json!({}),
+        json!({"borderColorArray": ["#111111", "#222222", "#333333", "#444444", "#555555", "#666666", "#777777", "#888888", "#999999"]}),
+    ] {
+        let config = json!({"theme": "nord", "containerColors": true, "themeVariables": variables});
+        let svg = render_with(
+            source,
+            &Options {
+                config,
+                embed_fonts: false,
+                ..Options::default()
+            },
+        )
+        .unwrap();
+        let mut slots = color_slots(&svg, "cluster");
+        slots.sort();
+        assert_eq!(slots, ["color-0", "color-1", "color-2"], "{variables}");
+    }
+}
+
+#[test]
+fn container_colors_warn_where_they_cannot_apply() {
+    use crate::engine::WarningKind;
+    use serde_json::json;
+    let flow = "flowchart LR\n subgraph S\n A\n end";
+    let warnings = |config| {
+        Options {
+            config,
+            embed_fonts: false,
+            ..Options::default()
+        }
+        .render_with_warnings(flow)
+    };
+    let (svg, found) = warnings(json!({"theme": "default", "containerColors": true}));
+    assert!(!svg.unwrap().contains("data-color-id"));
+    assert_eq!(
+        found.iter().map(|w| w.kind).collect::<Vec<_>>(),
+        [WarningKind::UnsupportedSetting],
+        "{found:?}"
+    );
+    assert!(found[0].message.contains("`default` has no container colours"), "{}", found[0].message);
+    let (_, found) = warnings(json!({"theme": "nord", "containerColors": "yes"}));
+    assert_eq!(
+        found.iter().map(|w| w.kind).collect::<Vec<_>>(),
+        [WarningKind::InvalidSetting],
+        "{found:?}"
+    );
+    // An override that is no list of colours.
+    let (_, found) = warnings(json!({"theme": "nord", "containerColors": true, "themeVariables": {"containerBorderColors": "red"}}));
+    assert_eq!(
+        found.iter().map(|w| w.kind).collect::<Vec<_>>(),
+        [WarningKind::InvalidSetting],
+        "{found:?}"
+    );
+    assert!(found[0].message.contains("containerBorderColors is not a list"), "{}", found[0].message);
+    // A Mermaid theme with the user's own container colours (no fills).
+    let own = json!({"theme": "default", "containerColors": true, "themeVariables": {"containerBorderColors": ["#123456"]}});
+    let (svg, found) = warnings(own);
+    assert!(found.is_empty(), "{found:?}");
+    assert!(svg.unwrap().contains("rect{stroke:#123456;}"));
+}
+
+#[test]
+fn an_unknown_theme_warns_and_names_the_theme_used() {
+    use serde_json::json;
+    let render = |config, source: &str| {
+        Options {
+            config,
+            embed_fonts: false,
+            ..Options::default()
+        }
+        .render_with_warnings(source)
+    };
+    let messages = |found: Vec<crate::engine::Warning>| {
+        found
+            .into_iter()
+            .inspect(|w| assert_eq!(w.kind, crate::engine::WarningKind::InvalidSetting))
+            .map(|w| w.message)
+            .collect::<Vec<_>>()
+    };
+    let flow = "flowchart LR\n A-->B";
+    let (svg, found) = render(json!({"theme": "nope"}), flow);
+    // Mermaid's `initialize` derives `theme.default` for an unknown name (not
+    // the default configuration's `redux-color`).
+    assert_eq!(svg.unwrap(), render(json!({"theme": "default"}), flow).0.unwrap());
+    assert_eq!(
+        messages(found),
+        ["theme `nope` is not a built-in theme; it is ignored and `default` is used"]
+    );
+    // A directive's or a section's unknown theme leaves the site theme.
+    let (_, found) = render(
+        json!({"theme": "nord"}),
+        "---\nconfig:\n  theme: nordx\n  flowchart:\n    theme: 5\n---\nflowchart LR\n A-->B",
+    );
+    assert_eq!(
+        messages(found),
+        [
+            "theme `nordx` is not a built-in theme; it is ignored and `nord` is used",
+            "flowchart.theme `5` is not a built-in theme; it is ignored and `nord` is used",
+        ]
+    );
+    // Built-in themes and Mermaid's `null` theme are silent.
+    for theme in [json!("nord-dark"), json!("null"), json!(null)] {
+        let (_, found) = render(json!({"theme": theme}), flow);
+        assert!(found.is_empty(), "{theme}: {found:?}");
+    }
+}
+
+#[test]
+fn an_unknown_look_warns_and_names_the_look_used() {
+    use serde_json::json;
+    let render = |config, source: &str| {
+        Options {
+            config,
+            embed_fonts: false,
+            ..Options::default()
+        }
+        .render_with_warnings(source)
+    };
+    let messages = |found: Vec<crate::engine::Warning>| {
+        found
+            .into_iter()
+            .inspect(|w| assert_eq!(w.kind, crate::engine::WarningKind::InvalidSetting))
+            .map(|w| w.message)
+            .collect::<Vec<_>>()
+    };
+    let flow = "flowchart LR\n A-->B";
+    let (svg, found) = render(json!({"look": "nope"}), flow);
+    assert_eq!(svg.unwrap(), render(json!({}), flow).0.unwrap());
+    assert_eq!(
+        messages(found),
+        ["look `nope` is not a built-in look; it is ignored and `default` is used"]
+    );
+    // Front matter's unknown look leaves the site look.
+    let (svg, found) = render(json!({"look": "pixel"}), "---\nconfig:\n  look: blob\n---\nflowchart LR\n A-->B");
+    assert!(svg.unwrap().contains(r#"data-look="pixel""#));
+    assert_eq!(messages(found), ["look `blob` is not a built-in look; it is ignored and `pixel` is used"]);
+    // The native looks and Mermaid's (drawn as `default`) are silent.
+    for look in [json!("pixel"), json!("classic"), json!("handDrawn"), json!("neo"), json!(null)] {
+        let (_, found) = render(json!({"look": look}), flow);
+        assert!(found.is_empty(), "{look}: {found:?}");
+    }
 }

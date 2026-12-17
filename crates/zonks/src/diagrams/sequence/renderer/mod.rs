@@ -117,6 +117,9 @@ struct LoopWidth {
     from: f64,
     to: f64,
     width: f64,
+    /// The width of the block's label tab, which Mermaid subtracts from
+    /// the title's room (`conf.labelBoxWidth`; see `Draw::label_box_width`).
+    tab: f64,
 }
 
 const LINE_TYPES: [L; 26] = [
@@ -335,6 +338,19 @@ impl L {
 
     fn starts_section(self) -> bool {
         matches!(self, L::AltElse | L::ParAnd | L::CriticalOption)
+    }
+
+    /// The `drawLoop` label of a block's start type (that of its end).
+    fn start_label(self) -> Option<&'static str> {
+        Some(match self {
+            L::LoopStart => "loop",
+            L::OptStart => "opt",
+            L::AltStart => "alt",
+            L::ParStart | L::ParOverStart => "par",
+            L::CriticalStart => "critical",
+            L::BreakStart => "break",
+            _ => return None,
+        })
     }
 
     /// The `drawLoop` label of a block's end type.

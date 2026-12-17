@@ -26,14 +26,15 @@ fn fan_in(node: NodeMeasurement, markers: &[f64], titled: bool) -> MeasuredGraph
     }
     g
 }
-/// The end sides of the root scope, with shared layers (the fan's linked
-/// group open).
+/// The end sides of the root scope, in a lane (shared layers: the fan's
+/// linked group open).
 fn decide(g: &MeasuredGraph, direction: Direction) -> (Hierarchy, EndSides) {
     let options = LayoutOptions {
         direction,
-        nested_groups: false,
+        lanes: true,
         ..Default::default()
     };
+    let g = &crate::model::in_lane(g, 999);
     let h = Hierarchy::build(g, &options).unwrap();
     let sides = end_sides(g, &h, ScopeId(0), 8.0, &Repairs::default(), &BTreeMap::new(), &|_, _| false);
     (h, sides)
@@ -333,10 +334,7 @@ fn a_portal_faces_along_the_flow_or_beside_its_group() {
     g.add_node(Node::new(0), NodeMeasurement::new(0, 60.0, 30.0));
     let n = Endpoint::Node(NodeId(0));
     g.add_edge(Edge::new(0, n, Endpoint::Node(NodeId(1))), EdgeMeasurement::new(0));
-    let o = LayoutOptions {
-        nested_groups: true,
-        ..LayoutOptions::default()
-    };
+    let o = LayoutOptions::default();
     let h = Hierarchy::build(&g, &o).unwrap();
     let faces = BTreeMap::new();
     let face = |group: u32| {
@@ -433,10 +431,7 @@ fn an_inward_end_is_reserved_where_it_docks() {
         stacks: false,
     };
     g.add_edge(Edge::new(0, Endpoint::Node(NodeId(1)), Endpoint::Node(NodeId(2))), m);
-    let options = LayoutOptions {
-        nested_groups: true,
-        ..LayoutOptions::default()
-    };
+    let options = LayoutOptions::default();
     let h = Hierarchy::build(&g, &options).unwrap();
     let scope = h.scope(Some(GroupId(100)));
     let portal = (h.portals.iter())

@@ -226,7 +226,7 @@ fn a_complete_candidate_survives_later_quality_budget_exhaustion() {
     // budget is bisected between none and the conservative first
     // candidate's need for the largest budget at which a candidate runs out.
     // Without the relaxed retry the budget is a hard limit: a retry after
-    // every candidate ran out (117 below its window) searches with its own,
+    // every candidate ran out (`the_relaxed_retry_searches_beyond_the_requested_budget`) searches with its own,
     // larger budget, and its expansions count on top.
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/captures");
     for name in ["fuzz-elk-random-117", "fuzz-elk-random-357"] {
@@ -281,12 +281,12 @@ fn a_complete_candidate_survives_later_quality_budget_exhaustion() {
 #[test]
 fn the_relaxed_retry_searches_beyond_the_requested_budget() {
     // Every candidate of this capture runs out of 100 expansions (its
-    // candidates complete from 168 on): the layout fails within the budget,
+    // candidates complete from 416 on): the layout fails within the budget,
     // and the relaxed retry searches with its own (`WorkBudget::relaxed`).
     // The metrics count both attempts, so they exceed the request's budget
     // without any search drawing more than it was given.
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/captures");
-    let read = |ext: &str| std::fs::read_to_string(format!("{dir}/fuzz-elk-random-117.{ext}.json")).unwrap();
+    let read = |ext: &str| std::fs::read_to_string(format!("{dir}/fuzz-elk-random-452.{ext}.json")).unwrap();
     let graph: MeasuredGraph = serde_json::from_str(&read("graph")).unwrap();
     let options: LayoutOptions = serde_json::from_str(&read("options")).unwrap();
     let request = |retry_relaxed| {

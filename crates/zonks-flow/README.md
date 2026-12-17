@@ -93,8 +93,9 @@ through the same channels as forward edges. Returned paths always run from the o
 returns on one side across the flow (right in vertical flows, top in horizontal ones), or on the next side when that one is full (the other side
 across the flow, then the flow side with fewer ends; a side is full when its ends, packed as tightly as a crowded side allows, do not fit its part of
 the node's outline; a loop alone on a side always fits; a labeled loop skips a side across the flow that already holds a label, and on a node
-with loops only it then takes a flow side no loop uses yet), through separate departure and arrival attachments; its positive minimum rank span is
-deliberately not applied to itself.
+with loops only it then takes a flow side no loop uses yet), through separate departure and arrival attachments; loops sharing a side with a
+labeled one nest inside it (its departure first and its arrival last), so its return around its label stays outside their legs; its positive
+minimum rank span is deliberately not applied to itself.
 
 A requested side overrides the side rule for that end (flow sides, flat edges, spilling) and is never rotated by repairs; layered ranking and ordering
 use the caller’s constraints, and grid placement reads the side pair directly. The end docks on the side among its other ports; the stub, its marker
@@ -107,10 +108,10 @@ at the physical top, centered unless a connector entering the box stands in thei
 columns plus clearance, from the top border to below the title) is reserved, so routes pass beside the title. `PortalKind::GroupEndpoint` and
 `PortalKind::Transit` remain distinct in the hierarchy plan; only semantic endpoints receive markers.
 
-Groups have two modes. By default (`LayoutOptions::nested_groups`; not in lane mode) no group is open: every linked group is closed and connects
-through portals; as in Mermaid it ignores its own direction and takes its parent's. In both modes, an edge ending on a group inside another, its other
-end not strictly inside the group's parent, drops the group's own direction too (as Mermaid 12.2.0 draws it). With shared layers (`nested_groups:
-false`, and always in lane mode), groups are laid out as in Mermaid's dagre: a group with a link to the outside (an edge with exactly one end strictly
+Groups have two modes. Outside lane mode groups are nested and no group is open: every linked group is closed and connects through portals; as in
+Mermaid it ignores its own direction and takes its parent's. In both modes, an edge ending on a group inside another, its other end not strictly
+inside the group's parent, drops the group's own direction too (as Mermaid 12.2.0 draws it). Lane mode needs shared ranks, so it keeps shared layers,
+where groups are laid out as in Mermaid's dagre: a group with a link to the outside (an edge with exactly one end strictly
 inside it; an edge ending on the group itself does not count) is *open*: it has no layout of its own and ignores its own direction. Its members are
 ranked and ordered with the rest of the nearest closed ancestor (or the root), kept contiguous between a start and an end border vertex on every layer
 the group spans, and its box is the rectangle around those borders, extended along the flow by its padding, its members' docking stubs and, in
@@ -241,8 +242,8 @@ A component is laid out in one attempt (`engine.rs`): the ordering stage (`engin
 label-ranked one where a visible connector has a label (a labeled connector spans at least two ranks, and a gap beside a label layer is a half gap
 unless a connector or rank constraint needs it for its authored length) and the dense one otherwise, or where the label-ranked one cannot be
 placed, as the finish routes its first alignment (bending track floor, aligned
-attachments; the spanning floor where a scope reads its children's placed sizes or ports: a wrapping scope with a child group, shared layers or lanes
-(`LayoutOptions::nested_groups` off or `lanes` on: no hierarchy sweep), where a closed child group has a portal, and a hierarchy a repair-turned
+attachments; the spanning floor where a scope reads its children's placed sizes or ports: a wrapping scope with a child group, lanes (shared layers,
+`LayoutOptions::lanes`: no hierarchy sweep), where a closed child group has a portal, and a hierarchy a repair-turned
 transit takes out of the sweep); the finish (`engine/finish.rs`) routes the chosen placement as placed
 in its first alignment (replaying the order where it was placed with the spanning floor) and replays the order in the other alignments of the first
 `candidates` (at most four) only where no alignment so far gave a valid solve (`finish::escalates`);

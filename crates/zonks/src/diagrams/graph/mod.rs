@@ -10,3 +10,4 @@ pub(crate) mod layout;
 pub(crate) mod measure;
 pub(crate) mod paint;
 pub(crate) mod placed;
+pub(crate) mod wrap;

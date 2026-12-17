@@ -628,6 +628,17 @@ fn spread_room(
     Ok(if tracks > 0 { (required(tracks) - available).max(0.0) } else { 0.0 })
 }
 
+/// The usable length a closed group's side needs for `count` portals
+/// `pitch` (two clearances and the side's widest marker) apart where
+/// docking does not keep them at their places: it spreads them over the
+/// side's central 70 %
+/// (`docks::port_fraction`) or aligns them within it
+/// (`attach::assign_portals`, `alignment::ports`), so each of the
+/// `count - 1` gaps takes `pitch / 0.7`. A lone portal docks in the middle.
+fn port_room(count: usize, pitch: f64) -> f64 {
+    count.saturating_sub(1) as f64 * pitch / 0.7
+}
+
 /// Phase 6c: the scope's size (content, padding, portal capacity and title)
 /// with the content moved in and centered: its geometry, and its border
 /// ports' places on its border (moved with the content).
@@ -642,8 +653,10 @@ pub(super) fn finish(cx: &Scope<'_>, mut content: Content) -> Result<(ScopeGeome
     } = *cx;
     let (pad, title, lanes, origin) = (content.pad, content.title, content.lanes, content.origin);
     // Reserve each physical side independently; a busy vertical interface
-    // does not also force an equally wide container.
+    // does not also force an equally wide container. `placed` counts the
+    // portals that are border ports on the side (`content.ports`).
     let mut counts = BTreeMap::<Side, usize>::new();
+    let mut placed = BTreeMap::<Side, usize>::new();
     let mut boundary_markers = BTreeMap::<Side, f64>::new();
     if let Some(group) = scope.group {
         // An invisible edge docks nowhere (`spacing::plan` skips it too).
@@ -654,14 +667,25 @@ pub(super) fn finish(cx: &Scope<'_>, mut content: Content) -> Result<(ScopeGeome
             let m = graph.edge(portal.edge);
             for side in face.sides() {
                 *counts.entry(side).or_default() += 1;
+                if content.ports.get(&portal.id).is_some_and(|&(_, s)| s == side) {
+                    *placed.entry(side).or_default() += 1;
+                }
                 let entry = boundary_markers.entry(side).or_default();
                 *entry = entry.max(m.source_marker.width.max(m.target_marker.width));
             }
         }
     }
+    // A side of border ports only needs no room beyond the content, which
+    // spans their places: aligned docking keeps them there
+    // (`attach::keep_border_places`). Any other side reserves an even
+    // spread of all its portals (unaligned docking spreads border ports too).
     let capacity = |side: Side| {
-        counts.get(&side).map_or(0.0, |count| {
-            (*count + 2) as f64 * (clearance * 2.0 + boundary_markers.get(&side).copied().unwrap_or(0.0)) / 0.7
+        counts.get(&side).map_or(0.0, |&count| {
+            if cx.align_attachments && placed.get(&side) == Some(&count) {
+                0.0
+            } else {
+                port_room(count, clearance * 2.0 + boundary_markers.get(&side).copied().unwrap_or(0.0))
+            }
         })
     };
     // Top portals sit beside the centered title, never inside its band.

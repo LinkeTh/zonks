@@ -1,5 +1,6 @@
 //! `getData()`: the layout nodes and edges of the class diagram.
 use super::{ClassDb, Note, Relation, Res};
+use crate::diagnostics::Element;
 use crate::diagrams::graph::data::{LayoutData, LayoutEdge, LayoutNode};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -71,6 +72,36 @@ impl ClassDb<'_> {
             .filter(|v| !v.is_null())
             .cloned()
             .unwrap_or(Value::from(default))
+    }
+
+    /// The parser input offset where the layout element `id` of `kind` is
+    /// declared: a class, note or interface node, a namespace, or a
+    /// relation or note edge. Only failures look it up, so the ids are
+    /// matched here rather than recorded per element.
+    pub(crate) fn declared_at(&self, kind: Element, id: &str) -> Option<usize> {
+        let note = |id: &str| self.notes.iter().find(|n| n.id == id).map(|n| n.at);
+        // An interface node is declared by its relation.
+        let relation = |id: &str| self.relations.iter().find(|r| r.id1 == id || r.id2 == id).map(|r| r.at);
+        match kind {
+            Element::Node => self.declared.get(id).copied().or_else(|| note(id)).or_else(|| relation(id)),
+            Element::Subgraph => {
+                let group_ids = self.namespace_layout_ids();
+                self.namespaces
+                    .iter()
+                    .find(|ns| group_ids.get(&ns.id).unwrap_or(&ns.id) == id)
+                    .map(|ns| ns.at)
+            }
+            Element::Edge => self
+                .relations
+                .iter()
+                .enumerate()
+                .find(|(n, r)| relation_edge_id(r, n + 1) == id)
+                .map(|(_, r)| r.at)
+                .or_else(|| {
+                    let index: usize = id.strip_prefix("edgeNote")?.parse().ok()?;
+                    self.notes.iter().find(|n| n.index == index).map(|n| n.at)
+                }),
+        }
     }
 
     /// `getData()` (nodes and edges).
@@ -218,13 +249,18 @@ impl ClassDb<'_> {
     }
 }
 
+/// The edge id of the `count`th relation (1-based).
+fn relation_edge_id(relation: &Relation, count: usize) -> String {
+    format!("id_{}_{}_{count}", relation.id1, relation.id2)
+}
+
 /// The edge of the `count`th relation (1-based).
 fn relation_edge(relation: &Relation, count: usize, look: &Option<Value>) -> LayoutEdge {
     let terminal = |t: &str| {
         if t == "none" { String::new() } else { t.to_owned() }
     };
     LayoutEdge {
-        id: format!("id_{}_{}_{count}", relation.id1, relation.id2),
+        id: relation_edge_id(relation, count),
         start: relation.id1.clone(),
         end: relation.id2.clone(),
         kind: "normal".into(),

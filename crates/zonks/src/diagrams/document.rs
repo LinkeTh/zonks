@@ -18,6 +18,18 @@ pub(crate) fn svg_root(id: &str, stylesheet: &str) -> Result<Dom> {
     Ok(dom)
 }
 
+/// The bare svg root of the families whose renderer omits the literal
+/// render id `id` (restored where a native theme needs it,
+/// [`crate::output::restore_scope_id`]): their id, else no attribute.
+pub(crate) fn svg_root_without_default_id(id: &str) -> Result<Dom> {
+    crate::svg::common::id_attributes(id)?;
+    let mut dom = Dom::new("svg");
+    if id != "id" {
+        dom.attr(Dom::ROOT, "id", id);
+    }
+    Ok(dom)
+}
+
 /// `configureSvgSize(svg, height, width, useMaxWidth)`.
 pub(crate) fn configure_size(dom: &mut Dom, root: NodeId, use_max_width: bool, w: f64, h: f64) {
     if use_max_width {

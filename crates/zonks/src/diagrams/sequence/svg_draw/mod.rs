@@ -21,6 +21,8 @@ mod boxed_actors;
 mod defs;
 mod figure_actors;
 mod popup;
+#[cfg(test)]
+mod tests;
 
 pub(crate) const ACTOR_TYPE_WIDTH: f64 = 18.0 * 2.0;
 const ACTOR_GLYPH_TOP: f64 = -5.0;
@@ -269,7 +271,7 @@ impl Draw<'_> {
             .and_then(Value::as_str)
             .context("sequence text without a family")?;
         let family = root.split(';').next().unwrap_or(root);
-        let fonts = |style: TextStyle| self.book.font(family, style.weight(), style.italic, size);
+        let fonts = |style: TextStyle| self.book.font(family, style.weight, style.italic, size);
         let line = LineHeight::Px(normal_line_spacing(self.book, fonts(TextStyle::default())?)?);
         let text_label = |row: &str, max_width: f64| -> Result<TextLabel> {
             let row = row.split_ascii_whitespace().collect::<Vec<_>>().join(" ");
@@ -278,6 +280,7 @@ impl Draw<'_> {
                 lines: vec![HtmlLine {
                     paints: vec![Paint::default(); runs.len()],
                     runs,
+                    preserved: None,
                 }],
                 line_height: line,
                 margin_top: 0.0,

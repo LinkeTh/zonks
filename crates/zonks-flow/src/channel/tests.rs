@@ -714,6 +714,43 @@ fn a_track_stays_on_one_side_of_both_label_arms() {
 }
 
 #[test]
+fn a_label_arm_the_weighed_orders_cannot_place_is_planned_by_the_exact_ones() {
+    // Reduced from fuzz-elk-random-493 with the Noto fonts (scope 0's first
+    // band, along the flow from 0). 9 and 10 are the arms of a labeled
+    // connector (carrier 161 to 327 at 613), 7 and 8 those of another
+    // (label 136 to 352). 5 starts above 9 and ends above 10; its
+    // preferred orders 10 < 5 < 7 chain 10's range (beyond the labels)
+    // before 7's (short of them): the weighed orders leave 10 to the
+    // general router and 5's track runs left of 9's carrier. With the label
+    // orders the exact orders plan every piece; the pair's two crossings
+    // are then the router's to remove, not a general search's to make.
+    let connectors = connectors(&[
+        [451.0, 0.0, 686.0, 424.0],
+        [285.0, 0.0, 473.0, 424.0],
+        [195.0, 0.0, 386.0, 424.0],
+        [255.0, 0.0, 454.0, 424.0],
+        [308.0, 0.0, 519.0, 424.0],
+        [376.0, 0.0, 640.0, 424.0],
+        [225.0, 0.0, 435.0, 424.0],
+        [346.0, 0.0, 530.0, 136.0],
+        [530.0, 352.0, 568.0, 424.0],
+        [406.0, 0.0, 613.0, 161.0],
+        [613.0, 327.0, 663.0, 424.0],
+        [165.0, 0.0, 165.0, 424.0],
+    ]);
+    let labels = [Rect::new(500.0, 136.0, 58.0, 216.0), Rect::new(594.0, 161.0, 38.0, 166.0)];
+    let band = (0.0, 424.0);
+    let mut paths = plan(Direction::Down, &connectors, band, &labels, 8.0);
+    assert!(!paths.contains_key(&10), "{paths:?}");
+    assert!(paths[&5][1].y < labels[1].y, "{paths:?}");
+    coordinate_labels(Direction::Down, &connectors, band, &labels, 8.0, &[(7, 8), (9, 10)], &mut paths).unwrap();
+    assert_eq!(paths.len(), connectors.len(), "{paths:?}");
+    // 10's track lies beyond its carrier, a clearance off the band's edge.
+    let track = paths[&10][1].y;
+    assert!(track > 327.0 && track < 424.0 - 8.0 + EPSILON, "{paths:?}");
+}
+
+#[test]
 fn a_peer_crossing_the_carrier_beyond_its_entry_track_goes_first() {
     // The peer starts between the label and the carrier's start and ends on
     // the same side as the exit. Its track below the entry's turn orders it
@@ -777,4 +814,30 @@ fn a_tie_leans_off_a_port_beside_another_even_for_a_level() {
     assert_eq!(paths.len(), 6, "{paths:?}");
     assert_eq!(crossings(&paths), 0, "{paths:?}");
     assert!(paths[&4][1].y > paths[&3][1].y, "{paths:?}");
+}
+#[test]
+fn verticals_closer_than_the_separation_order_like_verticals_on_one_line() {
+    // 2's upper port (100) lies 2 beside 0's lower port (102): with 0's
+    // track first, 0's lower vertical would run 2 beside 2's upper one
+    // from 0's track down to 2's. The first orders weigh that like two
+    // verticals on one line, so 2's track runs first.
+    let connectors: Vec<_> = [(0.0, 102.0), (140.0, 20.0), (100.0, 40.0)]
+        .iter()
+        .enumerate()
+        .map(|(k, &(s, t))| connector(k, s, t))
+        .collect();
+    let paths = plan(Direction::Down, &connectors, (0.0, 100.0), &[], 8.0);
+    assert_eq!(paths.len(), 3);
+    let track = |k: usize| paths[&k][1].y;
+    assert!(track(2) < track(0), "{paths:?}");
+    for (k, a) in &paths {
+        for (l, b) in paths.range(k + 1..) {
+            for p in a.windows(2) {
+                for q in b.windows(2) {
+                    let beside = crate::route::beside_length(p[0], p[1], q[0], q[1], 8.0 * crate::route::SEPARATION);
+                    assert!(beside <= EPSILON, "{k} and {l} run beside each other: {paths:?}");
+                }
+            }
+        }
+    }
 }

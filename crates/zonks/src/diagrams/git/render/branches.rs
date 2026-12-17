@@ -1,8 +1,8 @@
 //! `drawBranches`: the branch lines and their labels.
 
 use super::{
-    DEFAULT_POS, REDUX_BRANCH_LABEL_PADDING_Y, Renderer, THEME_COLOR_LIMIT, TextInfo, TextKind, attr_string, color_index, color_theme,
-    redux_geometry, rows,
+    DEFAULT_POS, REDUX_BRANCH_LABEL_PADDING_Y, Renderer, THEME_COLOR_LIMIT, TextInfo, TextKind, color_index, color_theme, redux_geometry, rows,
+    theme_attr,
 };
 use crate::output::dom::{Dom, NodeId, num};
 use anyhow::{Context, Result};
@@ -93,7 +93,7 @@ impl<'a> Renderer<'a> {
             if redux {
                 format!("url(#{}-drop-shadow)", self.id)
             } else {
-                attr_string(&self.theme_vars["dropShadow"])
+                theme_attr(self.theme_vars, "dropShadow").unwrap_or_default()
             }
         );
         self.dom.attr(bkg, "style", style);

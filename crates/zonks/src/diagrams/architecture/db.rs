@@ -75,6 +75,8 @@ pub(crate) struct Edge {
 pub(crate) struct Hint {
     pub(crate) row: bool,
     pub(crate) members: Vec<String>,
+    /// Where the `align` statement starts in the source, when it maps.
+    pub(crate) location: Option<crate::engine::Location>,
 }
 
 #[derive(Default, Debug)]
@@ -114,8 +116,9 @@ impl Db {
         Ok(())
     }
 
-    /// `populateDb(ast, db)` after `populateCommonDb`.
-    pub(crate) fn populate(ast: &Ast) -> Result<Db> {
+    /// `populateDb(ast, db)` after `populateCommonDb`; `locate` maps a
+    /// parser input offset to the source.
+    pub(crate) fn populate(ast: &Ast, locate: impl Fn(usize) -> Option<crate::engine::Location>) -> Result<Db> {
         let mut db = Db::default();
         for g in &ast.groups {
             db.check_parent("group", &g.id, g.parent.as_ref())?;
@@ -214,6 +217,7 @@ impl Db {
             db.hints.push(Hint {
                 row: direction == "row",
                 members: members.clone(),
+                location: locate(a.at),
             });
         }
         Ok(db)

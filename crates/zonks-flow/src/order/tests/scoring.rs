@@ -236,7 +236,7 @@ fn each_link_has_one_scoring_record_across_growing_rank_spans() {
 fn overlapping_intervals_agree_with_pairwise_crossings() {
     for sparse_tail in [false, true] {
         let mut g = fan_in(16);
-        for (i, pair) in g.links.chunks_exact_mut(2).enumerate() {
+        for (i, pair) in g.links.as_chunks_mut::<2>().0.iter_mut().enumerate() {
             // Mixed endings: dense interleaved intervals, or one long link
             // beside many short links expiring before it.
             let end = if sparse_tail && i > 0 {

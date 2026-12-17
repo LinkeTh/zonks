@@ -5,6 +5,5 @@
   "edge_clearance": 0.2180346,
   "component_spacing": 48.0,
   "lanes": false,
-  "wrap_isolated": false,
-  "nested_groups": true
+  "wrap_isolated": false
 }

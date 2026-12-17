@@ -272,16 +272,6 @@ pub(crate) fn render(
         stylesheet: None,
         overrides: Default::default(),
     };
-    // `conf?.kanban?.sectionWidth || 200`.
-    let section_width = match cfg.pointer("/kanban/sectionWidth") {
-        Some(v) if crate::config::js::truthy(v) => crate::config::number_or(Some(v), 200.0),
-        _ => 200.0,
-    };
-    ensure!(
-        section_width.is_finite() && section_width > 0.0 && section_width <= 1e5,
-        "kanban.sectionWidth outside the supported range"
-    );
-    let subgraph_top = crate::config::number_or(cfg.pointer("/flowchart/subGraphTitleMargin/top"), 0.0);
     // `createText` without its configuration argument keeps the default
     // `markdownAutoWrap`.
     let title_measure = Measure {
@@ -291,6 +281,20 @@ pub(crate) fn render(
         },
         ..measure
     };
+    let section_width = if config.explicit().contains("kanban.sectionWidth") {
+        // `conf?.kanban?.sectionWidth || 200`.
+        match cfg.pointer("/kanban/sectionWidth") {
+            Some(v) if crate::config::js::truthy(v) => crate::config::number_or(Some(v), 200.0),
+            _ => 200.0,
+        }
+    } else {
+        crate::config::zonks_defaults::kanban_section_width(content_width(&measure, &title_measure, &nodes)?)
+    };
+    ensure!(
+        section_width.is_finite() && section_width > 0.0 && section_width <= 1e5,
+        "kanban.sectionWidth outside the supported range"
+    );
+    let subgraph_top = crate::config::number_or(cfg.pointer("/flowchart/subGraphTitleMargin/top"), 0.0);
     let sections: Vec<&DataNode> = nodes.iter().filter(|n| n.is_group).collect();
     // `insertCluster(sectionsElem, section)` for each section.
     let mut placed = vec![];
@@ -338,6 +342,29 @@ pub(crate) fn render(
         board.insert_section(k, section, &placed[k], y)?;
     }
     board.svg(config)
+}
+
+/// The column width the board's content needs unwrapped: each item's
+/// title with its insets, or its ticket and assignee side by side with a
+/// gap, as an item ([`kanban_item`]'s `width`) plus the column's inset
+/// (`1.5 × PADDING`); each section title with an inset on both sides.
+fn content_width(measure: &Measure, plain: &Measure, nodes: &[DataNode]) -> Result<f64> {
+    let natural = |m: &Measure, s: &str| -> Result<f64> { Ok(m.create_text(&m.resolve_label(s)?, true, true, f64::INFINITY, 0.0)?.width) };
+    let mut width = 0.0_f64;
+    for node in nodes {
+        let needed = if node.is_group {
+            natural(plain, &crate::diagrams::graph::measure::decode_entities(&node.label))? + 2.0 * PADDING
+        } else {
+            let title = natural(measure, &node.label)?;
+            let ticket = natural(plain, node.ticket.as_deref().unwrap_or(""))?;
+            let assigned = natural(plain, node.assigned.as_deref().unwrap_or(""))?;
+            // The title starts `PADDING` in and wraps at `width − 10`; the
+            // assignee ends `PADDING` before the right edge.
+            (title + 2.0 * PADDING).max(ticket + assigned + 3.0 * PADDING) + 1.5 * PADDING
+        };
+        width = width.max(needed);
+    }
+    Ok(width)
 }
 
 /// The database of a kanban source.
@@ -525,3 +552,6 @@ impl Board<'_> {
         Ok(document(dom))
     }
 }
+
+#[cfg(test)]
+mod tests;

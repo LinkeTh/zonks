@@ -378,6 +378,12 @@ impl<'a> SourceMap<'a> {
         (self.cleaned[cleaned_start..].starts_with(prefix) && same_char).then_some(mapped)
     }
 
+    /// [`Self::position`] as a source [`Site`].
+    pub(crate) fn site(&self, offset: usize) -> Option<Site> {
+        let (line, column) = self.position(offset)?;
+        Some(Site::Source { line, column })
+    }
+
     /// The source line and column of parser input offset `offset`; the end
     /// of input (after the parser's appended newline, or trailing line
     /// breaks) is the end of the last line with content.

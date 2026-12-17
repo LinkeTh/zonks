@@ -24,7 +24,7 @@ use super::*;
 use crate::order::{Nest, OrderTrace};
 
 /// Whether a layout with `options` orders its closed scopes in one
-/// hierarchy sweep: every nested layout (shared layers and lanes have no
+/// hierarchy sweep: every nested layout (lane mode's shared layers have no
 /// closed linked groups).
 pub(crate) fn hierarchy_sweep(options: &LayoutOptions) -> bool {
     options.nested()

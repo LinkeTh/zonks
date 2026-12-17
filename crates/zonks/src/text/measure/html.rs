@@ -14,6 +14,10 @@ pub(crate) struct HtmlLine {
     /// The paint of each run: colours, backgrounds and decorations, which
     /// never change the layout.
     pub(crate) paints: Vec<Paint>,
+    /// The line with its white space kept, as `white-space: break-spaces`
+    /// lays it out (runs of spaces, leading and trailing spaces, tabs, and
+    /// segment breaks as `\n`), when that differs from `runs`.
+    pub(crate) preserved: Option<Vec<PaintedRun>>,
 }
 
 impl HtmlLine {
@@ -23,14 +27,13 @@ impl HtmlLine {
     }
 }
 
-/// An inline style: `strong`/`b` (bold), `em`/`i` (italic), `code`, `sup`/`sub`,
-/// or an image (an atomic inline box of a given size).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// An inline style: the weight (`strong`/`b` are `bolder`), `em`/`i`
+/// (italic), `code`, `sup`/`sub`, or an image (an atomic inline box of a
+/// given size).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct TextStyle {
-    pub(crate) bold: bool,
-    /// `font-weight: bolder` applied to bold text (weight 900; `bold` is
-    /// also set).
-    pub(crate) heavy: bool,
+    /// The computed CSS `font-weight` (400 by default).
+    pub(crate) weight: u16,
     pub(crate) italic: bool,
     /// `code`: the generic `monospace` family.
     pub(crate) mono: bool,
@@ -122,13 +125,14 @@ pub(crate) fn style_font(fonts: &dyn Fn(TextStyle) -> Result<Font>, style: TextS
     Ok(font)
 }
 
-impl TextStyle {
-    /// The CSS weight: 400, `bold` 700, `heavy` 900.
-    pub(crate) fn weight(self) -> u16 {
-        match (self.bold, self.heavy) {
-            (_, true) => 900,
-            (true, false) => 700,
-            (false, false) => 400,
+impl Default for TextStyle {
+    fn default() -> Self {
+        Self {
+            weight: 400,
+            italic: false,
+            mono: false,
+            script: Script::default(),
+            object: None,
         }
     }
 }
@@ -189,6 +193,120 @@ impl HtmlBlock {
         let n = self.lines.len() - usize::from(self.lines.last().is_some_and(|l| l.runs.is_empty()));
         &self.lines[..n]
     }
+
+    /// The lines a wrapped box lays out under `white_space`, before
+    /// wrapping. Under [`WhiteSpace::Normal`] its [kept
+    /// lines](Self::kept_lines). Under [`WhiteSpace::BreakSpaces`] each
+    /// line's preserved runs, split at segment breaks (each a forced break;
+    /// the block's last one opens no line): Chromium gives a line of spaces
+    /// (`<p> </p>`, `a<br> `) its line box.
+    fn source_lines(&self, white_space: WhiteSpace) -> Result<Vec<Vec<PaintedRun>>> {
+        if white_space == WhiteSpace::Normal {
+            return self.kept_lines().iter().map(painted).collect();
+        }
+        let mut out = vec![];
+        for (i, line) in self.lines.iter().enumerate() {
+            let runs = match &line.preserved {
+                Some(runs) => runs.clone(),
+                None => painted(line)?,
+            };
+            let last = i + 1 == self.lines.len();
+            if last && runs.is_empty() {
+                break;
+            }
+            let mut segments = split_segments(&runs);
+            if last && segments.len() > 1 && segments.last().is_some_and(Vec::is_empty) {
+                segments.pop();
+            }
+            out.extend(segments);
+        }
+        Ok(out)
+    }
+}
+
+/// U+000A: a segment break, which `break-spaces` keeps as a forced line
+/// break.
+const SEGMENT_BREAK: char = '\n';
+
+/// `runs` split at their segment breaks (which go).
+fn split_segments(runs: &[PaintedRun]) -> Vec<Vec<PaintedRun>> {
+    let mut out: Vec<Vec<PaintedRun>> = vec![vec![]];
+    for (text, style, paint) in runs {
+        for (k, part) in text.split(SEGMENT_BREAK).enumerate() {
+            if k > 0 {
+                out.push(vec![]);
+            }
+            if !part.is_empty() {
+                out.last_mut().expect("a segment").push((part.to_owned(), *style, paint.clone()));
+            }
+        }
+    }
+    out
+}
+
+/// U+0009, which `break-spaces` keeps: it advances to the next tab stop.
+pub(super) const TAB: char = '\t';
+
+/// The tabs of a text: each one's char offset and its tab stop interval
+/// (`tab-size: 8`: eight spaces of its own font).
+pub(super) struct Tabs(Vec<(usize, f64)>);
+
+impl Tabs {
+    pub(super) fn new(book: &FontBook, fonts: &dyn Fn(TextStyle) -> Result<Font>, runs: &[(&str, TextStyle)]) -> Result<Tabs> {
+        let mut tabs = vec![];
+        let mut k = 0;
+        for (text, style) in runs {
+            for c in text.chars() {
+                if c == TAB && style.object.is_none() {
+                    tabs.push((k, 8.0 * advance(book, style_font(fonts, *style)?, " ")?));
+                }
+                k += 1;
+            }
+        }
+        Ok(Tabs(tabs))
+    }
+
+    /// The width of chars `from..to` on a line that starts at `from`, given
+    /// `pos` (the shaped pen at each char boundary): each tab advances to
+    /// the next stop from the line start, or (Blink) to the one after when
+    /// that is less than half a space away. Without tabs `pos[to] -
+    /// pos[from]`.
+    pub(super) fn span(&self, pos: &[f64], from: usize, to: usize) -> f64 {
+        let first = self.0.partition_point(|&(k, _)| k < from);
+        let mut extra = 0.0;
+        let mut tabbed = false;
+        for &(k, stop) in self.0[first..].iter().take_while(|&&(k, _)| k < to) {
+            extra += Self::advance(pos[k] - pos[from] + extra, stop) - (pos[k + 1] - pos[k]);
+            tabbed = true;
+        }
+        if tabbed { pos[to] - pos[from] + extra } else { pos[to] - pos[from] }
+    }
+
+    /// `pos` with its tabs advanced to their stops from a line start at 0.
+    pub(super) fn stopped(&self, pos: &[f64]) -> Vec<f64> {
+        if self.0.is_empty() {
+            return pos.to_vec();
+        }
+        let mut out = pos.to_vec();
+        let mut extra = 0.0;
+        let mut tabs = self.0.iter().peekable();
+        for k in 0..pos.len().saturating_sub(1) {
+            if let Some(&(_, stop)) = tabs.next_if(|&&(t, _)| t == k) {
+                extra += Self::advance(pos[k] + extra, stop) - (pos[k + 1] - pos[k]);
+            }
+            out[k + 1] = pos[k + 1] + extra;
+        }
+        out
+    }
+
+    /// The advance of a tab at `x` from the line start.
+    fn advance(x: f64, stop: f64) -> f64 {
+        if stop <= 0.0 {
+            return 0.0;
+        }
+        let distance = stop - x.max(0.0) % stop;
+        if distance < stop / 16.0 { distance + stop } else { distance }
+    }
 }
 
 /// A run with its paint.
@@ -248,16 +366,18 @@ fn hangs(c: char) -> bool {
     c == ' '
 }
 
-/// How wrapped lines treat the spaces before a line break.
+/// How wrapped lines treat white space.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum WhiteSpace {
     /// `white-space: normal`: the spaces before a break hang (take no
     /// width and are not drawn).
     Normal,
     /// `white-space: break-spaces` (Mermaid's `addHtmlSpan` once a label
-    /// wraps): the space before a break stays at its line's end and takes
-    /// width, for fitting, centring and the min-content width alike. The
-    /// text's own end still hangs.
+    /// wraps): white space is kept ([`HtmlLine::preserved`]) and takes
+    /// width wherever it is, the spaces before a break included, for
+    /// fitting, centring and the min-content width alike. A line may break
+    /// after every space or tab (between spaces too); a tab advances to its
+    /// tab stop.
     BreakSpaces,
 }
 
@@ -266,7 +386,8 @@ pub(crate) enum WhiteSpace {
 /// segment's width (the min-content width). A segment wider than `width`
 /// takes a line of its own. The spaces before each break hang (are
 /// removed) under [`WhiteSpace::Normal`] and stay under
-/// [`WhiteSpace::BreakSpaces`].
+/// [`WhiteSpace::BreakSpaces`], which also breaks after every space or tab
+/// and advances tabs to their stops.
 pub(crate) fn wrap(
     book: &FontBook,
     fonts: &dyn Fn(TextStyle) -> Result<Font>,
@@ -277,10 +398,17 @@ pub(crate) fn wrap(
     let chars: Vec<char> = runs.iter().flat_map(|(t, _, _)| t.chars()).collect();
     let borrowed: Vec<(&str, TextStyle)> = runs.iter().map(|(t, s, _)| (t.as_str(), *s)).collect();
     let pos = positions(book, fonts, &borrowed)?;
+    let breaks_spaces = white_space == WhiteSpace::BreakSpaces;
+    // Tabs only survive `break-spaces`.
+    let tabs = if breaks_spaces {
+        Tabs::new(book, fonts, &borrowed)?
+    } else {
+        Tabs(vec![])
+    };
     // The end of the visible text before `at` (hanging spaces excluded):
-    // under `break-spaces` only the text's end hangs.
+    // under `break-spaces` nothing hangs.
     let visible = |from: usize, mut at: usize| {
-        if white_space == WhiteSpace::BreakSpaces && at < chars.len() {
+        if breaks_spaces {
             return at;
         }
         while at > from && hangs(chars[at - 1]) {
@@ -296,8 +424,16 @@ pub(crate) fn wrap(
             hyphen[k + 1] = advance(book, style_font(fonts, style)?, "-")?;
         }
     }
-    let span = |from: usize, to: usize| pos[visible(from, to)] - pos[from] + hyphen[to];
+    let span = |from: usize, to: usize| tabs.span(&pos, from, visible(from, to)) + hyphen[to];
     let mut bounds = opportunities(&chars)?;
+    if breaks_spaces {
+        // CSS Text 3: a break opportunity after every preserved space or
+        // tab, before a character UAX #14 keeps with it too (Chromium
+        // breaks `a !` and `a  b` between the spaces).
+        bounds.extend((1..chars.len()).filter(|&k| matches!(chars[k - 1], ' ' | TAB)));
+        bounds.sort_unstable();
+        bounds.dedup();
+    }
     bounds.push(chars.len());
     let mut starts = vec![0];
     let (mut start, mut prev, mut widest) = (0, 0, 0.0_f64);
@@ -314,7 +450,7 @@ pub(crate) fn wrap(
     let broken = lines.len() - 1;
     for (i, line) in lines.iter_mut().enumerate() {
         if let Some(last) = line.iter_mut().rev().find(|r| !r.0.is_empty()) {
-            if i == broken || white_space == WhiteSpace::Normal {
+            if !breaks_spaces {
                 let kept = last.0.trim_end_matches(hangs).len();
                 last.0.truncate(kept);
             }
@@ -371,13 +507,16 @@ pub(super) fn block_lines(
     let mut out = vec![];
     for block in blocks {
         let mut lines = vec![];
-        for line in block.kept_lines() {
-            let runs = painted(line)?;
-            match width {
-                Some(width) if !runs.is_empty() => {
-                    lines.extend(wrap(book, fonts, &runs, width, white_space)?.0);
-                }
-                _ => lines.push(runs),
+        let Some(width) = width else {
+            // At their natural width (`white-space: nowrap`): collapsed.
+            out.push(block.kept_lines().iter().map(painted).collect::<Result<_>>()?);
+            continue;
+        };
+        for runs in block.source_lines(white_space)? {
+            if runs.is_empty() {
+                lines.push(runs);
+            } else {
+                lines.extend(wrap(book, fonts, &runs, width, white_space)?.0);
             }
         }
         out.push(lines);
@@ -437,10 +576,11 @@ pub(super) fn wrapped_width(
     white_space: WhiteSpace,
 ) -> Result<f64> {
     let mut table = max_width;
-    for line in blocks.iter().flat_map(|b| &b.lines) {
-        let runs = painted(line)?;
-        if !runs.is_empty() {
-            table = table.max(wrap(book, fonts, &runs, max_width, white_space)?.1);
+    for block in blocks {
+        for runs in block.source_lines(white_space)? {
+            if !runs.is_empty() {
+                table = table.max(wrap(book, fonts, &runs, max_width, white_space)?.1);
+            }
         }
     }
     Ok(table)

@@ -7,7 +7,8 @@ publish = false
 [dependencies]
 serde_json = { workspace = true }
 anyhow = { workspace = true }
-zonks = { workspace = true }
+# The tooling writes the fallback files itself (`wasm::write_fonts`).
+zonks = { workspace = true, features = ["bundled-fonts"] }
 clap = { workspace = true }
 
 [lints]

@@ -38,6 +38,24 @@ pub(crate) fn color_slot_id(config: &Value, color_index: Option<usize>) -> Optio
     }
 }
 
+/// The number of container colours when `containerColors` is on and the
+/// theme names them (`themeVariables.containerBorderColors`: the native
+/// themes, or the user's own).
+pub(crate) fn container_colors(config: &Value) -> Option<usize> {
+    if config.get("containerColors") != Some(&Value::Bool(true)) {
+        return None;
+    }
+    let colors = config.pointer("/themeVariables/containerBorderColors")?.as_array()?;
+    (!colors.is_empty()).then_some(colors.len())
+}
+
+/// [`color_slot_id`] of a container (a subgraph, lane, composite state,
+/// collapsed group or composite block): also the slot `containerColors`
+/// gives it.
+pub(crate) fn container_slot_id(config: &Value, color_index: Option<usize>) -> Option<String> {
+    color_slot_id(config, color_index).or_else(|| Some(format!("color-{}", color_index? % container_colors(config)?)))
+}
+
 /// One node as `insertNode` (or, `bare`, the shape handler called directly:
 /// no `data-look` and no position) draws it, outside the tree.
 pub(crate) fn paint_node(
@@ -78,7 +96,9 @@ pub(crate) fn paint_node(
     };
     // `squareRect` and `collapsedGroup` stamp the colour slot
     // (`stampColorSlot`).
-    let slot = if measured.color_slot {
+    let slot = if measured.color_slot && crate::diagrams::graph::measure::shape_handler(&node.shape) == Some("collapsedGroup") {
+        container_slot_id(config, node.color_index)
+    } else if measured.color_slot {
         color_slot_id(config, node.color_index)
     } else {
         None
@@ -113,7 +133,7 @@ pub(crate) fn paint_node(
         if !bare {
             dom.attr(g, "data-look", look);
             if measured.color_slot_after_look
-                && let Some(slot) = color_slot_id(config, node.color_index)
+                && let Some(slot) = container_slot_id(config, node.color_index)
             {
                 dom.attr(g, "data-color-id", slot);
             }

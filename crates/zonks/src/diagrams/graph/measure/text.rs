@@ -28,6 +28,7 @@ impl Measure<'_> {
                 lines: vec![HtmlLine {
                     runs: vec![(run, base)],
                     paints: vec![Paint::default()],
+                    preserved: None,
                 }],
                 line_height: LineHeight::Inherited,
                 margin_top: 0.0,
@@ -105,10 +106,9 @@ impl Measure<'_> {
     ) -> Result<LabelBox> {
         let mut font = self.label_font()?;
         ensure!(!base.italic || html, "italic SVG labels are not implemented");
-        if base.italic || base.bold {
+        if base.italic || base.weight != 400 {
             let family = self.font_family()?;
-            let weight = if base.bold { 700 } else { 400 };
-            font = self.fonts.font_or_standard(family, weight, base.italic, font.size)?;
+            font = self.fonts.font_or_standard(family, base.weight, base.italic, font.size)?;
         }
         if let Some(size) = size {
             font.size = size;
@@ -118,8 +118,7 @@ impl Measure<'_> {
                 return Ok(font);
             }
             let family = if style.mono { "monospace" } else { self.font_family()? };
-            let weight = if base.bold { style.weight().max(700) } else { style.weight() };
-            self.fonts.font_or_standard(family, weight, style.italic, font.size)
+            self.fonts.font_or_standard(family, style.weight, style.italic, font.size)
         };
         if html && let Some(math) = self.math_label(text, base, &fonts, min_width)? {
             return Ok(math);

@@ -1,7 +1,9 @@
 export * from './zonks_wasm.js';
+export { loadFonts, type FontReader, type LoadFontsOptions } from './fonts.js';
 
 export interface InitOptions {
-  /** Also pass the Noto fallbacks after the Liberation set (default false). */
+  /** Also pass the Noto fallbacks after the default set (default true, as
+   * the library's default `fallback-fonts` feature). */
   fallbackFonts?: boolean;
 }
 
@@ -19,6 +21,6 @@ export default function init(options?: InitOptions): Promise<Instance>;
 /** A new instance with its own memory, e.g. after a panic trapped the last
  * one (a trapped instance cannot be initialised again). Node's module cache
  * keeps every instance, with its memory and fonts, until the process exits
- * (about 11 MiB each, 16 MiB with fallbackFonts): recover sparingly, restart the process after repeated
+ * (about 16 MiB each, 11 MiB with `fallbackFonts: false`): recover sparingly, restart the process after repeated
  * panics. */
 export function createInstance(options?: InitOptions): Promise<Instance>;

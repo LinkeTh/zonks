@@ -7,7 +7,7 @@ mod flow;
 mod paint;
 mod parser;
 
-pub(crate) use paint::svg;
+pub(crate) use paint::render;
 
 use crate::svg::Bounds;
 use anyhow::{Result, bail};
@@ -15,8 +15,9 @@ use db::Db;
 use serde_json::Value;
 
 /// The width group titles wrap at on zonks-flow (Mermaid wraps them at
-/// their laid-out group's width, only known after sizing them).
-pub(crate) const LABEL_WIDTH: f64 = 200.0;
+/// their laid-out group's width, only known after sizing them):
+/// [`crate::config::zonks_defaults::ARCHITECTURE_GROUP_TITLE_WIDTH`].
+pub(crate) const LABEL_WIDTH: f64 = crate::config::zonks_defaults::ARCHITECTURE_GROUP_TITLE_WIDTH;
 
 /// Where the painter draws: per `db.nodes` entry its box (a service with its caption,
 /// a junction's rectangle), per group its box and title origin, per edge
@@ -43,9 +44,14 @@ pub(crate) struct EdgePath {
 
 /// The common database and `ArchitectureDB` of a source.
 fn parse_db_with(code: &crate::config::Preprocessed, config: &Value) -> Result<(crate::parse::common::CommonDb, Db)> {
-    let (ast, title) = crate::parse::langium_input_with(code, config, parser::parse)?;
-    let common = crate::parse::common::populate(&ast.common, title.as_deref(), config)?;
-    Ok((common, Db::populate(&ast)?))
+    // `langium_input_with`, keeping the source map for the `align` positions.
+    let text = crate::config::render_text(&code.cleaned, config).map_err(anyhow::Error::msg)?;
+    let input = crate::config::parser_input(text);
+    let map = crate::diagnostics::SourceMap::new(code, &input);
+    let ast = parser::parse(&input).map_err(|e| crate::parse::located(e, &map))?;
+    let common = crate::parse::common::populate(&ast.common, code.title.as_deref(), config)?;
+    let locate = |at| map.position(at).map(|(line, column)| crate::engine::Location { line, column });
+    Ok((common, Db::populate(&ast, locate)?))
 }
 
 /// The `architecture` configuration fields the renderer reads.
@@ -55,6 +61,10 @@ pub(crate) struct Conf {
     pub(crate) font_size: f64,
     pub(crate) ideal_edge_length_multiplier: f64,
     pub(crate) use_max_width: bool,
+    /// The width a service caption wraps at: Mermaid's `iconSize × 1.5`
+    /// when `iconSize` is set, else
+    /// [`crate::config::zonks_defaults::ARCHITECTURE_CAPTION_WIDTH`].
+    pub(crate) caption_width: f64,
 }
 
 impl Conf {
@@ -85,12 +95,19 @@ impl Conf {
     }
 }
 
-/// The configuration.
-pub(crate) fn conf(c: &Value) -> Result<Conf> {
+/// The configuration; `icon_size_set` says whether the user set
+/// `architecture.iconSize`.
+pub(crate) fn conf(c: &Value, icon_size_set: bool) -> Result<Conf> {
     let n = |k: &str| crate::config::number_or_default(c.get(k), &format!("architecture.{k}"));
+    let icon_size = n("iconSize");
     Ok(Conf {
         padding: n("padding"),
-        icon_size: n("iconSize"),
+        icon_size,
+        caption_width: if icon_size_set {
+            icon_size * 1.5
+        } else {
+            crate::config::zonks_defaults::ARCHITECTURE_CAPTION_WIDTH
+        },
         font_size: n("fontSize"),
         ideal_edge_length_multiplier: n("idealEdgeLengthMultiplier"),
         use_max_width: c.get("useMaxWidth").is_none_or(crate::config::js::truthy),

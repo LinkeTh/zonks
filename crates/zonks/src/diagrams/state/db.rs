@@ -157,6 +157,9 @@ pub(crate) struct StateStmt {
     pub(crate) note: Option<Note>,
     pub(crate) start: Option<bool>,
     pub(crate) classes: Option<Vec<String>>,
+    /// The parser input offset of the statement (diagnostics); none for
+    /// the states the translation adds.
+    pub(crate) at: Option<usize>,
 }
 
 impl StateStmt {
@@ -170,6 +173,7 @@ impl StateStmt {
             note: self.note.clone(),
             start: self.start,
             classes: self.classes.clone(),
+            at: self.at,
         }
     }
 }
@@ -250,6 +254,8 @@ struct FetchedNode {
 struct NodeData {
     node: LayoutNode,
     use_fetched_label: bool,
+    /// The parser input offset of its first statement (diagnostics).
+    at: Option<usize>,
     /// `type` (`group`, `node`, or none).
     #[cfg_attr(not(test), expect(dead_code))]
     kind: Option<String>,
@@ -270,6 +276,8 @@ pub(crate) struct StateDb<'c> {
     /// Each node's index in `nodes` by its id.
     node_index: HashMap<String, usize>,
     edges: Vec<LayoutEdge>,
+    /// The parser input offset of each edge's statement (diagnostics).
+    edge_at: Vec<Option<usize>>,
     // `dataFetcher`'s module state (reset by each `extract`).
     graph_item_count: usize,
     next_color_index: usize,
@@ -299,6 +307,7 @@ impl<'c> StateDb<'c> {
             nodes: vec![],
             node_index: HashMap::new(),
             edges: vec![],
+            edge_at: vec![],
             graph_item_count: 0,
             next_color_index: 0,
             container_color: HashMap::new(),
@@ -485,6 +494,7 @@ impl<'c> StateDb<'c> {
         self.nodes.clear();
         self.node_index.clear();
         self.edges.clear();
+        self.edge_at.clear();
         self.states.clear();
         self.state_index.clear();
         self.start_end_count = 0;
@@ -708,6 +718,7 @@ fn doc_dir(doc: Option<&[Stmt]>) -> String {
 
 /// Preprocesses `source` and parses it into a state database; failures
 /// carry their source line and column.
+#[cfg(test)]
 pub(crate) fn parse_db_with<'c>(code: &crate::config::Preprocessed, cfg: &'c Value) -> anyhow::Result<StateDb<'c>> {
     let text = crate::config::render_text(&code.cleaned, cfg).map_err(anyhow::Error::msg)?;
     let input = crate::config::parser_input(text);

@@ -53,7 +53,8 @@ pub struct ScopePlan {
     /// An open group has an edge with exactly one end inside it (an edge
     /// ending on the group itself does not count, as in Mermaid). It joins its
     /// layout scope's layering and ignores its own direction, as in Mermaid.
-    /// With [`LayoutOptions::nested_groups`] no group is open.
+    /// Only lane mode, which keeps shared layers, opens groups
+    /// ([`LayoutOptions::lanes`]).
     pub open: bool,
     /// The scope whose layering places this scope's children: itself for the
     /// root and a closed group, the nearest closed ancestor for an open group.
@@ -93,7 +94,7 @@ impl Hierarchy {
         // Grid columns are the physical rightward ranks in every scope.
         // Grid groups always own their frames, including groups linked outside.
         let (direction, (linked, open)) = match options.placement {
-            Placement::Layered => (options.direction, open_groups(sem, options.lanes, options.nested())),
+            Placement::Layered => (options.direction, open_groups(sem, options.lanes)),
             Placement::Grid | Placement::Cells => (Direction::Right, Default::default()),
         };
         let mut scopes = vec![ScopePlan {
@@ -125,7 +126,7 @@ impl Hierarchy {
         }
         // Layout scopes and directions follow the containment tree,
         // independent of declaration order. As in Mermaid, a group linked to
-        // the outside ignores its own direction in both modes (an open one
+        // the outside ignores its own direction, open or nested (an open one
         // takes its layout scope's, a nested one its parent's: its portals
         // then face its incoming and outgoing sides, where they become
         // border ports, `layering::border_ports`, but for one beside the
@@ -146,7 +147,7 @@ impl Hierarchy {
                     }
                     current = g.parent;
                 }
-                let mut current = Some(g.id).filter(|_| options.wrap_isolated);
+                let mut current = options.wrap_isolated.then_some(g.id);
                 while let Some(id) = current.filter(|id| !linked.contains(id)) {
                     let g = &sem.groups[group_scope[&id].0 as usize - 1];
                     if g.direction.is_some() {
@@ -345,10 +346,10 @@ fn node_parents(sem: &SemanticGraph) -> BTreeMap<NodeId, Option<GroupId>> {
 /// keeps its own. A linked group is open unless it is empty, is named by a rank
 /// or order constraint (it needs one rank and one position) or is the endpoint
 /// of an edge to itself or into its own interior: those keep a separate layout.
-/// In lane mode every lane (a top-level group) is linked and open: lanes
-/// rank and order with the whole layout and ignore their own direction.
-/// With `nested` (never in lane mode) no group is open.
-fn open_groups(sem: &SemanticGraph, lanes: bool, nested: bool) -> (BTreeSet<GroupId>, BTreeSet<GroupId>) {
+/// Only lane mode opens groups (outside it every group is nested): there every
+/// lane (a top-level group) is linked and open, as lanes rank and order with
+/// the whole layout and ignore their own direction.
+fn open_groups(sem: &SemanticGraph, lanes: bool) -> (BTreeSet<GroupId>, BTreeSet<GroupId>) {
     let parents_of: BTreeMap<GroupId, Option<GroupId>> = sem.groups.iter().map(|g| (g.id, g.parent)).collect();
     let node_parents = node_parents(sem);
     let groups = Tree::new(|g: GroupId| parents_of[&g]);
@@ -389,7 +390,7 @@ fn open_groups(sem: &SemanticGraph, lanes: bool, nested: bool) -> (BTreeSet<Grou
     let mut open: BTreeSet<GroupId> = linked
         .iter()
         .copied()
-        .filter(|g| !nested && parents.contains(g) && !pinned.contains(&Endpoint::Group(*g)))
+        .filter(|g| lanes && parents.contains(g) && !pinned.contains(&Endpoint::Group(*g)))
         .collect();
     // After the open groups: an edge to the group itself opens nothing.
     for e in &sem.edges {

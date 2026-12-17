@@ -103,6 +103,10 @@ pub(crate) struct Conf<'c> {
     pub(crate) diagram_margin_x: f64,
     pub(crate) diagram_margin_y: f64,
     pub(crate) label_box_width: f64,
+    /// Whether a block's label tab grows with its label
+    /// ([`crate::config::zonks_defaults::sequence_label_box_width`]): the
+    /// user did not set `sequence.labelBoxWidth`.
+    pub(crate) label_box_grows: bool,
     pub(crate) label_box_height: f64,
     pub(crate) wrap_padding: f64,
     pub(crate) bottom_margin_adj: f64,
@@ -122,7 +126,9 @@ pub(crate) struct Conf<'c> {
 }
 
 impl<'c> Conf<'c> {
-    pub(crate) fn new(config: &'c Value) -> Result<Self> {
+    /// `explicit`: the settings the user set (a set `labelBoxWidth` keeps
+    /// Mermaid's fixed tab).
+    pub(crate) fn new(config: &'c Value, explicit: &crate::config::Explicit) -> Result<Self> {
         static NULL: Value = Value::Null;
         let seq = config.get("sequence").unwrap_or(&NULL);
         // `assignWithDepth(conf, config)`: top-level keys over the section.
@@ -179,6 +185,7 @@ impl<'c> Conf<'c> {
             diagram_margin_x: num("diagramMarginX"),
             diagram_margin_y: num("diagramMarginY"),
             label_box_width: num("labelBoxWidth"),
+            label_box_grows: !explicit.contains("sequence.labelBoxWidth"),
             label_box_height: num("labelBoxHeight"),
             wrap_padding: num("wrapPadding"),
             bottom_margin_adj: num("bottomMarginAdj"),

@@ -100,6 +100,7 @@ pub(super) fn build(cx: &Inputs<'_>, markers: &[(EdgeId, Rect)]) -> BTreeMap<Sco
             obstacles,
             inside.iter().filter(|((_, g), _)| borders.contains(g)).map(|(&k, &v)| (k, v)).collect(),
         );
+        space.separation = c * route::SEPARATION;
         space.set_stubs(
             (scope.segments.iter())
                 .flat_map(|s| [true, false].map(|source| cx.docks.get(s, source)))

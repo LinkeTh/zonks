@@ -294,6 +294,30 @@ pub(super) fn initialize(t: &mut ThemeVars, p: &Palette, dark: bool) -> Res<()> 
     Ok(())
 }
 
+/// The container colours `containerColors` paints with: borders are the
+/// palette's series (`cScale0`–`cScale11`), fills each border mixed into the
+/// canvas (12 % in light themes, 22 % in dark ones). Overrides win, and
+/// fills follow overridden borders. A colour that does not parse leaves the
+/// fills out: the render's own checks name the variable.
+fn container_colors(t: &mut ThemeVars) {
+    let borders = match t.get(K::CONTAINER_BORDER_COLORS) {
+        Some(Value::Array(colors)) => colors,
+        _ => (0..12).filter_map(|i| t.get(Key::name(&format!("cScale{i}")))).collect(),
+    };
+    if !matches!(t.get(K::CONTAINER_FILL_COLORS), Some(Value::Array(_))) {
+        let canvas = t.get(K::BACKGROUND);
+        let weight = if t.get(K::DARK_MODE) == b(true) { 0.22 } else { 0.12 };
+        let fills = borders
+            .iter()
+            .map(|border| crate::theme::vars::mix(&canvas, &Some(border.clone()), weight).map(Option::unwrap_or_default))
+            .collect::<Res<Vec<_>>>();
+        if let Ok(fills) = fills {
+            t.set(K::CONTAINER_FILL_COLORS, Some(Value::Array(fills)));
+        }
+    }
+    t.set(K::CONTAINER_BORDER_COLORS, Some(Value::Array(borders)));
+}
+
 /// Insert nested defaults after overrides have been applied, so setting a
 /// single member never discards its siblings.
 fn defaults(t: &mut ThemeVars, key: &str, mut defaults: Value) {
@@ -312,6 +336,7 @@ pub(super) fn update_colors(t: &mut ThemeVars) -> Res<()> {
     let plot: Vec<_> = (0..12)
         .map(|i| crate::theme::vars::to_string(&t.get(Key::name(&format!("cScale{i}")))))
         .collect();
+    container_colors(t);
     t.or(K::SECOND_BKG, panel.clone());
     t.or(K::LABEL_BACKGROUND, panel.clone());
     t.or(K::ARROWHEAD_COLOR, line.clone());

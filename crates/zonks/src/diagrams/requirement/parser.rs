@@ -411,6 +411,8 @@ impl<'a> Parser<'a> {
 
     fn statement(&mut self, db: &mut RequirementDb) -> Result<(), ParseFailure> {
         let t = self.peek()?;
+        // A quoted name's token starts after its quote.
+        db.offset = if t.kind == K::QString { t.at - 1 } else { t.at };
         match t.kind {
             K::Newline => {
                 self.bump()?;

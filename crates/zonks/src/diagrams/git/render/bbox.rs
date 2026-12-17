@@ -49,7 +49,7 @@ impl<'a> Renderer<'a> {
                     .collect::<Result<_, _>>()
                     .context("polygon points")?;
                 ensure!(!numbers.is_empty() && numbers.len().is_multiple_of(2), "polygon points");
-                Ok(Some(bounds_of_points(numbers.chunks_exact(2).map(|p| (p[0], p[1])))))
+                Ok(Some(bounds_of_points(numbers.as_chunks::<2>().0.iter().map(|&[x, y]| (x, y)))))
             }
             "text" => {
                 let info = self.texts.get(&node).context("unmeasured git text")?;

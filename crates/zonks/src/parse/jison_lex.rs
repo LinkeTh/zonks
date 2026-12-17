@@ -99,7 +99,18 @@ pub(crate) fn line_len(rest: &str) -> usize {
 
 /// The length of `.*`: up to a JavaScript line terminator.
 pub(crate) fn dot_len(rest: &str) -> usize {
-    rest.find(['\n', '\r', '\u{2028}', '\u{2029}']).unwrap_or(rest.len())
+    // On the bytes: U+2028 and U+2029 are `E2 80 A8` and `E2 80 A9`, and
+    // `E2` only ever starts a character.
+    let bytes = rest.as_bytes();
+    let mut at = 0;
+    while at < bytes.len() {
+        match bytes[at] {
+            b'\n' | b'\r' => return at,
+            0xE2 if bytes.get(at + 1) == Some(&0x80) && matches!(bytes.get(at + 2), Some(0xA8 | 0xA9)) => return at,
+            _ => at += 1,
+        }
+    }
+    bytes.len()
 }
 
 /// The length of the `\s*` run at the start of `rest` (JavaScript's `\s`).

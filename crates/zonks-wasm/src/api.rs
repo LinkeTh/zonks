@@ -20,7 +20,7 @@ use zonks::{ErrorCategory, RenderError};
 /// What a caller may set for one render; everything else is
 /// [`zonks::Options`]' default (render id `mermaid`, no background, no
 /// icon packs). The fonts are the host's ([`font_set`]), not an option.
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RenderOptions {
     /// The SVG's `id` and the prefix of its generated ids.
@@ -34,8 +34,9 @@ pub struct RenderOptions {
     /// The clock in milliseconds since the Unix epoch (an integer); the
     /// host's clock when absent.
     pub now_unix_ms: Option<i64>,
-    /// Embeds the faces the text uses as `@font-face` rules.
-    #[serde(default)]
+    /// Embeds the faces the text uses, subset to their characters, as
+    /// `@font-face` rules; on when absent.
+    #[serde(default = "embed_by_default")]
     pub embed_fonts: bool,
     /// Resolved icon packs (`{name, data}`, as [`icon_pack_from_iconify`]
     /// returns them; `null` is none) for [`render`]. A [`Renderer`] refuses
@@ -79,6 +80,25 @@ where
     T: Deserialize<'de>,
 {
     T::deserialize(deserializer).map(Some)
+}
+
+fn embed_by_default() -> bool {
+    true
+}
+
+impl Default for RenderOptions {
+    fn default() -> Self {
+        Self {
+            id: None,
+            config: None,
+            background: None,
+            width: None,
+            now_unix_ms: None,
+            embed_fonts: embed_by_default(),
+            icon_packs: None,
+            work_budget: None,
+        }
+    }
 }
 
 /// Reads render options from JSON; an empty string is the defaults.
@@ -285,13 +305,15 @@ pub fn detect(source: &str) -> Value {
 }
 
 /// This build: the crate version, the Mermaid syntax it follows, whether
-/// the Liberation fonts are compiled in and whether the Noto fallbacks are.
+/// the default Noto fonts are compiled in and whether the Noto fallbacks are
+/// (`fallbackFonts`; `noto` is its former name).
 pub fn version() -> Value {
     json!({
         "zonks": env!("CARGO_PKG_VERSION"),
         "mermaidSyntax": zonks::MERMAID_SYNTAX_VERSION,
         "bundledFonts": zonks::fonts::BUNDLES_FONTS,
-        "noto": zonks::fonts::BUNDLES_NOTO,
+        "fallbackFonts": zonks::fonts::BUNDLES_FALLBACKS,
+        "noto": zonks::fonts::BUNDLES_FALLBACKS,
     })
 }
 
@@ -493,14 +515,15 @@ mod tests {
         assert_eq!(detect("hello"), Value::Null);
         assert_eq!(version()["mermaidSyntax"], zonks::MERMAID_SYNTAX_VERSION);
         // The library's effective feature, however it was enabled.
-        assert_eq!(version()["noto"], zonks::fonts::BUNDLES_NOTO);
+        assert_eq!(version()["fallbackFonts"], zonks::fonts::BUNDLES_FALLBACKS);
+        assert_eq!(version()["noto"], version()["fallbackFonts"]);
     }
 
     #[test]
     fn fonts_are_the_hosts() {
         let bundled: Vec<Vec<u8>> = FontSet::default().bytes().map(<[u8]>::to_vec).collect();
         let (fonts, faces) = font_set(bundled).unwrap();
-        // 12 Liberation faces, or more with the workspace's `noto` gate.
+        // 10 Noto faces, or more when the workspace build enables `fallback-fonts`.
         assert_eq!(faces, FontSet::default().check().unwrap());
         let source = "flowchart LR\n  A --> B";
         let passed = render(source, RenderOptions::default(), &fonts, || NOW).unwrap();
@@ -556,7 +579,7 @@ mod tests {
         let flow = "flowchart LR\n  A[Start] --> B{Choice}\n  B --> C[\"fa:fa-dot dot\"]";
         let gantt = "gantt\n  dateFormat YYYY-MM-DD\n  section S\n  t :a, 2023-11-01, 30d";
         let sequence = "sequenceDiagram\n  Alice->>Bob: Hello\n  Bob-->>Alice: Hi";
-        let mono = json!({ "config": { "fontFamily": "Liberation Mono, Liberation Sans" } });
+        let mono = json!({ "config": { "fontFamily": "Noto Sans Mono, Noto Sans" } });
         let steps = [
             Render(flow, json!({})),
             Register(pack("fa", "M0 0h16v16H0z")),
@@ -570,7 +593,7 @@ mod tests {
             Render("flowchart LR\n  A[unterminated --> B", json!({})),
             Render(flow, json!({ "id": "1bad" })),
             Render(flow, json!({ "config": { "themeVariables": { "THEME_COLOR_LIMIT": 257 } } })),
-            Render(flow, json!({ "embedFonts": true, "config": { "fontFamily": "Liberation Mono" } })),
+            Render(flow, json!({ "embedFonts": true, "config": { "fontFamily": "Noto Sans Mono" } })),
             Register(pack("fa", "M1 1h8v8H1z")),
             Register(pack("other", "M2 2h4v4H2z")),
             Render(flow, json!({})),
@@ -579,8 +602,8 @@ mod tests {
             Render(sequence, json!({})),
             Budget(4096.0),
             Render(flow, mono.clone()),
-            // Liberation Mono alone (and back): the caches empty.
-            Fonts(bundled[8..12].to_vec()),
+            // Noto Sans Mono alone (and back): the caches empty.
+            Fonts(bundled[8..10].to_vec()),
             Render(flow, mono.clone()),
             Render(flow, json!({})),
             Fonts(bundled.clone()),

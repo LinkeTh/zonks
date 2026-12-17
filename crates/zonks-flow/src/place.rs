@@ -463,10 +463,15 @@ fn slide_ports(g: &Layered, root: &IxVec<VertexIx, VertexIx>, x: &mut IxVec<Vert
 fn pair_gap(g: &Layered, a: VertexIx, b: VertexIx, gap: f64) -> f64 {
     let room = |v: VertexIx| g.line_room.get(v).copied().unwrap_or(0.0);
     let lines = room(a) + room(b);
-    // Border ports stand apart by their lines alone.
+    // Border ports stand apart by their lines alone, two of one fan by
+    // their clearances (`Layered::port_fan`).
     let port = |v: VertexIx| g.ports.get(v).copied().unwrap_or(false);
     if port(a) && port(b) {
-        return lines;
+        let fan = |v: VertexIx| g.port_fan.get(v).copied().flatten();
+        return match (fan(a), fan(b)) {
+            (Some((x, p)), Some((y, q))) if x == y => p + q,
+            _ => lines,
+        };
     }
     let gap = layer_gap(g, a, b, gap);
     // A cluster border next to its member keeps no gap (`layer_gap`).

@@ -130,3 +130,24 @@ fn a_nested_groups_portal_stubs_have_separate_turning_tracks() {
     let result = crate::layout(LayoutRequest::new(&graph, &options())).unwrap();
     assert_eq!(result.scene.edges.len(), 3);
 }
+
+#[test]
+fn a_label_exactly_as_long_as_its_reserved_gap_keeps_its_edge_straight() {
+    // The row gap reserves the label's carrier exactly (`tracks::build`); a
+    // leg one rounding error shorter must still hold it, or the label moves
+    // to a shelf and its edge detours (jdi #311: Noto's 79.104 px).
+    for height in (0..400).map(|step| 40.0 + f64::from(step) * 0.137).chain([79.104]) {
+        let mut graph = MeasuredGraph::default();
+        for id in 0..2 {
+            graph.add_node(Node::new(id), NodeMeasurement::new(id, 80.0, 80.0));
+        }
+        let mut e = Edge::new(0, Endpoint::Node(NodeId(0)), Endpoint::Node(NodeId(1)));
+        e.source_side = Some(Side::Bottom);
+        e.target_side = Some(Side::Top);
+        let mut m = EdgeMeasurement::new(0);
+        m.label = Some(Size::new(88.272, height));
+        graph.add_edge(e, m);
+        let scene = crate::layout(LayoutRequest::new(&graph, &options())).unwrap().scene;
+        assert_eq!(scene.edges[0].points.len(), 2, "label height {height}: {:?}", scene.edges[0].points);
+    }
+}

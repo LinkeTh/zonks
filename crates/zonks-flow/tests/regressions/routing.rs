@@ -117,7 +117,7 @@ fn routes_never_double_back_and_the_validator_rejects_spikes() {
             }
         }
         let g = graph(&[(80.0, 40.0); 2], &[(0, 1)]);
-        let options = in_mode(&LayoutOptions::default());
+        let (g, options) = in_mode(mode(), &g, &LayoutOptions::default());
         let mut scene = layout(LayoutRequest::new(&g, &options)).unwrap().scene;
         let route = &mut scene.edges[0];
         let (a, b) = (route.points[0], *route.points.last().unwrap());
@@ -142,8 +142,8 @@ fn nested_long_edges_beside_a_chain_do_not_cross() {
 
 #[test]
 fn feedback_connectors_across_an_open_border_take_channel_tracks() {
-    // (edges, members of open group 0): every edge links adjacent ranks, and
-    // the feedback edge crosses the group's border against the flow.
+    // (edges, members of open group 0, in a lane): every edge links adjacent
+    // ranks, and the feedback edge crosses the group's border against the flow.
     type Case = (&'static [(u32, u32)], &'static [usize]);
     let cases: [Case; 4] = [
         (&[(0, 1), (1, 0)], &[1]),
@@ -160,7 +160,7 @@ fn feedback_connectors_across_an_open_border_take_channel_tracks() {
         for direction in DIRECTIONS {
             // At the default spacing a gap may be narrower than a track
             // needs: the connector then runs direct.
-            let routing = solve_from(&g, direction, false, &spaced()).metrics.routing;
+            let routing = solve_in(Mode::Lane, &g, direction, &spaced()).metrics.routing;
             assert_eq!(routing.channel_rejected, 0, "{direction:?} {edges:?}");
             assert_eq!(routing.channel, edges.len(), "{direction:?} {edges:?}");
         }
@@ -293,12 +293,9 @@ fn straight_connectors_into_a_group_do_not_reserve_tracks() {
         for direction in DIRECTIONS {
             let r = solve_spaced(&g, direction);
             assert_eq!(r.metrics.crossings, 0, "{direction:?}");
-            // Nested and sideways, one connector takes a step (2 bends) since
-            // the compaction and balance no longer line it up; elsewhere all
-            // run straight.
-            let nested = MODE.with(std::cell::Cell::get) != Some(false);
-            let sideways = matches!(direction, Direction::Right | Direction::Left);
-            assert_eq!(r.metrics.bends, if nested && sideways { 2 } else { 0 }, "{direction:?}");
+            // All run straight; nested and sideways, the box lines up with
+            // its border ports' own places (`scope::ordering::ports`).
+            assert_eq!(r.metrics.bends, 0, "{direction:?}");
             let (a, b) = (r.scene.nodes[0].bounds, r.scene.groups[0].bounds);
             let gap = match direction {
                 Direction::Down => b.y - a.bottom(),
@@ -335,7 +332,7 @@ fn connectors_to_an_open_group_box_take_channel_tracks() {
         g.add_edge(Edge::new(id, source, target), m);
     }
     for direction in DIRECTIONS {
-        let r = solve_shared(&g, direction);
+        let r = solve_lane(&g, direction);
         assert_eq!(r.metrics.routing.open_box, 2, "{direction:?}");
         // Two connectors between items, plus at least one on the box, are
         // planned (a channel, or a clear straight/L-shaped route), not searched.
@@ -559,7 +556,7 @@ fn a_connector_into_a_closed_group_meets_its_portal_straight() {
 #[test]
 fn an_edge_to_an_open_group_faces_its_source() {
     // Case subgraph-titles-wider-than-children: Org links to three
-    // groups, each open (a member links to the next group's member).
+    // groups, each open in a lane (a member links to the next group's member).
     // Placement puts each group's endpoint beside the group's members; the
     // endpoint moves along the border to face Org's departure, so two edges
     // from Org run straight (the third detours around the group between,
@@ -587,7 +584,7 @@ fn an_edge_to_an_open_group_faces_its_source() {
     for (id, (source, target)) in (0..).zip(ends) {
         g.add_edge(Edge::new(id, source, target), arrow(id));
     }
-    let r = solve_shared(&g, Direction::Right);
+    let r = solve_lane(&g, Direction::Right);
     let org = r.scene.nodes.iter().find(|n| n.id == NodeId(3)).unwrap();
     let mut straight = 0;
     for e in r.scene.edges.iter().filter(|e| e.id.0 < 3) {

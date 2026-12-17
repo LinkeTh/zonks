@@ -9,39 +9,6 @@
 //! thread-local check.
 use std::cell::RefCell;
 
-#[cfg(any(test, feature = "inspect"))]
-thread_local! {
-    /// [`with_shared_groups`]'s setting on this thread.
-    static SHARED_GROUPS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-/// Runs `f` with shared layers on or off for diagrams using zonks-flow's
-/// layered placement. With shared layers a linked group joins its parent's
-/// layering. The default uses nested groups. Architecture grid placement
-/// always uses nested groups. The previous setting is restored afterwards,
-/// also when `f` panics. Unstable tooling API (also in the crate's tests).
-#[cfg(any(test, feature = "inspect"))]
-pub fn with_shared_groups<T>(shared: bool, f: impl FnOnce() -> T) -> T {
-    struct Restore(bool);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            SHARED_GROUPS.with(|n| n.set(self.0));
-        }
-    }
-    let _restore = Restore(SHARED_GROUPS.with(|n| n.replace(shared)));
-    f()
-}
-
-/// Whether layered renders on this thread use nested groups.
-#[cfg(any(test, feature = "inspect"))]
-pub(crate) fn nested_groups() -> bool {
-    !SHARED_GROUPS.with(std::cell::Cell::get)
-}
-#[cfg(not(any(test, feature = "inspect")))]
-pub(crate) const fn nested_groups() -> bool {
-    true
-}
-
 /// What one [`capture`] recorded, in call order.
 #[derive(Clone, Debug, Default)]
 pub struct Inspection {

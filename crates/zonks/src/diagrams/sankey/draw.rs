@@ -85,38 +85,64 @@ pub(super) fn draw_nodes(d: &mut Draw, nodes: &[Node]) -> Result<()> {
     Ok(())
 }
 
+/// A node's label text: its id, and its value when values are shown (the
+/// newline collapses to a space in SVG text).
+fn label_text(conf: &Conf, n: &Node) -> String {
+    if conf.show_values {
+        format!(
+            "{}\n{}{}{}",
+            n.id,
+            conf.prefix,
+            num(zonks_num::math::round(n.value * 100.0) / 100.0),
+            conf.suffix
+        )
+    } else {
+        n.id.clone()
+    }
+}
+
+/// A node's label position: its `x` (6 px beside the node) and anchor.
+pub(super) fn label_position(conf: &Conf, n: &Node, central: usize) -> (f64, &'static str) {
+    if conf.outlined {
+        if n.layer < central { (n.x0 - 6.0, "end") } else { (n.x1 + 6.0, "start") }
+    } else if n.x0 < conf.width / 2.0 {
+        (n.x1 + 6.0, "start")
+    } else {
+        (n.x0 - 6.0, "end")
+    }
+}
+
+/// The labels' font: 14 px in the theme's family.
+pub(super) fn label_font(cfg: &Value, book: &crate::text::fonts::FontBook) -> Result<crate::text::fonts::Font> {
+    let family = cfg["themeVariables"]["fontFamily"].as_str().context("themeVariables.fontFamily")?;
+    book.font_or_standard(family, 400, false, 14.0)
+}
+
+/// The measured line of a label (`None` when it is empty).
+fn label_edges(book: &crate::text::fonts::FontBook, font: crate::text::fonts::Font, text: &str) -> Result<Option<crate::text::measure::LineEdges>> {
+    let collapsed = crate::text::measure::svg_collapse(&[text.to_owned()])?;
+    let line = collapsed.first().map(|(_, s)| s.as_str()).unwrap_or("");
+    crate::text::measure::svg_line_edges(book, font, line, 0.0)
+}
+
+/// The measured width of each node's label.
+pub(super) fn label_widths(conf: &Conf, nodes: &[Node], cfg: &Value, fonts: &crate::fonts::RenderFonts) -> Result<Vec<f64>> {
+    let book = fonts.book()?;
+    let font = label_font(cfg, book)?;
+    nodes
+        .iter()
+        .map(|n| Ok(label_edges(book, font, &label_text(conf, n))?.map_or(0.0, |e| e.width)))
+        .collect()
+}
+
 /// The node labels (with their values), twice for the outlined style.
 pub(super) fn draw_labels(d: &mut Draw, nodes: &[Node], central: usize, cfg: &Value, fonts: &crate::fonts::RenderFonts) -> Result<()> {
     let conf = d.conf;
-    let label_text = |n: &Node| {
-        if conf.show_values {
-            format!(
-                "{}\n{}{}{}",
-                n.id,
-                conf.prefix,
-                num(zonks_num::math::round(n.value * 100.0) / 100.0),
-                conf.suffix
-            )
-        } else {
-            n.id.clone()
-        }
-    };
-    let position = |n: &Node| -> (f64, &'static str) {
-        if conf.outlined {
-            if n.layer < central { (n.x0 - 6.0, "end") } else { (n.x1 + 6.0, "start") }
-        } else if n.x0 < conf.width / 2.0 {
-            (n.x1 + 6.0, "start")
-        } else {
-            (n.x0 - 6.0, "end")
-        }
-    };
     let labels = d.dom.append(Dom::ROOT, "g");
     d.dom.attr(labels, "class", "node-labels");
     d.dom.attr(labels, "font-size", "14");
-    let tv = &cfg["themeVariables"];
-    let family = tv["fontFamily"].as_str().context("themeVariables.fontFamily")?;
     let book = fonts.book()?;
-    let font = book.font_or_standard(family, 400, false, 14.0)?;
+    let font = label_font(cfg, book)?;
     let classes: &[Option<&str>] = if conf.outlined {
         &[Some("sankey-label-bg"), Some("sankey-label-fg")]
     } else {
@@ -128,17 +154,15 @@ pub(super) fn draw_labels(d: &mut Draw, nodes: &[Node], central: usize, cfg: &Va
             if let Some(c) = class {
                 d.dom.attr(t, "class", *c);
             }
-            let (x, anchor) = position(n);
+            let (x, anchor) = label_position(conf, n, central);
             let y = (n.y1 + n.y0) / 2.0;
             d.dom.attr_num(t, "x", x);
             d.dom.attr_num(t, "y", y);
             d.dom.attr(t, "dy", if conf.show_values { "0em" } else { "0.35em" });
             d.dom.attr(t, "text-anchor", anchor);
-            let text = label_text(n);
+            let text = label_text(conf, n);
             d.dom.text(t, &text);
-            let collapsed = crate::text::measure::svg_collapse(std::slice::from_ref(&text))?;
-            let line = collapsed.first().map(|(_, s)| s.as_str()).unwrap_or("");
-            if let Some(e) = crate::text::measure::svg_line_edges(book, font, line, 0.0)? {
+            if let Some(e) = label_edges(book, font, &text)? {
                 let dy = if conf.show_values { 0.0 } else { 0.35_f64 * 14.0 };
                 d.boxes.leaf(t, e.bounds(x, y + dy, anchor));
             }

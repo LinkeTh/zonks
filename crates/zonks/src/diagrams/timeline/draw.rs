@@ -127,6 +127,22 @@ impl Draw<'_> {
         Ok((t, out))
     }
 
+    /// The widest line of `text` unwrapped (`<br>` still breaks it), in
+    /// the drawing's font and in the root font the heights are measured in.
+    pub(super) fn natural_width(&mut self, text: &str) -> Result<f64> {
+        let drawn = self.font;
+        let mut width = 0.0_f64;
+        for font in [drawn, self.root_font] {
+            self.font = font;
+            let widest = self
+                .wrap(text, f64::INFINITY)
+                .and_then(|lines| lines.iter().try_fold(0.0_f64, |w, line| Ok(w.max(self.text_length(line)?))));
+            self.font = drawn;
+            width = width.max(widest?);
+        }
+        Ok(width)
+    }
+
     /// `getVirtualNodeHeight(elem, node, conf)`: the box of the node's
     /// text, drawn below the SVG and removed again (nothing of it stays).
     pub(super) fn virtual_height(&mut self, node: &Node) -> Result<f64> {

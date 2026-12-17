@@ -1,7 +1,7 @@
 //! Label measurement: `labelHelper`, `createText`, cluster titles, edge
 //! labels and C4 labels.
 use super::style::{
-    label_bold, label_font_family, label_font_size, label_italic, label_nowrap, label_text_align, styles_to_strings, warn_unmeasured_label_styles,
+    label_font_family, label_font_size, label_italic, label_nowrap, label_text_align, label_weight, styles_to_strings, warn_unmeasured_label_styles,
 };
 use super::{C4Sections, LabelBox, Measure, Overrides, Rect};
 use crate::diagrams::graph::data::{LayoutEdge, LayoutNode};
@@ -50,9 +50,13 @@ pub(crate) struct MeasuredTerminals<'a> {
 }
 
 impl Measure<'_> {
-    /// `flowchart.wrappingWidth` (a numeric string reads as its number).
+    /// `flowchart.wrappingWidth` (a numeric string reads as its number), or
+    /// its override.
     fn wrapping_width(&self, default: f64) -> f64 {
-        crate::config::number_at(self.config.pointer("/flowchart/wrappingWidth"), default, Some("flowchart.wrappingWidth"))
+        match self.overrides.wrapping_width {
+            Some(width) => width,
+            None => crate::config::number_at(self.config.pointer("/flowchart/wrappingWidth"), default, Some("flowchart.wrappingWidth")),
+        }
     }
     /// The label font: `themeVariables.fontFamily` (`.label`) at
     /// `themeVariables.fontSize` (inherited from the diagram root).
@@ -133,8 +137,7 @@ impl Measure<'_> {
             return measure.node_styled_text(node, text, markdown, width);
         }
         let base = TextStyle {
-            bold: label_bold(node),
-            heavy: false,
+            weight: label_weight(node),
             italic: label_italic(node),
             ..TextStyle::default()
         };
@@ -201,8 +204,7 @@ impl Measure<'_> {
             None => wrapping,
         };
         let base = TextStyle {
-            bold: label_bold(node),
-            heavy: false,
+            weight: label_weight(node),
             italic: label_italic(node),
             ..TextStyle::default()
         };
@@ -333,7 +335,7 @@ impl Measure<'_> {
             &super::markdown::decode_entities(&edge.label),
             edge.label_type == "markdown",
             true,
-            200.0,
+            self.overrides.edge_wrapping_width.unwrap_or(200.0),
             0.0,
             TextStyle::default(),
             edge.label_font_size,
@@ -390,9 +392,10 @@ impl Measure<'_> {
         const SECTION_GAP: f64 = 3.0;
         let padding = node.padding(0.0);
         let preset_width = node.preset.as_ref().and_then(|p| p.width).filter(|w| *w != 0.0 && !w.is_nan());
-        let wrap_width = match preset_width {
-            Some(w) => (w - 2.0 * padding).max(32.0),
-            None => self.wrapping_width(200.0),
+        let wrap_width = match (c4.wrap_width, preset_width) {
+            (Some(w), _) => w,
+            (None, Some(w)) => (w - 2.0 * padding).max(32.0),
+            (None, None) => self.wrapping_width(200.0),
         };
         let width = if c4.wrap { wrap_width } else { f64::INFINITY };
         let mut sections: Vec<(&str, &'static str, f64, u16)> = vec![

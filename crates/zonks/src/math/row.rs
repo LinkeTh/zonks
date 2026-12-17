@@ -81,7 +81,7 @@ pub(crate) fn label(
     ensure!(supported(text), "HTML markup or a lone `$$` beside math in labels is not implemented");
     let (ascent, descent) = ascent_descent(book, font)?;
     let style = TextStyle {
-        bold: base.bold,
+        weight: base.weight,
         italic: base.italic,
         mono: base.mono,
         ..TextStyle::default()
@@ -89,6 +89,7 @@ pub(crate) fn label(
     let mut line = HtmlLine {
         runs: vec![],
         paints: vec![],
+        preserved: None,
     };
     let mut push = |run: String, object: Option<ObjectSize>, paint: Paint| {
         if !run.is_empty() {

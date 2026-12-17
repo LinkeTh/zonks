@@ -74,7 +74,9 @@ impl Leg {
             (dy.abs(), size.height, if dy > 0.0 { Direction::Down } else { Direction::Up })
         };
         let margin = span / 2.0 + clear;
-        if length < 2.0 * margin {
+        // `tracks::build` reserves a straight leg exactly this long; the
+        // track sums may round it a hair short.
+        if length < 2.0 * margin - EPSILON {
             return None;
         }
         let f = (margin + (length - 2.0 * margin) * fraction) / length;
@@ -101,6 +103,46 @@ fn legs((a, s): (Point, Side), (b, t): (Point, Side)) -> [Leg; 3] {
     [Leg { a, b: c }, Leg { a: c, b: d }, Leg { a: d, b }]
 }
 
+/// Visible ends per side of each child (or of the scope's own border:
+/// `None`).
+fn side_ends(grid: &Grid<'_>, id: ScopeId) -> BTreeMap<(Option<Endpoint>, Side), usize> {
+    let mut ends = BTreeMap::new();
+    for s in &grid.h[id].segments {
+        if !grid.req.graph.semantic_edge(s.edge).expect("validated edge").visible {
+            continue;
+        }
+        for source in [true, false] {
+            let key = (grid.h.project(id, s.terminal(source)), stub(grid, s, source).0);
+            *ends.entry(key).or_default() += 1;
+        }
+    }
+    ends
+}
+
+/// Whether `place` keeps `STUB_ROOM` between this end's stub tip and the
+/// label carrier: the end shares its side with another, or a repair round
+/// asks for the room everywhere.
+fn crowded(grid: &Grid<'_>, id: ScopeId, ends: &BTreeMap<(Option<Endpoint>, Side), usize>, seg: &ScopeSegment, source: bool) -> bool {
+    let key = (grid.h.project(id, seg.terminal(source)), stub(grid, seg, source).0);
+    grid.repairs.carrier_room || ends.get(&key).is_some_and(|&n| n > 1)
+}
+
+/// The room `place` keeps off the crowded ends of each labelled segment of
+/// scope `id`, in segment order. `tracks::build` reserves it on top of the
+/// label's gap: without it, two labelled connectors that share their sides
+/// find no straight carrier and fall back to a shelf row (jdi #355).
+pub(super) fn carrier_rooms(grid: &Grid<'_>, id: ScopeId) -> Vec<f64> {
+    let Some(segments) = grid.labelled.get(&id) else {
+        return Vec::new();
+    };
+    let ends = side_ends(grid, id);
+    let room = STUB_ROOM * grid.req.options.edge_clearance;
+    segments
+        .iter()
+        .map(|seg| [true, false].into_iter().filter(|&source| crowded(grid, id, &ends, seg, source)).count() as f64 * room)
+        .collect()
+}
+
 pub(super) fn place(
     grid: &Grid<'_>,
     tracks: &tracks::Tracks,
@@ -118,8 +160,7 @@ pub(super) fn place(
     // group titles and outside partners). Keep all such stub strips clear.
     let mut stubs = BTreeMap::new();
     let mut border = Insets::default();
-    // Visible ends per side (a child's, or the scope's own border: `None`).
-    let mut ends = BTreeMap::<(Option<Endpoint>, Side), usize>::new();
+    let ends = side_ends(grid, id);
     for s in &grid.h[id].segments {
         let edge = grid.req.graph.semantic_edge(s.edge).expect("validated edge");
         if !edge.visible {
@@ -128,7 +169,6 @@ pub(super) fn place(
         for source in [true, false] {
             let terminal = s.terminal(source);
             let (side, reach) = stub(grid, s, source);
-            *ends.entry((grid.h.project(id, terminal), side)).or_default() += 1;
             let strip = if let Some(e) = grid.h.project(id, terminal) {
                 stubs.entry(e).or_insert(Insets::uniform(clear))
             } else {
@@ -177,10 +217,7 @@ pub(super) fn place(
         // level with a stub tip leaves its route no room to turn in. An end
         // alone on its side docks where predicted (in a repair round, every end
         // keeps the room).
-        let crowded = |source: bool| {
-            let side = (grid.h.project(id, seg.terminal(source)), stub(grid, seg, source).0);
-            grid.repairs.carrier_room || ends.get(&side).is_some_and(|&n| n > 1)
-        };
+        let crowded = |source: bool| crowded(grid, id, &ends, seg, source);
         let room = STUB_ROOM * clear;
         let toward = |p: Point, q: Point| {
             let d = p.distance(q);

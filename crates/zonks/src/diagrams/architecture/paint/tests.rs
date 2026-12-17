@@ -310,13 +310,25 @@ fn edge_labels_turn_as_draw_edges_turns_them() {
 
 #[test]
 fn a_turned_label_wider_than_its_column_keeps_its_edge_straight() {
-    let label = "a fairly long label that should wrap somewhere";
-    let source = format!("architecture-beta\n  service a\n  service b\n  service c\n  a:R -[{label}]- L:b\n  a:B -[{label}]- T:c\n");
-    let svg = crate::render(&source, "arch").unwrap();
-    let xml = roxmltree::Document::parse(&svg).unwrap();
-    let path = xml.descendants().find(|e| e.attribute("id") == Some("arch-L_a_c_0")).unwrap();
-    // Six lines turned are wider than the column: the frame makes room beside it.
-    assert_eq!(path.attribute("d").unwrap().matches('L').count(), 1, "{svg}");
+    // In Noto Sans the turned labels have seven, six, five and five lines.
+    // The first three are 79.104 px long, a length whose reserved row gap
+    // summed a rounding error short of the label's carrier: the label moved
+    // below c and the edge detoured around it (jdi #311).
+    for label in [
+        "a fairly long label that should wrap somewhere",
+        "a long label that should wrap somewhere",
+        "label that should wrap somewhere",
+        "a fairly long label that should wrap",
+    ] {
+        let source = format!("architecture-beta\n  service a\n  service b\n  service c\n  a:R -[{label}]- L:b\n  a:B -[{label}]- T:c\n");
+        let svg = crate::engine::EngineSession::new(crate::fonts::default())
+            .render_svg(&source, "arch")
+            .unwrap();
+        let xml = roxmltree::Document::parse(&svg).unwrap();
+        let path = xml.descendants().find(|e| e.attribute("id") == Some("arch-L_a_c_0")).unwrap();
+        // The turned label is wider than the column: the frame makes room beside it.
+        assert_eq!(path.attribute("d").unwrap().matches('L').count(), 1, "{label}: {svg}");
+    }
 }
 
 #[test]
@@ -402,4 +414,26 @@ fn wide_icon_text_words_are_clipped() {
     assert!(svg.contains("<tspan x=\"0\" y=\"36\">Supercalifragilistic</tspan>"), "{svg}");
     let svg = crate::render("architecture-beta\nservice a \"Short\"[A]\n", "arch").unwrap();
     assert!(!svg.contains("clipPath"), "{svg}");
+}
+
+/// Service captions wrap at zonks' 200 px unless `iconSize` is set, then
+/// at Mermaid's `iconSize × 1.5` (jdi #317); group titles wrap at 300 px.
+#[test]
+fn captions_wrap_at_the_zonks_width_unless_icon_size_is_set() {
+    let rows = |config: serde_json::Value, source: &str, class_of: &str| {
+        let mut s = crate::EngineSession::new(crate::fonts::default());
+        s.initialize(Some(&config));
+        let svg = s.render_svg(source, "arch").unwrap();
+        let xml = roxmltree::Document::parse(&svg).unwrap();
+        let g = xml.descendants().find(|e| e.attribute("class") == Some(class_of)).unwrap();
+        g.descendants().filter(|e| e.attribute("class") == Some("text-outer-tspan row")).count()
+    };
+    let caption = "architecture-beta\nservice a(server)[Thumbnail worker]\n";
+    let services = "architecture-services";
+    assert_eq!(rows(serde_json::json!({}), caption, services), 1);
+    assert_eq!(rows(serde_json::json!({"architecture": {"iconSize": 80}}), caption, services), 2);
+    let long = "architecture-beta\nservice a(server)[A caption longer than two hundred pixels]\n";
+    assert_eq!(rows(serde_json::json!({}), long, services), 2);
+    let group = "architecture-beta\ngroup g(cloud)[Platform engineering organisation]\nservice a(server)[A] in g\n";
+    assert_eq!(rows(serde_json::json!({}), group, "architecture-groups"), 1);
 }

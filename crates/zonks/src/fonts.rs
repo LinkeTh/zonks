@@ -1,14 +1,16 @@
 //! The fonts a render measures and draws with. Nothing is discovered from
 //! the host: a [`FontSet`] is the entire font universe of a session.
 //!
-//! [`default()`] is the bundled set (Liberation Sans, Serif and Mono in
-//! regular, bold, italic and bold italic; with the `noto` feature also the
-//! Noto coverage fallbacks after them), read in place from the binary and
-//! shared. Without the `bundled-fonts` feature it is empty: text then fails
-//! until the caller supplies fonts ([`FontSet::new`]).
+//! [`default()`] is the bundled set (Noto Sans and Noto Serif in regular,
+//! bold, italic and bold italic, Noto Sans Mono in regular and bold; with
+//! the default `fallback-fonts` feature also the Noto coverage fallbacks
+//! after them), read in
+//! place from the binary and shared. Without the `bundled-fonts` feature it
+//! is empty: text then fails until the caller supplies fonts
+//! ([`FontSet::new`]).
 //! [`FontSet::database`] gives the same faces as a [`fontdb::Database`] that
-//! resolves family names as zonks does (the generic families and
-//! metric-compatible names resolve to Liberation).
+//! resolves family names as zonks does (the generic families and the
+//! common font names resolve to the Noto families).
 use crate::text::fonts::{FaceSet, FontBook, FontFile};
 use std::sync::{Arc, LazyLock, OnceLock};
 
@@ -39,6 +41,16 @@ impl std::fmt::Debug for FontSet {
 impl FontSet {
     /// A set of exactly these font files; explicit fonts replace the
     /// bundled ones entirely.
+    ///
+    /// A character a label's families lack is drawn with another face of
+    /// the set that covers it: first the faces outside the standard
+    /// families (the families the generic `sans-serif`, `serif` and
+    /// `monospace` resolve to: Noto Sans, Noto Serif, Noto Sans Mono), then
+    /// those of the standard families; among equals the requested style,
+    /// then the nearest weight, then the order given here. So the Noto
+    /// fallbacks ([`FALLBACK_FILES`]) passed after the default faces draw as
+    /// the bundled `fallback-fonts` set does, and in a set without the standard
+    /// families the order given decides.
     pub fn new(fonts: Vec<Vec<u8>>) -> Self {
         Self::of(fonts.into_iter().map(|bytes| FontFile::Owned(Arc::new(bytes))).collect())
     }
@@ -67,11 +79,11 @@ impl FontSet {
     }
 
     /// The faces as a `fontdb` database with zonks's family
-    /// resolution: each metric-compatible alias (`Arial`, `Helvetica`,
-    /// `Courier`, `Courier New`, `Times`, `Times New Roman`, in their usual
-    /// and lower-case spellings) is an extra entry of the faces it stands
-    /// for, and the generic `sans-serif`, `serif` and `monospace` families
-    /// resolve to Liberation Sans, Serif and Mono. Weight
+    /// resolution: each alias (`Arial`, `Helvetica`, `Courier`,
+    /// `Courier New`, `Times`, `Times New Roman`, in their usual and
+    /// lower-case spellings) is an extra entry of the faces it stands for,
+    /// and the generic `sans-serif`, `serif` and `monospace` families
+    /// resolve to Noto Sans, Noto Serif and Noto Sans Mono. Weight
     /// and style matching, synthetic styles and per-glyph fallback remain
     /// the renderer's; a family the set cannot satisfy resolves to nothing,
     /// as it fails in zonks.
@@ -107,19 +119,6 @@ impl FontSet {
         let book = self.book().ok()?;
         let resolved = book.font(families, weight, italic, 16.0).ok()?;
         Some(resolved.face)
-    }
-
-    /// Each character of `text` in the CSS `families` list at `weight` and
-    /// style, with the face of [`Self::database`] the text layout draws it
-    /// with (`text::measure::font_runs`, the measurement's own resolution).
-    pub(crate) fn drawn_faces(&self, families: &str, weight: u16, italic: bool, text: &str) -> anyhow::Result<Vec<(char, fontdb::ID)>> {
-        let book = self.book()?;
-        let font = book.font(families, weight, italic, 16.0)?;
-        let mut out = vec![];
-        for run in crate::text::measure::font_runs(&book, font, text)?.iter() {
-            out.extend(text[run.range.clone()].chars().map(|c| (c, run.face)));
-        }
-        Ok(out)
     }
 
     /// The parsed set the text layout uses (built on first use).
@@ -158,6 +157,20 @@ impl<'a> RenderFonts<'a> {
     pub(crate) fn book(&self) -> anyhow::Result<&FontBook<'a>> {
         self.book.as_ref().map_err(|e| anyhow::anyhow!("{e}"))
     }
+
+    /// Each character of `text` in the CSS `families` list at `weight` and
+    /// style, with the face of [`FontSet::database`] the text layout draws
+    /// it with (`text::measure::font_runs`, the measurement's own
+    /// resolution, so runs the layout shaped in the session are reused).
+    pub(crate) fn drawn_faces(&self, families: &str, weight: u16, italic: bool, text: &str) -> anyhow::Result<Vec<(char, fontdb::ID)>> {
+        let book = self.book()?;
+        let font = book.font(families, weight, italic, 16.0)?;
+        let mut out = vec![];
+        for run in crate::text::measure::font_runs(book, font, text)?.iter() {
+            out.extend(text[run.range.clone()].chars().map(|c| (c, run.face)));
+        }
+        Ok(out)
+    }
 }
 
 impl std::ops::Deref for RenderFonts<'_> {
@@ -179,19 +192,21 @@ impl Default for FontSet {
     }
 }
 
-/// The Noto coverage fallbacks of the `noto` feature, after Liberation:
-/// math symbols, wider Latin/Greek/Cyrillic, monochrome emoji, symbols and
-/// a CJK subset (`assets/fonts/noto/README.md`).
-#[cfg(feature = "noto")]
+/// The Noto coverage fallbacks of the `fallback-fonts` feature, after the default
+/// faces: math symbols, Devanagari, monochrome emoji, symbols, Hebrew,
+/// Coptic and a CJK subset (`assets/fonts/noto/README.md`).
+#[cfg(feature = "fallback-fonts")]
 const NOTO: &[&[u8]] = &[
     include_bytes!("../assets/fonts/noto/NotoSansMath-Regular.ttf"),
-    include_bytes!("../assets/fonts/noto/NotoSans-Regular.ttf"),
+    include_bytes!("../assets/fonts/noto/NotoSansDevanagari-Regular.ttf"),
     include_bytes!("../assets/fonts/noto/NotoEmoji-Regular.ttf"),
     include_bytes!("../assets/fonts/noto/NotoSansSymbols-Regular.ttf"),
     include_bytes!("../assets/fonts/noto/NotoSansSymbols2-Regular.ttf"),
+    include_bytes!("../assets/fonts/noto/NotoSansHebrew-Regular.ttf"),
+    include_bytes!("../assets/fonts/noto/NotoSansCoptic-Regular.ttf"),
     include_bytes!("../assets/fonts/noto/NotoSansCJKsc-Regular-subset.otf"),
 ];
-#[cfg(all(feature = "bundled-fonts", not(feature = "noto")))]
+#[cfg(all(feature = "bundled-fonts", not(feature = "fallback-fonts")))]
 const NOTO: &[&[u8]] = &[];
 
 /// The most font files a set may hold.
@@ -212,23 +227,34 @@ pub fn check_sizes(lengths: impl IntoIterator<Item = usize>) -> anyhow::Result<(
     Ok(())
 }
 
-/// Whether [`default()`] bundles the Noto coverage fallbacks (the `noto`
-/// feature).
-pub const BUNDLES_NOTO: bool = cfg!(feature = "noto");
+/// Whether [`default()`] bundles the Noto coverage fallbacks (the default
+/// `fallback-fonts` feature).
+pub const BUNDLES_FALLBACKS: bool = cfg!(feature = "fallback-fonts");
 
-/// The Noto fallback files in the order the `noto` feature appends them to
-/// the Liberation set, relative to the crate's `assets/fonts/noto` (with
-/// their `OFL-*.txt` licenses there), for hosts that pass them in as files.
-pub const NOTO_FILES: [&str; 6] = [
+/// The former name of [`BUNDLES_FALLBACKS`].
+#[deprecated(since = "0.3.0", note = "renamed to `BUNDLES_FALLBACKS`")]
+pub const BUNDLES_NOTO: bool = BUNDLES_FALLBACKS;
+
+/// The former name of [`FALLBACK_FILES`].
+#[deprecated(since = "0.3.0", note = "renamed to `FALLBACK_FILES`")]
+pub const NOTO_FILES: [&str; 8] = FALLBACK_FILES;
+
+/// The Noto fallback files in the order the `fallback-fonts` feature
+/// appends them to the default set, relative to the crate's
+/// `assets/fonts/noto` (with their `OFL-*.txt` licenses there), for hosts
+/// that pass them in as files.
+pub const FALLBACK_FILES: [&str; 8] = [
     "NotoSansMath-Regular.ttf",
-    "NotoSans-Regular.ttf",
+    "NotoSansDevanagari-Regular.ttf",
     "NotoEmoji-Regular.ttf",
     "NotoSansSymbols-Regular.ttf",
     "NotoSansSymbols2-Regular.ttf",
+    "NotoSansHebrew-Regular.ttf",
+    "NotoSansCoptic-Regular.ttf",
     "NotoSansCJKsc-Regular-subset.otf",
 ];
 
-/// Whether [`default()`] is the bundled Liberation set (the `bundled-fonts`
+/// Whether [`default()`] is the bundled Noto set (the `bundled-fonts`
 /// feature) rather than empty.
 pub const BUNDLES_FONTS: bool = cfg!(feature = "bundled-fonts");
 
@@ -239,18 +265,16 @@ static DEFAULT: LazyLock<FontSet> = LazyLock::new(|| FontSet::of(vec![]));
 static DEFAULT: LazyLock<FontSet> = LazyLock::new(|| {
     FontSet::of(
         [
-            &include_bytes!("../assets/fonts/LiberationSans-Regular.ttf")[..],
-            include_bytes!("../assets/fonts/default/LiberationSans-Bold.ttf"),
-            include_bytes!("../assets/fonts/default/LiberationSans-Italic.ttf"),
-            include_bytes!("../assets/fonts/default/LiberationSans-BoldItalic.ttf"),
-            include_bytes!("../assets/fonts/sequence/LiberationSerif-Regular.ttf"),
-            include_bytes!("../assets/fonts/default/LiberationSerif-Bold.ttf"),
-            include_bytes!("../assets/fonts/default/LiberationSerif-Italic.ttf"),
-            include_bytes!("../assets/fonts/default/LiberationSerif-BoldItalic.ttf"),
-            include_bytes!("../assets/fonts/default/LiberationMono-Regular.ttf"),
-            include_bytes!("../assets/fonts/default/LiberationMono-Bold.ttf"),
-            include_bytes!("../assets/fonts/default/LiberationMono-Italic.ttf"),
-            include_bytes!("../assets/fonts/default/LiberationMono-BoldItalic.ttf"),
+            &include_bytes!("../assets/fonts/core/NotoSans-Regular.ttf")[..],
+            include_bytes!("../assets/fonts/core/NotoSans-Bold.ttf"),
+            include_bytes!("../assets/fonts/core/NotoSans-Italic.ttf"),
+            include_bytes!("../assets/fonts/core/NotoSans-BoldItalic.ttf"),
+            include_bytes!("../assets/fonts/core/NotoSerif-Regular.ttf"),
+            include_bytes!("../assets/fonts/core/NotoSerif-Bold.ttf"),
+            include_bytes!("../assets/fonts/core/NotoSerif-Italic.ttf"),
+            include_bytes!("../assets/fonts/core/NotoSerif-BoldItalic.ttf"),
+            include_bytes!("../assets/fonts/core/NotoSansMono-Regular.ttf"),
+            include_bytes!("../assets/fonts/core/NotoSansMono-Bold.ttf"),
         ]
         .iter()
         .chain(NOTO)
@@ -272,9 +296,11 @@ fn add_aliases(database: &mut fontdb::Database) {
         if alias.ends_with("serif") || *alias == "monospace" {
             continue;
         }
+        // The faces of the alias's family (as `FaceSet::family_face`
+        // resolves it).
         let faces: Vec<fontdb::FaceInfo> = database
             .faces()
-            .filter(|f| f.families.iter().any(|(name, _)| name == family))
+            .filter(|f| f.families.iter().any(|(name, _)| name.eq_ignore_ascii_case(family)))
             .cloned()
             .collect();
         for spelling in spellings(alias) {

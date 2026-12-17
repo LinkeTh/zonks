@@ -36,7 +36,7 @@ use anyhow::Result;
 fn words(lines: &[Vec<SvgWord>]) -> Vec<Vec<(String, bool, bool)>> {
     lines
         .iter()
-        .map(|l| l.iter().map(|w| (w.content.clone(), w.style.bold, w.style.italic)).collect())
+        .map(|l| l.iter().map(|w| (w.content.clone(), w.style.weight == 700, w.style.italic)).collect())
         .collect()
 }
 
@@ -47,7 +47,7 @@ fn plain_paragraph_preserves_the_measured_dom_run() {
         for style in [
             TextStyle::default(),
             TextStyle {
-                bold: true,
+                weight: 700,
                 mono: true,
                 italic: true,
                 ..TextStyle::default()
@@ -243,7 +243,8 @@ fn rejects_inputs_outside_the_measured_subset() {
     let (_, lines) = test_lines("<p>a   b</p>", &config).unwrap();
     assert_eq!(lines[0].text(), "a b");
     // `font-weight: bolder` steps 400 -> 700 -> 900, also from a bold
-    // label base.
+    // label base, and from any other base weight by CSS's relative
+    // weights.
     let weights = |base: TextStyle| {
         let (_, blocks) = html_lines(
             "<p>a<b>b<strong>c</strong></b></p>",
@@ -259,16 +260,19 @@ fn rejects_inputs_outside_the_measured_subset() {
             .iter()
             .flat_map(|b| &b.lines)
             .flat_map(|l| &l.runs)
-            .map(|(_, s)| s.weight())
+            .map(|(_, s)| s.weight)
             .collect::<Vec<_>>()
     };
     assert_eq!(weights(TextStyle::default()), [400, 700, 900]);
-    let bold = TextStyle {
-        bold: true,
+    let base = |weight| TextStyle {
+        weight,
         ..TextStyle::default()
     };
     // Runs of one style merge.
-    assert_eq!(weights(bold), [700, 900]);
+    assert_eq!(weights(base(700)), [700, 900]);
+    assert_eq!(weights(base(100)), [100, 400, 700]);
+    assert_eq!(weights(base(600)), [600, 900]);
+    assert_eq!(weights(base(950)), [950]);
     // Expectations from marked 16.3.0 with Mermaid's markdownToHTML.
     // Backslash escapes of inert punctuation are literal; placeholders
     // never collide with the text, lists keep their raw text, and
@@ -316,4 +320,31 @@ fn rejects_inputs_outside_the_measured_subset() {
         "<p>One&nbsp;two&nbsp;<strong>three</strong>&nbsp;four&nbsp;<em>five</em>&nbsp;six</p>"
     );
     assert_eq!(markdown_to_html("plain text", true).unwrap(), "<p>plain text</p>");
+}
+
+#[test]
+fn html_lines_keep_white_space_for_break_spaces() {
+    let config = serde_json::json!({"securityLevel": "strict"});
+    let preserved = |html: &str| -> Vec<Option<String>> {
+        test_blocks(html, &config)
+            .unwrap()
+            .iter()
+            .flat_map(|b| &b.lines)
+            .filter(|l| !l.runs.is_empty() || l.preserved.is_some())
+            .map(|l| l.preserved.as_ref().map(|runs| runs.iter().map(|r| r.0.as_str()).collect()))
+            .collect()
+    };
+    // Collapsed white space needs no second copy.
+    assert_eq!(preserved("<p>aaa bbb</p>"), [None]);
+    assert_eq!(preserved("<p>  aaa \t bbb  </p>"), [Some("  aaa \t bbb  ".to_owned())]);
+    // Across runs, with a CR LF as one segment break and form feeds gone.
+    assert_eq!(preserved("<p><b>aaa</b>  bbb\r\nccc\u{c}d</p>"), [Some("aaa  bbb\ncccd".to_owned())]);
+    // A paragraph of a space keeps it; white space beside a paragraph has
+    // no line box in Chromium.
+    assert_eq!(preserved("<p>a</p> <p> </p>"), [None, Some(" ".to_owned())]);
+    // Outside paragraphs it stays.
+    assert_eq!(preserved("aaa<br> "), [None, Some(" ".to_owned())]);
+    let blocks = test_blocks("<p>a  b</p>", &config).unwrap();
+    let line = blocks.iter().flat_map(|b| &b.lines).find(|l| !l.runs.is_empty()).unwrap();
+    assert_eq!(line.runs[0].0, "a b");
 }

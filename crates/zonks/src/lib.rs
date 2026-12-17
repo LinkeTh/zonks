@@ -34,6 +34,11 @@
 //!
 //! Native themes are `zonks`, `yeti`, `nord`, `dracula`, `tokyo-night`,`hornet` and
 //! `catppuccin`, each with a `-dark` variant; Mermaid's own themes work too.
+//! `containerColors: true` colours each container (subgraph, composite
+//! state, lane, use-case boundary, composite block) from the native theme's
+//! palette, in rotation as Mermaid's `redux-color` does
+//! (`themeVariables.containerBorderColors` and `containerFillColors` override
+//! the colours).
 //!
 //! # Many renders: keep a session
 //!
@@ -77,9 +82,10 @@
 //! # Fonts
 //!
 //! Text is measured and laid out with the fonts in [`Options::fonts`]. The
-//! default feature `bundled-fonts` compiles in Liberation Sans, Serif and
-//! Mono; the `noto` feature adds Noto fallbacks (math, emoji, symbols, wider
-//! Latin/Greek/Cyrillic and a CJK subset). Your own font files replace the
+//! default feature `bundled-fonts` compiles in Noto Sans, Noto Serif and
+//! Noto Sans Mono (Latin, Greek and Cyrillic); the default `fallback-fonts`
+//! feature adds Noto fallbacks (math, emoji, symbols, Devanagari, Hebrew,
+//! Coptic and a CJK subset). Your own font files replace the
 //! set entirely (`Vec<Vec<u8>>` converts into a [`fonts::FontSet`]); nothing
 //! is read from the host. Characters no font covers fail explicitly.
 pub(crate) mod cache;
@@ -190,9 +196,10 @@ pub struct Options {
     /// one: a gantt chart's width without `gantt.useWidth` (default 1200)
     /// and the width C4 diagrams wrap their shapes at (default 1440).
     pub width: Option<f64>,
-    /// Embeds the faces the text uses (whole font files as `@font-face`
-    /// rules with `data:` URLs), so viewers without them draw the text as
-    /// it was laid out. Off by default: each face adds its file size.
+    /// Embeds the faces the text uses, each subset to the characters it
+    /// draws, as `@font-face` rules with `data:` URLs, so viewers without
+    /// them draw the text as it was laid out. On by default; off, the SVG
+    /// names the families and each viewer draws with its own fonts.
     pub embed_fonts: bool,
     /// Static icon packs (Iconify data) the diagrams may draw from, each
     /// registered under its name ([`engine::EngineSession::register_icon_pack`]);
@@ -212,7 +219,7 @@ impl Default for Options {
             background: None,
             now_unix_ms: None,
             width: None,
-            embed_fonts: false,
+            embed_fonts: true,
             icon_packs: vec![],
             work_budget: engine::WorkBudget::Default,
         }

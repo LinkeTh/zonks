@@ -140,7 +140,9 @@ fn greedy_layout(areas: &[Area]) -> Result<Circles> {
             .map(|o| o.1.clone())
             .unwrap_or_default()
             .into_iter()
-            .filter(|o| positioned.contains(&o.0))
+            // `element.set in positioned`: inherited names count as
+            // positioned before they are.
+            .filter(|o| positioned.contains(&o.0) || crate::diagrams::venn::inherited(&o.0))
             .collect();
         let set = circles.lookup(index)?;
         overlap.sort_by(|a, b| by_fx(b.1, a.1));

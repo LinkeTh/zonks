@@ -123,7 +123,9 @@ pub(crate) fn text_centres(circles: &Circles, areas: &[Area]) -> Result<Vec<(Str
         let mut interior = vec![];
         let mut exterior = vec![];
         for (id, c) in &ordered {
-            if area.sets.contains(id) {
+            // `setid in areaids`: a circle named like an `Object.prototype`
+            // member is inside every area.
+            if area.sets.contains(id) || crate::diagrams::venn::inherited(id) {
                 interior.push(*c);
             } else if !exclude.contains(id) {
                 exterior.push(*c);

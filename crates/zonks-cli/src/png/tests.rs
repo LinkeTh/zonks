@@ -169,3 +169,41 @@ fn rules_with_selectors_resvg_lacks_still_style_the_raster() {
     let p = pixmap.pixel(1, 1).unwrap();
     assert_eq!((p.red(), p.green(), p.blue()), (0, 255, 0));
 }
+
+#[test]
+fn rem_lengths_become_px_against_the_page_root() {
+    assert_eq!(rem_as_px("5rem").as_deref(), Some("80px"));
+    assert_eq!(rem_as_px(" -.5REM ").as_deref(), Some(" -8px "));
+    assert_eq!(rem_as_px("1e1rem 2px,0.25rem").as_deref(), Some("160px 2px,4px"));
+    assert_eq!(
+        rem_as_px(r#"bold 2rem "3rem Sans", serif"#).as_deref(),
+        Some(r#"bold 32px "3rem Sans", serif"#)
+    );
+    // Other units, words and numbers inside words stay.
+    for value in ["2em", "4ex", "16px", "1.5", "a2rem", "2remx", "#2rem", "x-2rem", ""] {
+        assert_eq!(rem_as_px(value), None, "{value}");
+    }
+}
+
+#[test]
+fn rem_lengths_of_attributes_and_declarations_become_px() {
+    let strip = |svg: &str| for_usvg(svg, &Document::parse(svg).unwrap()).unwrap();
+    let svg = r#"<svg><text font-size="5rem" id="2rem" style="stroke-width:.5rem; font-family: 2rem">2rem</text></svg>"#;
+    assert_eq!(
+        strip(svg),
+        r#"<svg><text font-size="80px" id="2rem" style="stroke-width:8px; font-family: 2rem">2rem</text></svg>"#
+    );
+}
+
+#[test]
+fn a_rem_title_rasterizes_as_its_px_size() {
+    // jdi #327: usvg drew `font-size="5rem"` at the inherited 16px.
+    let journey = |size: &str| {
+        let source = format!("---\nconfig:\n  journey:\n    titleFontSize: '{size}'\n---\njourney\n  title Big\n  section S\n    T: 5: A\n");
+        let svg = zonks::Options::default().render(&source).unwrap();
+        assert!(svg.contains(&format!("font-size=\"{size}\"")), "{svg}");
+        rasterize(&svg, &zonks::fonts::default(), 1.0).unwrap()
+    };
+    assert!(journey("5rem") == journey("80px"));
+    assert!(journey("5rem") != journey("16px"));
+}

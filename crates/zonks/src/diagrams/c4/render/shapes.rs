@@ -2,7 +2,7 @@
 //! and their wrapped texts.
 
 use super::boundaries::insert;
-use super::{Bounds, Font, Geom, Renderer, Text, css_weight, js_string};
+use super::{Bounds, Font, Geom, Renderer, Text, TextKey, css_weight, js_string};
 use crate::diagrams::c4::db::{Bag, OBJECT, Val};
 use crate::diagrams::graph::data::{C4Node, LayoutNode, Preset};
 use crate::diagrams::graph::measure::MeasuredNode;
@@ -109,10 +109,14 @@ impl<'a> Renderer<'a> {
         }
         let shape = node_shape(bag)?;
         // `elementCssStyles`.
-        let c4 = &self.conf.c4;
+        let c4 = self.conf.c4;
         let config_color = |suffix: &str| {
             if is_element_type(&kind) {
-                c4[format!("{kind}_{suffix}")].as_str().filter(|s| !s.is_empty()).map(str::to_owned)
+                self.conf
+                    .c4(&format!("{kind}_{suffix}"))
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
             } else {
                 None
             }
@@ -207,6 +211,7 @@ impl<'a> Renderer<'a> {
                 font_size: size,
                 font_weight: weight,
                 wrap: self.cfg.pointer("/c4/wrap").and_then(Value::as_bool).unwrap_or(true),
+                wrap_width: self.conf.wrap_width,
             })),
             ..LayoutNode::default()
         })
@@ -245,11 +250,10 @@ impl<'a> Renderer<'a> {
             let (cx, cy) = (g.x + g.width / 2.0, g.y + g.height / 2.0);
             let group = self.dom.append(Dom::ROOT, "g");
             self.dom.attr(group, "transform", format!("translate({}, {})", num(cx), num(cy)));
-            // Painted apart and inserted as markup: the shape's attributes
+            // Inserted as markup in Mermaid: the shape's attribute values
             // are not trimmed by C4's serialization (`trim` under DOMPurify).
-            let mut shape = Dom::new("g");
             let element = crate::diagrams::graph::paint::paint_node(
-                &mut shape,
+                &mut self.dom,
                 self.cfg,
                 &self.id,
                 &node,
@@ -264,7 +268,8 @@ impl<'a> Renderer<'a> {
                 },
                 true,
             )?;
-            self.dom.append_raw(group, shape.markup(element));
+            self.dom.adopt(group, element);
+            self.dom.keep_values(element);
             self.shape_outline[i] = Some((m.outline.clone(), m.width, m.height));
         }
         // `bumpLastMargin`.
@@ -281,19 +286,18 @@ impl<'a> Renderer<'a> {
     /// measured once per render for the same arguments (boundaries repeat
     /// their `[type]` and often their labels).
     pub(super) fn text(&self, text: &str, font: &Font, wrap: bool, limit: f64) -> Result<Text> {
-        let key = (
-            text.to_owned(),
-            font.family.clone(),
-            font.size.to_bits(),
-            font.weight_number(),
-            wrap,
-            limit.to_bits(),
-        );
-        if let Some(found) = self.text_memo.borrow().get(&key) {
-            return Ok(found.clone());
+        let (size, weight, limit_bits) = (font.size.to_bits(), font.weight_number(), limit.to_bits());
+        let same = |(f, s, w, r, l): &TextKey| *f == font.family && *s == size && *w == weight && *r == wrap && *l == limit_bits;
+        if let Some(found) = self.text_memo.borrow().get(text).and_then(|m| m.iter().find(|(k, _)| same(k))) {
+            return Ok(found.1.clone());
         }
         let measured = self.measure_text(text, font, wrap, limit)?;
-        self.text_memo.borrow_mut().insert(key, measured.clone());
+        let key = (font.family.clone(), size, weight, wrap, limit_bits);
+        self.text_memo
+            .borrow_mut()
+            .entry(text.to_owned())
+            .or_default()
+            .push((key, measured.clone()));
         Ok(measured)
     }
 
@@ -337,7 +341,7 @@ impl<'a> Renderer<'a> {
         attrs: &[(&str, &str)],
         font: &Font,
     ) -> Result<()> {
-        if self.conf.c4["textPlacement"].as_str() != Some("old") {
+        if !self.conf.text_by_text {
             return self.by_tspan(g, content, x, y, width, attrs, font);
         }
         // `byText`: one line, no font of its own (the stylesheet's).
@@ -364,16 +368,18 @@ impl<'a> Renderer<'a> {
             self.dom.attr_num(text, "y", y);
             self.dom.style(text, "text-anchor", Some("middle"))?;
             self.dom.attr(text, "dominant-baseline", "middle");
-            self.dom.style(text, "font-size", Some(&format!("{}px", num(font.size))))?;
+            self.dom.style(text, "font-size", Some(&font.px))?;
             self.dom.style(text, "font-weight", Some(&font.weight))?;
             self.dom.style(text, "font-family", Some(&font.family))?;
+            // Set before the tspan's, so the text's attributes stay last in
+            // the tree's run and grow in place (the order is the same).
+            for (k, v) in attrs {
+                self.dom.attr(text, k, *v);
+            }
             let tspan = self.dom.append(text, "tspan");
             self.dom.attr_num(tspan, "dy", dy);
             self.dom.text(tspan, &crate::text::sanitize::text_value(line));
             self.dom.attr(tspan, "alignment-baseline", "mathematical");
-            for (k, v) in attrs {
-                self.dom.attr(text, k, *v);
-            }
         }
         Ok(())
     }

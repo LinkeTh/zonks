@@ -16,7 +16,7 @@ pub(crate) use lines::{boxed_label, clamped_boxed_label, html_blocks_text, html_
 pub(crate) use mermaid_utils::{calculate_text_dimensions, split_line_breaks, wrap_label};
 pub(crate) use metrics::{ascent_descent, dominant_baseline_shift, normal_line_spacing, script_rise, x_height};
 pub(crate) use shaping::{FontRun, advance, cluster_start, font_runs};
-pub(crate) use svg_box::{svg_collapse, svg_line_edges, svg_line_edges_pre, svg_text_box_at};
+pub(crate) use svg_box::{LineEdges, svg_collapse, svg_line_edges, svg_line_edges_pre, svg_text_box_at};
 
 #[cfg(test)]
 mod tests;

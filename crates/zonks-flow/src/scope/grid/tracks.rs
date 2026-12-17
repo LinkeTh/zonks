@@ -288,15 +288,17 @@ pub(super) fn build(grid: &Grid<'_>, repairs: &Repairs, shelves: &BTreeSet<Scope
         }
         if let Some(labels) = grid.labelled.get(&id) {
             let mut shelf_height = 0.0;
-            for seg in labels {
+            let rooms = super::labels::carrier_rooms(grid, id);
+            for (seg, room) in labels.iter().zip(rooms) {
                 let size = graph.edge(seg.edge).label.expect("measured label");
-                // Reserve the gap used by the measured edge. Other rows and
+                // Reserve the gap used by the measured edge, with the room
+                // `labels::place` keeps off its crowded ends. Other rows and
                 // columns keep their ordinary spacing.
                 let edge = graph.semantic_edge(seg.edge).expect("validated edge");
                 let a = grid.cells[&edge.source];
                 let b = grid.cells[&edge.target];
-                cols.label_gap(a.0, b.0, size.width + 6.0 * clear, gap_x);
-                rows.label_gap(a.1, b.1, size.height + 6.0 * clear, gap_y);
+                cols.label_gap(a.0, b.0, size.width + 6.0 * clear + room, gap_x);
+                rows.label_gap(a.1, b.1, size.height + 6.0 * clear + room, gap_y);
                 // A label centred on a leg along its ends' column (row)
                 // overhangs it by half its width (height) and its halo: the
                 // frame holds it there (a turned label is wider than long).

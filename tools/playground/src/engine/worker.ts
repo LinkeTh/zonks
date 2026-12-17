@@ -8,7 +8,7 @@ import wasmUrl from 'zonks-wasm/zonks_wasm_bg.wasm?url';
 import { FONTS, fontBytes } from '../fonts';
 import type { Detected, ErrorDetail, Fonts, FromWorker, RenderWarning, ToWorker, Version } from './protocol';
 
-/** Passes the package's fonts (the Liberation set, and with `fallback` the
+/** Passes the package's fonts (the default Noto set, and with `fallback` the
  * Noto fallbacks after it) to a module built without them. */
 async function loadFonts(renderer: Renderer, v: Version, fallback: boolean): Promise<Fonts> {
   if (v.bundledFonts) return { source: 'bundled' };

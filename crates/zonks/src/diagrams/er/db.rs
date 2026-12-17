@@ -46,6 +46,9 @@ pub(crate) struct Entity {
     pub(crate) alias: String,
     pub(crate) css_classes: String,
     pub(crate) css_styles: Vec<String>,
+    /// The parser input offset of the statement that first named it
+    /// (diagnostics).
+    pub(crate) at: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -54,6 +57,8 @@ struct Relationship {
     role_a: String,
     entity_b: String,
     spec: RelSpec,
+    /// The parser input offset of the relationship statement (diagnostics).
+    at: usize,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -71,10 +76,14 @@ struct SubGraph {
     css_styles: Vec<String>,
     dir: Option<String>,
     label_type: String,
+    /// The parser input offset of the subgraph statement (diagnostics).
+    at: usize,
 }
 
 pub(crate) struct ErDb<'c> {
     config: Cow<'c, Value>,
+    /// The parser input offset of the statement being reduced.
+    pub(super) offset: usize,
     entities: Vec<(String, Entity)>,
     entity_index: HashMap<String, usize>,
     relationships: Vec<Relationship>,
@@ -92,6 +101,7 @@ impl<'c> ErDb<'c> {
     pub(crate) fn new(config: Cow<'c, Value>) -> Self {
         Self {
             config,
+            offset: 0,
             entities: vec![],
             entity_index: HashMap::new(),
             relationships: vec![],
@@ -155,6 +165,7 @@ impl<'c> ErDb<'c> {
                         alias: alias.to_owned(),
                         css_classes: "default".into(),
                         css_styles: vec![],
+                        at: self.offset,
                     },
                 ));
                 Ok(id)
@@ -200,6 +211,7 @@ impl<'c> ErDb<'c> {
             role_a: role.to_owned(),
             entity_b,
             spec,
+            at: self.offset,
         });
         Ok(())
     }
@@ -280,6 +292,7 @@ impl<'c> ErDb<'c> {
             css_styles: vec![],
             dir,
             label_type: "markdown".into(),
+            at: self.offset,
         });
         Ok(id)
     }
@@ -296,6 +309,23 @@ impl<'c> ErDb<'c> {
             }
         }
         out
+    }
+
+    /// The parser input offset where the layout element `id` of `kind` is
+    /// declared: an entity, a subgraph or a relationship. Only failures look
+    /// it up, so the ids are matched here rather than recorded per element.
+    pub(crate) fn declared_at(&self, kind: crate::diagnostics::Element, id: &str) -> Option<usize> {
+        use crate::diagnostics::Element;
+        match kind {
+            Element::Node => self.entities.iter().find(|(_, e)| e.id == id).map(|(_, e)| e.at),
+            Element::Subgraph => self.sub_graph(id).map(|sg| sg.at),
+            Element::Edge => self
+                .relationships
+                .iter()
+                .enumerate()
+                .find(|(count, r)| relationship_edge_id(r, *count) == id)
+                .map(|(_, r)| r.at),
+        }
     }
 
     /// `getData()` (nodes and edges).
@@ -367,7 +397,7 @@ impl<'c> ErDb<'c> {
         let mut edges = vec![];
         for (count, r) in self.relationships.iter().enumerate() {
             edges.push(LayoutEdge {
-                id: format!("id_{}_{}_{count}", r.entity_a, r.entity_b),
+                id: relationship_edge_id(r, count),
                 kind: "normal".into(),
                 curve: Some(Value::from("basis")),
                 start: r.entity_a.clone(),
@@ -393,13 +423,9 @@ impl<'c> ErDb<'c> {
     }
 }
 
-/// Preprocesses `source` and parses it into an ER database; failures carry
-/// their source line and column.
-pub(crate) fn parse_db_with<'c>(code: &crate::config::Preprocessed, cfg: &'c Value) -> anyhow::Result<ErDb<'c>> {
-    let text = crate::config::render_text(&code.cleaned, cfg).map_err(anyhow::Error::msg)?;
-    let input = crate::config::parser_input(text);
-    let map = crate::diagnostics::SourceMap::new(code, &input);
-    ErDb::from_input(&input, code.title.as_deref(), Cow::Borrowed(cfg)).map_err(|e| crate::parse::located(e, &map))
+/// The edge id of the `count`th relationship (0-based).
+fn relationship_edge_id(r: &Relationship, count: usize) -> String {
+    format!("id_{}_{}_{count}", r.entity_a, r.entity_b)
 }
 
 #[cfg(test)]
