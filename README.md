@@ -28,14 +28,14 @@ out by zonks' own layout engine, [zonks-flow](https://github.com/LinkeTh/zonks/b
 [IDE plugin](https://plugins.jetbrains.com/plugin/36656-zonks-mermaid) ·
 [Changelog](https://github.com/LinkeTh/zonks/blob/main/CHANGELOG.md)
 
-> **Alpha (0.3.0).** Expect bugs. Output, the library API and the command line may still change.
+> **Alpha (0.3.1).** Expect bugs. Output, the library API and the command line may still change.
 
 ## Install
 
 | For | Install |
 |---|---|
 | The command line `zonks` | `cargo install zonks-cli` |
-| Rust programs | `zonks = "0.3.0"` in `Cargo.toml` |
+| Rust programs | `zonks = "0.3.1"` in `Cargo.toml` |
 | JavaScript (browsers, Workers, Node) | `npm install @zonks/wasm` |
 | RustRover, IntelliJ IDEA and other JetBrains IDEs | [zonks Mermaid](https://plugins.jetbrains.com/plugin/36656-zonks-mermaid) from the Marketplace |
 
