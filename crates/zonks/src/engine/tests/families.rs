@@ -3246,3 +3246,52 @@ fn no_undefined_artefacts_in_classes_or_participant_errors() {
         "{e}"
     );
 }
+
+/// Under every theme, dark ones included, the journey and timeline titles and
+/// the class-diagram notes are drawn in the theme's text colours. The titles
+/// carry no fill of their own and take the diagram's `fill: textColor`: an
+/// empty `fill=""` (Mermaid's journey title, jdi #470) is ignored by browsers
+/// but painted black by resvg. A class note's text takes `noteTextColor`
+/// over `.label text` (the class text colour, light on a dark theme's light
+/// note; jdi #469).
+#[test]
+fn titles_and_class_notes_take_the_theme_text_colours() {
+    let value = |svg: &str, rule: &str| -> String {
+        let at = svg.find(rule).unwrap_or_else(|| panic!("{rule}: {svg}")) + rule.len();
+        svg[at..].split([';', '}']).next().unwrap().to_owned()
+    };
+    let title = |svg: &str, text: &str| -> String {
+        let end = svg.find(&format!(">{text}</text>")).unwrap_or_else(|| panic!("{text}: {svg}"));
+        svg[svg[..end].rfind("<text").unwrap()..end].to_owned()
+    };
+    let mut dark = 0;
+    for theme in crate::theme::names() {
+        let vars = crate::theme::variables(theme, None).unwrap().unwrap();
+        let color = |key: &str| vars[key].as_str().unwrap_or_else(|| panic!("{theme} {key}")).to_owned();
+        let mut session = EngineSession::new(crate::fonts::default());
+        session.initialize(Some(&json!({"theme": theme})));
+        for (source, text) in [
+            ("journey\n  title My day\n  section Go\n    Make tea: 5: Me\n", "My day"),
+            ("timeline\n  title Boot sequence\n  section A\n    x : y\n", "Boot sequence"),
+        ] {
+            let svg = session.render_svg(source, "t").unwrap();
+            let element = title(&svg, text);
+            assert!(!element.contains(" fill="), "{theme}: {element}");
+            // The rule on the SVG itself: its font, then the text colour.
+            let root = &svg[svg.find("<style>#t{").unwrap()..];
+            assert_eq!(value(root, ";fill:"), color("textColor"), "{theme} {text}");
+        }
+        let svg = session.render_svg("classDiagram\n  class A\n  note for A \"hello note\"\n", "t").unwrap();
+        let label = value(&svg, "#t .label text{fill:");
+        let note = value(&svg, "#t .noteLabel text{fill:");
+        assert_eq!(note, value(&svg, "#t .noteLabel .nodeLabel,#t .noteLabel .edgeLabel{color:"), "{theme}");
+        // Equal specificity: the later rule wins.
+        assert!(svg.find("#t .noteLabel text{").unwrap() > svg.find("#t .label text{").unwrap());
+        assert!(svg.contains("<g class=\"label noteLabel\""), "{theme}: {svg}");
+        if theme.contains("dark") {
+            dark += 1;
+            assert_ne!(note, label, "{theme}: the note text is not the class text colour");
+        }
+    }
+    assert_eq!(dark, 12);
+}

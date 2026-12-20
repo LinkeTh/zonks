@@ -22,6 +22,7 @@ impl ClassDb<'_> {
                 id: c.id.clone(),
                 styles: c.body.styles.clone(),
                 text_styles: vec![],
+                comma_split: true,
             })
             .collect()
     }

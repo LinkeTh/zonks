@@ -26,6 +26,9 @@ pub enum WarningKind {
     /// rejects (`stroke-width: 5 px`), drawn without it as in Mermaid. Also
     /// a colour form whose CSSOM re-serialization zonks does not port
     /// (`oklch()` in a treemap label style Mermaid re-writes), kept as written.
+    /// Also a class style Mermaid splits at a comma inside its value
+    /// (`fill:rgb(11, 222, 33)` in treemap, state, block and class
+    /// diagrams), dropped as the browser drops it.
     UnsupportedStyle,
     /// Text white space a family collapses or draws as spaces where
     /// Mermaid keeps it (git graph, pie, Ishikawa, timeline, tree view).

@@ -14,6 +14,7 @@
 //!          | "if" cond block ("else" "if" cond block)* ("else" block)?
 //!          | ("opt" | "par" | "while" | "for" | "forEach" | "loop") cond? block
 //!          | "try" block ("catch" cond? block)* ("finally" block)?
+//!          | "group" (ID | STRING)? "{" …                             (fails: not implemented)
 //! assign: ID? ID "="                                         (the type, if any, is not drawn)
 //! call: name "->" name "." ID args | name "." ID args | ID args
 //! name: ID | STRING                                                 (a participant: the content)
@@ -367,6 +368,7 @@ impl Parser<'_> {
             "return" => return self.reply(scope, at),
             "else" | "catch" | "finally" => return Err(failure_at(at, format!("`{word}` without the block it continues"))),
             "new" => return self.creation(scope, None, at),
+            "group" if self.group_follows() => return Err(failure_at(at, "the ZenUML group is not implemented")),
             "if" => return self.alt(scope),
             "try" => return self.critical(scope),
             "opt" => (LineType::OptStart, LineType::OptEnd),
@@ -383,6 +385,16 @@ impl Parser<'_> {
         let returned = self.block(scope.clone())?;
         self.end_fragment(end, first, scope);
         Ok(returned)
+    }
+
+    /// Whether `group` (just read) starts a group, `group Name {`,
+    /// `group "Name" {` or `group {`, and does not name a participant
+    /// (`group`, `group->B: x`, `group as G`).
+    fn group_follows(&self) -> bool {
+        let rest = self.rest().trim_start_matches([' ', '\t']);
+        let spaced = rest.len() < self.rest().len();
+        let declaration = rest.strip_prefix("as").is_some_and(|r| r.starts_with([' ', '\t']));
+        rest.starts_with(['{', '"']) || (spaced && rest.starts_with(ident) && !declaration)
     }
 
     /// `@Starter(name)` (the name optional), before the diagram's first

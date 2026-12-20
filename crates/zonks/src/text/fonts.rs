@@ -496,14 +496,33 @@ impl FaceSet {
     pub(crate) fn fallback_face(&self, c: char, weight: u16, italic: bool) -> Result<Option<ID>> {
         let mut best: Option<((bool, bool, u16), ID)> = None;
         for face in self.covering_faces(c)? {
-            let info = self.database.face(face).context("unknown face")?;
-            let standard = self.faces.get(&face).is_some_and(|slot| slot.standard);
-            let key = (standard, (info.style != Style::Normal) != italic, info.weight.0.abs_diff(weight));
+            let key = self.fallback_key(face, weight, italic)?;
             if best.is_none_or(|(k, _)| key < k) {
                 best = Some((key, face));
             }
         }
         Ok(best.map(|(_, face)| face))
+    }
+
+    /// Every supplied face that covers `c`, in the order
+    /// [`Self::fallback_face`] prefers them (its choice first).
+    pub(crate) fn fallback_faces(&self, c: char, weight: u16, italic: bool) -> Result<Vec<ID>> {
+        let mut faces = vec![];
+        for face in self.covering_faces(c)? {
+            faces.push((self.fallback_key(face, weight, italic)?, face));
+        }
+        // Stable: supply order among equal keys.
+        faces.sort_by_key(|&(key, _)| key);
+        Ok(faces.into_iter().map(|(_, face)| face).collect())
+    }
+
+    /// A face's rank for drawing a character the CSS family list lacks:
+    /// a standard family's face after a dedicated fallback, then the
+    /// other style, then the weight distance.
+    fn fallback_key(&self, face: ID, weight: u16, italic: bool) -> Result<(bool, bool, u16)> {
+        let info = self.database.face(face).context("unknown face")?;
+        let standard = self.faces.get(&face).is_some_and(|slot| slot.standard);
+        Ok((standard, (info.style != Style::Normal) != italic, info.weight.0.abs_diff(weight)))
     }
 
     pub(crate) fn database(&self) -> &Database {

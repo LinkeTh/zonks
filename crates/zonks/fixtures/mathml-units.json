@@ -1,0 +1,2416 @@
+{
+  "cases": [
+    {
+      "name": "ex",
+      "tex": "\\raisebox{1ex}{a}b",
+      "measurement": {
+        "xml": "<div xmlns=\"http://www.w3.org/1999/xhtml\" style=\"display: flex; align-items: center; justify-content: center; white-space: nowrap;\"><span class=\"katex\"><math xmlns=\"http://www.w3.org/1998/Math/MathML\" display=\"block\"><semantics><mrow><mpadded voffset=\"1ex\"><mstyle displaystyle=\"false\" scriptlevel=\"0\"><mtext>a</mtext></mstyle></mpadded><mi>b</mi></mrow></semantics></math></span></div>",
+        "width": 16.859375,
+        "height": 11,
+        "mathWidth": 16.859375,
+        "mathHeight": 11,
+        "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+        "fontSize": "14px",
+        "mathStyle": "normal",
+        "tokens": [
+          {
+            "tag": "mtext",
+            "attributes": {},
+            "text": "a",
+            "x": 0,
+            "y": -4.5,
+            "width": 7.890625,
+            "height": 8,
+            "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+            "fontSize": "14px",
+            "fontWeight": "400",
+            "fontStyle": "normal",
+            "mathStyle": "compact",
+            "mathDepth": "0",
+            "fonts": [
+              {
+                "familyName": "Noto Serif",
+                "postScriptName": "NotoSerif-Regular",
+                "isCustomFont": true,
+                "glyphCount": 1
+              }
+            ]
+          },
+          {
+            "tag": "mi",
+            "attributes": {},
+            "text": "b",
+            "x": 7.890625,
+            "y": 0,
+            "width": 8.96875,
+            "height": 11,
+            "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+            "fontSize": "14px",
+            "fontWeight": "400",
+            "fontStyle": "normal",
+            "mathStyle": "normal",
+            "mathDepth": "0",
+            "fonts": [
+              {
+                "familyName": "DejaVu Serif",
+                "postScriptName": "DejaVuSerif",
+                "isCustomFont": true,
+                "glyphCount": 1
+              }
+            ]
+          }
+        ],
+        "nodes": [
+          {
+            "tag": "math",
+            "attributes": {
+              "xmlns": "http://www.w3.org/1998/Math/MathML",
+              "display": "block"
+            },
+            "text": "ab",
+            "x": 0,
+            "y": 0,
+            "width": 16.859375,
+            "height": 11,
+            "style": {
+              "display": "block math",
+              "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+              "fontSize": "14px",
+              "fontWeight": "400",
+              "fontStyle": "normal",
+              "mathStyle": "normal",
+              "mathDepth": "0",
+              "paddingLeft": "0px",
+              "paddingRight": "0px",
+              "paddingTop": "0px",
+              "paddingBottom": "0px",
+              "marginLeft": "0px",
+              "marginRight": "0px",
+              "lineHeight": "normal",
+              "borderSpacing": "0px",
+              "verticalAlign": "baseline"
+            }
+          },
+          {
+            "tag": "semantics",
+            "attributes": {},
+            "text": "ab",
+            "x": 0,
+            "y": 0,
+            "width": 16.859375,
+            "height": 11,
+            "style": {
+              "display": "block math",
+              "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+              "fontSize": "14px",
+              "fontWeight": "400",
+              "fontStyle": "normal",
+              "mathStyle": "normal",
+              "mathDepth": "0",
+              "paddingLeft": "0px",
+              "paddingRight": "0px",
+              "paddingTop": "0px",
+              "paddingBottom": "0px",
+              "marginLeft": "0px",
+              "marginRight": "0px",
+              "lineHeight": "normal",
+              "borderSpacing": "0px",
+              "verticalAlign": "baseline"
+            }
+          },
+          {
+            "tag": "mrow",
+            "attributes": {},
+            "text": "ab",
+            "x": 0,
+            "y": 0,
+            "width": 16.859375,
+            "height": 11,
+            "style": {
+              "display": "block math",
+              "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+              "fontSize": "14px",
+              "fontWeight": "400",
+              "fontStyle": "normal",
+              "mathStyle": "normal",
+              "mathDepth": "0",
+              "paddingLeft": "0px",
+              "paddingRight": "0px",
+              "paddingTop": "0px",
+              "paddingBottom": "0px",
+              "marginLeft": "0px",
+              "marginRight": "0px",
+              "lineHeight": "normal",
+              "borderSpacing": "0px",
+              "verticalAlign": "baseline"
+            }
+          },
+          {
+            "tag": "mpadded",
+            "attributes": {
+              "voffset": "1ex"
+            },
+            "text": "a",
+            "x": 0,
+            "y": 3,
+            "width": 7.890625,
+            "height": 8,
+            "style": {
+              "display": "block math",
+              "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+              "fontSize": "14px",
+              "fontWeight": "400",
+              "fontStyle": "normal",
+              "mathStyle": "normal",
+              "mathDepth": "0",
+              "paddingLeft": "0px",
+              "paddingRight": "0px",
+              "paddingTop": "0px",
+              "paddingBottom": "0px",
+              "marginLeft": "0px",
+              "marginRight": "0px",
+              "lineHeight": "normal",
+              "borderSpacing": "0px",
+              "verticalAlign": "baseline"
+            }
+          },
+          {
+            "tag": "mstyle",
+            "attributes": {
+              "displaystyle": "false",
+              "scriptlevel": "0"
+            },
+            "text": "a",
+            "x": 0,
+            "y": -4.5,
+            "width": 7.890625,
+            "height": 8,
+            "style": {
+              "display": "block math",
+              "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+              "fontSize": "14px",
+              "fontWeight": "400",
+              "fontStyle": "normal",
+              "mathStyle": "compact",
+              "mathDepth": "0",
+              "paddingLeft": "0px",
+              "paddingRight": "0px",
+              "paddingTop": "0px",
+              "paddingBottom": "0px",
+              "marginLeft": "0px",
+              "marginRight": "0px",
+              "lineHeight": "normal",
+              "borderSpacing": "0px",
+              "verticalAlign": "baseline"
+            }
+          },
+          {
+            "tag": "mtext",
+            "attributes": {},
+            "text": "a",
+            "x": 0,
+            "y": -4.5,
+            "width": 7.890625,
+            "height": 8,
+            "style": {
+              "display": "block math",
+              "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+              "fontSize": "14px",
+              "fontWeight": "400",
+              "fontStyle": "normal",
+              "mathStyle": "compact",
+              "mathDepth": "0",
+              "paddingLeft": "0px",
+              "paddingRight": "0px",
+              "paddingTop": "0px",
+              "paddingBottom": "0px",
+              "marginLeft": "0px",
+              "marginRight": "0px",
+              "lineHeight": "normal",
+              "borderSpacing": "0px",
+              "verticalAlign": "baseline"
+            }
+          },
+          {
+            "tag": "mi",
+            "attributes": {},
+            "text": "b",
+            "x": 7.890625,
+            "y": 0,
+            "width": 8.96875,
+            "height": 11,
+            "style": {
+              "display": "block math",
+              "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+              "fontSize": "14px",
+              "fontWeight": "400",
+              "fontStyle": "normal",
+              "mathStyle": "normal",
+              "mathDepth": "0",
+              "paddingLeft": "0px",
+              "paddingRight": "0px",
+              "paddingTop": "0px",
+              "paddingBottom": "0px",
+              "marginLeft": "0px",
+              "marginRight": "0px",
+              "lineHeight": "normal",
+              "borderSpacing": "0px",
+              "verticalAlign": "baseline"
+            }
+          }
+        ]
+      },
+      "attempts": [
+        "45659f4b3d48cdcbc7f81be2bc5ce0f64a5216d0356dbb9c70553f9c4d1e7a0d",
+        "45659f4b3d48cdcbc7f81be2bc5ce0f64a5216d0356dbb9c70553f9c4d1e7a0d"
+      ]
+    },
+    {
+      "name": "ex-neg",
+      "tex": "\\raisebox{-0.5ex}{a}b",
+      "measurement": {
+        "xml": "<div xmlns=\"http://www.w3.org/1999/xhtml\" style=\"display: flex; align-items: center; justify-content: center; white-space: nowrap;\"><span class=\"katex\"><math xmlns=\"http://www.w3.org/1998/Math/MathML\" display=\"block\"><semantics><mrow><mpadded voffset=\"-0.5ex\"><mstyle displaystyle=\"false\" scriptlevel=\"0\"><mtext>a</mtext></mstyle></mpadded><mi>b</mi></mrow></semantics></math></span></div>",
+        "width": 16.859375,
+        "height": 11,
+        "mathWidth": 16.859375,
+        "mathHeight": 11,
+        "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+        "fontSize": "14px",
+        "mathStyle": "normal",
+        "tokens": [
+          {
+            "tag": "mtext",
+            "attributes": {},
+            "text": "a",
+            "x": 0,
+            "y": 6.75,
+            "width": 7.890625,
+            "height": 8,
+            "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+            "fontSize": "14px",
+            "fontWeight": "400",
+            "fontStyle": "normal",
+            "mathStyle": "compact",
+            "mathDepth": "0",
+            "fonts": [
+              {
+                "familyName": "Noto Serif",
+                "postScriptName": "NotoSerif-Regular",
+                "isCustomFont": true,
+                "glyphCount": 1
+              }
+            ]
+          },
+          {
+            "tag": "mi",
+            "attributes": {},
+            "text": "b",
+            "x": 7.890625,
+            "y": 0,
+            "width": 8.96875,
+            "height": 11,
+            "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+            "fontSize": "14px",
+            "fontWeight": "400",
+            "fontStyle": "normal",
+            "mathStyle": "normal",
+            "mathDepth": "0",
+            "fonts": [
+              {
+                "familyName": "DejaVu Serif",
+                "postScriptName": "DejaVuSerif",
+                "isCustomFont": true,
+                "glyphCount": 1
+              }
+            ]
+          }
+        ],
+        "nodes": [
+          {
+            "tag": "math",
+            "attributes": {
+              "xmlns": "http://www.w3.org/1998/Math/MathML",
+              "display": "block"
+            },
+            "text": "ab",
+            "x": 0,
+            "y": 0,
+            "width": 16.859375,
+            "height": 11,
+            "style": {
+              "display": "block math",
+              "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+              "fontSize": "14px",
+              "fontWeight": "400",
+              "fontStyle": "normal",
+              "mathStyle": "normal",
+              "mathDepth": "0",
+              "paddingLeft": "0px",
+              "paddingRight": "0px",
+              "paddingTop": "0px",
+              "paddingBottom": "0px",
+              "marginLeft": "0px",
+              "marginRight": "0px",
+              "lineHeight": "normal",
+              "borderSpacing": "0px",
+              "verticalAlign": "baseline"
+            }
+          },
+          {
+            "tag": "semantics",
+            "attributes": {},
+            "text": "ab",
+            "x": 0,
+            "y": 0,
+            "width": 16.859375,
+            "height": 11,
+            "style": {
+              "display": "block math",
+              "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+              "fontSize": "14px",
+              "fontWeight": "400",
+              "fontStyle": "normal",
+              "mathStyle": "normal",
+              "mathDepth": "0",
+              "paddingLeft": "0px",
+              "paddingRight": "0px",
+              "paddingTop": "0px",
+              "paddingBottom": "0px",
+              "marginLeft": "0px",
+              "marginRight": "0px",
+              "lineHeight": "normal",
+              "borderSpacing": "0px",
+              "verticalAlign": "baseline"
+            }
+          },
+          {
+            "tag": "mrow",
+            "attributes": {},
+            "text": "ab",
+            "x": 0,
+            "y": 0,
+            "width": 16.859375,
+            "height": 11,
+            "style": {
+              "display": "block math",
+              "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+              "fontSize": "14px",
+              "fontWeight": "400",
+              "fontStyle": "normal",
+              "mathStyle": "normal",
+              "mathDepth": "0",
+              "paddingLeft": "0px",
+              "paddingRight": "0px",
+              "paddingTop": "0px",
+              "paddingBottom": "0px",
+              "marginLeft": "0px",
+              "marginRight": "0px",
+              "lineHeight": "normal",
+              "borderSpacing": "0px",
+              "verticalAlign": "baseline"
+            }
+          },
+          {
+            "tag": "mpadded",
+            "attributes": {
+              "voffset": "-0.5ex"
+            },
+            "text": "a",
+            "x": 0,
+            "y": 3,
+            "width": 7.890625,
+            "height": 8,
+            "style": {
+              "display": "block math",
+              "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+              "fontSize": "14px",
+              "fontWeight": "400",
+              "fontStyle": "normal",
+              "mathStyle": "normal",
+              "mathDepth": "0",
+              "paddingLeft": "0px",
+              "paddingRight": "0px",
+              "paddingTop": "0px",
+              "paddingBottom": "0px",
+              "marginLeft": "0px",
+              "marginRight": "0px",
+              "lineHeight": "normal",
+              "borderSpacing": "0px",
+              "verticalAlign": "baseline"
+            }
+          },
+          {
+            "tag": "mstyle",
+            "attributes": {
+              "displaystyle": "false",
+              "scriptlevel": "0"
+            },
+            "text": "a",
+            "x": 0,
+            "y": 6.75,
+            "width": 7.890625,
+            "height": 8,
+            "style": {
+              "display": "block math",
+              "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+              "fontSize": "14px",
+              "fontWeight": "400",
+              "fontStyle": "normal",
+              "mathStyle": "compact",
+              "mathDepth": "0",
+              "paddingLeft": "0px",
+              "paddingRight": "0px",
+              "paddingTop": "0px",
+              "paddingBottom": "0px",
+              "marginLeft": "0px",
+              "marginRight": "0px",
+              "lineHeight": "normal",
+              "borderSpacing": "0px",
+              "verticalAlign": "baseline"
+            }
+          },
+          {
+            "tag": "mtext",
+            "attributes": {},
+            "text": "a",
+            "x": 0,
+            "y": 6.75,
+            "width": 7.890625,
+            "height": 8,
+            "style": {
+              "display": "block math",
+              "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+              "fontSize": "14px",
+              "fontWeight": "400",
+              "fontStyle": "normal",
+              "mathStyle": "compact",
+              "mathDepth": "0",
+              "paddingLeft": "0px",
+              "paddingRight": "0px",
+              "paddingTop": "0px",
+              "paddingBottom": "0px",
+              "marginLeft": "0px",
+              "marginRight": "0px",
+              "lineHeight": "normal",
+              "borderSpacing": "0px",
+              "verticalAlign": "baseline"
+            }
+          },
+          {
+            "tag": "mi",
+            "attributes": {},
+            "text": "b",
+            "x": 7.890625,
+            "y": 0,
+            "width": 8.96875,
+            "height": 11,
+            "style": {
+              "display": "block math",
+              "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+              "fontSize": "14px",
+              "fontWeight": "400",
+              "fontStyle": "normal",
+              "mathStyle": "normal",
+              "mathDepth": "0",
+              "paddingLeft": "0px",
+              "paddingRight": "0px",
+              "paddingTop": "0px",
+              "paddingBottom": "0px",
+              "marginLeft": "0px",
+              "marginRight": "0px",
+              "lineHeight": "normal",
+              "borderSpacing": "0px",
+              "verticalAlign": "baseline"
+            }
+          }
+        ]
+      },
+      "attempts": [
+        "bf9a377898c00ab8d2fe4a9c1e47449231038d8dc330521dfb8b440734b392e9",
+        "bf9a377898c00ab8d2fe4a9c1e47449231038d8dc330521dfb8b440734b392e9"
+      ]
+    },
+    {
+      "name": "ex-script",
+      "tex": "x^{\\raisebox{1ex}{a}}",
+      "measurement": {
+        "xml": "<div xmlns=\"http://www.w3.org/1999/xhtml\" style=\"display: flex; align-items: center; justify-content: center; white-space: nowrap;\"><span class=\"katex\"><math xmlns=\"http://www.w3.org/1998/Math/MathML\" display=\"block\"><semantics><mrow><msup><mi>x</mi><mpadded voffset=\"1ex\"><mstyle displaystyle=\"false\" scriptlevel=\"0\"><mtext>a</mtext></mstyle></mpadded></msup></mrow></semantics></math></span></div>",
+        "width": 17.796875,
+        "height": 15.5,
+        "mathWidth": 17.796875,
+        "mathHeight": 15.5,
+        "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+        "fontSize": "14px",
+        "mathStyle": "normal",
+        "tokens": [
+          {
+            "tag": "mi",
+            "attributes": {},
+            "text": "x",
+            "x": 0,
+            "y": 7.5,
+            "width": 7.90625,
+            "height": 8,
+            "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+            "fontSize": "14px",
+            "fontWeight": "400",
+            "fontStyle": "normal",
+            "mathStyle": "normal",
+            "mathDepth": "0",
+            "fonts": [
+              {
+                "familyName": "DejaVu Serif",
+                "postScriptName": "DejaVuSerif",
+                "isCustomFont": true,
+                "glyphCount": 1
+              }
+            ]
+          },
+          {
+            "tag": "mtext",
+            "attributes": {},
+            "text": "a",
+            "x": 7.90625,
+            "y": -5.3125,
+            "width": 7.890625,
+            "height": 8,
+            "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+            "fontSize": "14px",
+            "fontWeight": "400",
+            "fontStyle": "normal",
+            "mathStyle": "compact",
+            "mathDepth": "0",
+            "fonts": [
+              {
+                "familyName": "Noto Serif",
+                "postScriptName": "NotoSerif-Regular",
+                "isCustomFont": true,
+                "glyphCount": 1
+              }
+            ]
+          }
+        ],
+        "nodes": [
+          {
+            "tag": "math",
+            "attributes": {
+              "xmlns": "http://www.w3.org/1998/Math/MathML",
+              "display": "block"
+            },
+            "text": "xa",
+            "x": 0,
+            "y": 0,
+            "width": 17.796875,
+            "height": 15.5,
+            "style": {
+              "display": "block math",
+              "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+              "fontSize": "14px",
+              "fontWeight": "400",
+              "fontStyle": "normal",
+              "mathStyle": "normal",
+              "mathDepth": "0",
+              "paddingLeft": "0px",
+              "paddingRight": "0px",
+              "paddingTop": "0px",
+              "paddingBottom": "0px",
+              "marginLeft": "0px",
+              "marginRight": "0px",
+              "lineHeight": "normal",
+              "borderSpacing": "0px",
+              "verticalAlign": "baseline"
+            }
+          },
+          {
+            "tag": "semantics",
+            "attributes": {},
+            "text": "xa",
+            "x": 0,
+            "y": 0,
+            "width": 17.796875,
+            "height": 15.5,
+            "style": {
+              "display": "block math",
+              "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+              "fontSize": "14px",
+              "fontWeight": "400",
+              "fontStyle": "normal",
+              "mathStyle": "normal",
+              "mathDepth": "0",
+              "paddingLeft": "0px",
+              "paddingRight": "0px",
+              "paddingTop": "0px",
+              "paddingBottom": "0px",
+              "marginLeft": "0px",
+              "marginRight": "0px",
+              "lineHeight": "normal",
+              "borderSpacing": "0px",
+              "verticalAlign": "baseline"
+            }
+          },
+          {
+            "tag": "mrow",
+            "attributes": {},
+            "text": "xa",
+            "x": 0,
+            "y": 0,
+            "width": 17.796875,
+            "height": 15.5,
+            "style": {
+              "display": "block math",
+              "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+              "fontSize": "14px",
+              "fontWeight": "400",
+              "fontStyle": "normal",
+              "mathStyle": "normal",
+              "mathDepth": "0",
+              "paddingLeft": "0px",
+              "paddingRight": "0px",
+              "paddingTop": "0px",
+              "paddingBottom": "0px",
+              "marginLeft": "0px",
+              "marginRight": "0px",
+              "lineHeight": "normal",
+              "borderSpacing": "0px",
+              "verticalAlign": "baseline"
+            }
+          },
+          {
+            "tag": "msup",
+            "attributes": {},
+            "text": "xa",
+            "x": 0,
+            "y": 0,
+            "width": 17.796875,
+            "height": 15.5,
+            "style": {
+              "display": "block math",
+              "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+              "fontSize": "14px",
+              "fontWeight": "400",
+              "fontStyle": "normal",
+              "mathStyle": "normal",
+              "mathDepth": "0",
+              "paddingLeft": "0px",
+              "paddingRight": "0px",
+              "paddingTop": "0px",
+              "paddingBottom": "0px",
+              "marginLeft": "0px",
+              "marginRight": "0px",
+              "lineHeight": "normal",
+              "borderSpacing": "0px",
+              "verticalAlign": "baseline"
+            }
+          },
+          {
+            "tag": "mi",
+            "attributes": {},
+            "text": "x",
+            "x": 0,
+            "y": 7.5,
+            "width": 7.90625,
+            "height": 8,
+            "style": {
+              "display": "block math",
+              "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+              "fontSize": "14px",
+              "fontWeight": "400",
+              "fontStyle": "normal",
+              "mathStyle": "normal",
+              "mathDepth": "0",
+              "paddingLeft": "0px",
+              "paddingRight": "0px",
+              "paddingTop": "0px",
+              "paddingBottom": "0px",
+              "marginLeft": "0px",
+              "marginRight": "0px",
+              "lineHeight": "normal",
+              "borderSpacing": "0px",
+              "verticalAlign": "baseline"
+            }
+          },
+          {
+            "tag": "mpadded",
+            "attributes": {
+              "voffset": "1ex"
+            },
+            "text": "a",
+            "x": 7.90625,
+            "y": 0,
+            "width": 7.890625,
+            "height": 8,
+            "style": {
+              "display": "block math",
+              "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+              "fontSize": "9.94px",
+              "fontWeight": "400",
+              "fontStyle": "normal",
+              "mathStyle": "compact",
+              "mathDepth": "1",
+              "paddingLeft": "0px",
+              "paddingRight": "0px",
+              "paddingTop": "0px",
+              "paddingBottom": "0px",
+              "marginLeft": "0px",
+              "marginRight": "0px",
+              "lineHeight": "normal",
+              "borderSpacing": "0px",
+              "verticalAlign": "baseline"
+            }
+          },
+          {
+            "tag": "mstyle",
+            "attributes": {
+              "displaystyle": "false",
+              "scriptlevel": "0"
+            },
+            "text": "a",
+            "x": 7.90625,
+            "y": -5.3125,
+            "width": 7.890625,
+            "height": 8,
+            "style": {
+              "display": "block math",
+              "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+              "fontSize": "14px",
+              "fontWeight": "400",
+              "fontStyle": "normal",
+              "mathStyle": "compact",
+              "mathDepth": "0",
+              "paddingLeft": "0px",
+              "paddingRight": "0px",
+              "paddingTop": "0px",
+              "paddingBottom": "0px",
+              "marginLeft": "0px",
+              "marginRight": "0px",
+              "lineHeight": "normal",
+              "borderSpacing": "0px",
+              "verticalAlign": "baseline"
+            }
+          },
+          {
+            "tag": "mtext",
+            "attributes": {},
+            "text": "a",
+            "x": 7.90625,
+            "y": -5.3125,
+            "width": 7.890625,
+            "height": 8,
+            "style": {
+              "display": "block math",
+              "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+              "fontSize": "14px",
+              "fontWeight": "400",
+              "fontStyle": "normal",
+              "mathStyle": "compact",
+              "mathDepth": "0",
+              "paddingLeft": "0px",
+              "paddingRight": "0px",
+              "paddingTop": "0px",
+              "paddingBottom": "0px",
+              "marginLeft": "0px",
+              "marginRight": "0px",
+              "lineHeight": "normal",
+              "borderSpacing": "0px",
+              "verticalAlign": "baseline"
+            }
+          }
+        ]
+      },
+      "attempts": [
+        "cea78f03a4d08a86d5bc10e6123d556f6dd3b3ec877600fce43103e94ed87b33",
+        "cea78f03a4d08a86d5bc10e6123d556f6dd3b3ec877600fce43103e94ed87b33"
+      ]
+    },
+    {
+      "name": "mu",
+      "tex": "\\raisebox{9mu}{a}b",
+      "measurement": {
+        "xml": "<div xmlns=\"http://www.w3.org/1999/xhtml\" style=\"display: flex; align-items: center; justify-content: center; white-space: nowrap;\"><span class=\"katex\"><math xmlns=\"http://www.w3.org/1998/Math/MathML\" display=\"block\"><semantics><mrow><mpadded voffset=\"9mu\"><mstyle displaystyle=\"false\" scriptlevel=\"0\"><mtext>a</mtext></mstyle></mpadded><mi>b</mi></mrow></semantics></math></span></div>",
+        "width": 16.859375,
+        "height": 11,
+        "mathWidth": 16.859375,
+        "mathHeight": 11,
+        "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+        "fontSize": "14px",
+        "mathStyle": "normal",
+        "tokens": [
+          {
+            "tag": "mtext",
+            "attributes": {},
+            "text": "a",
+            "x": 0,
+            "y": 3,
+            "width": 7.890625,
+            "height": 8,
+            "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+            "fontSize": "14px",
+            "fontWeight": "400",
+            "fontStyle": "normal",
+            "mathStyle": "compact",
+            "mathDepth": "0",
+            "fonts": [
+              {
+                "familyName": "Noto Serif",
+                "postScriptName": "NotoSerif-Regular",
+                "isCustomFont": true,
+                "glyphCount": 1
+              }
+            ]
+          },
+          {
+            "tag": "mi",
+            "attributes": {},
+            "text": "b",
+            "x": 7.890625,
+            "y": 0,
+            "width": 8.96875,
+            "height": 11,
+            "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+            "fontSize": "14px",
+            "fontWeight": "400",
+            "fontStyle": "normal",
+            "mathStyle": "normal",
+            "mathDepth": "0",
+            "fonts": [
+              {
+                "familyName": "DejaVu Serif",
+                "postScriptName": "DejaVuSerif",
+                "isCustomFont": true,
+                "glyphCount": 1
+              }
+            ]
+          }
+        ],
+        "nodes": [
+          {
+            "tag": "math",
+            "attributes": {
+              "xmlns": "http://www.w3.org/1998/Math/MathML",
+              "display": "block"
+            },
+            "text": "ab",
+            "x": 0,
+            "y": 0,
+            "width": 16.859375,
+            "height": 11,
+            "style": {
+              "display": "block math",
+              "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+              "fontSize": "14px",
+              "fontWeight": "400",
+              "fontStyle": "normal",
+              "mathStyle": "normal",
+              "mathDepth": "0",
+              "paddingLeft": "0px",
+              "paddingRight": "0px",
+              "paddingTop": "0px",
+              "paddingBottom": "0px",
+              "marginLeft": "0px",
+              "marginRight": "0px",
+              "lineHeight": "normal",
+              "borderSpacing": "0px",
+              "verticalAlign": "baseline"
+            }
+          },
+          {
+            "tag": "semantics",
+            "attributes": {},
+            "text": "ab",
+            "x": 0,
+            "y": 0,
+            "width": 16.859375,
+            "height": 11,
+            "style": {
+              "display": "block math",
+              "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+              "fontSize": "14px",
+              "fontWeight": "400",
+              "fontStyle": "normal",
+              "mathStyle": "normal",
+              "mathDepth": "0",
+              "paddingLeft": "0px",
+              "paddingRight": "0px",
+              "paddingTop": "0px",
+              "paddingBottom": "0px",
+              "marginLeft": "0px",
+              "marginRight": "0px",
+              "lineHeight": "normal",
+              "borderSpacing": "0px",
+              "verticalAlign": "baseline"
+            }
+          },
+          {
+            "tag": "mrow",
+            "attributes": {},
+            "text": "ab",
+            "x": 0,
+            "y": 0,
+            "width": 16.859375,
+            "height": 11,
+            "style": {
+              "display": "block math",
+              "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+              "fontSize": "14px",
+              "fontWeight": "400",
+              "fontStyle": "normal",
+              "mathStyle": "normal",
+              "mathDepth": "0",
+              "paddingLeft": "0px",
+              "paddingRight": "0px",
+              "paddingTop": "0px",
+              "paddingBottom": "0px",
+              "marginLeft": "0px",
+              "marginRight": "0px",
+              "lineHeight": "normal",
+              "borderSpacing": "0px",
+              "verticalAlign": "baseline"
+            }
+          },
+          {
+            "tag": "mpadded",
+            "attributes": {
+              "voffset": "9mu"
+            },
+            "text": "a",
+            "x": 0,
+            "y": 3,
+            "width": 7.890625,
+            "height": 8,
+            "style": {
+              "display": "block math",
+              "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+              "fontSize": "14px",
+              "fontWeight": "400",
+              "fontStyle": "normal",
+              "mathStyle": "normal",
+              "mathDepth": "0",
+              "paddingLeft": "0px",
+              "paddingRight": "0px",
+              "paddingTop": "0px",
+              "paddingBottom": "0px",
+              "marginLeft": "0px",
+              "marginRight": "0px",
+              "lineHeight": "normal",
+              "borderSpacing": "0px",
+              "verticalAlign": "baseline"
+            }
+          },
+          {
+            "tag": "mstyle",
+            "attributes": {
+              "displaystyle": "false",
+              "scriptlevel": "0"
+            },
+            "text": "a",
+            "x": 0,
+            "y": 3,
+            "width": 7.890625,
+            "height": 8,
+            "style": {
+              "display": "block math",
+              "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+              "fontSize": "14px",
+              "fontWeight": "400",
+              "fontStyle": "normal",
+              "mathStyle": "compact",
+              "mathDepth": "0",
+              "paddingLeft": "0px",
+              "paddingRight": "0px",
+              "paddingTop": "0px",
+              "paddingBottom": "0px",
+              "marginLeft": "0px",
+              "marginRight": "0px",
+              "lineHeight": "normal",
+              "borderSpacing": "0px",
+              "verticalAlign": "baseline"
+            }
+          },
+          {
+            "tag": "mtext",
+            "attributes": {},
+            "text": "a",
+            "x": 0,
+            "y": 3,
+            "width": 7.890625,
+            "height": 8,
+            "style": {
+              "display": "block math",
+              "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+              "fontSize": "14px",
+              "fontWeight": "400",
+              "fontStyle": "normal",
+              "mathStyle": "compact",
+              "mathDepth": "0",
+              "paddingLeft": "0px",
+              "paddingRight": "0px",
+              "paddingTop": "0px",
+              "paddingBottom": "0px",
+              "marginLeft": "0px",
+              "marginRight": "0px",
+              "lineHeight": "normal",
+              "borderSpacing": "0px",
+              "verticalAlign": "baseline"
+            }
+          },
+          {
+            "tag": "mi",
+            "attributes": {},
+            "text": "b",
+            "x": 7.890625,
+            "y": 0,
+            "width": 8.96875,
+            "height": 11,
+            "style": {
+              "display": "block math",
+              "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+              "fontSize": "14px",
+              "fontWeight": "400",
+              "fontStyle": "normal",
+              "mathStyle": "normal",
+              "mathDepth": "0",
+              "paddingLeft": "0px",
+              "paddingRight": "0px",
+              "paddingTop": "0px",
+              "paddingBottom": "0px",
+              "marginLeft": "0px",
+              "marginRight": "0px",
+              "lineHeight": "normal",
+              "borderSpacing": "0px",
+              "verticalAlign": "baseline"
+            }
+          }
+        ]
+      },
+      "attempts": [
+        "3730213e6bb8eacc861d83de6dd376db42f29278158f83ab879102846b32ad8b",
+        "3730213e6bb8eacc861d83de6dd376db42f29278158f83ab879102846b32ad8b"
+      ]
+    },
+    {
+      "name": "bp",
+      "tex": "\\raisebox{3bp}{a}b",
+      "measurement": {
+        "xml": "<div xmlns=\"http://www.w3.org/1999/xhtml\" style=\"display: flex; align-items: center; justify-content: center; white-space: nowrap;\"><span class=\"katex\"><math xmlns=\"http://www.w3.org/1998/Math/MathML\" display=\"block\"><semantics><mrow><mpadded voffset=\"3bp\"><mstyle displaystyle=\"false\" scriptlevel=\"0\"><mtext>a</mtext></mstyle></mpadded><mi>b</mi></mrow></semantics></math></span></div>",
+        "width": 16.859375,
+        "height": 11,
+        "mathWidth": 16.859375,
+        "mathHeight": 11,
+        "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+        "fontSize": "14px",
+        "mathStyle": "normal",
+        "tokens": [
+          {
+            "tag": "mtext",
+            "attributes": {},
+            "text": "a",
+            "x": 0,
+            "y": 3,
+            "width": 7.890625,
+            "height": 8,
+            "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+            "fontSize": "14px",
+            "fontWeight": "400",
+            "fontStyle": "normal",
+            "mathStyle": "compact",
+            "mathDepth": "0",
+            "fonts": [
+              {
+                "familyName": "Noto Serif",
+                "postScriptName": "NotoSerif-Regular",
+                "isCustomFont": true,
+                "glyphCount": 1
+              }
+            ]
+          },
+          {
+            "tag": "mi",
+            "attributes": {},
+            "text": "b",
+            "x": 7.890625,
+            "y": 0,
+            "width": 8.96875,
+            "height": 11,
+            "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+            "fontSize": "14px",
+            "fontWeight": "400",
+            "fontStyle": "normal",
+            "mathStyle": "normal",
+            "mathDepth": "0",
+            "fonts": [
+              {
+                "familyName": "DejaVu Serif",
+                "postScriptName": "DejaVuSerif",
+                "isCustomFont": true,
+                "glyphCount": 1
+              }
+            ]
+          }
+        ],
+        "nodes": [
+          {
+            "tag": "math",
+            "attributes": {
+              "xmlns": "http://www.w3.org/1998/Math/MathML",
+              "display": "block"
+            },
+            "text": "ab",
+            "x": 0,
+            "y": 0,
+            "width": 16.859375,
+            "height": 11,
+            "style": {
+              "display": "block math",
+              "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+              "fontSize": "14px",
+              "fontWeight": "400",
+              "fontStyle": "normal",
+              "mathStyle": "normal",
+              "mathDepth": "0",
+              "paddingLeft": "0px",
+              "paddingRight": "0px",
+              "paddingTop": "0px",
+              "paddingBottom": "0px",
+              "marginLeft": "0px",
+              "marginRight": "0px",
+              "lineHeight": "normal",
+              "borderSpacing": "0px",
+              "verticalAlign": "baseline"
+            }
+          },
+          {
+            "tag": "semantics",
+            "attributes": {},
+            "text": "ab",
+            "x": 0,
+            "y": 0,
+            "width": 16.859375,
+            "height": 11,
+            "style": {
+              "display": "block math",
+              "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+              "fontSize": "14px",
+              "fontWeight": "400",
+              "fontStyle": "normal",
+              "mathStyle": "normal",
+              "mathDepth": "0",
+              "paddingLeft": "0px",
+              "paddingRight": "0px",
+              "paddingTop": "0px",
+              "paddingBottom": "0px",
+              "marginLeft": "0px",
+              "marginRight": "0px",
+              "lineHeight": "normal",
+              "borderSpacing": "0px",
+              "verticalAlign": "baseline"
+            }
+          },
+          {
+            "tag": "mrow",
+            "attributes": {},
+            "text": "ab",
+            "x": 0,
+            "y": 0,
+            "width": 16.859375,
+            "height": 11,
+            "style": {
+              "display": "block math",
+              "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+              "fontSize": "14px",
+              "fontWeight": "400",
+              "fontStyle": "normal",
+              "mathStyle": "normal",
+              "mathDepth": "0",
+              "paddingLeft": "0px",
+              "paddingRight": "0px",
+              "paddingTop": "0px",
+              "paddingBottom": "0px",
+              "marginLeft": "0px",
+              "marginRight": "0px",
+              "lineHeight": "normal",
+              "borderSpacing": "0px",
+              "verticalAlign": "baseline"
+            }
+          },
+          {
+            "tag": "mpadded",
+            "attributes": {
+              "voffset": "3bp"
+            },
+            "text": "a",
+            "x": 0,
+            "y": 3,
+            "width": 7.890625,
+            "height": 8,
+            "style": {
+              "display": "block math",
+              "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+              "fontSize": "14px",
+              "fontWeight": "400",
+              "fontStyle": "normal",
+              "mathStyle": "normal",
+              "mathDepth": "0",
+              "paddingLeft": "0px",
+              "paddingRight": "0px",
+              "paddingTop": "0px",
+              "paddingBottom": "0px",
+              "marginLeft": "0px",
+              "marginRight": "0px",
+              "lineHeight": "normal",
+              "borderSpacing": "0px",
+              "verticalAlign": "baseline"
+            }
+          },
+          {
+            "tag": "mstyle",
+            "attributes": {
+              "displaystyle": "false",
+              "scriptlevel": "0"
+            },
+            "text": "a",
+            "x": 0,
+            "y": 3,
+            "width": 7.890625,
+            "height": 8,
+            "style": {
+              "display": "block math",
+              "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+              "fontSize": "14px",
+              "fontWeight": "400",
+              "fontStyle": "normal",
+              "mathStyle": "compact",
+              "mathDepth": "0",
+              "paddingLeft": "0px",
+              "paddingRight": "0px",
+              "paddingTop": "0px",
+              "paddingBottom": "0px",
+              "marginLeft": "0px",
+              "marginRight": "0px",
+              "lineHeight": "normal",
+              "borderSpacing": "0px",
+              "verticalAlign": "baseline"
+            }
+          },
+          {
+            "tag": "mtext",
+            "attributes": {},
+            "text": "a",
+            "x": 0,
+            "y": 3,
+            "width": 7.890625,
+            "height": 8,
+            "style": {
+              "display": "block math",
+              "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+              "fontSize": "14px",
+              "fontWeight": "400",
+              "fontStyle": "normal",
+              "mathStyle": "compact",
+              "mathDepth": "0",
+              "paddingLeft": "0px",
+              "paddingRight": "0px",
+              "paddingTop": "0px",
+              "paddingBottom": "0px",
+              "marginLeft": "0px",
+              "marginRight": "0px",
+              "lineHeight": "normal",
+              "borderSpacing": "0px",
+              "verticalAlign": "baseline"
+            }
+          },
+          {
+            "tag": "mi",
+            "attributes": {},
+            "text": "b",
+            "x": 7.890625,
+            "y": 0,
+            "width": 8.96875,
+            "height": 11,
+            "style": {
+              "display": "block math",
+              "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+              "fontSize": "14px",
+              "fontWeight": "400",
+              "fontStyle": "normal",
+              "mathStyle": "normal",
+              "mathDepth": "0",
+              "paddingLeft": "0px",
+              "paddingRight": "0px",
+              "paddingTop": "0px",
+              "paddingBottom": "0px",
+              "marginLeft": "0px",
+              "marginRight": "0px",
+              "lineHeight": "normal",
+              "borderSpacing": "0px",
+              "verticalAlign": "baseline"
+            }
+          }
+        ]
+      },
+      "attempts": [
+        "ff070a52b5d82256829c6d3b05d7853d76d4531b76765d88b7370b62323996ba",
+        "ff070a52b5d82256829c6d3b05d7853d76d4531b76765d88b7370b62323996ba"
+      ]
+    },
+    {
+      "name": "dd",
+      "tex": "\\raisebox{3dd}{a}b",
+      "measurement": {
+        "xml": "<div xmlns=\"http://www.w3.org/1999/xhtml\" style=\"display: flex; align-items: center; justify-content: center; white-space: nowrap;\"><span class=\"katex\"><math xmlns=\"http://www.w3.org/1998/Math/MathML\" display=\"block\"><semantics><mrow><mpadded voffset=\"3dd\"><mstyle displaystyle=\"false\" scriptlevel=\"0\"><mtext>a</mtext></mstyle></mpadded><mi>b</mi></mrow></semantics></math></span></div>",
+        "width": 16.859375,
+        "height": 11,
+        "mathWidth": 16.859375,
+        "mathHeight": 11,
+        "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+        "fontSize": "14px",
+        "mathStyle": "normal",
+        "tokens": [
+          {
+            "tag": "mtext",
+            "attributes": {},
+            "text": "a",
+            "x": 0,
+            "y": 3,
+            "width": 7.890625,
+            "height": 8,
+            "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+            "fontSize": "14px",
+            "fontWeight": "400",
+            "fontStyle": "normal",
+            "mathStyle": "compact",
+            "mathDepth": "0",
+            "fonts": [
+              {
+                "familyName": "Noto Serif",
+                "postScriptName": "NotoSerif-Regular",
+                "isCustomFont": true,
+                "glyphCount": 1
+              }
+            ]
+          },
+          {
+            "tag": "mi",
+            "attributes": {},
+            "text": "b",
+            "x": 7.890625,
+            "y": 0,
+            "width": 8.96875,
+            "height": 11,
+            "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+            "fontSize": "14px",
+            "fontWeight": "400",
+            "fontStyle": "normal",
+            "mathStyle": "normal",
+            "mathDepth": "0",
+            "fonts": [
+              {
+                "familyName": "DejaVu Serif",
+                "postScriptName": "DejaVuSerif",
+                "isCustomFont": true,
+                "glyphCount": 1
+              }
+            ]
+          }
+        ],
+        "nodes": [
+          {
+            "tag": "math",
+            "attributes": {
+              "xmlns": "http://www.w3.org/1998/Math/MathML",
+              "display": "block"
+            },
+            "text": "ab",
+            "x": 0,
+            "y": 0,
+            "width": 16.859375,
+            "height": 11,
+            "style": {
+              "display": "block math",
+              "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+              "fontSize": "14px",
+              "fontWeight": "400",
+              "fontStyle": "normal",
+              "mathStyle": "normal",
+              "mathDepth": "0",
+              "paddingLeft": "0px",
+              "paddingRight": "0px",
+              "paddingTop": "0px",
+              "paddingBottom": "0px",
+              "marginLeft": "0px",
+              "marginRight": "0px",
+              "lineHeight": "normal",
+              "borderSpacing": "0px",
+              "verticalAlign": "baseline"
+            }
+          },
+          {
+            "tag": "semantics",
+            "attributes": {},
+            "text": "ab",
+            "x": 0,
+            "y": 0,
+            "width": 16.859375,
+            "height": 11,
+            "style": {
+              "display": "block math",
+              "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+              "fontSize": "14px",
+              "fontWeight": "400",
+              "fontStyle": "normal",
+              "mathStyle": "normal",
+              "mathDepth": "0",
+              "paddingLeft": "0px",
+              "paddingRight": "0px",
+              "paddingTop": "0px",
+              "paddingBottom": "0px",
+              "marginLeft": "0px",
+              "marginRight": "0px",
+              "lineHeight": "normal",
+              "borderSpacing": "0px",
+              "verticalAlign": "baseline"
+            }
+          },
+          {
+            "tag": "mrow",
+            "attributes": {},
+            "text": "ab",
+            "x": 0,
+            "y": 0,
+            "width": 16.859375,
+            "height": 11,
+            "style": {
+              "display": "block math",
+              "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+              "fontSize": "14px",
+              "fontWeight": "400",
+              "fontStyle": "normal",
+              "mathStyle": "normal",
+              "mathDepth": "0",
+              "paddingLeft": "0px",
+              "paddingRight": "0px",
+              "paddingTop": "0px",
+              "paddingBottom": "0px",
+              "marginLeft": "0px",
+              "marginRight": "0px",
+              "lineHeight": "normal",
+              "borderSpacing": "0px",
+              "verticalAlign": "baseline"
+            }
+          },
+          {
+            "tag": "mpadded",
+            "attributes": {
+              "voffset": "3dd"
+            },
+            "text": "a",
+            "x": 0,
+            "y": 3,
+            "width": 7.890625,
+            "height": 8,
+            "style": {
+              "display": "block math",
+              "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+              "fontSize": "14px",
+              "fontWeight": "400",
+              "fontStyle": "normal",
+              "mathStyle": "normal",
+              "mathDepth": "0",
+              "paddingLeft": "0px",
+              "paddingRight": "0px",
+              "paddingTop": "0px",
+              "paddingBottom": "0px",
+              "marginLeft": "0px",
+              "marginRight": "0px",
+              "lineHeight": "normal",
+              "borderSpacing": "0px",
+              "verticalAlign": "baseline"
+            }
+          },
+          {
+            "tag": "mstyle",
+            "attributes": {
+              "displaystyle": "false",
+              "scriptlevel": "0"
+            },
+            "text": "a",
+            "x": 0,
+            "y": 3,
+            "width": 7.890625,
+            "height": 8,
+            "style": {
+              "display": "block math",
+              "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+              "fontSize": "14px",
+              "fontWeight": "400",
+              "fontStyle": "normal",
+              "mathStyle": "compact",
+              "mathDepth": "0",
+              "paddingLeft": "0px",
+              "paddingRight": "0px",
+              "paddingTop": "0px",
+              "paddingBottom": "0px",
+              "marginLeft": "0px",
+              "marginRight": "0px",
+              "lineHeight": "normal",
+              "borderSpacing": "0px",
+              "verticalAlign": "baseline"
+            }
+          },
+          {
+            "tag": "mtext",
+            "attributes": {},
+            "text": "a",
+            "x": 0,
+            "y": 3,
+            "width": 7.890625,
+            "height": 8,
+            "style": {
+              "display": "block math",
+              "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+              "fontSize": "14px",
+              "fontWeight": "400",
+              "fontStyle": "normal",
+              "mathStyle": "compact",
+              "mathDepth": "0",
+              "paddingLeft": "0px",
+              "paddingRight": "0px",
+              "paddingTop": "0px",
+              "paddingBottom": "0px",
+              "marginLeft": "0px",
+              "marginRight": "0px",
+              "lineHeight": "normal",
+              "borderSpacing": "0px",
+              "verticalAlign": "baseline"
+            }
+          },
+          {
+            "tag": "mi",
+            "attributes": {},
+            "text": "b",
+            "x": 7.890625,
+            "y": 0,
+            "width": 8.96875,
+            "height": 11,
+            "style": {
+              "display": "block math",
+              "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+              "fontSize": "14px",
+              "fontWeight": "400",
+              "fontStyle": "normal",
+              "mathStyle": "normal",
+              "mathDepth": "0",
+              "paddingLeft": "0px",
+              "paddingRight": "0px",
+              "paddingTop": "0px",
+              "paddingBottom": "0px",
+              "marginLeft": "0px",
+              "marginRight": "0px",
+              "lineHeight": "normal",
+              "borderSpacing": "0px",
+              "verticalAlign": "baseline"
+            }
+          }
+        ]
+      },
+      "attempts": [
+        "e2020761afc1f406fd21ec07e21e85bc82cce30d1981c771b82d423dd38b3b94",
+        "e2020761afc1f406fd21ec07e21e85bc82cce30d1981c771b82d423dd38b3b94"
+      ]
+    },
+    {
+      "name": "sp",
+      "tex": "\\raisebox{300000sp}{a}b",
+      "measurement": {
+        "xml": "<div xmlns=\"http://www.w3.org/1999/xhtml\" style=\"display: flex; align-items: center; justify-content: center; white-space: nowrap;\"><span class=\"katex\"><math xmlns=\"http://www.w3.org/1998/Math/MathML\" display=\"block\"><semantics><mrow><mpadded voffset=\"300000sp\"><mstyle displaystyle=\"false\" scriptlevel=\"0\"><mtext>a</mtext></mstyle></mpadded><mi>b</mi></mrow></semantics></math></span></div>",
+        "width": 16.859375,
+        "height": 11,
+        "mathWidth": 16.859375,
+        "mathHeight": 11,
+        "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+        "fontSize": "14px",
+        "mathStyle": "normal",
+        "tokens": [
+          {
+            "tag": "mtext",
+            "attributes": {},
+            "text": "a",
+            "x": 0,
+            "y": 3,
+            "width": 7.890625,
+            "height": 8,
+            "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+            "fontSize": "14px",
+            "fontWeight": "400",
+            "fontStyle": "normal",
+            "mathStyle": "compact",
+            "mathDepth": "0",
+            "fonts": [
+              {
+                "familyName": "Noto Serif",
+                "postScriptName": "NotoSerif-Regular",
+                "isCustomFont": true,
+                "glyphCount": 1
+              }
+            ]
+          },
+          {
+            "tag": "mi",
+            "attributes": {},
+            "text": "b",
+            "x": 7.890625,
+            "y": 0,
+            "width": 8.96875,
+            "height": 11,
+            "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+            "fontSize": "14px",
+            "fontWeight": "400",
+            "fontStyle": "normal",
+            "mathStyle": "normal",
+            "mathDepth": "0",
+            "fonts": [
+              {
+                "familyName": "DejaVu Serif",
+                "postScriptName": "DejaVuSerif",
+                "isCustomFont": true,
+                "glyphCount": 1
+              }
+            ]
+          }
+        ],
+        "nodes": [
+          {
+            "tag": "math",
+            "attributes": {
+              "xmlns": "http://www.w3.org/1998/Math/MathML",
+              "display": "block"
+            },
+            "text": "ab",
+            "x": 0,
+            "y": 0,
+            "width": 16.859375,
+            "height": 11,
+            "style": {
+              "display": "block math",
+              "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+              "fontSize": "14px",
+              "fontWeight": "400",
+              "fontStyle": "normal",
+              "mathStyle": "normal",
+              "mathDepth": "0",
+              "paddingLeft": "0px",
+              "paddingRight": "0px",
+              "paddingTop": "0px",
+              "paddingBottom": "0px",
+              "marginLeft": "0px",
+              "marginRight": "0px",
+              "lineHeight": "normal",
+              "borderSpacing": "0px",
+              "verticalAlign": "baseline"
+            }
+          },
+          {
+            "tag": "semantics",
+            "attributes": {},
+            "text": "ab",
+            "x": 0,
+            "y": 0,
+            "width": 16.859375,
+            "height": 11,
+            "style": {
+              "display": "block math",
+              "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+              "fontSize": "14px",
+              "fontWeight": "400",
+              "fontStyle": "normal",
+              "mathStyle": "normal",
+              "mathDepth": "0",
+              "paddingLeft": "0px",
+              "paddingRight": "0px",
+              "paddingTop": "0px",
+              "paddingBottom": "0px",
+              "marginLeft": "0px",
+              "marginRight": "0px",
+              "lineHeight": "normal",
+              "borderSpacing": "0px",
+              "verticalAlign": "baseline"
+            }
+          },
+          {
+            "tag": "mrow",
+            "attributes": {},
+            "text": "ab",
+            "x": 0,
+            "y": 0,
+            "width": 16.859375,
+            "height": 11,
+            "style": {
+              "display": "block math",
+              "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+              "fontSize": "14px",
+              "fontWeight": "400",
+              "fontStyle": "normal",
+              "mathStyle": "normal",
+              "mathDepth": "0",
+              "paddingLeft": "0px",
+              "paddingRight": "0px",
+              "paddingTop": "0px",
+              "paddingBottom": "0px",
+              "marginLeft": "0px",
+              "marginRight": "0px",
+              "lineHeight": "normal",
+              "borderSpacing": "0px",
+              "verticalAlign": "baseline"
+            }
+          },
+          {
+            "tag": "mpadded",
+            "attributes": {
+              "voffset": "300000sp"
+            },
+            "text": "a",
+            "x": 0,
+            "y": 3,
+            "width": 7.890625,
+            "height": 8,
+            "style": {
+              "display": "block math",
+              "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+              "fontSize": "14px",
+              "fontWeight": "400",
+              "fontStyle": "normal",
+              "mathStyle": "normal",
+              "mathDepth": "0",
+              "paddingLeft": "0px",
+              "paddingRight": "0px",
+              "paddingTop": "0px",
+              "paddingBottom": "0px",
+              "marginLeft": "0px",
+              "marginRight": "0px",
+              "lineHeight": "normal",
+              "borderSpacing": "0px",
+              "verticalAlign": "baseline"
+            }
+          },
+          {
+            "tag": "mstyle",
+            "attributes": {
+              "displaystyle": "false",
+              "scriptlevel": "0"
+            },
+            "text": "a",
+            "x": 0,
+            "y": 3,
+            "width": 7.890625,
+            "height": 8,
+            "style": {
+              "display": "block math",
+              "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+              "fontSize": "14px",
+              "fontWeight": "400",
+              "fontStyle": "normal",
+              "mathStyle": "compact",
+              "mathDepth": "0",
+              "paddingLeft": "0px",
+              "paddingRight": "0px",
+              "paddingTop": "0px",
+              "paddingBottom": "0px",
+              "marginLeft": "0px",
+              "marginRight": "0px",
+              "lineHeight": "normal",
+              "borderSpacing": "0px",
+              "verticalAlign": "baseline"
+            }
+          },
+          {
+            "tag": "mtext",
+            "attributes": {},
+            "text": "a",
+            "x": 0,
+            "y": 3,
+            "width": 7.890625,
+            "height": 8,
+            "style": {
+              "display": "block math",
+              "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+              "fontSize": "14px",
+              "fontWeight": "400",
+              "fontStyle": "normal",
+              "mathStyle": "compact",
+              "mathDepth": "0",
+              "paddingLeft": "0px",
+              "paddingRight": "0px",
+              "paddingTop": "0px",
+              "paddingBottom": "0px",
+              "marginLeft": "0px",
+              "marginRight": "0px",
+              "lineHeight": "normal",
+              "borderSpacing": "0px",
+              "verticalAlign": "baseline"
+            }
+          },
+          {
+            "tag": "mi",
+            "attributes": {},
+            "text": "b",
+            "x": 7.890625,
+            "y": 0,
+            "width": 8.96875,
+            "height": 11,
+            "style": {
+              "display": "block math",
+              "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+              "fontSize": "14px",
+              "fontWeight": "400",
+              "fontStyle": "normal",
+              "mathStyle": "normal",
+              "mathDepth": "0",
+              "paddingLeft": "0px",
+              "paddingRight": "0px",
+              "paddingTop": "0px",
+              "paddingBottom": "0px",
+              "marginLeft": "0px",
+              "marginRight": "0px",
+              "lineHeight": "normal",
+              "borderSpacing": "0px",
+              "verticalAlign": "baseline"
+            }
+          }
+        ]
+      },
+      "attempts": [
+        "a8e71ecad7056c32d46ab51d21f093c40592fd769893ddbe0a24946d3290d80d",
+        "a8e71ecad7056c32d46ab51d21f093c40592fd769893ddbe0a24946d3290d80d"
+      ]
+    },
+    {
+      "name": "tex-pt",
+      "tex": "\\raisebox{3pt}{a}b",
+      "measurement": {
+        "xml": "<div xmlns=\"http://www.w3.org/1999/xhtml\" style=\"display: flex; align-items: center; justify-content: center; white-space: nowrap;\"><span class=\"katex\"><math xmlns=\"http://www.w3.org/1998/Math/MathML\" display=\"block\"><semantics><mrow><mpadded voffset=\"3pt\"><mstyle displaystyle=\"false\" scriptlevel=\"0\"><mtext>a</mtext></mstyle></mpadded><mi>b</mi></mrow></semantics></math></span></div>",
+        "width": 16.859375,
+        "height": 11,
+        "mathWidth": 16.859375,
+        "mathHeight": 11,
+        "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+        "fontSize": "14px",
+        "mathStyle": "normal",
+        "tokens": [
+          {
+            "tag": "mtext",
+            "attributes": {},
+            "text": "a",
+            "x": 0,
+            "y": -1,
+            "width": 7.890625,
+            "height": 8,
+            "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+            "fontSize": "14px",
+            "fontWeight": "400",
+            "fontStyle": "normal",
+            "mathStyle": "compact",
+            "mathDepth": "0",
+            "fonts": [
+              {
+                "familyName": "Noto Serif",
+                "postScriptName": "NotoSerif-Regular",
+                "isCustomFont": true,
+                "glyphCount": 1
+              }
+            ]
+          },
+          {
+            "tag": "mi",
+            "attributes": {},
+            "text": "b",
+            "x": 7.890625,
+            "y": 0,
+            "width": 8.96875,
+            "height": 11,
+            "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+            "fontSize": "14px",
+            "fontWeight": "400",
+            "fontStyle": "normal",
+            "mathStyle": "normal",
+            "mathDepth": "0",
+            "fonts": [
+              {
+                "familyName": "DejaVu Serif",
+                "postScriptName": "DejaVuSerif",
+                "isCustomFont": true,
+                "glyphCount": 1
+              }
+            ]
+          }
+        ],
+        "nodes": [
+          {
+            "tag": "math",
+            "attributes": {
+              "xmlns": "http://www.w3.org/1998/Math/MathML",
+              "display": "block"
+            },
+            "text": "ab",
+            "x": 0,
+            "y": 0,
+            "width": 16.859375,
+            "height": 11,
+            "style": {
+              "display": "block math",
+              "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+              "fontSize": "14px",
+              "fontWeight": "400",
+              "fontStyle": "normal",
+              "mathStyle": "normal",
+              "mathDepth": "0",
+              "paddingLeft": "0px",
+              "paddingRight": "0px",
+              "paddingTop": "0px",
+              "paddingBottom": "0px",
+              "marginLeft": "0px",
+              "marginRight": "0px",
+              "lineHeight": "normal",
+              "borderSpacing": "0px",
+              "verticalAlign": "baseline"
+            }
+          },
+          {
+            "tag": "semantics",
+            "attributes": {},
+            "text": "ab",
+            "x": 0,
+            "y": 0,
+            "width": 16.859375,
+            "height": 11,
+            "style": {
+              "display": "block math",
+              "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+              "fontSize": "14px",
+              "fontWeight": "400",
+              "fontStyle": "normal",
+              "mathStyle": "normal",
+              "mathDepth": "0",
+              "paddingLeft": "0px",
+              "paddingRight": "0px",
+              "paddingTop": "0px",
+              "paddingBottom": "0px",
+              "marginLeft": "0px",
+              "marginRight": "0px",
+              "lineHeight": "normal",
+              "borderSpacing": "0px",
+              "verticalAlign": "baseline"
+            }
+          },
+          {
+            "tag": "mrow",
+            "attributes": {},
+            "text": "ab",
+            "x": 0,
+            "y": 0,
+            "width": 16.859375,
+            "height": 11,
+            "style": {
+              "display": "block math",
+              "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+              "fontSize": "14px",
+              "fontWeight": "400",
+              "fontStyle": "normal",
+              "mathStyle": "normal",
+              "mathDepth": "0",
+              "paddingLeft": "0px",
+              "paddingRight": "0px",
+              "paddingTop": "0px",
+              "paddingBottom": "0px",
+              "marginLeft": "0px",
+              "marginRight": "0px",
+              "lineHeight": "normal",
+              "borderSpacing": "0px",
+              "verticalAlign": "baseline"
+            }
+          },
+          {
+            "tag": "mpadded",
+            "attributes": {
+              "voffset": "3pt"
+            },
+            "text": "a",
+            "x": 0,
+            "y": 3,
+            "width": 7.890625,
+            "height": 8,
+            "style": {
+              "display": "block math",
+              "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+              "fontSize": "14px",
+              "fontWeight": "400",
+              "fontStyle": "normal",
+              "mathStyle": "normal",
+              "mathDepth": "0",
+              "paddingLeft": "0px",
+              "paddingRight": "0px",
+              "paddingTop": "0px",
+              "paddingBottom": "0px",
+              "marginLeft": "0px",
+              "marginRight": "0px",
+              "lineHeight": "normal",
+              "borderSpacing": "0px",
+              "verticalAlign": "baseline"
+            }
+          },
+          {
+            "tag": "mstyle",
+            "attributes": {
+              "displaystyle": "false",
+              "scriptlevel": "0"
+            },
+            "text": "a",
+            "x": 0,
+            "y": -1,
+            "width": 7.890625,
+            "height": 8,
+            "style": {
+              "display": "block math",
+              "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+              "fontSize": "14px",
+              "fontWeight": "400",
+              "fontStyle": "normal",
+              "mathStyle": "compact",
+              "mathDepth": "0",
+              "paddingLeft": "0px",
+              "paddingRight": "0px",
+              "paddingTop": "0px",
+              "paddingBottom": "0px",
+              "marginLeft": "0px",
+              "marginRight": "0px",
+              "lineHeight": "normal",
+              "borderSpacing": "0px",
+              "verticalAlign": "baseline"
+            }
+          },
+          {
+            "tag": "mtext",
+            "attributes": {},
+            "text": "a",
+            "x": 0,
+            "y": -1,
+            "width": 7.890625,
+            "height": 8,
+            "style": {
+              "display": "block math",
+              "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+              "fontSize": "14px",
+              "fontWeight": "400",
+              "fontStyle": "normal",
+              "mathStyle": "compact",
+              "mathDepth": "0",
+              "paddingLeft": "0px",
+              "paddingRight": "0px",
+              "paddingTop": "0px",
+              "paddingBottom": "0px",
+              "marginLeft": "0px",
+              "marginRight": "0px",
+              "lineHeight": "normal",
+              "borderSpacing": "0px",
+              "verticalAlign": "baseline"
+            }
+          },
+          {
+            "tag": "mi",
+            "attributes": {},
+            "text": "b",
+            "x": 7.890625,
+            "y": 0,
+            "width": 8.96875,
+            "height": 11,
+            "style": {
+              "display": "block math",
+              "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+              "fontSize": "14px",
+              "fontWeight": "400",
+              "fontStyle": "normal",
+              "mathStyle": "normal",
+              "mathDepth": "0",
+              "paddingLeft": "0px",
+              "paddingRight": "0px",
+              "paddingTop": "0px",
+              "paddingBottom": "0px",
+              "marginLeft": "0px",
+              "marginRight": "0px",
+              "lineHeight": "normal",
+              "borderSpacing": "0px",
+              "verticalAlign": "baseline"
+            }
+          }
+        ]
+      },
+      "attempts": [
+        "0941bd001c1c59eee836c3a1fdc19fa2b12be99a58d9eb76b241fe054b9d6d13",
+        "0941bd001c1c59eee836c3a1fdc19fa2b12be99a58d9eb76b241fe054b9d6d13"
+      ]
+    },
+    {
+      "name": "em",
+      "tex": "\\raisebox{0.3em}{a}b",
+      "measurement": {
+        "xml": "<div xmlns=\"http://www.w3.org/1999/xhtml\" style=\"display: flex; align-items: center; justify-content: center; white-space: nowrap;\"><span class=\"katex\"><math xmlns=\"http://www.w3.org/1998/Math/MathML\" display=\"block\"><semantics><mrow><mpadded voffset=\"0.3em\"><mstyle displaystyle=\"false\" scriptlevel=\"0\"><mtext>a</mtext></mstyle></mpadded><mi>b</mi></mrow></semantics></math></span></div>",
+        "width": 16.859375,
+        "height": 11,
+        "mathWidth": 16.859375,
+        "mathHeight": 11,
+        "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+        "fontSize": "14px",
+        "mathStyle": "normal",
+        "tokens": [
+          {
+            "tag": "mtext",
+            "attributes": {},
+            "text": "a",
+            "x": 0,
+            "y": -1.1875,
+            "width": 7.890625,
+            "height": 8,
+            "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+            "fontSize": "14px",
+            "fontWeight": "400",
+            "fontStyle": "normal",
+            "mathStyle": "compact",
+            "mathDepth": "0",
+            "fonts": [
+              {
+                "familyName": "Noto Serif",
+                "postScriptName": "NotoSerif-Regular",
+                "isCustomFont": true,
+                "glyphCount": 1
+              }
+            ]
+          },
+          {
+            "tag": "mi",
+            "attributes": {},
+            "text": "b",
+            "x": 7.890625,
+            "y": 0,
+            "width": 8.96875,
+            "height": 11,
+            "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+            "fontSize": "14px",
+            "fontWeight": "400",
+            "fontStyle": "normal",
+            "mathStyle": "normal",
+            "mathDepth": "0",
+            "fonts": [
+              {
+                "familyName": "DejaVu Serif",
+                "postScriptName": "DejaVuSerif",
+                "isCustomFont": true,
+                "glyphCount": 1
+              }
+            ]
+          }
+        ],
+        "nodes": [
+          {
+            "tag": "math",
+            "attributes": {
+              "xmlns": "http://www.w3.org/1998/Math/MathML",
+              "display": "block"
+            },
+            "text": "ab",
+            "x": 0,
+            "y": 0,
+            "width": 16.859375,
+            "height": 11,
+            "style": {
+              "display": "block math",
+              "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+              "fontSize": "14px",
+              "fontWeight": "400",
+              "fontStyle": "normal",
+              "mathStyle": "normal",
+              "mathDepth": "0",
+              "paddingLeft": "0px",
+              "paddingRight": "0px",
+              "paddingTop": "0px",
+              "paddingBottom": "0px",
+              "marginLeft": "0px",
+              "marginRight": "0px",
+              "lineHeight": "normal",
+              "borderSpacing": "0px",
+              "verticalAlign": "baseline"
+            }
+          },
+          {
+            "tag": "semantics",
+            "attributes": {},
+            "text": "ab",
+            "x": 0,
+            "y": 0,
+            "width": 16.859375,
+            "height": 11,
+            "style": {
+              "display": "block math",
+              "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+              "fontSize": "14px",
+              "fontWeight": "400",
+              "fontStyle": "normal",
+              "mathStyle": "normal",
+              "mathDepth": "0",
+              "paddingLeft": "0px",
+              "paddingRight": "0px",
+              "paddingTop": "0px",
+              "paddingBottom": "0px",
+              "marginLeft": "0px",
+              "marginRight": "0px",
+              "lineHeight": "normal",
+              "borderSpacing": "0px",
+              "verticalAlign": "baseline"
+            }
+          },
+          {
+            "tag": "mrow",
+            "attributes": {},
+            "text": "ab",
+            "x": 0,
+            "y": 0,
+            "width": 16.859375,
+            "height": 11,
+            "style": {
+              "display": "block math",
+              "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+              "fontSize": "14px",
+              "fontWeight": "400",
+              "fontStyle": "normal",
+              "mathStyle": "normal",
+              "mathDepth": "0",
+              "paddingLeft": "0px",
+              "paddingRight": "0px",
+              "paddingTop": "0px",
+              "paddingBottom": "0px",
+              "marginLeft": "0px",
+              "marginRight": "0px",
+              "lineHeight": "normal",
+              "borderSpacing": "0px",
+              "verticalAlign": "baseline"
+            }
+          },
+          {
+            "tag": "mpadded",
+            "attributes": {
+              "voffset": "0.3em"
+            },
+            "text": "a",
+            "x": 0,
+            "y": 3,
+            "width": 7.890625,
+            "height": 8,
+            "style": {
+              "display": "block math",
+              "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+              "fontSize": "14px",
+              "fontWeight": "400",
+              "fontStyle": "normal",
+              "mathStyle": "normal",
+              "mathDepth": "0",
+              "paddingLeft": "0px",
+              "paddingRight": "0px",
+              "paddingTop": "0px",
+              "paddingBottom": "0px",
+              "marginLeft": "0px",
+              "marginRight": "0px",
+              "lineHeight": "normal",
+              "borderSpacing": "0px",
+              "verticalAlign": "baseline"
+            }
+          },
+          {
+            "tag": "mstyle",
+            "attributes": {
+              "displaystyle": "false",
+              "scriptlevel": "0"
+            },
+            "text": "a",
+            "x": 0,
+            "y": -1.1875,
+            "width": 7.890625,
+            "height": 8,
+            "style": {
+              "display": "block math",
+              "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+              "fontSize": "14px",
+              "fontWeight": "400",
+              "fontStyle": "normal",
+              "mathStyle": "compact",
+              "mathDepth": "0",
+              "paddingLeft": "0px",
+              "paddingRight": "0px",
+              "paddingTop": "0px",
+              "paddingBottom": "0px",
+              "marginLeft": "0px",
+              "marginRight": "0px",
+              "lineHeight": "normal",
+              "borderSpacing": "0px",
+              "verticalAlign": "baseline"
+            }
+          },
+          {
+            "tag": "mtext",
+            "attributes": {},
+            "text": "a",
+            "x": 0,
+            "y": -1.1875,
+            "width": 7.890625,
+            "height": 8,
+            "style": {
+              "display": "block math",
+              "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+              "fontSize": "14px",
+              "fontWeight": "400",
+              "fontStyle": "normal",
+              "mathStyle": "compact",
+              "mathDepth": "0",
+              "paddingLeft": "0px",
+              "paddingRight": "0px",
+              "paddingTop": "0px",
+              "paddingBottom": "0px",
+              "marginLeft": "0px",
+              "marginRight": "0px",
+              "lineHeight": "normal",
+              "borderSpacing": "0px",
+              "verticalAlign": "baseline"
+            }
+          },
+          {
+            "tag": "mi",
+            "attributes": {},
+            "text": "b",
+            "x": 7.890625,
+            "y": 0,
+            "width": 8.96875,
+            "height": 11,
+            "style": {
+              "display": "block math",
+              "fontFamily": "\"ZC Math Serif\", \"ZC DejaVu Sans\", \"ZC DejaVu Serif\", \"ZC Noto Sans Math\"",
+              "fontSize": "14px",
+              "fontWeight": "400",
+              "fontStyle": "normal",
+              "mathStyle": "normal",
+              "mathDepth": "0",
+              "paddingLeft": "0px",
+              "paddingRight": "0px",
+              "paddingTop": "0px",
+              "paddingBottom": "0px",
+              "marginLeft": "0px",
+              "marginRight": "0px",
+              "lineHeight": "normal",
+              "borderSpacing": "0px",
+              "verticalAlign": "baseline"
+            }
+          }
+        ]
+      },
+      "attempts": [
+        "02755deedb7c5da5e4f59fc74c0dd70e41958de587271a99b7b883122230f5ed",
+        "02755deedb7c5da5e4f59fc74c0dd70e41958de587271a99b7b883122230f5ed"
+      ]
+    }
+  ]
+}

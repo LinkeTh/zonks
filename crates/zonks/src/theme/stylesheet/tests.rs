@@ -66,7 +66,7 @@ fn stylesheets_match_mermaid() {
             .unwrap_or_else(|| panic!("{module} is not registered"))
             .1;
         compared += 1;
-        match user_styles(&config, id, &[], render_id, false) {
+        match user_styles(&config, id, &[], render_id, false).map(|css| without_own_rules(&css, module)) {
             Ok(actual) if actual == expected => {}
             Ok(actual) => {
                 let at = actual.chars().zip(expected.chars()).take_while(|(a, b)| a == b).count();
@@ -82,6 +82,26 @@ fn stylesheets_match_mermaid() {
     }
     assert!(compared > 20, "only {compared} cases");
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// Rules zonks adds to a module's stylesheet on purpose, by their selector
+/// (`docs/TECH_DEPTS.md`).
+const OWN_RULES: [(&str, &str); 1] = [
+    // A class note's SVG text takes the note text colour (jdi #469).
+    ("diagrams/class/styles.js", ".noteLabel text{"),
+];
+
+/// `css` without the rules of [`OWN_RULES`] for `module`; each must be there.
+fn without_own_rules(css: &str, module: &str) -> String {
+    let mut out = css.to_owned();
+    for (_, selector) in OWN_RULES.iter().filter(|(m, _)| *m == module) {
+        let at = out.find(selector).unwrap_or_else(|| panic!("{module}: no {selector}"));
+        // From the end of the previous rule, so the namespace prefix goes too.
+        let start = out[..at].rfind('}').map_or(0, |i| i + 1);
+        let end = at + out[at..].find('}').expect("a rule ends") + 1;
+        out.replace_range(start..end, "");
+    }
+    out
 }
 
 /// Mermaid's neo look as zonks names it: `[data-look]` selectors for every look, the

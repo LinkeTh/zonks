@@ -121,7 +121,7 @@ export function SettingsPanel({ app, state }: { app: AppController; state: AppSt
       </label>
       <label className="check">
         <input type="checkbox" checked={settings.fallbackFonts} onChange={(e) => app.setSettings({ fallbackFonts: e.target.checked })} />
-        <span>Fallback fonts (Noto: math, symbols, emoji, Hebrew, Coptic, a CJK subset; 3.6 MiB more)</span>
+        <span>Fallback fonts (Noto: Arabic, math, symbols, emoji, Hebrew, Coptic, a CJK subset; 3.7 MiB more)</span>
       </label>
       <label className="check">
         <input type="checkbox" checked={settings.fontAwesome} onChange={(e) => app.setSettings({ fontAwesome: e.target.checked })} />

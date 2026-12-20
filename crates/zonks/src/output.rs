@@ -7,6 +7,7 @@ pub(crate) mod dom;
 mod embed;
 pub(crate) mod svg_text;
 pub(crate) use embed::embed_fonts;
+pub use embed::faces::split_text_by_face;
 pub use embed::inline::{InlineStylesError, inline_styles};
 
 /// Byte scanning eight bytes at a time: a word test flags each 8-byte

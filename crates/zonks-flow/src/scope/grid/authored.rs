@@ -208,6 +208,53 @@ pub(crate) fn sided(graph: &MeasuredGraph, options: &LayoutOptions, h: &Hierarch
     Ok(sided)
 }
 
+/// The labelled connectors between two neighbouring children of a scope or
+/// their descendants, as [`boxes`] collects them per gap and pair.
+#[derive(Default)]
+struct Carriers {
+    /// The widest straight need (both stubs and markers).
+    straight: f64,
+    /// The widest label's extent along the gap.
+    extent: f64,
+    /// The connectors (a group's own edge is both a link and a crossing).
+    edges: BTreeSet<EdgeId>,
+    /// Their own ends, and whether two of them share one.
+    ends: BTreeSet<Endpoint>,
+    shared: bool,
+}
+
+impl Carriers {
+    fn add(&mut self, (edge, ends): (EdgeId, [Endpoint; 2]), extent: f64, straight: f64) {
+        if !self.edges.insert(edge) {
+            return;
+        }
+        self.straight = self.straight.max(straight);
+        self.extent = self.extent.max(extent);
+        for e in ends {
+            self.shared |= !self.ends.insert(e);
+        }
+    }
+
+    /// The gap that holds every carrier, if they need more than one.
+    /// `labels::place` predicts them all on one leg between the children's
+    /// facing sides' centres (a node's dock centre), kept `STUB_ROOM` off both (crowded) ends, and
+    /// tries their carriers at fractions 0.5, 0, 1 (then 0.25, 0.75) of it,
+    /// each clear of the earlier ones by a halo: the leg holds the widest
+    /// label in every slot, neighbouring slots' centres a label and its halo
+    /// apart (jdi #358). Three or more connectors that share an end are left
+    /// to the shelf: their docks lie too close for the routes to part around
+    /// carriers on one line, which then cross twice.
+    fn room(&self, clear: f64) -> Option<f64> {
+        let count = self.edges.len();
+        if count < 2 || (count > 2 && self.shared) {
+            return None;
+        }
+        let spacings = if count > 3 { 4.0 } else { 2.0 };
+        let leg = spacings * (self.extent + 2.0 * clear) + self.extent + 2.0 * clear;
+        Some(self.straight + 2.0 * labels::STUB_ROOM * clear + leg)
+    }
+}
+
 /// What [`boxes`] placed: every item's box and every scope's frame
 /// (absolute), and the shelf of each scope that has one.
 struct Placed {
@@ -240,9 +287,9 @@ fn boxes(
         scope_cells[scope_of[&cell.item].0 as usize].push(cell);
     }
     // Edges between two children of one scope (self-loops aside): their
-    // ends, measured label and the room a straight connector between them
-    // needs (both docking stubs and the markers, `spacing`).
-    let mut links = BTreeMap::<ScopeId, Vec<(Endpoint, Endpoint, Option<Size>, f64)>>::new();
+    // ends, measured label, the room a straight connector between them
+    // needs (both docking stubs and the markers, `spacing`) and the edge.
+    let mut links = BTreeMap::<ScopeId, Vec<(Endpoint, Endpoint, Option<Size>, f64, EdgeId)>>::new();
     for e in &graph.semantic.edges {
         let m = graph.edge(e.id);
         let label = m.label.filter(|s| s.width > 0.0 && s.height > 0.0);
@@ -251,13 +298,14 @@ fn boxes(
             && let (Some(&a), Some(&b)) = (scope_of.get(&e.source), scope_of.get(&e.target))
             && a == b
         {
-            links.entry(a).or_default().push((e.source, e.target, label, straight));
+            links.entry(a).or_default().push((e.source, e.target, label, straight, e.id));
         }
     }
     // Connectors between descendants of two children of their owning scope:
     // the children they leave and enter, the room the widest of them needs
-    // and a dock pitch for each, as they cross at different heights.
-    let mut crossings = BTreeMap::<ScopeId, Vec<(Endpoint, Endpoint, Option<Size>, f64, f64)>>::new();
+    // and a dock pitch for each, as they cross at different heights, and
+    // the edge with its own ends.
+    let mut crossings = BTreeMap::<ScopeId, Vec<(Endpoint, Endpoint, Option<Size>, f64, f64, (EdgeId, [Endpoint; 2]))>>::new();
     for (plan, e) in h.edges.iter().zip(&graph.semantic.edges) {
         let Some(s) = plan.segments.iter().find(|s| s.scope == plan.owner) else {
             continue;
@@ -272,7 +320,10 @@ fn boxes(
         let label = m.label.filter(|s| s.width > 0.0 && s.height > 0.0);
         let straight = 4.0 * clear + m.source_marker.length + m.target_marker.length;
         let pitch = 2.0 * clear + m.source_marker.width.max(m.target_marker.width);
-        crossings.entry(s.scope).or_default().push((a, b, label, straight, pitch));
+        crossings
+            .entry(s.scope)
+            .or_default()
+            .push((a, b, label, straight, pitch, (e.id, [e.source, e.target])));
     }
     // A labeled loop's label sits beside its node on the loop's side
     // (`labels::place`): the gap (or padding) on that side keeps its room,
@@ -374,7 +425,7 @@ fn boxes(
         };
         let pair = |a: Endpoint, b: Endpoint| (a.min(b), a.max(b));
         let mut stacked = BTreeMap::<_, f64>::new();
-        for &(a, b, label, straight) in links {
+        for &(a, b, label, straight, _) in links {
             if cell_of[&a] == cell_of[&b] {
                 let gap = stacked.entry(pair(a, b)).or_default();
                 *gap = gap.max(need(straight, label, true));
@@ -411,14 +462,26 @@ fn boxes(
             let g = gaps.entry(track).or_default();
             *g = g.max(gap);
         };
-        for &(a, b, label, straight) in links {
+        // Labelled connectors per gap and pair of neighbours (`Carriers`).
+        let mut carriers = BTreeMap::<((bool, i64), (Endpoint, Endpoint)), Carriers>::new();
+        let mut carry = |gap, between: (Endpoint, Endpoint), edge: (EdgeId, [Endpoint; 2]), label: Option<Size>, straight: f64, vertical: bool| {
+            if let Some(l) = label {
+                carriers
+                    .entry((gap, between))
+                    .or_default()
+                    .add(edge, if vertical { l.height } else { l.width }, straight);
+            }
+        };
+        for &(a, b, label, straight, edge) in links {
             let ((ra, ca), (rb, cb)) = (cell_of[&a], cell_of[&b]);
             if ra == rb && consecutive(ca, cb, &widths) {
+                carry((true, ca.min(cb)), pair(a, b), (edge, [a, b]), label, straight, false);
                 widen(&mut column_gaps, ca.min(cb), need(straight, label, false));
                 if let Some(label) = label.filter(|l| cross_fits(ra, l.height, &heights, spacing.row_gap)) {
                     widen(&mut column_gaps, ca.min(cb), label.width + LABEL_SPAN);
                 }
             } else if ca == cb && consecutive(ra, rb, &heights) {
+                carry((false, ra.min(rb)), pair(a, b), (edge, [a, b]), label, straight, true);
                 widen(&mut row_gaps, ra.min(rb), need(straight, label, true));
                 if let Some(label) = label.filter(|l| cross_fits(ca, l.width, &widths, spacing.column_gap)) {
                     widen(&mut row_gaps, ra.min(rb), label.height + LABEL_SPAN);
@@ -436,13 +499,17 @@ fn boxes(
             *widest = widest.max(need);
             *pitches += pitch;
         };
-        for &(a, b, label, straight, pitch) in crossings.get(&id).map_or(&[][..], Vec::as_slice) {
+        for &(a, b, label, straight, pitch, edge) in crossings.get(&id).map_or(&[][..], Vec::as_slice) {
             let ((ra, ca), (rb, cb)) = (cell_of[&a], cell_of[&b]);
-            if ra == rb && consecutive(ca, cb, &widths) {
-                turn((true, ca.min(cb)), need(straight, label, false), pitch);
+            let (gap, vertical) = if ra == rb && consecutive(ca, cb, &widths) {
+                ((true, ca.min(cb)), false)
             } else if ca == cb && consecutive(ra, rb, &heights) {
-                turn((false, ra.min(rb)), need(straight, label, true), pitch);
-            }
+                ((false, ra.min(rb)), true)
+            } else {
+                continue;
+            };
+            turn(gap, need(straight, label, vertical), pitch);
+            carry(gap, pair(a, b), edge, label, straight, vertical);
         }
         // A side with one or two ends leaves them the gap's own room
         // (measured: counting those too adds `FUZZ_CELLS` rejections).
@@ -465,6 +532,11 @@ fn boxes(
         }
         for ((across, t), (widest, pitches)) in turns {
             widen(if across { &mut column_gaps } else { &mut row_gaps }, t, widest + pitches);
+        }
+        for (((across, t), _), c) in carriers.into_iter().filter(|_| !repairs.lone_carriers) {
+            if let Some(need) = c.room(clear) {
+                widen(if across { &mut column_gaps } else { &mut row_gaps }, t, need);
+            }
         }
         // A loop label's room widens the gap before or after its node's
         // tracks, or the padding beyond the outermost ones.

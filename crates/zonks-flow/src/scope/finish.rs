@@ -634,9 +634,16 @@ fn spread_room(
 /// side's central 70 %
 /// (`docks::port_fraction`) or aligns them within it
 /// (`attach::assign_portals`, `alignment::ports`), so each of the
-/// `count - 1` gaps takes `pitch / 0.7`. A lone portal docks in the middle.
+/// `count - 1` gaps takes `pitch / 0.7`, and the outer portals, 15 % in
+/// from the corners, keep half a pitch to them: their markers stay on the
+/// side, off a label beside the group (fuzz seed 13934). A lone portal
+/// docks in the middle, half a pitch from either corner.
 fn port_room(count: usize, pitch: f64) -> f64 {
-    count.saturating_sub(1) as f64 * pitch / 0.7
+    match count {
+        0 => 0.0,
+        1 => pitch,
+        _ => ((count - 1) as f64 / 0.7).max(0.5 / 0.15) * pitch,
+    }
 }
 
 /// Phase 6c: the scope's size (content, padding, portal capacity and title)

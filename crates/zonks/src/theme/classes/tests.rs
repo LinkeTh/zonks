@@ -8,6 +8,7 @@ fn flowchart_class_rules_keep_the_declarations_a_browser_keeps() {
             .map(String::from)
             .into(),
         text_styles: vec!["color:White".into()],
+        comma_split: false,
     };
     let body = "fill:#bbf!important;stroke:#f66!important;stroke-width:2px!important;color:White!important;stroke-dasharray:5 5!important;";
     assert_eq!(
@@ -26,6 +27,7 @@ fn text_color_none_paints_labels() {
         id: "a".into(),
         styles: vec!["color:none".into()],
         text_styles: vec!["color:none".into()],
+        comma_split: false,
     };
     // A browser drops `color:none` from the span Mermaid's HTML label has.
     let html = class_rules(&[class]).unwrap();
@@ -58,6 +60,7 @@ fn unsupported_class_styles_fail_explicitly() {
         id: "1x".into(),
         styles: vec!["fill:red".into()],
         text_styles: vec![],
+        comma_split: false,
     };
     assert!(class_rules(&[invalid]).is_err());
 }
@@ -127,4 +130,45 @@ fn unported_colour_forms_are_kept_with_a_warning() {
             )]
         );
     }
+}
+
+/// Mermaid's comma split of `fill:rgb(11, 222, 33)`: one declaration up to
+/// the closing parenthesis (or the end), which the browser drops.
+#[test]
+fn values_split_at_commas_are_dropped() {
+    let styles = |s: &[&str]| s.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+    let (kept, dropped) = drop_split_values(&styles(&["fill:rgb(11", " 222", " 33)", "stroke:red"]));
+    assert_eq!((kept, dropped), (styles(&["stroke:red"]), styles(&["fill:rgb(11, 222, 33)"])));
+    let (kept, dropped) = drop_split_values(&styles(&["fill:rgb(11\\", "222\\", "33)"]));
+    assert_eq!((kept, dropped), (vec![], styles(&["fill:rgb(11\\, 222\\, 33)"])));
+    // Unclosed: to the end.
+    let (kept, dropped) = drop_split_values(&styles(&["stroke:red", "color:hsl(1", "font-size:9px"]));
+    assert_eq!((kept, dropped), (styles(&["stroke:red"]), styles(&["color:hsl(1, font-size:9px"])));
+    let split = ClassDef {
+        id: "a".into(),
+        styles: styles(&["fill:rgb(11", " 222", " 33)", "stroke:red"]),
+        text_styles: vec![],
+        comma_split: true,
+    };
+    assert_eq!(
+        class_rules(std::slice::from_ref(&split)).unwrap(),
+        [
+            (".a > *".to_owned(), "stroke:red!important;".to_owned()),
+            (".a span".to_owned(), "stroke:red!important;".to_owned()),
+        ]
+    );
+    let (_, warnings) = crate::engine::collect_warnings(|| warn_split_values(std::slice::from_ref(&split)));
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    // Without the split the value fails as before.
+    assert!(class_rules(&[ClassDef { comma_split: false, ..split }]).is_err());
+}
+
+#[test]
+fn inline_declarations_an_open_parenthesis_takes_along_are_dropped() {
+    let text = "font-size: 38px;fill:black;fill:hsl(10 !important;font-size:30px !important";
+    assert_eq!(drop_open_parentheses(text), "font-size: 38px;fill:black");
+    assert_eq!(drop_open_parentheses("a:rgb(1; 2; 3);b:c"), "b:c");
+    assert_eq!(drop_open_parentheses("fill:rgb(1 2 3);b:c)"), "fill:rgb(1 2 3);b:c)");
+    assert!(matches!(drop_open_parentheses("fill:red;"), std::borrow::Cow::Borrowed(_)));
+    assert!(split_value("rgb(1; 2; 3)") && split_value("rgb(1 !important") && !split_value("rgb(1 2 3)"));
 }

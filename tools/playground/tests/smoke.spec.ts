@@ -35,7 +35,7 @@ test('renders the default diagram with the fonts passed in and registered', asyn
   await expect(page.locator('#diagram-type')).toHaveText('Flowchart');
   await expect(page.locator('#status')).toContainText('Mermaid 12.4.1');
   await expect(page.locator('#render-metrics')).toHaveText(/^[\d.]+ ms · [\d.]+ KiB$/);
-  await expect(page.locator('#engine-metrics')).toContainText(/WebAssembly [\d.]+ MiB loaded in [\d.]+ ms · fonts 7\.3 MiB loaded in/);
+  await expect(page.locator('#engine-metrics')).toContainText(/WebAssembly [\d.]+ MiB loaded in [\d.]+ ms · fonts 7\.4 MiB loaded in/);
   // The page draws the families the SVG names with the faces the engine measured.
   const registered = await page.evaluate(() =>
     [...document.fonts].filter((f) => f.status === 'loaded').map((f) => f.family.replace(/"/g, '')));
@@ -44,7 +44,7 @@ test('renders the default diagram with the fonts passed in and registered', asyn
   }
   await openSettings(page);
   // The default Noto set and the fallbacks (on by default), passed in as files.
-  await expect(page.locator('#engine-info')).toContainText(/fonts 7\.3 MiB \(18 files/);
+  await expect(page.locator('#engine-info')).toContainText(/fonts 7\.4 MiB \(19 files/);
 });
 
 test('a phone stacks source above preview without sideways scrolling', async ({ page }) => {

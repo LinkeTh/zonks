@@ -53,8 +53,8 @@ bundled-fonts = []
 inspect = []
 # Expose per-candidate phase timings and decisions during inspection.
 trace = ["inspect", "zonks-flow/attribution"]
-# `fallback-fonts` (default): bundles Noto faces (math, Devanagari,
-# monochrome emoji, symbols, Hebrew, Coptic, a CJK subset; about 3.6 MiB)
+# `fallback-fonts` (default): bundles Noto faces (Arabic, math, Devanagari,
+# monochrome emoji, symbols, Hebrew, Coptic, a CJK subset; about 3.7 MiB)
 # as coverage fallbacks after the default set (`assets/fonts/noto/README.md`).
 fallback-fonts = ["bundled-fonts"]
 # The former name of `fallback-fonts`, kept for existing manifests.

@@ -389,3 +389,34 @@ fn typed_assignments_drop_the_type() {
     assert!(m.contains(&format!("C _STARTER_ {dotted} s")), "{m:?}");
     assert!(d.actor("int").is_none() && d.actor("String").is_none());
 }
+
+/// `group` blocks are not implemented (jdi #187): each form fails at the
+/// `group` token naming the construct; a participant named `group` stays.
+#[test]
+fn groups_fail_as_not_implemented() {
+    for source in [
+        "zenuml\n  group Backend { Api Db }\n  Client->Api: call\n",
+        "zenuml\n  group \"Core Services\" {\n    Api\n  }\n",
+        "zenuml\n  group {\n    Api\n  }\n",
+        "zenuml\n  group{ Api }\n",
+        "zenuml\nA.m() {\n  group Inner { B }\n}\n",
+    ] {
+        let Err(e) = db(source) else { panic!("{source:?} parsed") };
+        let failure = e
+            .downcast_ref::<crate::diagnostics::ParseFailure>()
+            .unwrap_or_else(|| panic!("{source:?}: {e:#}"));
+        let (line, column) = if source.contains("Inner") { (3, 3) } else { (2, 3) };
+        assert_eq!(failure.position, Some((line, column)), "{source:?}: {e}");
+        assert!(e.to_string().contains("the ZenUML group is not implemented"), "{source:?}: {e}");
+    }
+    for source in [
+        "zenuml\ngroup\n",
+        "zenuml\ngroup->B: x\n",
+        "zenuml\ngroup -> B: x\n",
+        "zenuml\ngroup.m()\n",
+        "zenuml\ngroup as G\n",
+    ] {
+        let d = db(source).unwrap_or_else(|e| panic!("{source:?}: {e:#}"));
+        assert!(d.actors.iter().any(|(k, _)| k == "group"), "{source:?}");
+    }
+}

@@ -21,6 +21,11 @@ pub(crate) struct Repairs {
     /// This pass also turns the grid borders that topology repairs name
     /// (`apply`).
     pub documented_loops: bool,
+    /// Authored cells without `Carriers::room` (jdi #358): the pass after
+    /// every round failed with a gap widened for several label carriers.
+    /// Its gaps are sized as before that widening, so a layout that routed
+    /// without it does not fail because of it.
+    pub lone_carriers: bool,
     /// The layout's outline searches (no repair state): the repairs reach
     /// every question of a node side's room (`spacing::end_sides`).
     pub diagonals: crate::docks::Diagonals,

@@ -32,8 +32,9 @@
 //! # Ok::<(), zonks::RenderError>(())
 //! ```
 //!
-//! Native themes are `zonks`, `yeti`, `nord`, `dracula`, `tokyo-night`,`hornet` and
-//! `catppuccin`, each with a `-dark` variant; Mermaid's own themes work too.
+//! Native themes are `zonks`, `yeti`, `nord`, `dracula`, `tokyo-night`,
+//! `catppuccin`, `hornet` and `phosphor`, each with a `-dark` variant;
+//! Mermaid's own themes work too.
 //! `containerColors: true` colours each container (subgraph, composite
 //! state, lane, use-case boundary, composite block) from the native theme's
 //! palette, in rotation as Mermaid's `redux-color` does
@@ -84,8 +85,8 @@
 //! Text is measured and laid out with the fonts in [`Options::fonts`]. The
 //! default feature `bundled-fonts` compiles in Noto Sans, Noto Serif and
 //! Noto Sans Mono (Latin, Greek and Cyrillic); the default `fallback-fonts`
-//! feature adds Noto fallbacks (math, emoji, symbols, Devanagari, Hebrew,
-//! Coptic and a CJK subset). Your own font files replace the
+//! feature adds Noto fallbacks (Arabic, math, emoji, symbols, Devanagari,
+//! Hebrew, Coptic and a CJK subset). Your own font files replace the
 //! set entirely (`Vec<Vec<u8>>` converts into a [`fonts::FontSet`]); nothing
 //! is read from the host. Characters no font covers fail explicitly.
 pub(crate) mod cache;
@@ -109,6 +110,9 @@ pub(crate) mod random;
 pub(crate) mod text;
 pub(crate) mod theme;
 pub use engine::{EdgeSite, EngineSession, ErrorCategory, Location, RenderError, Sites, Warning, WarningKind};
+/// Support for the command line's PNG output (jdi #448); not a stable API yet.
+#[doc(hidden)]
+pub use output::split_text_by_face;
 pub use output::{InlineStylesError, inline_styles};
 pub(crate) use zonks_svg as svg;
 

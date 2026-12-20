@@ -19,9 +19,10 @@
 //! `FUZZ_CELLS=1` authored cells (`Placement::Cells`): the plain fuzz's graphs without
 //! layered constraints, every item in a drawn, partial or automatic cell (stacks
 //! included), with drawn cell spacing.
-//! `FUZZ_DERIVED=1` the derived grid (`Placement::Grid` without cells, a
-//! flowchart's `layout: grid`): the plain fuzz's graphs without layered
-//! constraints (combinable with `FUZZ_SIDES`).
+//! `FUZZ_DERIVED=1` the derived grid (`Placement::Grid` without cells, the
+//! placement architecture diagrams use; a flowchart's `layout: grid` is
+//! `FUZZ_CELLS`): the plain fuzz's graphs without layered constraints
+//! (combinable with `FUZZ_SIDES`).
 //! `FUZZ_HASH=1` prints a hash of each seed's result (`hash <seed>`, `hash-edit <seed>`).
 //! Ignored besides `fuzz`: the probe `shrink`. The other tests of this file run with
 //! `cargo test`, among them the property test

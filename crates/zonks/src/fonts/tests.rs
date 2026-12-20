@@ -215,3 +215,46 @@ fn hebrew_and_coptic_are_noto_fallbacks() {
         }
     }
 }
+
+#[test]
+fn arabic_is_a_noto_fallback_with_its_joining_forms() {
+    // Noto Sans Math maps 62 Arabic letters without joining forms; the
+    // Arabic face precedes it, so Arabic draws joined (jdi #450). A plain,
+    // a hamza and teh marbuta, and a vocalized label.
+    let set = default();
+    let book = set.book().unwrap();
+    if !BUNDLES_FALLBACKS {
+        assert_eq!(book.fallback_face('\u{627}', 400, false).unwrap(), None);
+        return;
+    }
+    for text in ["كتاب جديد", "سؤال أخير في المدرسة", "محمّد شكرًا مَن"] {
+        let expected: Vec<&str> = text.chars().map(|c| if c == ' ' { "Noto Sans" } else { "Noto Sans Arabic" }).collect();
+        assert_eq!(drawn_families(&set, "arial", 400, text), expected, "{text}");
+    }
+    // Joined: initial, medial and final forms are narrower than the
+    // isolated letters.
+    let font = book.font("arial", 400, false, 16.0).unwrap();
+    let advance = |text: &str| crate::text::measure::advance(&book, font, text).unwrap();
+    let word = "جديد";
+    let isolated: f64 = word.chars().map(|c| advance(&c.to_string())).sum();
+    assert!(advance(word) < isolated, "{} {isolated}", advance(word));
+    // The face holds the Arabic blocks only: the math face keeps `√`, the
+    // default faces their Latin.
+    let arabic = book.fallback_face('\u{628}', 400, false).unwrap().unwrap();
+    assert!(!book.covers(arabic, 'a').unwrap() && !book.covers(arabic, '\u{221a}').unwrap());
+    assert_eq!(drawn_families(&set, "arial", 400, "\u{221a}"), ["Noto Sans Math"]);
+}
+
+#[test]
+fn a_cluster_takes_the_first_face_that_shapes_it_whole() {
+    // The label's face lacks the keycap, and `1`'s fallback face (Noto Sans
+    // Math) too; Noto Emoji shapes the whole sequence (jdi #449).
+    let set = default();
+    if BUNDLES_FALLBACKS {
+        assert_eq!(drawn_families(&set, "arial", 400, "1\u{fe0f}\u{20e3}"), ["Noto Emoji"; 3]);
+        assert_eq!(drawn_families(&set, "arial", 400, "9\u{20e3}"), ["Noto Emoji"; 2]);
+    }
+    // A mark no face has with its base: the base's own face, the mark its
+    // missing glyph.
+    assert_eq!(drawn_families(&set, "arial", 400, "a\u{1ac6}"), ["Noto Sans"; 2]);
+}

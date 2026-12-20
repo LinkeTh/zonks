@@ -31,7 +31,7 @@ svgtypes = { workspace = true, optional = true }
 [features]
 default = ["png", "fallback-fonts"]
 # Bundles the Noto coverage fallbacks (the library's `fallback-fonts`,
-# about 3.6 MiB).
+# about 3.7 MiB).
 fallback-fonts = ["zonks/fallback-fonts"]
 # The former name of `fallback-fonts`, kept for existing install commands.
 noto = ["fallback-fonts"]

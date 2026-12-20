@@ -2,7 +2,7 @@
 //! fallback, and the advances built on it: a text's advance is the sum of
 //! its shaped glyph advances in `f64`.
 use crate::text::fonts::{Font, FontBook};
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 use read_fonts::TableProvider;
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -39,6 +39,12 @@ impl FontRun {
 type Split = (Vec<FontRun>, Vec<std::ops::Range<usize>>);
 
 fn shape_split(book: &FontBook, face: fontdb::ID, weight: u16, text: &str, base: usize, rtl: bool) -> Result<Split> {
+    shape_clusters(book, face, weight, text, base, rtl, false)
+}
+
+/// [`shape_split`], or with `whole` every cluster as covered, missing
+/// glyphs included.
+fn shape_clusters(book: &FontBook, face: fontdb::ID, weight: u16, text: &str, base: usize, rtl: bool, whole: bool) -> Result<Split> {
     let f = book.face(face).context("invalid font data")?;
     let mut buffer = harfrust::Buffer::new();
     buffer.push_str(text);
@@ -60,7 +66,7 @@ fn shape_split(book: &FontBook, face: fontdb::ID, weight: u16, text: &str, base:
     let positions = buffer.glyph_positions();
     let mut clusters = infos
         .chunk_by(|a, b| a.cluster == b.cluster)
-        .map(|cluster| (cluster.len(), cluster.iter().all(|g| g.glyph_id != 0)))
+        .map(|cluster| (cluster.len(), whole || cluster.iter().all(|g| g.glyph_id != 0)))
         .peekable();
     let (mut covered, mut missing) = (vec![], vec![]);
     let mut first = 0;
@@ -103,11 +109,17 @@ fn shape_split(book: &FontBook, face: fontdb::ID, weight: u16, text: &str, base:
 /// (combining marks, joiners, variation selectors, emoji modifiers, the
 /// character after a joiner and a regional indicator's partner stay with
 /// their base), so each character's face does not depend on its
-/// neighbours. The replacement character
+/// neighbours. A cluster that face cannot shape whole (a base with a mark
+/// it lacks) is shaped in the first face that can ([`FontBook::fallback_faces`]
+/// order: a keycap from the emoji face); without one, in the font's own
+/// face covering its base (else the base's face), its missing characters
+/// drawn as that face's missing glyph with a `missing-glyph` warning. The
+/// replacement character
 /// U+FFFD, and the characters the SVG output replaces by it (controls and
 /// noncharacters), are measured as U+FFFD in the same order of faces, and
 /// as the primary face's missing glyph when no face has one; any other
-/// character no supplied face covers fails explicitly.
+/// character no supplied face covers is the primary face's missing glyph,
+/// with a `missing-glyph` warning.
 ///
 /// In a session the runs are memoized per font (all but its size) and text
 /// (`cache`; the session's font set is fixed).
@@ -228,7 +240,15 @@ fn shape_directional(book: &FontBook, font: Font, text: &str, range: std::ops::R
         };
         let end = stretch_end(book, font, text, range.clone(), face)?;
         let (covered, missing) = shape_split(book, face, font.weight, &text[range.start..end], range.start, rtl)?;
-        ensure!(!covered.is_empty(), "no supplied font shapes {:?}", &text[range.start..end]);
+        if covered.is_empty() {
+            // The stretch starts with a cluster `face` cannot shape whole.
+            let cluster = range.start..first_cluster_end(text, range.start..end);
+            runs.extend(shape_cluster(book, font, text, cluster.clone(), face, rtl)?);
+            if cluster.end < range.end {
+                pending.push(cluster.end..range.end);
+            }
+            continue;
+        }
         runs.extend(covered);
         pending.extend(missing);
         if end < range.end {
@@ -236,6 +256,92 @@ fn shape_directional(book: &FontBook, font: Font, text: &str, range: std::ops::R
         }
     }
     Ok(())
+}
+
+/// The end of the first cluster of `range` (as font fallback groups
+/// characters, [`cluster_start`]).
+fn first_cluster_end(text: &str, range: std::ops::Range<usize>) -> usize {
+    let mut previous: Option<char> = None;
+    let mut indicators = 0;
+    for (offset, c) in text[range.clone()].char_indices() {
+        if previous.is_some_and(|p| cluster_start(p, c, indicators)) {
+            return range.start + offset;
+        }
+        indicators = if is_regional_indicator(c) { indicators + 1 } else { 0 };
+        previous = Some(c);
+    }
+    range.end
+}
+
+/// The runs of one cluster that `face`, its base's fallback face, cannot
+/// shape whole (see [`font_runs`]).
+fn shape_cluster(book: &FontBook, font: Font, text: &str, cluster: std::ops::Range<usize>, face: fontdb::ID, rtl: bool) -> Result<Vec<FontRun>> {
+    let slice = &text[cluster.clone()];
+    let base = slice.chars().next().context("empty cluster")?;
+    for other in book.fallback_faces(base, font.weight, font.italic)? {
+        if other == face {
+            continue;
+        }
+        let (covered, missing) = shape_split(book, other, font.weight, slice, cluster.start, rtl)?;
+        if missing.is_empty() && !covered.is_empty() {
+            return Ok(covered);
+        }
+    }
+    // No face draws it whole: the base in the font's own face that has it
+    // (else its fallback face), the characters that face lacks as its
+    // missing glyph.
+    let own = std::iter::once(font.face).chain(font.list.iter().flatten().copied());
+    let mut drawing = face;
+    for candidate in own {
+        if book.covers(candidate, base)? {
+            drawing = candidate;
+            break;
+        }
+    }
+    for c in slice.chars() {
+        if book.covers(drawing, c)? || default_ignorable(c) {
+            continue;
+        }
+        let message = if book.fallback_face(c, font.weight, font.italic)?.is_some() {
+            format!(
+                "no supplied font has a glyph for {c:?} (U+{:04X}) with {base:?}; it is drawn as the missing glyph",
+                c as u32
+            )
+        } else {
+            format!(
+                "no supplied font has a glyph for {c:?} (U+{:04X}); it is drawn as the missing glyph",
+                c as u32
+            )
+        };
+        crate::engine::warn(crate::engine::WarningKind::MissingGlyph, message);
+    }
+    let (covered, _) = shape_clusters(book, drawing, font.weight, slice, cluster.start, rtl, true)?;
+    Ok(covered)
+}
+
+/// Whether the shaper hides `c` when a face lacks it (default ignorable
+/// code points: joiners, variation selectors, format controls), rather
+/// than drawing the missing glyph.
+fn default_ignorable(c: char) -> bool {
+    matches!(
+        c,
+        '\u{ad}'
+            | '\u{34f}'
+            | '\u{61c}'
+            | '\u{115f}'..='\u{1160}'
+            | '\u{17b4}'..='\u{17b5}'
+            | '\u{180b}'..='\u{180f}'
+            | '\u{200b}'..='\u{200f}'
+            | '\u{202a}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}'
+            | '\u{3164}'
+            | '\u{fe00}'..='\u{fe0f}'
+            | '\u{feff}'
+            | '\u{ffa0}'
+            | '\u{1bca0}'..='\u{1bca3}'
+            | '\u{1d173}'..='\u{1d17a}'
+            | '\u{e0000}'..='\u{e0fff}'
+    )
 }
 
 /// The end of the stretch of `range` (missing in the font's own faces)

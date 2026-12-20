@@ -59,7 +59,7 @@ struct Rule {
 pub(super) struct Declaration {
     pub(super) name: String,
     pub(super) value: String,
-    important: bool,
+    pub(super) important: bool,
 }
 
 /// A complex selector: compounds left to right, each with the combinator

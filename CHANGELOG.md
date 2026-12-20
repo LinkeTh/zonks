@@ -4,6 +4,65 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- Themes: the native theme `phosphor`, in terminal style. `phosphor-dark` draws phosphor green lines and text on a
+  near-black screen, with amber notes and twelve series colours (pie slices, git branches, chart lines, container
+  colours) in ANSI-like hues as bright as the green; `phosphor` draws deep green ink on pale paper with light green
+  nodes and a darker set of the same hues. Colours only: the theme keeps the default font. The playground and the
+  desktop app offer it as the Phosphor palette.
+
+### Fixed
+
+- Fonts: the `fallback-fonts` feature also bundles Noto Sans Arabic (`NotoSansArabic-Regular.ttf`, first in
+  `fonts::FALLBACK_FILES`; the Arabic blocks only, 130 KiB, the feature 3.7 MiB), so Arabic labels draw joined with
+  the default fonts. Before, Noto Sans Math drew 62 Arabic letters unjoined without a warning, and teh marbuta,
+  the Persian and Urdu letters and the vowel marks as missing glyphs. `fonts::FALLBACK_FILES` (and the deprecated
+  `NOTO_FILES`) now hold 9 names, so their type changes from `[&str; 8]` to `[&str; 9]` (code that names the
+  array type or destructures it needs the new length); the `@zonks/wasm` package ships the face (19 font files) with its OFL text.
+- Text: a base character with a combining mark, joiner or variation selector its face lacks no longer fails the render
+  (`no supplied font shapes "…"`, exit 1 since 0.3.0 for `محمّد`, `한` or `😀` with U+0301). The cluster takes the first
+  face that shapes it whole (keycaps such as `1️⃣` and `9⃣` from Noto Emoji, which failed in 0.2.6 too); without one
+  its base draws in its own face and the mark as the missing glyph, with a `missing-glyph` warning.
+- PNG output: text that needs more than one face draws each character with the face the layout measured it with, as
+  the SVG does (since 0.3.0 a label with `→`, `≥`, `≤` or `∞` came out entirely in Noto Sans Mono, wider than its box;
+  multi-word Devanagari and Arabic, and emoji flag, ZWJ and skin-tone sequences inside text drew missing glyphs).
+  The command line splits each such label line of the inlined SVG into one positioned span per face (an internal,
+  hidden helper of the library, `split_text_by_face`) and rasterizes that with usvg's own fallback off for those
+  spans.
+- Documentation: the native theme `hornet` (yellow on white, `hornet-dark` yellow on charcoal; built in since 0.1.2)
+  is named in every theme list: the README, the command line's `-t, --theme` help in its README, the library's crate
+  documentation, the playground README and the desktop app's session. A test keeps these lists equal to the native
+  themes of `zonks::themes()`.
+- Themes: a colour variable that is not a string (`gradientStart: [null]`, an array, `true`, an object) is written
+  into its attribute as Mermaid writes it, JavaScript's `String(value)` (`[null]` empty, `["#f00","#0f0"]` as
+  `#f00,#0f0`, an object `[object Object]`). Before, a timeline gradient failed the render
+  (`themeVariables.gradientStart`), gitGraph wrote JSON (`[null]`) and the other families left the attribute out.
+- Themes: class-diagram notes draw their text in the theme's note text colour (`noteTextColor`), as Mermaid's HTML
+  note labels show it; before, they took the class text colour, light on the light note of `hornet-dark`. The
+  journey title no longer carries an empty `fill=""` (Mermaid's default `journey.titleColor`), which resvg and the
+  command line's PNG output painted black; it takes the diagram's text colour in every viewer.
+- Math: the labels of `\xrightarrow`, `\xleftarrow` and the other extensible arrows stretch the arrow under them, and
+  the next symbol starts after the label. A `+`/`-`-signed `mpadded` width, height or depth is read as an increment
+  over the content's size (MathML 3); before, a label wider than the arrow overlapped the following symbols and the
+  node border, as in Chromium.
+- Configuration: an explicit `elk.lineHops`, `layered.lineHops` or `swimlane.lineHops` other than `false` for the
+  layout in use warns `unsupported-setting` (line hops are not drawn yet; crossings stay plain). Front matter and
+  directives keep Mermaid's `layered` and `edgeRouting` sections, which they used to drop. Under `layout: grid` an
+  explicit `grid.lineHops` other than `false` warns the same way. Front matter and directives also keep
+  `flowchart.stepDuration` and `flowchart.stepNumbers`, and the default configuration gains Mermaid's `layered`
+  section (no rendering change).
+- Math: `\colorbox`, `\fcolorbox` (with its border), `\raisebox`, `\llap`/`\rlap`/`\clap` and their `\math…` forms,
+  `\phantom`/`\hphantom`/`\vphantom` and `\begin{CD}` render instead of failing the label. Lengths take the CSS
+  absolute units (`pt`, `pc`, `in`, `cm`, `mm`, `Q`) and the MathML 3 pseudo-units (`width`, `height`, `depth`), so
+  `\llap` and `\clap` overlap as in TeX (Chromium, without pseudo-units, draws them as `\rlap`). `scriptlevel` is
+  honoured, so `\displaystyle` inside a script returns to full size as in Mermaid.
+- Math: `\raisebox` lengths in `ex` render (the font's x-height), and TeX-only units (`mu`, `bp`, `dd`, `sp`, …) are
+  ignored as in Chromium instead of failing the label. A leading `\llap`/`\clap` or a `CD` left label stays inside its
+  node: the label grows by the part left of the formula.
+
 ## [0.3.0] - 2026-12-17
 
 ### Added

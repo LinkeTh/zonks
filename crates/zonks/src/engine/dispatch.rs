@@ -81,6 +81,7 @@ impl EngineSession {
         }
         appearance_warnings(&config.user, &config.resolved.config);
         container_colors_warnings(&config.resolved.config);
+        line_hops_warning(&config.resolved);
         // Mermaid's `renderKatexUnsanitized` writes KaTeX's `htmlAndMathml`
         // output under `forceLegacyMathML` (or under `legacyMathML` in a host
         // without MathML; zonks assumes MathML, as the reference browser has
@@ -418,6 +419,50 @@ fn appearance_warnings(user: &serde_json::Value, resolved: &serde_json::Value) {
                     format!("{setting} `{name}` is not a built-in {key}; it is ignored and `{used}` is used"),
                 );
             }
+        }
+    }
+}
+
+/// Mermaid 12.4.1 draws edge crossings as hops (arcs or gaps) after the
+/// `elk`, `layered`, `swimlane` and `grid` layouts, each reading its own
+/// section's `lineHops`; zonks draws them plain (no hops yet). A `lineHops`
+/// the user set for the layout Mermaid would use warns unless it is `false`,
+/// the one value Mermaid's `normalizeLineHops` reads as off (`true`, `arc`,
+/// `gap` and any other value draw hops). Unset, the defaults draw hops in
+/// Mermaid too and stay silent; the keys of a layout Mermaid does not use
+/// draw nothing there either.
+fn line_hops_warning(resolved: &crate::config::Resolved<'_>) {
+    use serde_json::Value;
+    let diagram_type = resolved.diagram_type;
+    // The families whose Mermaid renderer reads `layout` (not architecture).
+    if diagram_type == "architecture" || crate::diagrams::graph::data::default_layout(diagram_type).is_none() {
+        return;
+    }
+    let layout = resolved.config.get("layout").and_then(Value::as_str).unwrap_or_default();
+    // `zonks-flow` stands in for an unset layout: Mermaid's default `elk`, the
+    // swimlane diagrams' own `swimlane`; `flowchart-elk` always lays out in elk.
+    let mermaid_layout = match (diagram_type, layout) {
+        ("flowchart-elk", _) => "elk",
+        ("swimlane", "zonks-flow") => "swimlane",
+        (_, "zonks-flow") => "elk",
+        (_, layout) => layout,
+    };
+    let key = match mermaid_layout {
+        "elk" => "elk.lineHops",
+        layout if layout.starts_with("elk.") => "elk.lineHops",
+        "layered" => "layered.lineHops",
+        "swimlane" => "swimlane.lineHops",
+        "grid" => "grid.lineHops",
+        _ => return,
+    };
+    match resolved.explicit().get(key) {
+        None | Some(Value::Bool(false)) => {}
+        Some(value) => {
+            let value = value.as_str().map_or_else(|| value.to_string(), str::to_owned);
+            super::warn(
+                super::WarningKind::UnsupportedSetting,
+                format!("{key} `{value}`: line hops are not supported; crossings are drawn plain"),
+            );
         }
     }
 }

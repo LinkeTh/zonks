@@ -98,14 +98,17 @@ impl InlineStyle {
         if resized.is_none() && !self.hidden {
             return Ok(self.original.clone());
         }
+        // A class style a comma split left with an open parenthesis takes
+        // the declarations after it along (`Draw::face`).
+        let original = crate::theme::classes::drop_open_parentheses(&self.original);
         let edited = match resized {
             // The last `font-size` declaration is the one the block keeps.
             Some(size) => {
-                let at = self.original.rfind("font-size").context("a label font size")?;
-                let end = self.original[at..].find(';').map_or(self.original.len(), |k| at + k);
-                format!("{}font-size: {}px{}", &self.original[..at], n(size), &self.original[end..])
+                let at = original.rfind("font-size").context("a label font size")?;
+                let end = original[at..].find(';').map_or(original.len(), |k| at + k);
+                format!("{}font-size: {}px{}", &original[..at], n(size), &original[end..])
             }
-            None => self.original.clone(),
+            None => original.into_owned(),
         };
         let mut out = crate::theme::classes::reserialize_inline_style(&edited).map_err(anyhow::Error::msg)?;
         if self.hidden {
@@ -140,7 +143,19 @@ impl Draw<'_> {
     /// `font-size`, each its last declaration.
     fn face(&self, i: usize) -> Result<Face> {
         let css = self.css(i);
+        // The label styles a parenthesis left open by a comma split takes
+        // along declare nothing (`drop_open_parentheses`).
+        let (label, _) = styles_to_strings(&LayoutNode {
+            css_compiled_styles: css.clone(),
+            ..LayoutNode::default()
+        });
+        let kept = crate::theme::classes::drop_open_parentheses(&label);
+        let kept_keys: Option<Vec<&str>> =
+            (kept.len() != label.len()).then(|| kept.split(';').filter_map(|d| Some(d.split_once(':')?.0.trim())).collect());
         let declared = |property: &str| {
+            if kept_keys.as_ref().is_some_and(|keys| !keys.contains(&property)) {
+                return None;
+            }
             css.iter().rev().find_map(|s| {
                 let (key, value) = s.split_once(':')?;
                 let value = value.trim().trim_end_matches("!important").trim();

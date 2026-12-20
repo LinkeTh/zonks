@@ -458,7 +458,8 @@ pub(super) fn routes(
         routed.push((edge.edge, parts));
     }
     // Part of the base: routes crossing twice are searched again.
-    reroute_crossed_twice(cx.reservations, spaces, router, &mut routed, methods);
+    let placement = cx.request.options.placement;
+    reroute_crossed_twice(cx.reservations, placement, spaces, router, &mut routed, methods);
     for (edge, parts) in routed {
         let mut points: Vec<Point> = parts.into_iter().flat_map(|p| p.2).collect();
         simplify(&mut points);
@@ -502,9 +503,10 @@ type Routed = (EdgeId, Vec<(ScopeId, [route::Dock; 2], Vec<Point>)>);
 /// with crossings at `REROUTE_CROSSING_COST`: at the usual cost two
 /// crossings are cheaper than the two bends and the length of a detour
 /// around the other's label or lane. A pair still crossed twice after that
-/// is searched again jointly (`reroute_pair`).
+/// is searched again jointly (`reroute_pair`, in its `placement`).
 fn reroute_crossed_twice(
     reservations: &BTreeMap<EdgeId, LabelReservation>,
+    placement: Placement,
     spaces: &mut BTreeMap<ScopeId, RoutingSpace>,
     router: &mut Router,
     routed: &mut [Routed],
@@ -596,7 +598,7 @@ fn reroute_crossed_twice(
             }
             let (i, k) = at[&e];
             if space.crossed(&routed[i].1[k].2).get(&Some(f)).is_some_and(|&n| n > 1) {
-                reroute_pair(reservations, scope, space, router, routed, &at, [e, f], methods);
+                reroute_pair(reservations, placement, scope, space, router, routed, &at, [e, f], methods);
             }
         }
     }
@@ -608,16 +610,23 @@ fn reroute_crossed_twice(
 /// other's way to the opposite order. Both are set aside and searched again
 /// one after the other, the later segment first, then the earlier one: the
 /// first finds its way with the other gone, the second keeps clear of it,
-/// which gives both one consistent order through their shared stretch.
+/// which gives both one consistent order through their shared stretch; a
+/// first route along the parts the second keeps is not taken.
 /// Only their crossed stretches (`crossed_stretch`) are searched first (a
 /// long route's whole search may not fit `REROUTE_EXPANSIONS`), then the
 /// whole routes (a parting may need a turn outside them). The first pair of
 /// new routes that together cross fewer routes more than once, then fewer
 /// routes, then bend less replaces the old one. A labeled stretch is
 /// searched through its carrier, so labels stay where they are.
+/// Outside the layered placement only the first attempt is made (the
+/// crossed stretches, the later segment first): there about three pairs in
+/// four keep crossing whatever is tried, and the first attempt parts more
+/// than half of the pairs that part at about a fifth of the four attempts'
+/// searches (jdi #488).
 #[expect(clippy::too_many_arguments)]
 fn reroute_pair(
     reservations: &BTreeMap<EdgeId, LabelReservation>,
+    placement: Placement,
     scope: ScopeId,
     space: &mut RoutingSpace,
     router: &mut Router,
@@ -651,7 +660,8 @@ fn reroute_pair(
     // The whole routes are searched again only where they differ from their
     // crossed stretches.
     let stretches = if crossed == whole { &[crossed][..] } else { &[crossed, whole][..] };
-    let attempts = stretches.iter().flat_map(|&s| [(s, [1, 0]), (s, [0, 1])]);
+    let tried = if placement == Placement::Layered { usize::MAX } else { 1 };
+    let attempts = stretches.iter().flat_map(|&s| [(s, [1, 0]), (s, [0, 1])]).take(tried);
     for (stretches, order) in attempts {
         let mut paths = Vec::with_capacity(2);
         for j in order {
@@ -663,7 +673,23 @@ fn reroute_pair(
             space.commit_owned(&p, Some(x));
             paths.push(p);
         }
-        if paths.len() == 2 && score(space, &paths) < before {
+        // The first was searched with the second wholly set aside, but the
+        // second's search keeps its parts outside its stretch
+        // (`kept_parts`): a first route that runs along them more than its
+        // old route did shares a track with the second (`shared-track`).
+        let [first, second] = order;
+        let kept = kept_parts(segment(pair[second]).1, &old[second], stretches[second]);
+        let along = |p: &[Point]| {
+            p.windows(2)
+                .flat_map(|w| {
+                    kept.iter()
+                        .flat_map(|k| k.windows(2))
+                        .map(move |v| route::shared_length(w[0], w[1], v[0], v[1]))
+                })
+                .sum::<f64>()
+        };
+        let shares = paths.len() == 2 && along(&paths[0]) > along(&old[first]) + EPSILON;
+        if paths.len() == 2 && !shares && score(space, &paths) < before {
             for (j, p) in order.into_iter().zip(paths) {
                 let (i, k) = at[&pair[j]];
                 router.probe.flag(pair[j], scope, "rerouted");
@@ -684,6 +710,21 @@ fn crossed_stretch(path: &[Point], other: &[Point]) -> (usize, usize) {
     let first = path.windows(2).position(crossing).unwrap_or(0);
     let last = path.windows(2).rposition(crossing).unwrap_or(path.len().saturating_sub(2));
     (first, last)
+}
+
+/// The parts of a segment's `path` (dock to dock) that `search_again` keeps
+/// around its `stretch` (its first and last segment): the head up to the
+/// corner before the stretch (or the source stub) and the tail from the
+/// corner after it (or the target stub), each at least one segment long.
+fn kept_parts([a, b]: [route::Dock; 2], path: &[Point], (first, last): (usize, usize)) -> [Vec<Point>; 2] {
+    let end = last + 1;
+    let head = if first == 0 { vec![a.point, a.stub] } else { path[..=first].to_vec() };
+    let tail = if end + 1 >= path.len() {
+        vec![b.stub, b.point]
+    } else {
+        path[end..].to_vec()
+    };
+    [head, tail]
 }
 
 /// A segment's route searched again between its `docks` against the tracks
@@ -708,16 +749,9 @@ fn search_again(
         return None;
     }
     let end = last + 1;
-    let (head, entry) = if first == 0 {
-        (vec![a.point, a.stub], route::delta(a.point, a.stub))
-    } else {
-        (path[..=first].to_vec(), route::delta(path[first - 1], path[first]))
-    };
-    let (tail, exit) = if end + 1 >= path.len() {
-        (vec![b.stub, b.point], route::delta(b.stub, b.point))
-    } else {
-        (path[end..].to_vec(), route::delta(path[end], path[end + 1]))
-    };
+    let [head, tail] = kept_parts([a, b], path, (first, last));
+    let entry = route::delta(head[head.len() - 2], head[head.len() - 1]);
+    let exit = route::delta(tail[0], tail[1]);
     let (from, to) = (*head.last().expect("a head ends at its stretch"), tail[0]);
     // The carrier, when the stretch runs along it; a labeled route that
     // runs along it nowhere else is not searched.

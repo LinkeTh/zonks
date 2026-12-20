@@ -306,8 +306,21 @@ fn label_style(style: &str) -> Result<LabelStyle> {
 /// colour (`color`, `background-color`): browsers drop that invalid
 /// declaration, so the text keeps its inherited colour and the box gets no
 /// background. `background: none` is valid and kept.
+///
+/// A value a comma split cut ([`crate::theme::classes::split_value`]:
+/// class styles in state, class and block diagrams) is dropped as well,
+/// with an `unsupported-style` warning.
 pub(crate) fn css_paint(property: &str, value: &str) -> Result<Option<String>> {
     let value = value.trim();
+    if crate::theme::classes::split_value(value) {
+        crate::engine::warn(
+            crate::engine::WarningKind::UnsupportedStyle,
+            format!(
+                "the label {property} `{value}` is invalid (a parenthesis stays open or spans a `;`, as after a split at commas); dropped as browsers do"
+            ),
+        );
+        return Ok(None);
+    }
     if value.eq_ignore_ascii_case("none") {
         return Ok((property == "background").then(|| value.to_owned()));
     }

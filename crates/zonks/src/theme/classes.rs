@@ -9,6 +9,11 @@ pub(crate) struct ClassDef {
     pub(crate) id: String,
     pub(crate) styles: Vec<String>,
     pub(crate) text_styles: Vec<String>,
+    /// The database split the styles at every comma (treemap, state, block
+    /// and class diagrams), also inside a value: a declaration whose
+    /// parentheses the split broke is dropped with a warning
+    /// ([`drop_split_values`]) instead of failing the render.
+    pub(crate) comma_split: bool,
 }
 
 impl ClassDef {
@@ -30,8 +35,17 @@ pub(crate) fn class_rules(classes: &[ClassDef]) -> Result<Vec<(String, String)>,
         if !is_plain_ident(&class.id) {
             return Err(format!("unsupported class name {:?}", class.id));
         }
+        // A declaration a split at commas broke is one the browser drops;
+        // its rule stays.
+        let split = |styles: &[String]| {
+            if class.comma_split {
+                drop_split_values(styles).0
+            } else {
+                styles.to_vec()
+            }
+        };
         if !class.styles.is_empty() {
-            let block = declaration_block(&class.styles)?;
+            let block = declaration_block(&split(&class.styles))?;
             for element in elements {
                 rules.push((format!(".{} {element}", class.id), block.clone()));
             }
@@ -39,17 +53,130 @@ pub(crate) fn class_rules(classes: &[ClassDef]) -> Result<Vec<(String, String)>,
         // A text style's `fill` is its class's `color` (the databases turn
         // `fill` into `bgFill` first). Our tspans stand for Mermaid's HTML
         // label spans, where the browser drops `color:none`.
-        let styles: Vec<String> = class
-            .text_styles
-            .iter()
-            .map(|s| s.replacen("color", "fill", 1))
-            .filter(|s| !matches!(declarations(s).as_deref(), Ok([(p, v, _)]) if p == "fill" && v.eq_ignore_ascii_case("none")))
-            .collect();
+        let text = |styles: &[String]| -> Vec<String> {
+            styles
+                .iter()
+                .map(|s| s.replacen("color", "fill", 1))
+                .filter(|s| !matches!(declarations(s).as_deref(), Ok([(p, v, _)]) if p == "fill" && v.eq_ignore_ascii_case("none")))
+                .collect()
+        };
+        let styles = text(&split(&class.text_styles));
         if !styles.is_empty() {
             rules.push((format!(".{} tspan", class.id), declaration_block(&styles)?));
         }
     }
     Ok(rules)
+}
+
+/// An `unsupported-style` warning for each declaration
+/// [`drop_split_values`] drops, named as written. Apart from
+/// [`class_rules`], whose stylesheet the session caches.
+pub(crate) fn warn_split_values(classes: &[ClassDef]) {
+    for class in classes.iter().filter(|c| c.comma_split) {
+        for dropped in drop_split_values(&class.styles).1 {
+            crate::engine::warn(
+                crate::engine::WarningKind::UnsupportedStyle,
+                format!(
+                    "class {}: the declaration `{dropped}` is invalid once split at its commas (a parenthesis spans the split or stays open); dropped as in Mermaid",
+                    class.id
+                ),
+            );
+        }
+    }
+}
+
+/// The styles without the declarations a split at commas broke inside
+/// parentheses (`fill:rgb(11`, `222`, `33)`), and those declarations as
+/// written: Mermaid joins them into `fill:rgb(11 !important; 222
+/// !important; 33) !important`, one declaration up to the closing
+/// parenthesis (to the end of the block when none closes it), which the
+/// browser drops as invalid. A `\` in it (Mermaid's `\,` stays in these
+/// families) escapes the next character.
+pub(crate) fn drop_split_values(styles: &[String]) -> (Vec<String>, Vec<String>) {
+    let mut kept = vec![];
+    let mut dropped = vec![];
+    let mut fragments = styles.iter();
+    while let Some(style) = fragments.next() {
+        let mut depth = paren_depth(style);
+        if depth <= 0 {
+            kept.push(style.clone());
+            continue;
+        }
+        let mut declaration = vec![style.trim_ascii()];
+        while depth > 0 {
+            let Some(next) = fragments.next() else {
+                break;
+            };
+            depth += paren_depth(next);
+            declaration.push(next.trim_ascii());
+        }
+        dropped.push(declaration.join(", "));
+    }
+    (kept, dropped)
+}
+
+/// The inline style `text` without the declarations Chromium drops because
+/// a parenthesis left open by a comma split runs on over `;`
+/// (`fill:rgb(11 !important;font-size:30px !important`: both are one
+/// invalid declaration, to the closing parenthesis or the end). `text`
+/// itself when nothing is dropped.
+pub(crate) fn drop_open_parentheses(text: &str) -> std::borrow::Cow<'_, str> {
+    let mut kept: Vec<&str> = vec![];
+    let mut dropped = false;
+    let (mut start, mut depth, mut spans) = (0, 0i32, false);
+    let mut chars = text.char_indices();
+    while let Some((at, c)) = chars.next() {
+        match c {
+            '\\' => {
+                chars.next();
+            }
+            '(' => depth += 1,
+            // A `)` outside parentheses closes nothing.
+            ')' => depth = (depth - 1).max(0),
+            ';' if depth > 0 => spans = true,
+            ';' => {
+                if spans {
+                    dropped = true;
+                } else {
+                    kept.push(&text[start..at]);
+                }
+                (start, spans) = (at + 1, false);
+            }
+            _ => {}
+        }
+    }
+    if depth > 0 || spans {
+        dropped = true;
+    } else {
+        kept.push(&text[start..]);
+    }
+    if dropped { kept.join(";").into() } else { text.into() }
+}
+
+/// Whether a declaration's value is cut by a comma split: a parenthesis
+/// in it stays open to its end or holds a `;` (`rgb(11; 222; 33)`, or
+/// `rgb(11 !important;font-weight:bold !important` from an inline style
+/// that ran on). Chromium drops the declaration.
+pub(crate) fn split_value(value: &str) -> bool {
+    drop_open_parentheses(value).len() != value.len()
+}
+
+/// The parentheses `text` opens minus those it closes; a `\` escapes the
+/// next character.
+fn paren_depth(text: &str) -> i32 {
+    let mut depth = 0;
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => {
+                chars.next();
+            }
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            _ => {}
+        }
+    }
+    depth
 }
 
 /// A class name usable as written.

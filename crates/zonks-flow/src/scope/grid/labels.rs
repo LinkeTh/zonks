@@ -5,7 +5,7 @@ use super::*;
 /// The distance, in clearances, label carriers keep off the stub tips on a
 /// connector's first and last legs where the end shares its side, and off
 /// every one in a repair round (`Repairs::carrier_room`).
-const STUB_ROOM: f64 = 2.0;
+pub(super) const STUB_ROOM: f64 = 2.0;
 
 fn horizontal(side: Side) -> bool {
     matches!(side, Side::Left | Side::Right)

@@ -9,6 +9,7 @@ mod label_icons;
 mod links;
 mod placeholders;
 mod session;
+mod split_styles;
 
 /// A render's outcome as optional fields, for compact assertions.
 struct Outcome {

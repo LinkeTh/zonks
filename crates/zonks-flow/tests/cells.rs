@@ -368,3 +368,22 @@ fn a_label_at_a_crowded_targets_stub_tip_leaves_its_route_room() {
     validate::scene(&g.0, &options, &result.scene).expect("a valid scene");
     assert_eq!(result.feedback, Vec::new(), "the first round lays it out");
 }
+
+/// `wide-300-1`: `generated/flow-large/wide-300-1.mmd` of the suite under a
+/// forced `layout: grid` (captured with `FLOW_CAPTURE`). A pair of routes
+/// crossing twice is searched again jointly (`reroute_pair`); the first of
+/// the two searches ran with the other route set aside whole and took a way
+/// along a part of it that the second search keeps. The pair shared a track,
+/// which the validator rejected in every repair round: twenty rounds and the
+/// relaxed retry, about 29 times the work units of a layout in the first
+/// round.
+#[test]
+fn a_pair_searched_again_shares_no_track() {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/cells");
+    let read = |ext: &str| std::fs::read_to_string(format!("{dir}/wide-300-1.{ext}.json")).unwrap();
+    let graph: MeasuredGraph = serde_json::from_str(&read("graph")).unwrap();
+    let options: LayoutOptions = serde_json::from_str(&read("options")).unwrap();
+    let result = layout(LayoutRequest::new(&graph, &options)).unwrap_or_else(|e| panic!("{e}"));
+    validate::scene(&graph, &options, &result.scene).unwrap_or_else(|e| panic!("{e:?}"));
+    assert!(result.feedback.is_empty(), "{:?}", result.feedback);
+}

@@ -79,8 +79,8 @@ node crates/zonks-wasm/npm/smoke.mjs [<new directory>]
 By default the module bundles no fonts. The build reports the module size and
 writes the fonts beside it, `target/wasm-pkg/fonts/`, to ship with the module:
 the default set (Noto Sans, Noto Serif and Noto Sans Mono, Latin, Greek and
-Cyrillic: 10 files, 3.7 MiB), then the Noto fallbacks (math, Devanagari,
-emoji, symbols, Hebrew, Coptic, a CJK subset: 8 files, 3.6 MiB) in the order the library's
+Cyrillic: 10 files, 3.7 MiB), then the Noto fallbacks (Arabic, math, Devanagari,
+emoji, symbols, Hebrew, Coptic, a CJK subset: 9 files, 3.7 MiB) in the order the library's
 `fallback-fonts` feature uses (`zonks::fonts::FALLBACK_FILES`); `fonts.json` lists
 them in that order, each `{file, family, weight, style, fallback}`
 (`fallback` marks the Noto files); the

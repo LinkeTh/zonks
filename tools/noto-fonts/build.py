@@ -41,8 +41,10 @@ covers. That face is renamed Noto Sans Devanagari (`RENAMED`, Google's
 name for Noto's Devanagari face; the OFL allows it, Noto has no Reserved
 Font Name): under Noto Sans' own names it would be a second upright 400
 face of the Noto Sans family, which CSS matching may pick for a Noto Sans
-label. The CJK face is subset to `cjk_unicodes`; the other fallbacks keep
-their whole character set.
+label. The CJK face is subset to `cjk_unicodes`, Noto Sans Arabic to its
+Arabic blocks (`arabic_unicodes`: its Latin, punctuation and symbols would
+take characters from the other faces); the other fallbacks keep their whole
+character set.
 
 Line metrics: the default faces get Arial's line metrics (`LINE_METRICS`,
 written to hhea and OS/2 sTypo*; `set_line_metrics`). Mermaid's spacing
@@ -108,6 +110,10 @@ SOURCES = {
         f"{GOOGLE_FONTS}/notosanshebrew/NotoSansHebrew%5Bwdth,wght%5D.ttf",
         "7ef36a2c3593758cdb622e1bdef4f84523e92fbc3ccc667438dd80ff54c2de88",
     ),
+    "NotoSansArabic[wdth,wght].ttf": (
+        f"{GOOGLE_FONTS}/notosansarabic/NotoSansArabic%5Bwdth,wght%5D.ttf",
+        "63111b5b2e074dd48cc67692e0a2726d86ee94c1c37fe8598257b7b4e87e869e",
+    ),
     "NotoSansCoptic-Regular.ttf": (
         f"{GOOGLE_FONTS}/notosanscoptic/NotoSansCoptic-Regular.ttf",
         "51990af1bb0df7be8bfe98fda97769cecfa36eee15381e5504df400276abd735",
@@ -125,6 +131,7 @@ SOURCES = {
     "OFL-NotoSansSymbols.txt": (f"{GOOGLE_FONTS}/notosanssymbols/OFL.txt", "b118dd41337806a5d4797052c77caf3bd096aed783e5eb21b4d11154351e1ac0"),
     "OFL-NotoSansSymbols2.txt": (f"{GOOGLE_FONTS}/notosanssymbols2/OFL.txt", "b118dd41337806a5d4797052c77caf3bd096aed783e5eb21b4d11154351e1ac0"),
     "OFL-NotoSansHebrew.txt": (f"{GOOGLE_FONTS}/notosanshebrew/OFL.txt", "9b9fe028b5ba74d231659a1bbaf0ed09b11e759d1ca6a070999e16d151616b47"),
+    "OFL-NotoSansArabic.txt": (f"{GOOGLE_FONTS}/notosansarabic/OFL.txt", "07fc70bfeb985cc1a87a8587d0a0c80bab11c86c9dc3fd95b6f0cb332f983e96"),
     "OFL-NotoSansCoptic.txt": (f"{GOOGLE_FONTS}/notosanscoptic/OFL.txt", "322570ceef6e9935b2422470682e42481903eb444fc416455c32c2c3c888c78c"),
     "OFL-NotoSansCJK.txt": (
         f"{NOTO_CJK}/LICENSE",
@@ -137,6 +144,7 @@ LICENSES = {
     "core": ["OFL-NotoSans.txt", "OFL-NotoSerif.txt", "OFL-NotoSansMono.txt"],
     "noto": [
         "OFL-NotoSans.txt",
+        "OFL-NotoSansArabic.txt",
         "OFL-NotoSansMath.txt",
         "OFL-NotoEmoji.txt",
         "OFL-NotoSansSymbols.txt",
@@ -150,7 +158,7 @@ LICENSES = {
 # The default set's order (`fonts::default()`) and the Noto fallbacks'
 # (`fonts::FALLBACK_FILES`): (directory, output, source, axis location of the
 # static instance or None, character set: None for all, or "core",
-# "devanagari" or "cjk").
+# "devanagari", "arabic" or "cjk").
 REGULAR = {"wdth": 100, "wght": 400}
 BOLD = {"wdth": 100, "wght": 700}
 FACES = [
@@ -164,6 +172,9 @@ FACES = [
     ("core", "NotoSerif-BoldItalic.ttf", "NotoSerif-Italic[wdth,wght].ttf", BOLD, "core"),
     ("core", "NotoSansMono-Regular.ttf", "NotoSansMono[wdth,wght].ttf", REGULAR, "core"),
     ("core", "NotoSansMono-Bold.ttf", "NotoSansMono[wdth,wght].ttf", BOLD, "core"),
+    # Before Noto Sans Math: the math face maps 62 Arabic letters and digits
+    # (Arabic mathematical notation) without their joining forms.
+    ("noto", "NotoSansArabic-Regular.ttf", "NotoSansArabic[wdth,wght].ttf", REGULAR, "arabic"),
     ("noto", "NotoSansMath-Regular.ttf", "NotoSansMath-Regular.ttf", None, None),
     ("noto", "NotoSansDevanagari-Regular.ttf", "NotoSans[wdth,wght].ttf", REGULAR, "devanagari"),
     ("noto", "NotoEmoji-Regular.ttf", "NotoEmoji[wght].ttf", {"wght": 400}, None),
@@ -207,6 +218,27 @@ def devanagari_unicodes():
     with their base character) and the dotted circle (the shaper's base of
     a mark without one)."""
     return DEVANAGARI | {0x200C, 0x200D, 0x25CC}
+
+# The Arabic blocks (Arabic, Arabic Supplement, Arabic Extended-B and -A,
+# the presentation forms A and B but U+FEFF, Arabic Extended-C).
+ARABIC = (
+    set(range(0x0600, 0x0700))
+    | set(range(0x0750, 0x0780))
+    | set(range(0x0870, 0x0900))
+    | set(range(0xFB50, 0xFE00))
+    | set(range(0xFE70, 0xFEFF))
+    | set(range(0x10EC0, 0x10F00))
+)
+
+
+def arabic_unicodes():
+    """The Arabic face: the Arabic blocks, the joiners (they stay with their
+    base character), the combining grapheme joiner and the dotted circle.
+    Its Latin, punctuation and symbols stay out, so no character outside
+    Arabic changes face (the source's U+221A would take the square root
+    from Noto Sans Math)."""
+    return ARABIC | {0x034F, 0x200C, 0x200D, 0x25CC}
+
 
 # Faces renamed from their source's family: output -> (family, PostScript
 # family prefix). Only the names change: the family (name ID 1, and 16 if
@@ -362,6 +394,8 @@ def build(source, location, unicodes, out, renamed=None):
         wanted = cmap - DEVANAGARI
     elif unicodes == "devanagari":
         wanted = cmap & devanagari_unicodes()
+    elif unicodes == "arabic":
+        wanted = cmap & arabic_unicodes()
     elif unicodes == "cjk":
         wanted = cmap & cjk_unicodes()
     else:

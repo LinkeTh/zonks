@@ -1,6 +1,14 @@
 //! PNG output: the rendered SVG rasterized with resvg, its text drawn from
 //! the render's own fonts (`FontSet::database`: the same faces and family
-//! resolution; no system fonts). Before rasterizing, the stylesheet is
+//! resolution; no system fonts). A text line that draws characters from
+//! more than one face is split into one positioned chunk per face run,
+//! each naming its face ([`zonks::split_text_by_face`]), and usvg's own
+//! fallback is off for those spans ([`PinnedFaces`]): usvg shapes a span's
+//! whole text in the first face that has a missing character (a label with
+//! `→` came out in Noto Sans Mono), keeps missing glyphs where the fallback
+//! shapes to another glyph count (joined scripts, emoji sequences), and
+//! merges the spans of one chunk by byte counts.
+//! Before rasterizing, the stylesheet is
 //! resolved into `style` attributes ([`zonks::inline_styles`]: resvg
 //! matches only part of CSS's selectors), and a filter that references no
 //! `<filter>` element is dropped, as browsers ignore it (resvg would skip
@@ -10,9 +18,10 @@
 use anyhow::{Context, Result, bail, ensure};
 use resvg::usvg::roxmltree::{Document, Node};
 use resvg::{tiny_skia, usvg};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::str::FromStr;
-use zonks::fonts::FontSet;
+use std::sync::Arc;
+use zonks::fonts::{FontSet, fontdb};
 
 /// Rasters above this many pixels fail (four bytes each in memory).
 pub(crate) const PIXEL_LIMIT: u64 = 64 * 1024 * 1024;
@@ -21,7 +30,40 @@ pub(crate) const PIXEL_LIMIT: u64 = 64 * 1024 * 1024;
 /// background colour where it has one (a rasterizer paints no CSS
 /// background of the root).
 pub(crate) fn rasterize(svg: &str, fonts: &FontSet, scale: f32) -> Result<Vec<u8>> {
+    let (tree, background) = parse(svg, fonts)?;
+    let size = tree.size();
+    let (width, height) = ((size.width() * scale).ceil().max(1.0), (size.height() * scale).ceil().max(1.0));
+    ensure!(
+        f64::from(width) * f64::from(height) <= PIXEL_LIMIT as f64,
+        "the PNG would be {width}×{height} pixels, above the limit of {PIXEL_LIMIT}; lower --scale"
+    );
+    let mut pixmap = tiny_skia::Pixmap::new(width as u32, height as u32).context("the PNG raster could not be allocated")?;
+    if let Some(color) = background {
+        pixmap.fill(color);
+    }
+    resvg::render(&tree, tiny_skia::Transform::from_scale(scale, scale), &mut pixmap.as_mut());
+    pixmap.encode_png().context("PNG encoding failed")
+}
+
+/// `svg` as the usvg tree [`rasterize`] draws, with the root's
+/// background colour.
+fn parse(svg: &str, fonts: &FontSet) -> Result<(usvg::Tree, Option<tiny_skia::Color>)> {
     let inlined = zonks::inline_styles(svg)?;
+    // Each face a span names, under a family name of its own.
+    let mut pinned: HashMap<String, fontdb::ID> = HashMap::new();
+    let split = zonks::split_text_by_face(&inlined, fonts, |face| {
+        let name = format!("zonks-png-face-{}", pinned.len());
+        pinned.insert(name.clone(), face);
+        name
+    });
+    // Text the cascade cannot read draws as usvg resolves it.
+    let inlined = match split {
+        Ok(split) => split.into_owned(),
+        Err(_) => {
+            pinned.clear();
+            inlined
+        }
+    };
     let doc = Document::parse(&inlined).context("the SVG is not well-formed XML")?;
     fn href<'a>(n: Node<'a, '_>) -> &'a str {
         n.attributes().find(|a| a.name() == "href").map_or("", |a| a.value())
@@ -38,8 +80,7 @@ pub(crate) fn rasterize(svg: &str, fonts: &FontSet, scale: f32) -> Result<Vec<u8
         font_family: "sans-serif".into(),
         ..usvg::Options::default()
     };
-    let database = fonts.database();
-    let font = usvg::FontdbResolver::new(move || database);
+    let font = PinnedFaces::new(fonts.database(), pinned);
     let resolvers = usvg::Resolvers {
         // No file system access from the document's references.
         image_href: usvg::ImageHrefResolver {
@@ -49,18 +90,55 @@ pub(crate) fn rasterize(svg: &str, fonts: &FontSet, scale: f32) -> Result<Vec<u8
         font: &font,
     };
     let tree = usvg::Tree::from_str(svg, &options, &resolvers).context("the rendered SVG could not be read for PNG output")?;
-    let size = tree.size();
-    let (width, height) = ((size.width() * scale).ceil().max(1.0), (size.height() * scale).ceil().max(1.0));
-    ensure!(
-        f64::from(width) * f64::from(height) <= PIXEL_LIMIT as f64,
-        "the PNG would be {width}×{height} pixels, above the limit of {PIXEL_LIMIT}; lower --scale"
-    );
-    let mut pixmap = tiny_skia::Pixmap::new(width as u32, height as u32).context("the PNG raster could not be allocated")?;
-    if let Some(color) = background {
-        pixmap.fill(color);
+    Ok((tree, background))
+}
+
+/// The font resolver of [`rasterize`]: the set's database with each
+/// pinned face also under its span's family name, and no fallback in
+/// spans naming one (their characters are all the face's own).
+struct PinnedFaces {
+    inner: usvg::FontdbResolver,
+    names: HashSet<String>,
+}
+
+impl PinnedFaces {
+    fn new(database: Arc<fontdb::Database>, pinned: HashMap<String, fontdb::ID>) -> Self {
+        if pinned.is_empty() {
+            return Self {
+                inner: usvg::FontdbResolver::new(move || database),
+                names: HashSet::new(),
+            };
+        }
+        let mut extended = (*database).clone();
+        for (name, face) in &pinned {
+            if let Some(info) = database.face(*face) {
+                let mut info = info.clone();
+                info.families = vec![(name.clone(), fontdb::Language::English_UnitedStates)];
+                extended.push_face_info(info);
+            }
+        }
+        Self {
+            inner: usvg::FontdbResolver::new(move || extended),
+            names: pinned.into_keys().collect(),
+        }
     }
-    resvg::render(&tree, tiny_skia::Transform::from_scale(scale, scale), &mut pixmap.as_mut());
-    pixmap.encode_png().context("PNG encoding failed")
+}
+
+impl usvg::FontResolver for PinnedFaces {
+    fn select_font(&self, font: &usvg::Font) -> Option<usvg::FontKey> {
+        self.inner.select_font(font)
+    }
+
+    fn select_fallback(&self, c: char, font: &usvg::Font, used: &[usvg::FontKey]) -> Option<usvg::FontKey> {
+        match font.families().first() {
+            Some(usvg::FontFamily::Named(name)) if self.names.contains(name) => None,
+            _ => self.inner.select_fallback(c, font, used),
+        }
+    }
+
+    fn load(&self, key: usvg::FontKey) -> Option<usvg::FontData> {
+        self.inner.load(key)
+    }
 }
 
 /// `svg` (parsed as `doc`) with each `filter` attribute and `filter`

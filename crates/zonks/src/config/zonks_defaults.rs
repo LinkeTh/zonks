@@ -254,8 +254,10 @@ pub(crate) fn journey_title_overflow(overflow: f64) -> f64 {
 /// `default_spacing`): 10 for flowcharts and swimlanes, where Mermaid's 50
 /// would spread a `nodeSpacing: 0` layout far past the unset one. A
 /// negative spacing warns and takes that default as well (it was clamped
-/// to 0 before). A literal 0 is no option: zonks-flow gets up to 9× slower
-/// near a spacing of 0 for about 2 % less area (jdi #333).
+/// to 0 before). A literal 0 is no option: any spacing below the edge
+/// clearance of 8 sends some graphs through zonks-flow's repair rounds,
+/// up to 9× slower, and those slow layouts come out larger, not smaller
+/// (jdi #333).
 /// Only flowcharts and swimlanes read these keys as their own (and block
 /// diagrams through dagre's precedence, `graph/layout.rs`
 /// `layout_spacing`): state, class, requirement and mindmap read

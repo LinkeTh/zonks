@@ -232,6 +232,40 @@ pub(super) const HORNET_DARK: Palette = Palette {
     ],
 };
 
+/// Terminal style on paper: deep green ink, light green nodes, the series a
+/// darker ANSI-like set.
+pub(super) const PHOSPHOR: Palette = Palette {
+    canvas: "#f4f8f0",
+    panel: "#e7efe1",
+    text: "#0a3317",
+    node: "#c4ebc6",
+    line: "#13702c",
+    note: "#f6e7b4",
+    note_text: "#0a3317",
+    note_border: "#946300",
+    critical: "#f4d2cd",
+    series: [
+        "#13702c", "#00687f", "#8a5800", "#a3279a", "#2b54c4", "#b3261e", "#666600", "#4f5b53", "#b04a00", "#6943b8", "#00766a", "#ad2d66",
+    ],
+};
+
+/// Terminal style: phosphor green on a near-black screen, the series
+/// ANSI-like hues as bright as the green.
+pub(super) const PHOSPHOR_DARK: Palette = Palette {
+    canvas: "#0b100c",
+    panel: "#121a14",
+    text: "#7dffa0",
+    node: "#123d20",
+    line: "#33ff66",
+    note: "#33270a",
+    note_text: "#ffc94d",
+    note_border: "#ffb000",
+    critical: "#4d1c1c",
+    series: [
+        "#33ff66", "#33ddff", "#ffb000", "#ff5cf0", "#6b95ff", "#ff5c5c", "#f0f060", "#c8d0c8", "#ff8c42", "#b096ff", "#7affd8", "#ff8fb8",
+    ],
+};
+
 pub(super) fn initialize(t: &mut ThemeVars, p: &Palette, dark: bool) -> Res<()> {
     base::constructor(t)?;
     t.set(K::DARK_MODE, b(dark));

@@ -174,6 +174,21 @@ impl<'a> MathFonts<'a> {
         })
     }
 
+    /// The outline bounds of `glyph` in face `id` at `size` (`[x_min,
+    /// y_min, x_max, y_max]`, y up), `None` for a glyph without ink.
+    fn bounds(&self, id: ID, glyph: harfrust::GlyphId, size: f64) -> Result<Option<[f64; 4]>> {
+        let face = self.book.face(id).context("invalid font data")?;
+        let mut bounds = ControlBoundsSink::new();
+        if let Some(outline) = face.font.outline_glyphs().get(glyph)
+            && outline.draw(&DrawOptions::default(), DrawMemory::Scratch, &mut bounds).is_ok()
+            && let Some(b) = bounds.bounding_box()
+        {
+            let scale = size / f64::from(face.font.units_per_em());
+            return Ok(Some([b.x_min, b.y_min, b.x_max, b.y_max].map(|v| f64::from(v.trunc()) * scale)));
+        }
+        Ok(None)
+    }
+
     /// The ink extent above and below the baseline of the glyphs' outlines
     /// (bounding boxes). Positive lower bounds give a negative descent
     /// (e.g. '+').
@@ -182,25 +197,63 @@ impl<'a> MathFonts<'a> {
             return Err(crate::diagnostics::input_limit("math layout", "math token exceeds 4096 bytes"));
         }
         let size = Self::checked_size(size)?;
-        let (mut ascent, mut descent) = (f64::NEG_INFINITY, f64::NEG_INFINITY);
+        let mut chars = vec![];
         for ch in text.chars() {
-            if ch.is_whitespace() || matches!(ch, '\u{2061}'..='\u{2064}') {
-                continue;
+            if !ch.is_whitespace() && !matches!(ch, '\u{2061}'..='\u{2064}') {
+                chars.push((self.face(ch)?, ch));
             }
-            let id = self.face(ch)?;
+        }
+        self.chars_ink(chars, size)
+    }
+
+    /// The ink extent above and below the baseline of the glyphs `runs`
+    /// draw, each character in its run's face (an italic identifier in
+    /// the italic face).
+    fn runs_ink(&self, runs: &[GlyphRun], size: f64) -> Result<(f64, f64)> {
+        let chars = runs
+            .iter()
+            .flat_map(|run| run.text.chars().map(|ch| (run.face, ch)))
+            .filter(|(_, ch)| !ch.is_whitespace() && !matches!(ch, '\u{2061}'..='\u{2064}'));
+        self.chars_ink(chars, size)
+    }
+
+    /// The ink extent above and below the baseline of characters in faces.
+    fn chars_ink(&self, chars: impl IntoIterator<Item = (ID, char)>, size: f64) -> Result<(f64, f64)> {
+        let (mut ascent, mut descent) = (f64::NEG_INFINITY, f64::NEG_INFINITY);
+        for (id, ch) in chars {
             let face = self.book.face(id).context("invalid font data")?;
             let glyph = face.glyph_index(ch).unwrap_or(harfrust::GlyphId::NOTDEF);
-            let mut bounds = ControlBoundsSink::new();
-            if let Some(outline) = face.font.outline_glyphs().get(glyph)
-                && outline.draw(&DrawOptions::default(), DrawMemory::Scratch, &mut bounds).is_ok()
-                && let Some(b) = bounds.bounding_box()
-            {
-                let scale = size / f64::from(face.font.units_per_em());
-                ascent = ascent.max(f64::from(b.y_max.trunc()) * scale);
-                descent = descent.max(-f64::from(b.y_min.trunc()) * scale);
+            if let Some([_, y_min, _, y_max]) = self.bounds(id, glyph, size)? {
+                ascent = ascent.max(y_max);
+                descent = descent.max(-y_min);
             }
         }
         Ok(if ascent.is_finite() { (ascent, descent) } else { (0.0, 0.0) })
+    }
+
+    /// The horizontal ink extent of `token`'s shaped glyphs at `size`, from
+    /// the token's start (left and right edge); `None` without ink.
+    pub fn ink_x(&self, token: &Token, size: f64) -> Result<Option<(f64, f64)>> {
+        let size = Self::checked_size(size)?;
+        let (mut left, mut right) = (f64::INFINITY, f64::NEG_INFINITY);
+        for run in &token.runs {
+            let f = self.book.face(run.face).context("invalid font data")?;
+            let mut buffer = Buffer::new();
+            buffer.push_str(&run.text);
+            buffer.guess_segment_properties();
+            f.shape(&mut buffer, None)?;
+            let scale = size / f64::from(f.font.units_per_em());
+            let mut pen = run.x;
+            for (info, pos) in buffer.glyph_infos().iter().zip(buffer.glyph_positions()) {
+                let x = pen + f64::from(pos.x_offset) * scale;
+                if let Some([x_min, _, x_max, _]) = self.bounds(run.face, harfrust::GlyphId::new(info.glyph_id), size)? {
+                    left = left.min(x + x_min);
+                    right = right.max(x + x_max);
+                }
+                pen += f64::from(pos.x_advance) * scale;
+            }
+        }
+        Ok((left < right).then_some((left, right)))
     }
 
     pub fn token(&self, tag: &str, text: &str, normal: bool, size: f64) -> Result<Token> {
@@ -213,7 +266,6 @@ impl<'a> MathFonts<'a> {
             return Err(crate::diagnostics::input_limit("math layout", "math token exceeds 4096 bytes"));
         }
         let size = Self::checked_size(size)?;
-        let (ascent, descent) = self.ink(text, size)?;
         let single = (tag == "mi" && !normal && text.chars().count() == 1)
             .then(|| text.chars().next())
             .flatten();
@@ -229,6 +281,13 @@ impl<'a> MathFonts<'a> {
             }
             None => self.shape(text, size, &|c| self.face(c))?,
         };
+        // The upright letter's ink, as Chromium sizes the box (`fixtures/mathml-metrics.json`), and the ink of the
+        // glyph that draws it: an italic letter can reach further (the italic f's descender).
+        let (mut ascent, mut descent) = self.ink(text, size)?;
+        if single.is_some() {
+            let (drawn_ascent, drawn_descent) = self.runs_ink(&runs, size)?;
+            (ascent, descent) = (ascent.max(drawn_ascent), descent.max(drawn_descent));
+        }
         Ok(Token {
             width,
             ascent,

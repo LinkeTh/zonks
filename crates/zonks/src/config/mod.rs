@@ -72,9 +72,11 @@ pub(crate) fn user_config(site: &Value, code: &Preprocessed) -> Value {
 /// `miniPadding`, `fontSizeFactor`, `labelHeight`, `edgeLengthFactor`,
 /// `compositTitleSize`), `er.layoutDirection`, `er.minEntityHeight` and the
 /// `requirement.rect_*`/`text_color`/`line_height` keys. The keys of
-/// Mermaid's other layout engines (`elk.*`, `swimlane.*`'s lane options,
-/// `architecture`'s fcose settings) and of its host page (`logLevel`,
-/// `arrowMarkerAbsolute`) have no reader here either.
+/// Mermaid's other layout engines (`elk.*`, `layered.*`, `swimlane.*`'s lane
+/// options, `architecture`'s fcose settings), of its edge animation
+/// (`flowchart.stepDuration`, `stepNumbers`) and of its host page
+/// (`logLevel`, `arrowMarkerAbsolute`) have no reader here either; the
+/// `lineHops` keys only warn (`engine::dispatch`).
 static DEFAULT_CONFIG: LazyLock<Value> =
     LazyLock::new(|| serde_json::from_str(include_str!("defaults.json")).expect("bundled default configuration is valid JSON"));
 
@@ -827,6 +829,7 @@ impl<'a> Resolved<'a> {
     /// element id `svg_id` (without `#`), with the class definitions its
     /// database returned (class diagrams: `getClasses` is the class nodes).
     pub(crate) fn stylesheet_with(&self, svg_id: &str, classes: &[crate::theme::classes::ClassDef]) -> anyhow::Result<String> {
+        crate::theme::classes::warn_split_values(classes);
         let compute = || crate::theme::stylesheet::create_user_styles(&self.config, self.diagram_type, classes, svg_id);
         match self.caches {
             Some(caches) => caches.remember(

@@ -15,7 +15,7 @@ pub struct Session {
     pub saved: String,
     pub ratio: f32,
     pub dark: Option<bool>,
-    /// Palette family name (`Zonks`, `Yeti`, `Nord`, `Dracula`, `TokyoNight`, `Catppuccin`).
+    /// Palette family name (`Zonks`, `Yeti`, `Nord`, `Dracula`, `TokyoNight`, `Catppuccin`, `Hornet`, `Phosphor`).
     pub palette: String,
     pub samples: bool,
     pub source: bool,

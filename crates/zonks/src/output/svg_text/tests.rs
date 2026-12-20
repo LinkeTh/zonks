@@ -438,3 +438,31 @@ fn wrapped_labels_draw_their_kept_white_space() {
     let svg = render("flowchart TD\n  A[\"a  b\"]\n", serde_json::json!({}));
     assert!(svg.contains(">a b</tspan>"), "{svg}");
 }
+
+/// `\\` in a flowchart formula is KaTeX's row break, in node and edge
+/// labels alike (deliberate deviation, jdi #582): Mermaid's `createText`
+/// collapses `\\` to `\` before KaTeX (`inputForKatex`), so there a
+/// matrix is one row; its sequence diagrams keep `\\`, as zonks does
+/// everywhere. A Mermaid-targeted `\\\\` is two breaks: an empty middle row.
+#[test]
+fn math_double_backslash_breaks_rows_in_flowchart_labels() {
+    let rows = |tex: &str| {
+        let svg = render(&format!("flowchart LR\n  A[\"$${tex}$$\"] -->|\"$${tex}$$\"| B\n"), serde_json::json!({}));
+        let doc = roxmltree::Document::parse(&svg).unwrap();
+        let ys = |t: &str| -> Vec<f64> {
+            doc.descendants()
+                .filter(|n| n.has_tag_name("text") && n.text() == Some(t))
+                .map(|n| n.attribute("y").unwrap().parse().unwrap())
+                .collect()
+        };
+        let (a, b) = (ys("a"), ys("b"));
+        assert_eq!((a.len(), b.len()), (2, 2), "node and edge label: {svg}");
+        // The node's and the edge label's formula alike.
+        assert!((a[0] - a[1]).abs() < 1e-9 && (b[0] - b[1]).abs() < 1e-9, "{svg}");
+        b[0] - a[0]
+    };
+    let one_break = rows(r"\begin{matrix} a \\ b \end{matrix}");
+    let two_breaks = rows(r"\begin{matrix} a \\\\ b \end{matrix}");
+    assert!(one_break > 10.0, "two rows: {one_break}");
+    assert!(two_breaks > one_break + 5.0, "an empty middle row: {two_breaks} vs {one_break}");
+}

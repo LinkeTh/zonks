@@ -10,19 +10,22 @@ used only those faces, and fails otherwise. Mermaid text hidden after its measur
 
 ```sh
 cd tools/playground && bun install            # playwright-core (or set PLAYWRIGHT_FROM to a directory that has it)
-node tools/chromium-captures/capture.mjs math    # rewrites crates/zonks/fixtures/mathml-{metrics,ink,extended,depth}.json
+node tools/chromium-captures/capture.mjs math    # rewrites crates/zonks/fixtures/mathml-{metrics,ink,extended,depth,padded,forms,units}.json
 node tools/chromium-captures/capture.mjs probes  # prints the text and Mermaid probes as JSON
+node tools/chromium-captures/capture.mjs config  # rewrites crates/zonks/fixtures/mermaid-config-keys.json
 ```
 
 Environment: `CHROMIUM` (default `/usr/bin/chromium`), `MERMAID` (default
 `../zonks-suite/web/vendor/mermaid-12.4.1.min.js.gz` next to the main checkout; set it in a worktree), `OUT_DIR`
-(`math` writes there instead of the fixtures), `FILES` (`math`: a comma-separated subset), `ONLY` (`probes`: only the
+(`math` and `config` write there instead of the fixtures), `FILES` (`math`: a comma-separated subset), `ONLY` (`probes`: only the
 Mermaid probes whose name contains it). The page is 1600 × 1000 px, so treemaps render at scale 1.
 
 - `math` keeps each case's MathML (`measurement.xml`, KaTeX's output, font-independent) and measures it again in two
   fresh pages, which must agree (`attempts` holds both hashes): every element's box relative to the `<math>` element,
   the tokens' platform fonts, and for `mathml-ink.json` the canvas `measureText` ink of each element's text. The math
   family is Noto Serif (regular), DejaVu Sans, DejaVu Serif, Noto Sans Math, the order of `math::fixture_fonts`.
+- `config` writes Mermaid's `configKeys`: `keyify` of `mermaidAPI.defaultConfig` (`src/defaultConfig.ts`, repeated in
+  the page because the bundle does not export it; it skips keys whose value is an array). No fonts take part.
 - `probes` measures the plain HTML cases of `text::measure::tests` (16px Noto Sans; line boxes, the left edge of each
   line of a centred `display: table` box, tab stops), the MathML layouts quoted in `math::layout::tests`, the math
   spaces' advances in a face with and one without their glyphs (`math::metrics::tests`), and renders

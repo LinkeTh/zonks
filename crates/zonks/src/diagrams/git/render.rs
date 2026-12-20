@@ -390,11 +390,7 @@ fn commit_class_type(commit: &Commit) -> &'static str {
 /// `undefined`; `None` when the `default` theme has none either (the caller
 /// then leaves the attribute out, as `attr(name, null)` does).
 fn theme_attr(theme_vars: &Value, key: &str) -> Option<String> {
-    let attr = |v: &Value| match v {
-        Value::Null => None,
-        Value::String(s) => Some(s.clone()),
-        other => Some(other.to_string()),
-    };
+    let attr = |v: &Value| crate::config::js::attr_value(Some(v));
     attr(&theme_vars[key]).or_else(|| {
         let default = crate::theme::variables("default", None)?.ok()?;
         attr(&default[key])

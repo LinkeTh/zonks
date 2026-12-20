@@ -588,3 +588,33 @@ fn the_sweep_breaks_a_tie_at_settled_group_ports() {
     }
     assert_eq!(solve(&g, Direction::Down).metrics.crossings, 0);
 }
+
+#[test]
+fn a_group_side_holds_its_outer_ports_markers() {
+    // Fuzz seed 13934, shrunk: an empty group with a loop on its top, whose
+    // target marker stacks, and two edges to a node beside it, one labelled.
+    // The top reserved only the gap between its two ports (`port_room`);
+    // docking puts them 15 % in from the corners, and the marker reached
+    // past the corner into the label beside the group (`marker-label`).
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/groups");
+    let read = |ext: &str| std::fs::read_to_string(format!("{dir}/fuzz-13934.{ext}.json")).unwrap();
+    let g: MeasuredGraph = serde_json::from_str(&read("graph")).unwrap();
+    let options: LayoutOptions = serde_json::from_str(&read("options")).unwrap();
+    for refinement in [true, false] {
+        let o = LayoutOptions {
+            refinement,
+            ..options.clone()
+        };
+        let request = LayoutRequest {
+            budget: WorkBudget {
+                candidates: 1,
+                refinement_rounds: 0,
+                retry_relaxed: false,
+                ..Default::default()
+            },
+            ..LayoutRequest::new(&g, &o)
+        };
+        let r = layout(request).unwrap_or_else(|e| panic!("refinement {refinement}: {e:?}"));
+        validate::scene(&g, &o, &r.scene).unwrap_or_else(|e| panic!("refinement {refinement}: {e:?}"));
+    }
+}

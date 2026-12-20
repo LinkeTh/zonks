@@ -206,8 +206,9 @@ fn draw_gradient(d: &mut Draw, defs: NodeId, id: &str, tv: &Value) -> Result<()>
     for (offset, key) in [("0%", "gradientStart"), ("100%", "gradientStop")] {
         let s = d.dom.append(g, "stop");
         d.dom.attr(s, "offset", offset);
-        d.dom
-            .attr(s, "stop-color", tv[key].as_str().with_context(|| format!("themeVariables.{key}"))?);
+        if let Some(color) = crate::config::js::attr_value(tv.get(key)) {
+            d.dom.attr(s, "stop-color", color);
+        }
         d.dom.attr(s, "stop-opacity", "1");
     }
     Ok(())

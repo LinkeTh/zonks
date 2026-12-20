@@ -77,3 +77,14 @@ fn number_text_reads_javascript_literals() {
         assert!(number_text(nan).is_nan(), "{nan}");
     }
 }
+
+#[test]
+fn attr_value_is_d3s_attribute_text() {
+    assert_eq!(attr_value(None), None);
+    assert_eq!(attr_value(Some(&json!(null))), None);
+    assert_eq!(attr_value(Some(&json!([null]))).as_deref(), Some(""));
+    assert_eq!(attr_value(Some(&json!(["#f00", "#0f0"]))).as_deref(), Some("#f00,#0f0"));
+    assert_eq!(attr_value(Some(&json!({"a": 1}))).as_deref(), Some("[object Object]"));
+    assert_eq!(attr_value(Some(&json!(false))).as_deref(), Some("false"));
+    assert_eq!(attr_value(Some(&json!(1.5))).as_deref(), Some("1.5"));
+}

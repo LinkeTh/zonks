@@ -46,6 +46,7 @@ use crate::engine::{WarningKind, warn};
 use crate::fonts::RenderFonts;
 
 mod css;
+pub(crate) mod faces;
 pub(crate) mod inline;
 mod subset;
 

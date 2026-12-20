@@ -6,7 +6,7 @@
   <a href="https://linketh.github.io/zonks/"><img src="https://img.shields.io/badge/%E2%96%B6%20Try%20it%20out-in%20your%20browser-E8590C?style=for-the-badge" alt="Try it out in your browser" height="40"></a>
 </p>
 
-# zonks
+# <img src="https://raw.githubusercontent.com/LinkeTh/zonks/main/tools/assets/zonks_icon.png" alt="" width="36" height="36" align="center"> zonks
 
 [![crates.io](https://img.shields.io/crates/v/zonks.svg)](https://crates.io/crates/zonks)
 [![zonks-cli on crates.io](https://img.shields.io/crates/v/zonks-cli.svg?label=zonks-cli)](https://crates.io/crates/zonks-cli)
@@ -125,8 +125,8 @@ agent flow, swimlane, event modeling, Ishikawa, ZenUML, `info` and `error`.
 Mermaid's layout names (`dagre`, `elk`, …) are accepted as aliases: graph families always use zonks-flow, mindmaps a
 tidy tree.
 
-Native themes are `zonks`, `yeti`, `nord`, `dracula`, `tokyo-night` and `catppuccin`, each with a `-dark`
-variant; Mermaid's own themes work too. The `look` setting changes how node shapes are drawn: `askew`, `comic`,
+Native themes are `zonks`, `yeti`, `nord`, `dracula`, `tokyo-night`, `catppuccin`, `hornet` and `phosphor`, each
+with a `-dark` variant; Mermaid's own themes work too. The `look` setting changes how node shapes are drawn: `askew`, `comic`,
 `cutwork`, `fillet`, `inline`, `pixel`, `relief`, `softform` and `weighted`, besides `default`.
 
 ## Fonts
@@ -136,8 +136,8 @@ the same everywhere:
 
 - **Default set:** Noto Sans, Noto Serif and Noto Sans Mono (Latin, Greek, Cyrillic). `Arial`, `Helvetica`, `Times`,
   `Courier` and the generic families map to them.
-- **Fallbacks:** Noto Sans Math, Noto Emoji, Noto Sans Symbols, Devanagari, Hebrew, Coptic and a CJK subset, for the
-  characters the default set lacks. They are on by default (cargo feature `fallback-fonts`, 3.6 MiB);
+- **Fallbacks:** Noto Sans Math, Noto Emoji, Noto Sans Symbols, Arabic, Devanagari, Hebrew, Coptic and a CJK subset,
+  for the characters the default set lacks. They are on by default (cargo feature `fallback-fonts`, 3.7 MiB);
   `cargo install zonks-cli --no-default-features --features png` builds a smaller command line without them.
 - **Your own fonts** replace the bundled ones entirely (`--font`, `Options::fonts`, `setFonts`).
 

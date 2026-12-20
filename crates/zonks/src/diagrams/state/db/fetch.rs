@@ -14,6 +14,7 @@ impl StateDb<'_> {
                 id: c.id.clone(),
                 styles: c.styles.clone(),
                 text_styles: c.text_styles.clone(),
+                comma_split: true,
             })
             .collect()
     }

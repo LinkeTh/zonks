@@ -229,11 +229,15 @@ pub(crate) fn render(
     let axis_y = ch * 4.0 + 2.0 * grow;
     bounds.insert(0.0, 0.0, left_margin, axis_y + 2.0);
     let box_ = bounds.0.expect("bounds");
-    // `.attr('fill', titleColor)`: `String(value)`, absent removes it.
+    // `.attr('fill', titleColor)`: `String(value)`, absent removes it. An
+    // empty value (the default `titleColor: ""`) is left out (jdi #470):
+    // Mermaid writes `fill=""`, which browsers ignore (the title takes the
+    // diagram's `fill: textColor`) but resvg paints black, unreadable on a
+    // dark theme.
     let title_color = match &jc["titleColor"] {
         Value::Null => None,
         Value::Bool(b) => Some(b.to_string()),
-        _ => Some(js_attr(jc, "titleColor")),
+        _ => Some(js_attr(jc, "titleColor")).filter(|c| !c.is_empty()),
     };
     // The title's box: left, top, right, bottom.
     let mut title_box = None;

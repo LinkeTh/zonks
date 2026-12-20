@@ -189,6 +189,7 @@ pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfi
             id: c.id.clone(),
             styles: c.styles.clone(),
             text_styles: c.text_styles.clone(),
+            comma_split: true,
         })
         .collect();
     let stylesheet = config.resolved.stylesheet_with(id, &class_defs)?;

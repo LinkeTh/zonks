@@ -207,3 +207,68 @@ fn a_rem_title_rasterizes_as_its_px_size() {
     assert!(journey("5rem") == journey("80px"));
     assert!(journey("5rem") != journey("16px"));
 }
+
+/// Each glyph usvg lays out: its text, glyph ID and the PostScript name
+/// of its face.
+fn glyphs(svg: &str, fonts: &FontSet) -> Vec<(String, u32, String)> {
+    fn walk(group: &usvg::Group, tree: &usvg::Tree, out: &mut Vec<(String, u32, String)>) {
+        for node in group.children() {
+            match node {
+                usvg::Node::Group(g) => walk(g, tree, out),
+                usvg::Node::Text(text) => {
+                    for glyph in text.layouted().iter().flat_map(|span| &span.positioned_glyphs) {
+                        let data = tree.font(glyph.font).unwrap();
+                        let mut db = fontdb::Database::new();
+                        db.load_font_data(data.as_bytes().to_vec());
+                        let name = db.faces().next().unwrap().post_script_name.clone();
+                        out.push((glyph.text.clone(), glyph.id.0, name));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let (tree, _) = parse(svg, fonts).unwrap();
+    let mut out = vec![];
+    walk(tree.root(), &tree, &mut out);
+    out
+}
+
+#[test]
+fn text_needing_fallback_faces_draws_the_faces_zonks_measured() {
+    // usvg's own fallback drew a label with `→` in Noto Sans Mono, and left
+    // joined scripts and emoji sequences as missing glyphs (jdi #448).
+    let fonts = zonks::fonts::default();
+    let source = "flowchart LR\n  A[\"Input → Output\"] --> B[\"Order طلب جديد now\"]\n  B --> C[\"नमस्ते दुनिया\"] --> D[\"Flag 🇩🇪 and 👨‍👩‍👧\"]";
+    // As the command line renders for PNG output: no embedded fonts.
+    let options = zonks::Options {
+        embed_fonts: false,
+        ..zonks::Options::default()
+    };
+    let svg = options.render(source).unwrap();
+    let drawn = glyphs(&svg, &fonts);
+    let face = |text: &str| {
+        drawn
+            .iter()
+            .find(|g| g.0 == text)
+            .map(|g| g.2.as_str())
+            .unwrap_or_else(|| panic!("{text} in {drawn:?}"))
+    };
+    assert_eq!(face("I"), "NotoSans-Regular");
+    assert_eq!(face("n"), "NotoSans-Regular");
+    if zonks::fonts::BUNDLES_FALLBACKS {
+        assert!(drawn.iter().all(|g| g.1 != 0), "a missing glyph: {drawn:?}");
+        assert_eq!(face("→"), "NotoSansMath-Regular");
+        assert!(
+            drawn
+                .iter()
+                .any(|g| g.2 == "NotoSansArabic-Regular" && g.0.chars().count() == 1 && g.0 != " ")
+        );
+        assert!(drawn.iter().any(|g| g.2 == "NotoSansDevanagari-Regular"));
+        // The flag and the family are one glyph each.
+        assert_eq!(face("🇩🇪"), "NotoEmoji-Regular");
+        assert_eq!(face("👨\u{200d}👩\u{200d}👧"), "NotoEmoji-Regular");
+        // No glyph from a face the measurement did not choose.
+        assert!(drawn.iter().all(|g| !g.2.contains("Mono")), "{drawn:?}");
+    }
+}

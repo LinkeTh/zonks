@@ -670,13 +670,7 @@ pub(super) fn gradient_defs(dom: &mut Dom, parent: NodeId, config: &Value, id: &
     if !config.pointer("/themeVariables/useGradient").is_some_and(crate::config::js::truthy) {
         return Ok(());
     }
-    // `attr(name, value)`: `null`/`undefined` removes the attribute.
-    // Another type removes it too.
-    let color = |key: &str| match config.pointer(&format!("/themeVariables/{key}")) {
-        Some(Value::String(c)) => Some(c.clone()),
-        Some(Value::Number(v)) => v.as_f64().map(n),
-        _ => None,
-    };
+    let color = |key: &str| crate::config::js::attr_value(config.pointer(&format!("/themeVariables/{key}")));
     let (start, stop) = (color("gradientStart"), color("gradientStop"));
     let gradient = dom.append_with(
         parent,

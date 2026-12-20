@@ -173,6 +173,27 @@ impl<'a> RenderFonts<'a> {
     }
 }
 
+impl RenderFonts<'_> {
+    /// The runs of `text` in the CSS `families` list at `weight`, style and
+    /// `size` (px) as the text layout draws them, in logical order: each
+    /// byte range with its face and advance (px).
+    pub(crate) fn drawn_runs(
+        &self,
+        families: &str,
+        weight: u16,
+        italic: bool,
+        size: f64,
+        text: &str,
+    ) -> anyhow::Result<Vec<(std::ops::Range<usize>, fontdb::ID, f64)>> {
+        let book = self.book()?;
+        let font = book.font(families, weight, italic, size)?;
+        Ok(crate::text::measure::font_runs(book, font, text)?
+            .iter()
+            .map(|run| (run.range.clone(), run.face, run.glyphs.iter().map(|g| run.advance(g, size)).sum()))
+            .collect())
+    }
+}
+
 impl std::ops::Deref for RenderFonts<'_> {
     type Target = FontSet;
     fn deref(&self) -> &FontSet {
@@ -193,10 +214,11 @@ impl Default for FontSet {
 }
 
 /// The Noto coverage fallbacks of the `fallback-fonts` feature, after the default
-/// faces: math symbols, Devanagari, monochrome emoji, symbols, Hebrew,
-/// Coptic and a CJK subset (`assets/fonts/noto/README.md`).
+/// faces: Arabic, math symbols, Devanagari, monochrome emoji, symbols,
+/// Hebrew, Coptic and a CJK subset (`assets/fonts/noto/README.md`).
 #[cfg(feature = "fallback-fonts")]
 const NOTO: &[&[u8]] = &[
+    include_bytes!("../assets/fonts/noto/NotoSansArabic-Regular.ttf"),
     include_bytes!("../assets/fonts/noto/NotoSansMath-Regular.ttf"),
     include_bytes!("../assets/fonts/noto/NotoSansDevanagari-Regular.ttf"),
     include_bytes!("../assets/fonts/noto/NotoEmoji-Regular.ttf"),
@@ -237,13 +259,14 @@ pub const BUNDLES_NOTO: bool = BUNDLES_FALLBACKS;
 
 /// The former name of [`FALLBACK_FILES`].
 #[deprecated(since = "0.3.0", note = "renamed to `FALLBACK_FILES`")]
-pub const NOTO_FILES: [&str; 8] = FALLBACK_FILES;
+pub const NOTO_FILES: [&str; 9] = FALLBACK_FILES;
 
 /// The Noto fallback files in the order the `fallback-fonts` feature
 /// appends them to the default set, relative to the crate's
 /// `assets/fonts/noto` (with their `OFL-*.txt` licenses there), for hosts
 /// that pass them in as files.
-pub const FALLBACK_FILES: [&str; 8] = [
+pub const FALLBACK_FILES: [&str; 9] = [
+    "NotoSansArabic-Regular.ttf",
     "NotoSansMath-Regular.ttf",
     "NotoSansDevanagari-Regular.ttf",
     "NotoEmoji-Regular.ttf",

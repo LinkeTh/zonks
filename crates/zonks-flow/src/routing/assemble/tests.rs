@@ -158,10 +158,19 @@ mod reroute {
     }
 
     fn reroute(space: RoutingSpace, routed: &mut [Routed], reservations: &BTreeMap<EdgeId, LabelReservation>) -> (RoutingSpace, RoutingMethods) {
+        reroute_in(Placement::Layered, space, routed, reservations)
+    }
+
+    fn reroute_in(
+        placement: Placement,
+        space: RoutingSpace,
+        routed: &mut [Routed],
+        reservations: &BTreeMap<EdgeId, LabelReservation>,
+    ) -> (RoutingSpace, RoutingMethods) {
         let mut spaces = BTreeMap::from([(ScopeId(0), space)]);
         let mut router = Router::new(WorkBudget::default(), 5.0);
         let mut methods = RoutingMethods::default();
-        reroute_crossed_twice(reservations, &mut spaces, &mut router, routed, &mut methods);
+        reroute_crossed_twice(reservations, placement, &mut spaces, &mut router, routed, &mut methods);
         (spaces.remove(&ScopeId(0)).unwrap(), methods)
     }
 
@@ -219,7 +228,7 @@ mod reroute {
             5.0,
         );
         let mut methods = RoutingMethods::default();
-        reroute_crossed_twice(&BTreeMap::new(), &mut spaces, &mut router, &mut routed, &mut methods);
+        reroute_crossed_twice(&BTreeMap::new(), Placement::Layered, &mut spaces, &mut router, &mut routed, &mut methods);
         let space = &spaces[&ScopeId(0)];
         assert_eq!(methods.rerouted, 0);
         assert_eq!(routed.iter().map(|r| r.1[0].2.clone()).collect::<Vec<_>>(), before);
@@ -282,6 +291,19 @@ mod reroute {
             ),
         ];
         (space, routed, reservations)
+    }
+
+    /// Authored cells make only the joint reroute's first attempt (the
+    /// crossed stretches, the later segment first); this pair parts only in
+    /// a later one, so it keeps its routes there.
+    #[test]
+    fn authored_cells_try_only_the_first_joint_reroute() {
+        let (space, mut routed, reservations) = jogs_crossed(false);
+        let old: Vec<Vec<Point>> = routed.iter().map(|r| r.1[0].2.clone()).collect();
+        let (space, methods) = reroute_in(Placement::Cells, space, &mut routed, &reservations);
+        assert_eq!(methods.rerouted, 0);
+        assert!(routed.iter().zip(&old).all(|(r, o)| r.1[0].2 == *o));
+        assert_eq!(space.crossed(&routed[1].1[0].2)[&Some(EdgeId(1))], 2);
     }
 
     #[test]

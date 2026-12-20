@@ -317,6 +317,7 @@ impl<'c> FlowDb<'c> {
                 id: id.clone(),
                 styles: c.styles.clone(),
                 text_styles: c.text_styles.clone(),
+                comma_split: false,
             })
             .collect()
     }

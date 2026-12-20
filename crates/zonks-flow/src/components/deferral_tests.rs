@@ -63,6 +63,40 @@ fn an_arrowhead_overhang_keeps_off_the_node_beside_in_the_deferred_attempt() {
     crate::validate::scene(&graph, &options, &result.scene).unwrap();
 }
 
+/// Fuzz seed 5797 (`FUZZ_BASE`; it shrinks in the default layout too):
+/// four loops on an ellipse inside nested groups, and an edge from a group
+/// to its parent that a loop crossed twice. The joint reroute
+/// (`routing::assemble::reroute_pair`) searched the loop with both routes
+/// set aside, the edge's parts outside its crossed stretch too, which the
+/// edge's own search then kept: the loop ran along the edge's jog
+/// (`shared-track`), and the deferred attempt took the first candidate as
+/// valid.
+#[test]
+fn a_joint_reroute_keeps_off_the_other_routes_kept_parts() {
+    let (graph, options, budget) = fixture("fuzz-5797");
+    let request = LayoutRequest {
+        budget,
+        ..LayoutRequest::new(&graph, &options)
+    };
+    let result = layout_unmetered(request, Validation::Deferred).expect("the deferred attempt lays out");
+    crate::validate::scene(&graph, &options, &result.scene).unwrap();
+}
+
+/// `FUZZ_CELLS` seed 2952, shrunk: three root groups, a diamond and three
+/// parallel edges, one labelled with two stacked markers. The same joint
+/// reroute as in `a_joint_reroute_keeps_off_the_other_routes_kept_parts`
+/// shared a track on authored cells.
+#[test]
+fn a_joint_reroute_on_authored_cells_keeps_off_the_other_routes_kept_parts() {
+    let (graph, options, budget) = fixture("fuzz-cells-2952");
+    let request = LayoutRequest {
+        budget,
+        ..LayoutRequest::new(&graph, &options)
+    };
+    let result = layout_unmetered(request, Validation::Deferred).expect("the deferred attempt lays out");
+    crate::validate::scene(&graph, &options, &result.scene).unwrap();
+}
+
 /// `FUZZ_CELLS` seed 9057, shrunk: the first candidate routes one edge
 /// along another end's stub (`shared-track`). The deferred attempt took it
 /// as valid, so only a debug build retried (from its rerun); it checks the

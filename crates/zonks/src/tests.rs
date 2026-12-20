@@ -1119,3 +1119,111 @@ fn an_unknown_look_warns_and_names_the_look_used() {
         assert!(found.is_empty(), "{look}: {found:?}");
     }
 }
+
+/// Arabic draws from the bundled Noto Sans Arabic, joined, without a
+/// warning; the embedded subset keeps the joining forms (jdi #450).
+#[test]
+fn arabic_labels_render_joined_with_the_fallback_fonts() {
+    let source = "flowchart LR\n A[كتاب جديد] -->|سلام عليكم| B[\"مدرسة سؤال\"] --> C[\"محمّد شكرًا\"]";
+    let (svg, warnings) = Options::default().render_with_warnings(source);
+    let svg = svg.unwrap();
+    if !cfg!(feature = "fallback-fonts") {
+        assert!(warnings.iter().any(|w| w.kind == WarningKind::MissingGlyph), "{warnings:?}");
+        return;
+    }
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let at = svg.find("font-family:\"Noto Sans Arabic\"").expect("the Arabic face is embedded");
+    let data = &svg[at..];
+    let data = &data[data.find("base64,").unwrap() + 7..];
+    let data = &data[..data.find(['"', ')']).unwrap()];
+    use base64::Engine;
+    let bytes = base64::engine::general_purpose::STANDARD.decode(data).unwrap();
+    let font = read_fonts::FontRef::new(&bytes).unwrap();
+    use read_fonts::TableProvider;
+    let gsub = font.gsub().unwrap();
+    let features: Vec<String> = gsub
+        .feature_list()
+        .unwrap()
+        .feature_records()
+        .iter()
+        .map(|r| r.feature_tag().to_string())
+        .collect();
+    for tag in ["init", "medi", "fina"] {
+        assert!(features.iter().any(|f| f == tag), "{tag} in {features:?}");
+    }
+    // More glyphs than letters: the joining forms are in the subset.
+    let chars = source
+        .chars()
+        .filter(|c| ('\u{600}'..='\u{6ff}').contains(c))
+        .collect::<std::collections::BTreeSet<_>>();
+    assert!(usize::from(font.maxp().unwrap().num_glyphs()) > 2 * chars.len(), "{chars:?}");
+}
+
+/// A cluster whose base face lacks its mark renders (jdi #449): from a face
+/// that has the whole cluster, else with the mark as the missing glyph and
+/// a `missing-glyph` warning.
+#[test]
+fn clusters_their_base_face_cannot_shape_whole_render() {
+    use crate::engine::{EngineSession, WarningKind};
+    let render = |fonts: crate::fonts::FontSet, label: &str| {
+        let mut engine = EngineSession::new(fonts);
+        let svg = engine
+            .render_svg(&format!("flowchart LR\n A[\"{label}\"]"), "cluster")
+            .unwrap_or_else(|e| panic!("{label}: {}", e.message));
+        let warnings: Vec<(WarningKind, String)> = engine.warnings().iter().map(|w| (w.kind, w.message.clone())).collect();
+        (svg, warnings)
+    };
+    let missing = |warnings: &[(WarningKind, String)], code: &str| {
+        warnings.len() == 1 && warnings[0].0 == WarningKind::MissingGlyph && warnings[0].1.contains(code)
+    };
+    // A Latin letter with a mark no supplied face has.
+    let (_, warnings) = render(crate::fonts::default(), "a\u{1ac6}b");
+    assert!(missing(&warnings, "U+1AC6"), "{warnings:?}");
+    // An Arabic letter with shadda in a set whose only Arabic letters are
+    // Noto Sans Math's (no shadda).
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/fonts");
+    let read = |name: &str| std::fs::read(dir.join(name)).unwrap();
+    let set = crate::fonts::FontSet::new(vec![read("core/NotoSans-Regular.ttf"), read("noto/NotoSansMath-Regular.ttf")]);
+    let (_, warnings) = render(set, "\u{645}\u{62d}\u{645}\u{651}\u{62f}");
+    assert!(missing(&warnings, "U+0651"), "{warnings:?}");
+    // A keycap: Noto Emoji has the whole sequence.
+    let (svg, warnings) = render(crate::fonts::default(), "Key 1\u{fe0f}\u{20e3} step");
+    if cfg!(feature = "fallback-fonts") {
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert!(svg.contains("unicode-range:U+31,U+20E3,U+FE0F"), "{svg}");
+    }
+}
+
+/// A colour variable that is no string reaches its attribute as d3's
+/// `attr` writes it, JavaScript's `String(value)`, as Mermaid 12.4.1
+/// does: `[null]` empty, an array joined, an object `[object Object]`
+/// (jdi #461). The gitGraph and timeline gradients are Mermaid's under
+/// `look: neo`, zonks' `default` look.
+#[test]
+fn colour_variables_of_other_types_are_written_as_javascript_strings() {
+    use serde_json::json;
+    let render = |source: &str, theme: &str, vars: serde_json::Value| {
+        let options = Options {
+            config: json!({"theme": theme, "themeVariables": vars}),
+            ..Options::default()
+        };
+        render_with(source, &options).unwrap_or_else(|e| panic!("{source}: {e}"))
+    };
+    let gradient = json!({"useGradient": true, "gradientStart": [null], "gradientStop": ["#ff0000", "#00ff00"]});
+    for source in ["flowchart LR\n  A --> B\n", "gitGraph\n  commit\n", "timeline\n  2024 : a\n  2025 : b\n"] {
+        let svg = render(source, "base", gradient.clone());
+        assert!(svg.contains(r#"<stop offset="0%" stop-color="" stop-opacity="1">"#), "{source}: {svg}");
+        assert!(
+            svg.contains(r##"<stop offset="100%" stop-color="#ff0000,#00ff00" stop-opacity="1">"##),
+            "{source}: {svg}"
+        );
+    }
+    let objects = json!({"useGradient": true, "gradientStart": true, "gradientStop": {"a": 1}});
+    let svg = render("flowchart LR\n  A --> B\n", "base", objects);
+    assert!(
+        svg.contains(r#"stop-color="true""#) && svg.contains(r#"stop-color="[object Object]""#),
+        "{svg}"
+    );
+    let svg = render("gitGraph\n  commit\n", "redux", json!({"filterColor": [null]}));
+    assert!(svg.contains(r#"flood-opacity="0.06" flood-color="">"#), "{svg}");
+}

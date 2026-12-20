@@ -4,6 +4,12 @@ use super::{ICON_STYLES, Options, Res, Sheet};
 use crate::theme::vars::key as K;
 use crate::theme::vars::{or, to_string};
 
+/// Mermaid's rules, with one of zonks' (jdi #469): `.noteLabel text` gives a
+/// note's text the note text colour. Mermaid's HTML note label (a `span`)
+/// takes it from `.noteLabel .nodeLabel`, but zonks draws HTML labels as SVG
+/// `<text>`, where `.label text` (the class text colour) would win over the
+/// text's `currentColor`; Mermaid's own SVG labels (`htmlLabels: false`) have
+/// the class text colour there too, unreadable on a dark theme's light note.
 pub(super) fn styles(s: &mut Sheet, o: &Options) -> Res<()> {
     colors(s, o)?;
     let group_text = to_string(&or(o.get(K::NODE_BORDER), o.get(K::CLASS_TEXT)));
@@ -21,6 +27,7 @@ g.classGroup text .title{font-weight:bolder;}
 .noteLabel .nodeLabel,.noteLabel .edgeLabel{color:${noteTextColor};}
 .edgeLabel .label rect{fill:${mainBkg};}
 .label text{fill:${classText};}
+.noteLabel text{fill:${noteTextColor};}
 .labelBkg{background:${mainBkg};}
 .edgeLabel .label span{background:${mainBkg};}
 .classTitle{font-weight:bolder;}

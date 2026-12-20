@@ -32,14 +32,14 @@ Rebuild the package after library changes, then reload the page.
 - Fresh sessions use the Zonks palette at night. The palette picker and
   day/night toggle restore the saved appearance. With Automatic selected in
   Rendering settings, diagrams follow the light or dark version of Zonks,
-  Yeti, Nord, Dracula, Tokyo Night, or Catppuccin. Each native theme paints
+  Yeti, Nord, Dracula, Tokyo Night, Catppuccin, Hornet, or Phosphor. Each native theme paints
   its own SVG canvas. Choose a theme in Rendering settings to pin it across
   appearance changes, or set a theme in the source for an individual diagram.
   Explicit themes and background overrides apply to exports too. PNG export paints the diagram over the preview surface at 2×,
   within 8192 px per side and 16 Mpx.
 - Fonts: the module bundles none; the Worker passes the package's default Noto
   files in (`Renderer.setFonts`), with the Noto fallbacks after them unless Settings →
-  Fallback fonts is off (it saves 3.6 MiB; a missing-glyph error points to it;
+  Fallback fonts is off (it saves 3.7 MiB; a missing-glyph error points to it;
   switching restarts the Worker). The page registers the default files under the CSS
   names the engine resolves to them (`src/fonts.ts`: Arial, Helvetica,
   Trebuchet MS, Verdana → Noto Sans; Times → Noto Serif; Courier → Noto Sans Mono), so

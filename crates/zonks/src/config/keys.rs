@@ -227,6 +227,7 @@ const CONFIG_KEYS: &[&str] = &[
     "edgeElasticity",
     "edgeLabelBackground",
     "edgeLengthFactor",
+    "edgeRouting",
     "elk",
     "emArrowhead",
     "emCommandFill",
@@ -396,6 +397,7 @@ const CONFIG_KEYS: &[&str] = &[
     "labelRotation",
     "labelStyle",
     "labelTextColor",
+    "layered",
     "layeringLayerBound",
     "layeringStrategy",
     "layout",
@@ -609,6 +611,8 @@ const CONFIG_KEYS: &[&str] = &[
     "state",
     "stateBkg",
     "stateLabelColor",
+    "stepDuration",
+    "stepNumbers",
     "straightenEdges",
     "stroke",
     "strokeWidth",
@@ -777,6 +781,22 @@ mod tests {
     #[test]
     fn the_keys_are_sorted_and_unique() {
         assert!(CONFIG_KEYS.windows(2).all(|w| w[0] < w[1]));
+    }
+
+    /// The keys are Mermaid 12.4.1's `configKeys`
+    /// (`fixtures/mermaid-config-keys.json`, captured with
+    /// `tools/chromium-captures/capture.mjs config`) plus zonks' own.
+    #[test]
+    fn the_keys_are_mermaids_and_zonks_own() {
+        const ZONKS_OWN: &[&str] = &["containerBorderColors", "containerColors", "containerFillColors"];
+        let capture: serde_json::Value = serde_json::from_str(include_str!("../../fixtures/mermaid-config-keys.json")).unwrap();
+        let mermaid: Vec<&str> = capture["keys"].as_array().unwrap().iter().map(|k| k.as_str().unwrap()).collect();
+        let ours: Vec<&str> = CONFIG_KEYS.iter().copied().filter(|k| !ZONKS_OWN.contains(k)).collect();
+        let missing: Vec<&&str> = mermaid.iter().filter(|k| !is_config_key(k)).collect();
+        let extra: Vec<&&str> = ours.iter().filter(|k| !mermaid.contains(k)).collect();
+        assert!(missing.is_empty() && extra.is_empty(), "missing {missing:?}, not Mermaid's {extra:?}");
+        assert_eq!(ours.len(), mermaid.len());
+        assert!(ZONKS_OWN.iter().all(|k| is_config_key(k)));
     }
 
     #[test]

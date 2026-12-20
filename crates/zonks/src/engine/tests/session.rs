@@ -861,6 +861,103 @@ fn force_legacy_mathml_warns_for_formulas_only() {
     assert!(engine.warnings().is_empty());
 }
 
+/// `lineHops` (jdi #459): a value that asks for hops for the layout Mermaid
+/// would use warns `unsupported-setting`; `false` and an unset key do not.
+/// The drawing is the same either way.
+fn line_hops_messages(engine: &mut EngineSession, source: &str, plain: &str) -> Vec<String> {
+    assert_eq!(engine.render_svg(source, "h").unwrap(), plain, "{source}");
+    engine.warnings().iter().map(ToString::to_string).collect()
+}
+
+fn line_hops_warning(key: &str, value: &str) -> String {
+    format!("{key} `{value}`: line hops are not supported; crossings are drawn plain [unsupported-setting]")
+}
+
+#[test]
+fn elk_line_hops_warn_unless_false() {
+    let body = "flowchart LR\n  A --> D\n  B --> C\n  A --> C\n  B --> D\n";
+    let mut engine = EngineSession::new(crate::fonts::default());
+    engine.initialize(None);
+    let plain = engine.render_svg(body, "h").unwrap();
+    assert!(engine.warnings().is_empty());
+    let front = |layout: &str, value: &str| format!("---\nconfig:\n  layout: {layout}\n  elk:\n    lineHops: {value}\n---\n{body}");
+    for value in ["true", "arc", "gap"] {
+        assert_eq!(
+            line_hops_messages(&mut engine, &front("elk", value), &plain),
+            [line_hops_warning("elk.lineHops", value)]
+        );
+    }
+    assert!(line_hops_messages(&mut engine, &front("elk", "false"), &plain).is_empty());
+    // Every elk algorithm, and Mermaid's default layout (elk) when none is set.
+    assert_eq!(line_hops_messages(&mut engine, &front("elk.stress", "true"), &plain).len(), 1);
+    let directive = format!("%%{{init: {{\"elk\": {{\"lineHops\": true}}}}}}%%\n{body}");
+    assert_eq!(
+        line_hops_messages(&mut engine, &directive, &plain),
+        [line_hops_warning("elk.lineHops", "true")]
+    );
+    // Another layout draws no elk hops in Mermaid either.
+    assert!(line_hops_messages(&mut engine, &front("dagre", "true"), &plain).is_empty());
+    // The site configuration sets it too; diagrams without a layout ignore it.
+    engine.initialize(Some(&json!({"elk": {"lineHops": "gap"}})));
+    assert_eq!(line_hops_messages(&mut engine, body, &plain), [line_hops_warning("elk.lineHops", "gap")]);
+    engine.render_svg("pie\n  \"a\": 1\n", "p").unwrap();
+    assert!(engine.warnings().is_empty());
+    engine.initialize(Some(&json!({"elk": {"lineHops": false}})));
+    assert!(line_hops_messages(&mut engine, body, &plain).is_empty());
+}
+
+#[test]
+fn layered_line_hops_warn_unless_false() {
+    let body = "flowchart LR\n  A --> D\n  B --> C\n  A --> C\n  B --> D\n";
+    let mut engine = EngineSession::new(crate::fonts::default());
+    engine.initialize(Some(&json!({"layout": "layered"})));
+    let plain = engine.render_svg(body, "h").unwrap();
+    assert!(engine.warnings().is_empty());
+    let directive = |value: &str| format!("%%{{init: {{\"layered\": {{\"lineHops\": {value}}}}}}}%%\n{body}");
+    assert_eq!(
+        line_hops_messages(&mut engine, &directive("true"), &plain),
+        [line_hops_warning("layered.lineHops", "true")]
+    );
+    assert_eq!(
+        line_hops_messages(&mut engine, &directive("\"gap\""), &plain),
+        [line_hops_warning("layered.lineHops", "gap")]
+    );
+    assert!(line_hops_messages(&mut engine, &directive("false"), &plain).is_empty());
+    let front = format!("---\nconfig:\n  layered:\n    lineHops: arc\n---\n{body}");
+    assert_eq!(
+        line_hops_messages(&mut engine, &front, &plain),
+        [line_hops_warning("layered.lineHops", "arc")]
+    );
+    // The elk key does not apply to the layered layout.
+    let elk = format!("---\nconfig:\n  elk:\n    lineHops: true\n---\n{body}");
+    assert!(line_hops_messages(&mut engine, &elk, &plain).is_empty());
+}
+
+#[test]
+fn swimlane_line_hops_warn_unless_false() {
+    let body = "swimlane-beta LR\n  subgraph L1\n    A\n    B\n  end\n  subgraph L2\n    C\n    D\n  end\n  A --> D\n  B --> C\n";
+    let mut engine = EngineSession::new(crate::fonts::default());
+    engine.initialize(None);
+    let plain = engine.render_svg(body, "h").unwrap();
+    assert!(engine.warnings().is_empty());
+    let front = |value: &str| format!("---\nconfig:\n  swimlane:\n    lineHops: {value}\n---\n{body}");
+    for value in ["true", "arc", "gap"] {
+        assert_eq!(
+            line_hops_messages(&mut engine, &front(value), &plain),
+            [line_hops_warning("swimlane.lineHops", value)]
+        );
+    }
+    assert!(line_hops_messages(&mut engine, &front("false"), &plain).is_empty());
+    // A swimlane diagram lays out in Mermaid's swimlane layout: the elk key does not apply.
+    let elk = format!("---\nconfig:\n  elk:\n    lineHops: true\n---\n{body}");
+    assert!(line_hops_messages(&mut engine, &elk, &plain).is_empty());
+    engine.initialize(Some(&json!({"swimlane": {"lineHops": "arc"}})));
+    assert_eq!(
+        line_hops_messages(&mut engine, body, &plain),
+        [line_hops_warning("swimlane.lineHops", "arc")]
+    );
+}
+
 #[test]
 fn unmeasured_label_styles_and_markup_warn_once_per_property() {
     let mut engine = EngineSession::new(crate::fonts::default());
@@ -920,4 +1017,32 @@ fn renders_see_the_sessions_explicit_settings() {
     assert_eq!(explicit.get("theme"), Some(&json!("dark")));
     assert!(!explicit.contains("kanban.padding"));
     assert!(!explicit.contains("themeVariables.background"));
+}
+
+#[test]
+fn grid_line_hops_warn_unless_false() {
+    let body = "flowchart LR\n  A --> D\n  B --> C\n  A --> C\n  B --> D\n";
+    let mut engine = EngineSession::new(crate::fonts::default());
+    engine.initialize(Some(&json!({"layout": "grid"})));
+    let plain = engine.render_svg(body, "h").unwrap();
+    assert!(engine.warnings().is_empty());
+    let front = |value: &str| format!("---\nconfig:\n  grid:\n    lineHops: {value}\n---\n{body}");
+    for value in ["true", "arc", "gap"] {
+        assert_eq!(
+            line_hops_messages(&mut engine, &front(value), &plain),
+            [line_hops_warning("grid.lineHops", value)]
+        );
+    }
+    assert!(line_hops_messages(&mut engine, &front("false"), &plain).is_empty());
+    let directive = format!("%%{{init: {{\"grid\": {{\"lineHops\": \"gap\"}}}}}}%%\n{body}");
+    assert_eq!(
+        line_hops_messages(&mut engine, &directive, &plain),
+        [line_hops_warning("grid.lineHops", "gap")]
+    );
+    // The elk key does not apply to the grid layout, nor the grid key to another one.
+    let elk = format!("---\nconfig:\n  elk:\n    lineHops: true\n---\n{body}");
+    assert!(line_hops_messages(&mut engine, &elk, &plain).is_empty());
+    engine.initialize(None);
+    let elk_plain = engine.render_svg(body, "h").unwrap();
+    assert!(line_hops_messages(&mut engine, &front("arc"), &elk_plain).is_empty());
 }

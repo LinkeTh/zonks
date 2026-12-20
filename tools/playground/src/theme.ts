@@ -47,6 +47,11 @@ const LEGACY_PALETTES: Record<string, { label: string; theme: string; night: Var
     night: { background: 0x161a20, accent: 0xf8c500, secondary: 0x58a6ff, starred: 0xfce383, text: 0xe6e9ef, danger: 0xf85149 },
     day: { background: 0xffffff, accent: 0x8a6c00, secondary: 0x0969da, starred: 0xb38d00, text: 0x000000, danger: 0xcf222e },
   },
+  Phosphor: {
+    label: "Phosphor", theme: "phosphor",
+    night: { background: 0x0b100c, accent: 0x33ff66, secondary: 0x33ddff, starred: 0xffb000, text: 0x7dffa0, danger: 0xff5c5c },
+    day: { background: 0xf4f8f0, accent: 0x13702c, secondary: 0x00687f, starred: 0x946300, text: 0x0a3317, danger: 0xb3261e },
+  },
 };
 
 /** Syntax colors of the Mermaid highlighter, night and day. */

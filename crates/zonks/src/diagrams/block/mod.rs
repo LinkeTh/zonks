@@ -193,6 +193,7 @@ pub(crate) fn render(
             id: id.clone(),
             styles: c.styles.clone(),
             text_styles: c.text_styles.clone(),
+            comma_split: true,
         })
         .collect();
     let stylesheet = config.resolved.stylesheet_with(id, &class_defs)?;

@@ -80,6 +80,8 @@ fn playground_palettes_use_the_ui_canvas_and_text() {
         ("catppuccin-dark", "#1e1e2e", "#cdd6f4"),
         ("hornet", "#ffffff", "#000000"),
         ("hornet-dark", "#161a20", "#e6e9ef"),
+        ("phosphor", "#f4f8f0", "#0a3317"),
+        ("phosphor-dark", "#0b100c", "#7dffa0"),
     ] {
         let vars = theme(name, json!({}));
         assert_eq!(vars["background"], canvas, "{name}");
@@ -109,4 +111,68 @@ fn the_bundled_configuration_holds_the_default_variables() {
     assert_eq!(serde_json::to_string(bundled).unwrap(), derived);
     let served = crate::theme::variables("default", None).unwrap().unwrap();
     assert_eq!(serde_json::to_string(&served).unwrap(), derived);
+}
+
+/// The native theme families, in [`super::THEMES`] order (`-dark` variants left out).
+fn native_families() -> Vec<&'static str> {
+    super::names().filter(|name| super::is_native(name) && !name.ends_with("-dark")).collect()
+}
+
+/// The text of `doc` between `start` and the next `end`.
+fn span<'a>(doc: &'a str, start: &str, end: &str, site: &str) -> &'a str {
+    let from = doc.find(start).unwrap_or_else(|| panic!("{site}: no `{start}`")) + start.len();
+    let len = doc[from..].find(end).unwrap_or_else(|| panic!("{site}: no `{end}`"));
+    &doc[from..from + len]
+}
+
+/// The `code` spans of a list (`zonks`, `yeti`, …).
+fn code_spans(list: &str) -> Vec<String> {
+    list.split('`').skip(1).step_by(2).map(str::to_owned).collect()
+}
+
+/// The documents that name every native theme family list all of them, in
+/// order, so a new palette cannot be left out of them.
+#[test]
+fn the_documented_theme_lists_name_every_native_family() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    // Whitespace runs read as one space, so line breaks never split a marker.
+    let read = |path: &str| {
+        let doc = std::fs::read_to_string(root.join(path)).unwrap_or_else(|e| panic!("{path}: {e}"));
+        doc.replace("//!", "").split_whitespace().collect::<Vec<_>>().join(" ")
+    };
+    let families = native_families();
+    let words = |name: &str, sep: &str| {
+        name.split('-')
+            .map(|word| word[..1].to_uppercase() + &word[1..])
+            .collect::<Vec<_>>()
+            .join(sep)
+    };
+    let readme = read("README.md");
+    let lib = read("crates/zonks/src/lib.rs");
+    let cli = read("crates/zonks-cli/README.md");
+    let desktop = read("tools/desktop/src/session.rs");
+    let playground = read("tools/playground/README.md");
+    let expected: Vec<String> = families.iter().map(|name| (*name).to_owned()).collect();
+    for (site, list) in [
+        ("README.md", span(&readme, "Native themes are", "each with", "README.md")),
+        ("lib.rs", span(&lib, "Native themes are", "each with", "lib.rs")),
+        (
+            "zonks-cli/README.md",
+            span(&cli, "Native palettes include", "Append", "zonks-cli/README.md"),
+        ),
+    ] {
+        assert_eq!(code_spans(list), expected, "{site}");
+    }
+    let pascal: Vec<String> = families.iter().map(|name| words(name, "")).collect();
+    assert_eq!(
+        code_spans(span(&desktop, "Palette family name (", ")", "session.rs")),
+        pascal,
+        "session.rs"
+    );
+    let listed: Vec<String> = span(&playground, "dark version of ", ". Each native", "playground/README.md")
+        .split(", ")
+        .map(|name| name.trim_start_matches("or ").to_owned())
+        .collect();
+    let labels: Vec<String> = families.iter().map(|name| words(name, " ")).collect();
+    assert_eq!(listed, labels, "playground/README.md");
 }

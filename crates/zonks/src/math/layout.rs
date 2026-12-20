@@ -59,6 +59,18 @@ struct Operator {
     right: f64,
     large: bool,
     horizontal: bool,
+    /// The horizontal ink extent (left and right edge) from the box's left
+    /// edge, of an inline-axis operator; `None` without ink.
+    ink: Option<(f64, f64)>,
+}
+impl Operator {
+    /// The operator of a box placed `dx` to the right inside its parent.
+    fn shifted(&self, dx: f64) -> Self {
+        Self {
+            ink: self.ink.map(|(left, right)| (left + dx, right + dx)),
+            ..self.clone()
+        }
+    }
 }
 #[derive(Debug)]
 struct Box {
@@ -68,6 +80,9 @@ struct Box {
     ascent: f64,
     descent: f64,
     operator: Option<Operator>,
+    /// Space-like (MathML Core): `mtext`, `mspace`, or a row-like element
+    /// of space-like children only.
+    space_like: bool,
     children: Vec<(f64, f64, Box)>,
     /// What draws the box itself (glyphs, rules), from its top left.
     marks: Vec<Mark>,
@@ -81,12 +96,23 @@ impl Box {
             ascent,
             descent,
             operator: None,
+            space_like: false,
             children: vec![],
             marks: vec![],
         }
     }
     fn height(&self) -> f64 {
         self.ascent + self.descent
+    }
+    /// The subtree without its marks (`mphantom`): every box keeps its place and size.
+    fn hide(&mut self) {
+        self.marks.clear();
+        if let Some(op) = &mut self.operator {
+            op.ink = None;
+        }
+        for (_, _, child) in &mut self.children {
+            child.hide();
+        }
     }
     /// `color` on every mark of the subtree without its own.
     fn colour(&mut self, color: &str) {
@@ -102,28 +128,59 @@ impl Box {
 struct Style {
     size: f64,
     display: bool,
+    /// The math depth (CSS `math-depth`, MathML `scriptlevel`): each level
+    /// deeper scales the font by 0.71.
+    level: i32,
+}
+impl Style {
+    /// The style `by` levels deeper (shallower when negative), its font
+    /// scaled by 0.71 a level (MathML Core, without a MATH table), compact.
+    fn deeper(self, by: i32) -> Self {
+        let mut size = self.size;
+        for _ in 0..by.unsigned_abs().min(64) {
+            size = if by > 0 { size * 0.71 } else { size / 0.71 };
+        }
+        Self {
+            size,
+            display: false,
+            level: self.level.saturating_add(by),
+        }
+    }
 }
 
+/// A row of `children`. A row of one embellished operator and otherwise
+/// space-like children (MathML Core: KaTeX's `CD` arrows,
+/// `<mrow><mstyle>…</mstyle><mo>↓</mo><mstyle>…</mstyle></mrow>`) is an
+/// embellished operator itself: its parent row spaces it, it does not.
 fn row(tag: &str, children: Vec<Box>, force_spacing: bool) -> Box {
-    let operator = if children.len() == 1 { children[0].operator.clone() } else { None };
-    let spacing = force_spacing || operator.is_none();
+    let mut operators = children.iter().enumerate().filter(|(_, c)| !c.space_like);
+    let embellished = match (operators.next(), operators.next()) {
+        (Some((i, c)), None) => c.operator.clone().map(|op| (i, op)),
+        _ => None,
+    };
+    let spacing = force_spacing || embellished.is_none();
     let mut out = Box::new(tag, 0.0, 0.0, 0.0);
+    out.space_like = children.iter().all(|c| c.space_like);
     for child in &children {
         out.ascent = out.ascent.max(child.ascent);
         out.descent = out.descent.max(child.descent);
     }
-    for child in children {
+    let mut core_x = 0.0;
+    for (i, child) in children.into_iter().enumerate() {
         if spacing && let Some(op) = &child.operator {
             out.width += op.left;
         }
         let x = out.width;
+        if embellished.as_ref().is_some_and(|(core, _)| *core == i) {
+            core_x = x;
+        }
         out.width += child.width;
         if spacing && let Some(op) = &child.operator {
             out.width += op.right;
         }
         out.children.push((x, out.ascent - child.ascent, child));
     }
-    out.operator = operator;
+    out.operator = embellished.map(|(_, op)| op.shifted(core_x));
     out
 }
 fn elements(el: ElementRef<'_>) -> Vec<ElementRef<'_>> {
@@ -163,10 +220,16 @@ fn layout(el: ElementRef<'_>, mut style: Style, inherited_form: Form, fonts: &Ma
             _ => anyhow::bail!("unsupported math displaystyle"),
         };
     }
-    ensure!(
-        el.attr("mathsize").is_none() && el.attr("scriptlevel").is_none_or(|v| v == "0"),
-        "explicit math size/depth needs its own adapter"
-    );
+    ensure!(el.attr("mathsize").is_none(), "explicit math size needs its own adapter");
+    // `scriptlevel` sets the math depth (`+n`/`-n` relative to the parent's); an invalid value is ignored.
+    if let Some(value) = el.attr("scriptlevel").map(str::trim) {
+        let relative = value.starts_with(['+', '-']);
+        if let Ok(n) = value.strip_prefix('+').unwrap_or(value).parse::<i32>() {
+            let display = style.display;
+            style = style.deeper(if relative { n } else { n.saturating_sub(style.level) });
+            style.display = display;
+        }
+    }
     // The attributes map to CSS `color` and `background-color`.
     let colour = |attr: &str, property: &str| {
         el.attr(attr)
@@ -196,9 +259,15 @@ fn layout(el: ElementRef<'_>, mut style: Style, inherited_form: Form, fonts: &Ma
         "msqrt" => msqrt(el, tag, &cx),
         "msup" | "msub" | "msubsup" => mscripts(el, tag, &cx),
         "mtable" => mtable(el, tag, &cx),
-        "math" | "semantics" | "mrow" | "mstyle" | "mtd" | "menclose" => mrow(el, tag, &cx),
+        "math" | "semantics" | "mrow" | "mstyle" | "mtd" | "menclose" | "mphantom" => mrow(el, tag, &cx),
         _ => anyhow::bail!("math layout for {tag} is not implemented"),
     }?;
+    if matches!(tag, "mtext" | "mspace") {
+        out.space_like = true;
+    }
+    if let Some(style_attr) = el.attr("style") {
+        border(&mut out, style_attr, style.size, xh)?;
+    }
     // `mathcolor` reaches every mark inside without its own colour;
     // `mathbackground` fills the box behind them.
     if let Some(color) = &color {
@@ -216,7 +285,72 @@ fn layout(el: ElementRef<'_>, mut style: Style, inherited_form: Form, fonts: &Ma
             },
         );
     }
+    // `mphantom` (`\phantom`; `\hphantom` and `\vphantom` wrap it in an `mpadded`) keeps its box and draws nothing,
+    // its own background and border included (Chromium: `visibility: hidden`).
+    if tag == "mphantom" {
+        out.hide();
+    }
     Ok(out)
+}
+
+/// The `border` of an element's `style` (KaTeX's `\fcolorbox` writes
+/// `border: 0.04em solid <colour>`) around its box, which grows by the
+/// border on each side, as in CSS. The width is snapped as Chromium snaps
+/// borders: below one pixel to one, else down to whole pixels. Other
+/// declarations are ignored.
+fn border(out: &mut Box, style_attr: &str, size: f64, xh: f64) -> Result<()> {
+    let Some(value) = style_attr.split(';').find_map(|d| {
+        let (name, value) = d.split_once(':')?;
+        name.trim().eq_ignore_ascii_case("border").then_some(value.trim())
+    }) else {
+        return Ok(());
+    };
+    let (mut width, mut solid, mut color) = (None, false, None);
+    for part in value.split_ascii_whitespace() {
+        if part.eq_ignore_ascii_case("solid") {
+            solid = true;
+        } else if let Some(w) = length(part, size, xh).ok().flatten() {
+            width = Some(w);
+        } else {
+            color = Some(crate::output::svg_text::css_color(part)?);
+        }
+    }
+    ensure!(solid, "math border {value:?} is not implemented (solid only)");
+    let width = width.context("math border width required")?;
+    let w = if width <= 0.0 {
+        return Ok(());
+    } else if width < 1.0 {
+        1.0
+    } else {
+        width.floor()
+    };
+    for mark in &mut out.marks {
+        *mark = mark.translated(w, w);
+    }
+    for (x, y, _) in &mut out.children {
+        *x += w;
+        *y += w;
+    }
+    out.operator = out.operator.take().map(|op| op.shifted(w));
+    out.width += 2.0 * w;
+    out.ascent += w;
+    out.descent += w;
+    let (width, height) = (out.width, out.height());
+    for (x, y, rw, rh) in [
+        (0.0, 0.0, width, w),
+        (0.0, height - w, width, w),
+        (0.0, w, w, height - 2.0 * w),
+        (width - w, w, w, height - 2.0 * w),
+    ] {
+        out.marks.push(Mark::Rule {
+            x,
+            y,
+            width: rw,
+            height: rh,
+            color: color.clone(),
+        });
+    }
+    Ok(())
 }
 
 /// A token element (`mi`, `mn`, `mtext`).
@@ -324,7 +458,8 @@ fn mo(el: ElementRef<'_>, tag: &str, cx: &Env<'_, '_>) -> Result<Box> {
     // The glyph's ink top on the box top.
     out.marks = glyphs(fonts, &token, style.size, token.ascent, 1.0)?;
     // A stretchy bar is a rule over its ink, so it stays a line when stretched.
-    if horizontal && "_\u{AF}\u{2C9}\u{2CD}\u{332}\u{203E}".contains(ch) {
+    let bar = horizontal && "_\u{AF}\u{2C9}\u{2CD}\u{332}\u{203E}".contains(ch);
+    if bar {
         out.marks = vec![Mark::Rule {
             x: 0.0,
             y: 0.0,
@@ -333,11 +468,17 @@ fn mo(el: ElementRef<'_>, tag: &str, cx: &Env<'_, '_>) -> Result<Box> {
             color: None,
         }];
     }
+    let ink = match (horizontal, bar) {
+        (false, _) => None,
+        (true, true) => Some((0.0, token.width)),
+        (true, false) => fonts.ink_x(&token, style.size)?,
+    };
     out.operator = Some(Operator {
         left: space("lspace", entry.map_or(5, |e| e.lspace))?,
         right: space("rspace", entry.map_or(5, |e| e.rspace))?,
         large: flags & 32 != 0,
         horizontal,
+        ink,
     });
     Ok(out)
 }
@@ -354,37 +495,97 @@ fn mspace(el: ElementRef<'_>, tag: &str, cx: &Env<'_, '_>) -> Result<Box> {
     ))
 }
 
-/// A CSS length in `em` or `px` (an `mpadded` attribute) at font `size`;
-/// `None` for a percentage or an invalid value, which the attribute ignores.
-fn length(value: &str, size: f64) -> Result<Option<f64>> {
+/// A CSS length in `em`, `ex`, `px` or an absolute unit (`pt`, `pc`, `in`,
+/// `cm`, `mm`, `Q`; KaTeX's `\colorbox` writes `pt`) at font `size` with
+/// x-height `xh` (the primary face's, as Chromium reads `ex`); `None` for a
+/// percentage or an invalid value, which the attribute ignores.
+///
+/// `\raisebox` writes its length as the user wrote it, in any TeX unit
+/// (jdi #585); the TeX-only ones (`mu`, `bp`, `dd`, `cc`, `nd`, `nc`, `sp`)
+/// are invalid CSS and ignored, as in Chromium, and TeX's `pt` reads as
+/// CSS's. Other CSS units (`ch`, `rem`, viewport units, …), which KaTeX
+/// never writes, fail.
+fn length(value: &str, size: f64, xh: f64) -> Result<Option<f64>> {
     let value = value.trim();
     let (number, unit) = value.split_at(value.trim_end_matches(|c: char| c.is_ascii_alphabetic() || c == '%').len());
     let Ok(number) = number.parse::<f64>() else {
         return Ok(None);
     };
-    Ok(match unit {
+    // CSS units are ASCII case-insensitive; the absolute ones in px (96 px = 1 in).
+    Ok(match unit.to_ascii_lowercase().as_str() {
         "em" => Some(number * size),
+        "ex" => Some(number * xh),
         "px" => Some(number),
+        "pt" => Some(number * 96.0 / 72.0),
+        "pc" => Some(number * 16.0),
+        "in" => Some(number * 96.0),
+        "cm" => Some(number * 96.0 / 2.54),
+        "mm" => Some(number * 96.0 / 25.4),
+        "q" => Some(number * 96.0 / 101.6),
         "" if number == 0.0 => Some(0.0),
-        "" | "%" => None,
+        "" | "%" | "mu" | "bp" | "dd" | "cc" | "nd" | "nc" | "sp" => None,
         _ => anyhow::bail!("math length unit {unit:?} needs its own adapter"),
     })
+}
+
+/// An `mpadded` attribute's length: a CSS length ([`length`]), or a multiple
+/// of a MathML 3 pseudo-unit, `width`, `height` or `depth` of the content
+/// `inner` (KaTeX's `\llap` writes `lspace="-1width"`); `true` for the latter.
+fn padded_length(value: &str, inner: &Box, size: f64, xh: f64) -> Result<Option<(f64, bool)>> {
+    let value = value.trim();
+    for (unit, natural) in [("width", inner.width), ("height", inner.ascent), ("depth", inner.descent)] {
+        if let Some(number) = value.strip_suffix(unit) {
+            return Ok(number.trim_end().parse::<f64>().ok().map(|n| (n * natural, true)));
+        }
+    }
+    Ok(length(value, size, xh)?.map(|l| (l, false)))
 }
 
 /// `mpadded` (MathML Core): the row of its children in a box of the
 /// requested width, height and depth, moved right by `lspace` and up by
 /// `voffset`.
+///
+/// Deliberate deviation (jdi #460): a size written with a `+` or `-` sign
+/// (KaTeX's extensible arrows pad their labels with `width="+0.6em"`) is an
+/// increment over the content's own size, as MathML 3 defines it; Chromium
+/// (MathML Core) reads it as an absolute CSS length, so the label of
+/// `\xrightarrow` overflows its arrow there.
+///
+/// Deliberate deviation (jdi #557): the MathML 3 pseudo-units `width`,
+/// `height` and `depth` (the content's own size) are read, and an `lspace`
+/// in them may be negative, so `\llap` (`lspace="-1width" width="0"`)
+/// overlaps to the left and `\clap` (`-0.5width`) centres, as KaTeX means
+/// them. MathML Core has no pseudo-units: Chromium ignores those attributes
+/// and draws the content right of the zero-width box, as `\rlap`.
 fn mpadded(el: ElementRef<'_>, tag: &str, cx: &Env<'_, '_>) -> Result<Box> {
-    let attr = |name: &str| el.attr(name).map_or(Ok(None), |v| length(v, cx.style.size));
     let inner = mrow(el, tag, cx)?;
+    let attr = |name: &str| el.attr(name).map_or(Ok(None), |v| padded_length(v, &inner, cx.style.size, cx.xh));
+    // The size `name` requests for a content size of `natural`, if any.
+    let size = |name: &str, natural: f64| -> Result<Option<f64>> {
+        let Some(value) = el.attr(name).map(str::trim) else {
+            return Ok(None);
+        };
+        Ok(
+            match value
+                .strip_prefix('+')
+                .map(|v| (1.0, v))
+                .or_else(|| value.strip_prefix('-').map(|v| (-1.0, v)))
+            {
+                Some((sign, v)) => padded_length(v, &inner, cx.style.size, cx.xh)?.map(|(l, _)| (natural + sign * l).max(0.0)),
+                None => padded_length(value, &inner, cx.style.size, cx.xh)?.map(|(l, _)| l),
+            },
+        )
+    };
     // A negative CSS width is invalid; the other sizes clamp to 0.
-    let width = attr("width")?.filter(|w| *w >= 0.0).unwrap_or(inner.width);
-    let ascent = attr("height")?.map_or(inner.ascent, |h| h.max(0.0));
-    let descent = attr("depth")?.map_or(inner.descent, |d| d.max(0.0));
-    let lspace = attr("lspace")?.map_or(0.0, |l| l.max(0.0));
-    let voffset = attr("voffset")?.unwrap_or(0.0);
+    let width = size("width", inner.width)?.filter(|w| *w >= 0.0).unwrap_or(inner.width);
+    let ascent = size("height", inner.ascent)?.map_or(inner.ascent, |h| h.max(0.0));
+    let descent = size("depth", inner.descent)?.map_or(inner.descent, |d| d.max(0.0));
+    // A negative CSS `lspace` clamps to 0 (Chromium); one in pseudo-units stays (MathML 3).
+    let lspace = attr("lspace")?.map_or(0.0, |(l, pseudo)| if pseudo { l } else { l.max(0.0) });
+    let voffset = attr("voffset")?.map_or(0.0, |(v, _)| v);
     let mut out = Box::new(tag, width, ascent, descent);
-    out.operator = inner.operator;
+    out.operator = inner.operator.map(|op| op.shifted(lspace));
+    out.space_like = inner.space_like;
     for (x, y, child) in inner.children {
         out.children.push((x + lspace, y + ascent - voffset - inner.ascent, child));
     }
@@ -418,10 +619,7 @@ fn mfrac(el: ElementRef<'_>, tag: &str, cx: &Env<'_, '_>) -> Result<Box> {
     ensure!(el.attr("linethickness").is_none(), "custom fraction bar is not implemented");
     let children = elements(el);
     ensure!(children.len() == 2, "fraction requires two children");
-    let child_style = Style {
-        size: if style.display { style.size } else { style.size * 0.71 },
-        display: false,
-    };
+    let child_style = style.deeper(if style.display { 0 } else { 1 });
     let a = cx.layout(children[0], child_style, Form::Infix)?;
     let b = cx.layout(children[1], child_style, Form::Infix)?;
     let gap = thickness * if style.display { 3.0 } else { 1.0 };
@@ -465,10 +663,7 @@ fn munderover(el: ElementRef<'_>, tag: &str, cx: &Env<'_, '_>) -> Result<Box> {
     let gap = if fallback { 3.0 * thickness } else { 0.0 };
     let accent = el.attr("accent") == Some("true");
     let accent_under = el.attr("accentunder") == Some("true");
-    let child_style = |accent| Style {
-        size: if accent { style.size } else { style.size * 0.71 },
-        display: false,
-    };
+    let child_style = |accent| style.deeper(if accent { 0 } else { 1 });
     let mut under = if tag != "mover" {
         Some(cx.layout(children[1], child_style(accent_under), Form::Postfix)?)
     } else {
@@ -483,12 +678,22 @@ fn munderover(el: ElementRef<'_>, tag: &str, cx: &Env<'_, '_>) -> Result<Box> {
         .width
         .max(under.as_ref().map_or(0.0, |n| n.width))
         .max(over.as_ref().map_or(0.0, |n| n.width));
-    // Inline-axis stretchy operators are drawn across the widest part (MathML Core). shortcut: their glyph is scaled
-    // horizontally (as the vertical delimiters are scaled), not assembled from the font's parts; upgrade with a math
-    // font's MATH table.
+    // Inline-axis stretchy operators are drawn across the widest part (MathML Core): their ink, without the glyph's
+    // side bearings, from edge to edge. shortcut: their glyph is scaled horizontally (as the vertical delimiters are
+    // scaled), not assembled from the font's parts; upgrade with a math font's MATH table.
     for part in [Some(&mut base), under.as_mut(), over.as_mut()].into_iter().flatten() {
-        if part.operator.as_ref().is_some_and(|op| op.horizontal) && part.width > 0.0 && part.width < width {
-            stretch_x(part, width / part.width, -half(width - part.width));
+        let (part_width, ink) = (part.width, part.operator.as_ref().filter(|op| op.horizontal).map(|op| op.ink));
+        if let Some(ink) = ink
+            && part_width > 0.0
+            && part_width < width
+        {
+            let (left, right) = ink.unwrap_or((0.0, part_width));
+            let factor = width / (right - left);
+            let dx = -half(width - part_width);
+            stretch_x(part, factor, dx - left * factor);
+            if let Some(op) = &mut part.operator {
+                op.ink = Some((dx, dx + width));
+            }
         }
     }
     let top = over.as_ref().map_or(0.0, |n| {
@@ -502,7 +707,7 @@ fn munderover(el: ElementRef<'_>, tag: &str, cx: &Env<'_, '_>) -> Result<Box> {
             .map_or(0.0, |n| n.height() + extra + if fallback && accent_under { 0.0 } else { gap }))
     .max(0.0);
     let mut out = Box::new(tag, width, ascent, descent);
-    out.operator = base.operator.clone();
+    out.operator = base.operator.as_ref().map(|op| op.shifted(half(width - base.width)));
     out.children.push((half(width - base.width), top, base));
     if let Some(under) = under {
         out.children.push((half(width - under.width), under_y, under));
@@ -567,10 +772,7 @@ fn mscripts(el: ElementRef<'_>, tag: &str, cx: &Env<'_, '_>) -> Result<Box> {
     let both = tag == "msubsup";
     ensure!(children.len() == if both { 3 } else { 2 }, "script child count is invalid");
     let base = cx.layout(children[0], style, inherited_form)?;
-    let script_style = Style {
-        size: style.size * 0.71,
-        display: false,
-    };
+    let script_style = style.deeper(1);
     let sub = if tag != "msup" {
         Some(cx.layout(children[1], script_style, Form::Infix)?)
     } else {
@@ -618,7 +820,7 @@ fn mscripts(el: ElementRef<'_>, tag: &str, cx: &Env<'_, '_>) -> Result<Box> {
 
 /// A bounded `mtable` of `mtr` rows and `mtd` cells. A short row (KaTeX's
 /// `\\\\` gives a one-cell empty row) leaves its missing cells empty, as
-/// MathML table layout does.
+/// MathML table layout does; a row may have no cells.
 fn mtable(el: ElementRef<'_>, tag: &str, cx: &Env<'_, '_>) -> Result<Box> {
     let Env { style, xh, axis, .. } = *cx;
     let rows = elements(el);
@@ -637,7 +839,6 @@ fn mtable(el: ElementRef<'_>, tag: &str, cx: &Env<'_, '_>) -> Result<Box> {
             columns[i] = columns[i].max(node.width);
             boxes.push(node);
         }
-        ensure!(!boxes.is_empty(), "nonempty math table row required");
         cells.push(boxes);
     }
     let (px, py) = ((style.size * 0.4), (xh * 0.5));
@@ -645,6 +846,8 @@ fn mtable(el: ElementRef<'_>, tag: &str, cx: &Env<'_, '_>) -> Result<Box> {
     let mut children = vec![];
     let mut top = 0.0;
     for cells in cells {
+        // A row without cells (KaTeX ends `CD` with `<mtr/>`) has no cell padding: 0 high, as in Chromium.
+        let py = if cells.is_empty() { 0.0 } else { py };
         let ascent = cells.iter().map(|c| c.ascent).fold(0.0_f64, f64::max) + py;
         let descent = cells.iter().map(|c| c.descent).fold(0.0_f64, f64::max) + py;
         let mut row = Box::new("mtr", width, ascent, descent);
@@ -709,7 +912,17 @@ fn measure_at(tex: &str, fonts: &MathFonts<'_>, size: f64) -> Result<Box> {
         .filter_map(|n| n.element())
         .find(|e| e.name() == "math")
         .context("native MathML root")?;
-    layout(root, Style { size, display: true }, Form::Infix, fonts, 0)
+    layout(
+        root,
+        Style {
+            size,
+            display: true,
+            level: 0,
+        },
+        Form::Infix,
+        fonts,
+        0,
+    )
 }
 
 /// A laid-out formula: its box and the marks that draw it, from the box's
@@ -722,20 +935,35 @@ pub(crate) struct Drawing {
 }
 
 /// The display-mode layout of `tex` at `size` px, drawn.
+///
+/// A box left of the formula's own (a leading `\llap`, `\clap` or a `CD`
+/// left label, whose negative `lspace` in pseudo-units is a deliberate
+/// deviation, jdi #557; a leading negative `mspace`) widens the drawing to
+/// the left and moves its origin there, so the label that measures it holds
+/// that content (jdi #584). Content past the right, top or bottom edge
+/// (`\rlap`, `\smash`) overflows, as in Chromium.
 pub(crate) fn draw(tex: &str, fonts: &MathFonts<'_>, size: f64) -> Result<Drawing> {
-    fn flatten(node: &Box, x: f64, y: f64, out: &mut Vec<Mark>) {
+    /// The marks of `node` at (`x`, `y`) into `out`; the leftmost box edge
+    /// of its subtree into `left`.
+    fn flatten(node: &Box, x: f64, y: f64, out: &mut Vec<Mark>, left: &mut f64) {
+        *left = left.min(x).min(x + node.width);
         for mark in &node.marks {
             out.push(mark.translated(x, y));
         }
         for (cx, cy, child) in &node.children {
-            flatten(child, x + cx, y + cy, out);
+            flatten(child, x + cx, y + cy, out, left);
         }
     }
     let node = measure_at(tex, fonts, size)?;
     let mut marks = vec![];
-    flatten(&node, 0.0, 0.0, &mut marks);
+    let mut left = 0.0_f64;
+    flatten(&node, 0.0, 0.0, &mut marks, &mut left);
+    let overhang = -left;
+    if overhang > 0.0 {
+        marks = marks.iter().map(|m| m.translated(overhang, 0.0)).collect();
+    }
     Ok(Drawing {
-        width: node.width,
+        width: node.width + overhang.max(0.0),
         height: node.height(),
         marks,
     })

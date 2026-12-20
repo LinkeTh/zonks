@@ -485,6 +485,8 @@
       "padding": 15,
       "wrappingWidth": 120,
       "minNodeWidth": 120,
+      "stepDuration": 1,
+      "stepNumbers": false,
       "inheritDir": false
     }
   },
@@ -640,6 +642,10 @@
     "considerModelOrder": "NODES_AND_EDGES",
     "keepEntryNodeOnTop": false,
     "orientFeedbackEdges": true
+  },
+  "layered": {
+    "edgeRouting": "rounded",
+    "lineHops": true
   },
   "themeVariables": {
     "background": "white",

@@ -44,12 +44,12 @@ const { fonts } = await init({ fallbackFonts: false });
 assert.equal(fonts.length, 10);
 // loadFonts: the fallbacks by default; a directory path or a reader.
 const all = await loadFonts();
-assert.equal(all.length, 18);
+assert.equal(all.length, 19);
 assert.deepEqual(await loadFonts({ fallback: false }), fonts);
 const dir = new URL('./fonts/', import.meta.resolve('@zonks/wasm'));
 assert.equal((await loadFonts({ from: dir.pathname, fallback: false })).length, 10);
 const { readFile } = await import('node:fs/promises');
-assert.equal((await loadFonts({ from: (file) => readFile(new URL(file, dir)) })).length, 18);
+assert.equal((await loadFonts({ from: (file) => readFile(new URL(file, dir)) })).length, 19);
 await assert.rejects(loadFonts({ from: '/nonexistent/fonts' }));
 // No trailing slash, a query kept on every file, a synchronous reader.
 assert.equal((await loadFonts({ from: dir.pathname.slice(0, -1), fallback: false })).length, 10);
@@ -62,7 +62,7 @@ const svg = render(${JSON.stringify(source)});
 assert.match(svg, /^<svg[^>]*>/);
 assert.match(svg, />B</);
 const fresh = await createInstance();
-assert.equal(fresh.fonts.length, 18);
+assert.equal(fresh.fonts.length, 19);
 assert.notEqual(fresh.api.initSync().memory, initSync().memory);
 assert.equal(fresh.api.render(${JSON.stringify(source)}), svg);
 assert.equal(setFonts(all), fresh.api.setFonts(all));
@@ -137,7 +137,7 @@ try {
       if (m.setFonts(fonts) !== 10) throw new Error('setFonts did not take 10 faces');
       const plain = m.render(source);
       const all = await m.loadFonts({ from: '/fonts?v=1' });
-      if (all.length !== 18) throw new Error(`loadFonts gave ${all.length} files, not 18`);
+      if (all.length !== 19) throw new Error(`loadFonts gave ${all.length} files, not 19`);
       if (m.setFonts(all) <= 10) throw new Error('the fallbacks added no faces');
       if (m.render(source) !== plain) throw new Error('the fallbacks changed a Latin render');
       return plain;

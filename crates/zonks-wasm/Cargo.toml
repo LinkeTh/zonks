@@ -30,7 +30,7 @@ js-sys = "0.3"
 # The Noto default set compiled in (`zonks/bundled-fonts`, about
 # 3.7 MiB); without it the host passes fonts in (`setFonts`).
 bundled-fonts = ["zonks/bundled-fonts"]
-# The bundled Noto fallbacks (`zonks/fallback-fonts`, about 3.6 MiB more;
+# The bundled Noto fallbacks (`zonks/fallback-fonts`, about 3.7 MiB more;
 # implies `bundled-fonts`).
 fallback-fonts = ["zonks/fallback-fonts"]
 # The former name of `fallback-fonts`.

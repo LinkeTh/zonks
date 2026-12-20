@@ -124,7 +124,8 @@ pub(super) fn settings(config: &Value) -> Settings {
             .unwrap_or("rounded"),
         // `resolveEdgeCornerRadius`.
         corner_radius: size("edgeCornerRadius", 5.0),
-        // `grid.lineHops` is not read: crossings are drawn plain (no hops).
+        // `grid.lineHops` is not read: crossings are drawn plain (no hops);
+        // `engine::dispatch` warns about an explicit one other than `false`.
         horizontal: horizontal(get("horizontalAlign")).unwrap_or(CellAlign::Center),
         vertical: vertical(get("verticalAlign")).unwrap_or(CellAlign::Center),
         placements,

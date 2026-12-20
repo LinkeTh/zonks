@@ -263,6 +263,21 @@ fn rounds(cx: &Component<'_>, selection: &mut Selection<'_>, feedback: &mut Vec<
                 break;
             }
         }
+        // Authored cells whose gaps were widened for several label carriers
+        // (`authored::Carriers`) try once more without that room, as their
+        // gaps were sized before it: a geometry the widening disturbed
+        // can leave a route no way (a forced-grid input). A failure
+        // reports the first pass's error.
+        if request.options.placement == Placement::Cells && !repairs.lone_carriers && several_labels(request.graph) {
+            if spilled_error.is_none() {
+                spilled_error = last_error.take();
+            }
+            last_error = None;
+            repairs = Repairs::new(request.options.placement);
+            repairs.lone_carriers = true;
+            cache.clear();
+            continue;
+        }
         // The last: loops back on their documented sides, where spilling
         // them to other sides left no route (several loops on a small
         // outline). A failure still reports the spilled layout's error.
@@ -276,8 +291,10 @@ fn rounds(cx: &Component<'_>, selection: &mut Selection<'_>, feedback: &mut Vec<
         last_error = None;
         // The layout's placement stays: this pass turns a grid's borders by
         // `documented_loops` (`Repairs::apply`), not as a layered layout.
+        let lone_carriers = repairs.lone_carriers;
         repairs = Repairs::new(request.options.placement);
         repairs.documented_loops = true;
+        repairs.lone_carriers = lone_carriers;
         cache.clear();
     }
     Ok(spilled_error.or(last_error))
@@ -299,6 +316,13 @@ fn judge(selection: &mut Selection<'_>, results: Vec<finish::Routed>, round: usi
     }
     let exact = outcomes.iter().any(|o| matches!(o, Err(LayoutError::BudgetExhausted(_))));
     selection.initial_round(outcomes, exact)
+}
+
+/// Whether two visible edges carry a measured label (`authored::Carriers`
+/// widens no gap otherwise).
+fn several_labels(graph: &MeasuredGraph) -> bool {
+    let labelled = |e: &&Edge| e.visible && graph.edge(e.id).label.is_some_and(|s| s.width > 0.0 && s.height > 0.0);
+    graph.semantic.edges.iter().filter(labelled).nth(1).is_some()
 }
 
 /// Whether a visible edge connects a node to itself.

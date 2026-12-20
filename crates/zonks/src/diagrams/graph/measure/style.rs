@@ -110,13 +110,40 @@ pub(crate) fn css_then_node_style(node: &LayoutNode) -> Option<String> {
     }
 }
 
+/// `compileStyles`' map without the label styles Chromium drops: those a
+/// parenthesis a comma split left open takes along in the label's inline
+/// style (`color:rgb(1 !important;font-weight:bold !important`), unless
+/// a class rule of the stylesheet, where the parenthesis closes, sets
+/// them again.
+fn label_style_map(node: &LayoutNode) -> Vec<(String, Option<String>)> {
+    let styles = || node.css_compiled_styles.iter().chain(node.css_styles.iter().flatten());
+    let mut map = style_map(styles());
+    if !styles().any(|s| s.contains('(')) {
+        return map;
+    }
+    let (label, _) = styles_to_strings(node);
+    let kept = crate::theme::classes::drop_open_parentheses(&label);
+    if kept.len() != label.len() {
+        let classes = crate::theme::classes::drop_split_values(&node.css_compiled_styles).0;
+        let class_keys = classes.iter().filter_map(|d| d.split_once(':'));
+        let keys: Vec<&str> = kept
+            .split(';')
+            .filter_map(|d| d.split_once(':'))
+            .chain(class_keys)
+            .map(|(k, _)| k.trim())
+            .collect();
+        map.retain(|(k, _)| !is_label_style(k) || keys.contains(&k.as_str()));
+    }
+    map
+}
+
 /// The node's label-wide computed `font-weight` (its span style; the
 /// span's parent has the normal weight, 400).
 pub(super) fn label_weight(node: &LayoutNode) -> u16 {
     // A use-case font's weight applies unless the node's own styles set
     // one (their `!important` inline style wins).
     let configured = node.usecase.as_ref().and_then(|u| u.font.as_ref()).map_or(400, |f| f.2);
-    let styles = style_map(node.css_compiled_styles.iter().chain(node.css_styles.iter().flatten()));
+    let styles = label_style_map(node);
     styles
         .iter()
         // `isLabelStyle` compares keys case-sensitively.
@@ -128,7 +155,7 @@ pub(super) fn label_weight(node: &LayoutNode) -> u16 {
 
 /// The node's label-wide `font-family` (its span style), without `!important`.
 pub(super) fn label_font_family(node: &LayoutNode) -> Option<String> {
-    let styles = style_map(node.css_compiled_styles.iter().chain(node.css_styles.iter().flatten()));
+    let styles = label_style_map(node);
     let (_, value) = styles.into_iter().find(|(k, _)| k == "font-family")?;
     let value = value?;
     let value = value.trim_end_matches("!important").trim();
@@ -138,13 +165,13 @@ pub(super) fn label_font_family(node: &LayoutNode) -> Option<String> {
 /// Whether the node's styles set `font-style: italic` on its label (any
 /// other value is upright).
 pub(super) fn label_italic(node: &LayoutNode) -> bool {
-    let styles = style_map(node.css_compiled_styles.iter().chain(node.css_styles.iter().flatten()));
+    let styles = label_style_map(node);
     styles.iter().any(|(k, v)| k == "font-style" && v.as_deref() == Some("italic"))
 }
 
 /// The node's label-wide `font-size` (its span and `div` style), in pixels.
 pub(super) fn label_font_size(node: &LayoutNode) -> Result<Option<f64>> {
-    let styles = style_map(node.css_compiled_styles.iter().chain(node.css_styles.iter().flatten()));
+    let styles = label_style_map(node);
     match styles.iter().find(|(k, _)| k == "font-size").map(|(_, v)| v.as_deref().unwrap_or("")) {
         None => Ok(None),
         Some(value) => {

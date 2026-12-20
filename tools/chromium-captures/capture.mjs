@@ -1,7 +1,8 @@
 // Chromium reference captures for zonks' unit tests (see README.md).
 //
-//   node tools/chromium-captures/capture.mjs math     rewrite crates/zonks/fixtures/mathml-{metrics,ink,extended,depth}.json
+//   node tools/chromium-captures/capture.mjs math     rewrite crates/zonks/fixtures/mathml-{metrics,ink,extended,depth,padded}.json
 //   node tools/chromium-captures/capture.mjs probes   print the text and Mermaid probes as JSON
+//   node tools/chromium-captures/capture.mjs config   rewrite crates/zonks/fixtures/mermaid-config-keys.json
 //
 // Every face comes from the repository through `@font-face` (data URLs) under
 // the family names given below; host fonts never take part. Each run checks
@@ -109,7 +110,7 @@ function assertCustom(fonts, what) {
 
 // ---------------------------------------------------------------- MathML
 
-const MATH_FILES = process.env.FILES?.split(',') ?? ['mathml-metrics.json', 'mathml-ink.json', 'mathml-extended.json', 'mathml-depth.json'];
+const MATH_FILES = process.env.FILES?.split(',') ?? ['mathml-metrics.json', 'mathml-ink.json', 'mathml-extended.json', 'mathml-depth.json', 'mathml-padded.json', 'mathml-forms.json', 'mathml-units.json'];
 
 async function measureMath(page, cdp, xml, canvas) {
   const measurement = await page.evaluate(
@@ -434,13 +435,37 @@ async function captureProbes(browser, set, only) {
   process.stdout.write(`${JSON.stringify({ math, spaces, text, renders }, null, 2)}\n`);
 }
 
+/// Mermaid's `configKeys` (`src/defaultConfig.ts`): `keyify` of
+/// `defaultConfig`, which the bundle does not export, so it is repeated
+/// here as Mermaid writes it: every key, recursing into objects, while a
+/// key whose value is an array is skipped.
+async function captureConfig(browser) {
+  const page = await browser.newPage();
+  await page.setContent('<!DOCTYPE html><html><head><meta charset="utf-8"></head><body></body></html>');
+  await page.addScriptTag({ content: gunzipSync(readFileSync(MERMAID)).toString('utf8') });
+  const keys = await page.evaluate(() => {
+    const keyify = (obj) =>
+      Object.keys(obj).reduce((res, el) => {
+        if (Array.isArray(obj[el])) return res;
+        if (typeof obj[el] === 'object' && obj[el] !== null) return [...res, el, ...keyify(obj[el])];
+        return [...res, el];
+      }, []);
+    return [...new Set(keyify(mermaid.mermaidAPI.defaultConfig))];
+  });
+  // Sorted by UTF-16 code units, which for these ASCII keys is the bytes' order.
+  keys.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const path = join(process.env.OUT_DIR ?? join(repo, 'crates/zonks/fixtures'), 'mermaid-config-keys.json');
+  writeFileSync(path, `${JSON.stringify({ mermaid: '12.4.1', source: 'keyify(mermaidAPI.defaultConfig)', keys }, null, 2)}\n`);
+}
+
 const mode = process.argv[2];
 const set = fontSet();
 const browser = await chromium.launch({ executablePath: CHROMIUM });
 try {
   if (mode === 'math') await captureMath(browser, set);
   else if (mode === 'probes') await captureProbes(browser, set, process.env.ONLY);
-  else throw new Error('usage: capture.mjs math|probes');
+  else if (mode === 'config') await captureConfig(browser);
+  else throw new Error('usage: capture.mjs math|probes|config');
 } finally {
   await browser.close();
 }

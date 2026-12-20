@@ -48,6 +48,14 @@ pub(crate) fn string(value: &Value) -> String {
     }
 }
 
+/// The attribute text d3's `selection.attr(name, value)` writes:
+/// `null` and `undefined` (`None`) remove the attribute, any other value
+/// is `String(value)` (`[null]` is empty, `["#f00","#0f0"]` is
+/// `#f00,#0f0`, an object `[object Object]`).
+pub(crate) fn attr_value(value: Option<&Value>) -> Option<String> {
+    value.filter(|v| !v.is_null()).map(string)
+}
+
 /// `String(value)` of a possibly `undefined` (`None`) value.
 pub(crate) fn string_opt(value: Option<&Value>) -> String {
     value.map_or_else(|| "undefined".into(), string)
