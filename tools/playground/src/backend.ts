@@ -3,6 +3,7 @@ import { host } from "./host";
 import faBrands from "@iconify-json/fa7-brands/icons.json?url";
 import faRegular from "@iconify-json/fa7-regular/icons.json?url";
 import faSolid from "@iconify-json/fa7-solid/icons.json?url";
+import { describe } from "./diagram-types";
 import { RenderClient, type EngineState, type IconPackResult } from "./engine/client";
 import type { ErrorDetail, RenderOptions, RenderWarning } from "./engine/protocol";
 import { SAMPLES } from "./samples";
@@ -34,6 +35,8 @@ export interface Preview {
   ms?: number;
   /** Fallbacks the engine took for a rendered diagram. */
   warnings?: RenderWarning[];
+  /** What to do about the warnings, where the playground knows. */
+  hint?: string | null;
 }
 
 /** Render settings beyond the source (the settings drawer). */
@@ -144,40 +147,25 @@ function options({ settings, palette, dark }: RenderSession, embedFonts: boolean
 
 const failure = (message: string): Failure => ({ message, details: [], report: message, location: null });
 
+/** What to do about a Font Awesome icon shown as written (a `missing-icon`
+ * warning) because Font Awesome Free's packs are not registered, or `null`. */
+function iconHint(settings: Settings, warnings: RenderWarning[] = []): string | null {
+  if (settings.fontAwesome && fontAwesomeRegistered) return null;
+  if (!warnings.some((w) => w.kind === "missing-icon" && /`fa[srb]?:/.test(w.message))) return null;
+  return settings.fontAwesome
+    ? `Font Awesome Free icons are not registered${fontAwesomeError ? ` (${fontAwesomeError})` : ""}; the next render tries again`
+    : "Settings → Font Awesome Free icons";
+}
+
 /** The engine's error with its sites and context as separate details. */
-function fromError(error: ErrorDetail, settings: Settings): Failure {
+function fromError(error: ErrorDetail): Failure {
   const details: string[] = [];
-  if (/needs a registered icon pack: .*fa7-/.test(error.message)) {
-    details.push(settings.fontAwesome
-      ? `Font Awesome Free icons are not registered${fontAwesomeError ? ` (${fontAwesomeError})` : ""}; the next render tries again`
-      : "Settings → Font Awesome Free icons");
-  }
   if (error.node) details.push(`Node ${error.node}`);
   if (error.edge) details.push(`Edge ${error.edge.from} → ${error.edge.to}`);
   if (error.subgraph) details.push(`Subgraph ${error.subgraph}`);
   if (error.config) details.push(`Setting ${error.config}`);
   if (error.stage) details.push(`Stage: ${error.stage}`);
   return { message: error.message, details, report: error.display, location: error.location };
-}
-
-const NAMES: Record<string, string> = {
-  "flowchart-v2": "Flowchart", "flowchart-elk": "Flowchart", sequence: "Sequence diagram",
-  classDiagram: "Class diagram", stateDiagram: "State diagram", er: "Entity relationship diagram",
-  journey: "User journey", gantt: "Gantt chart", pie: "Pie chart", quadrantChart: "Quadrant chart",
-  requirement: "Requirement diagram", gitGraph: "Git graph", c4: "C4 diagram", mindmap: "Mindmap",
-  timeline: "Timeline", zenuml: "ZenUML", sankey: "Sankey diagram", xychart: "XY chart",
-  block: "Block diagram", packet: "Packet diagram", kanban: "Kanban", architecture: "Architecture diagram",
-  radar: "Radar chart", treemap: "Treemap", venn: "Venn diagram", ishikawa: "Ishikawa diagram",
-  cynefin: "Cynefin framework", wardley: "Wardley map", treeView: "Tree view", eventmodeling: "Event model",
-  swimlane: "Swimlane diagram", usecase: "Use case diagram", agentflow: "Agent flow", info: "Info",
-  railroad: "Railroad diagram", railroadEbnf: "Railroad diagram", railroadAbnf: "Railroad diagram",
-  railroadPeg: "Railroad diagram",
-};
-
-/** The diagram type Mermaid's detectors see, as a display name. */
-function describe(family: string | undefined): string | null {
-  if (!family || family === "error") return null;
-  return NAMES[family] ?? family;
 }
 
 // The engine: one Worker for the page. Its state is observable for the
@@ -240,10 +228,10 @@ async function render(source: string, session: RenderSession, mode: Mode, signal
   switch (result.kind) {
     case "rendered": {
       const svg = session.dark === false && !request.background ? dayCanvas(result.svg) : result.svg;
-      return { svg, error: null, diagram: describe(result.detected?.family), ms: result.ms, warnings: result.warnings };
+      return { svg, error: null, diagram: describe(result.detected?.family), ms: result.ms, warnings: result.warnings, hint: iconHint(settings, result.warnings) };
     }
     case "failed":
-      return { svg: null, error: fromError(result.error, settings), diagram: describe(result.detected?.family), ms: result.ms };
+      return { svg: null, error: fromError(result.error), diagram: describe(result.detected?.family), ms: result.ms };
     case "crashed":
       return {
         svg: null,
@@ -279,8 +267,8 @@ const FONT_AWESOME_TIMEOUT_MS = 30_000;
 /** Registers or removes the Font Awesome packs to match `on` (the client
  * queues renders behind pack operations). Called only in render order
  * (`turns`), so pack changes reach the client in the order they were asked
- * for. A failed download or registration is reported with the icon errors
- * it causes (`fromError`) and tried again on the next render; diagrams
+ * for. A failed download or registration is reported with the icon warnings
+ * it causes (`iconHint`) and tried again on the next render; diagrams
  * without Font Awesome icons render regardless. */
 async function syncFontAwesome(on: boolean) {
   if (on && !fontAwesomeRegistered) {

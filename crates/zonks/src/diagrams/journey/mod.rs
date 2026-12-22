@@ -1,12 +1,14 @@
 //! Mermaid's user journey: its grammar (`parser.rs`), `journeyDb.js`,
 //! `journeyRenderer.ts` and its `svgDraw.js`.
 mod draw;
+mod paint;
 mod parser;
 
+use crate::diagrams::label::{LabelText, Reader};
 use crate::output::dom::{Dom, num};
 use crate::text::fonts::{Font, FontBook};
 use anyhow::{Context, Result, ensure};
-use draw::{Bounds, actor_legend, content_height, content_width, draw_tasks, init_graphics};
+use draw::{Bounds, actor_legend, content_height, content_width, draw_tasks};
 #[cfg(test)]
 use serde::Serialize;
 use serde_json::Value;
@@ -32,7 +34,7 @@ pub(crate) struct Db<'c> {
     current_section: String,
     sections: Vec<String>,
     tasks: Vec<Task>,
-    title: String,
+    title: LabelText,
     acc_title: String,
     acc_description: String,
 }
@@ -46,41 +48,24 @@ impl<'c> Db<'c> {
             current_section: String::new(),
             sections: vec![],
             tasks: vec![],
-            title: String::new(),
+            title: LabelText::default(),
             acc_title: String::new(),
             acc_description: String::new(),
         }
     }
 
-    fn sanitize(&self, t: &str) -> Result<String, String> {
-        crate::text::sanitize::sanitize_text(t, self.config)
-            .map(|t| crate::text::sanitize::text_value(&t))
-            .map_err(String::from)
-    }
-
     fn set_title(&mut self, t: &str) -> Result<(), String> {
-        self.title = self.sanitize(t)?;
+        self.title = Reader::new(self.config, "journey").label(t).map_err(|e| format!("{e:#}"))?;
         Ok(())
     }
 
     fn set_acc_title(&mut self, t: &str) -> Result<(), String> {
-        self.acc_title = self.sanitize(t)?.trim_start_matches(crate::parse::js_space).to_owned();
+        self.acc_title = crate::parse::common::acc_title(t);
         Ok(())
     }
 
     fn set_acc_description(&mut self, t: &str) -> Result<(), String> {
-        let t = self.sanitize(t)?;
-        let mut out = String::new();
-        let mut chars = t.chars().peekable();
-        while let Some(c) = chars.next() {
-            out.push(c);
-            if c == '\n' {
-                while chars.peek().is_some_and(|c| crate::parse::js_space(*c)) {
-                    chars.next();
-                }
-            }
-        }
-        self.acc_description = out;
+        self.acc_description = crate::parse::common::acc_description(t);
         Ok(())
     }
 
@@ -164,6 +149,12 @@ struct Draw<'a> {
     family: String,
     font: Font,
     conf: Conf,
+    /// How the labels are read.
+    labels: Reader<'a>,
+    /// The render's icon packs (label icons).
+    icons: &'a crate::engine::IconPacks,
+    /// The theme values of the stylesheet's rules.
+    theme: paint::Theme,
 }
 
 /// The SVG for `source` rendered as `id`.
@@ -172,30 +163,32 @@ pub(crate) fn render(
     id: &str,
     config: &crate::config::RenderConfig,
     fonts: &crate::fonts::RenderFonts,
+    icons: &crate::engine::IconPacks,
 ) -> Result<crate::output::Rendered> {
     let cfg = &config.resolved.config;
     let db = parse_db_with(&*config.code_for(source)?, cfg)?;
     let jc = &cfg["journey"];
     let conf = Conf::new(jc)?;
     let tv = &cfg["themeVariables"];
-    let family = tv["fontFamily"].as_str().context("themeVariables.fontFamily")?.to_owned();
-    let size: f64 = tv["fontSize"]
-        .as_str()
-        .and_then(|s| s.strip_suffix("px"))
-        .and_then(|s| s.parse().ok())
-        .context("themeVariables.fontSize in px")?;
+    let theme = paint::Theme::new(cfg)?;
+    tv["fontFamily"].as_str().context("themeVariables.fontFamily")?;
+    let family = theme.family.clone();
+    let size: f64 = theme.size.context("themeVariables.fontSize in px")?;
     let book = fonts.book()?;
     let font = book.font_or_standard(&family, 400, false, size)?;
     let mut d = Draw {
-        dom: crate::diagrams::document::svg_root(id, &config.stylesheet(id)?)?,
+        dom: crate::diagrams::document::painted_root(id)?,
         book,
         family,
         font,
         conf,
+        labels: Reader::new(cfg, "journey"),
+        icons,
+        theme,
     };
     let root = Dom::ROOT;
-    // `initGraphics(diagram, id)`.
-    init_graphics(&mut d, id);
+    // `initGraphics(diagram, id)`'s arrowhead is drawn in place
+    // ([`draw::ARROWHEAD`]).
     // The actors in sorted order give the colours and positions; the legend
     // lists `Object.keys(actors)`: array-index names first in numeric order,
     // and no `__proto__`, whose assignment sets the object's prototype (its
@@ -204,9 +197,7 @@ pub(crate) fn render(
     let index = |a: &str| a.parse::<u32>().ok().filter(|&n| n != u32::MAX && n.to_string() == a);
     let mut legend: Vec<usize> = (0..names.len()).filter(|&i| names[i] != "__proto__").collect();
     legend.sort_by_key(|&i| index(&names[i]).map_or((1, 0), |n| (0, n)));
-    let colours: Vec<String> = (0..names.len())
-        .map(|i| d.conf.actor_colours[i % d.conf.actor_colours.len()].clone())
-        .collect();
+    let colours = actor_colours(&d.conf.actor_colours, config.explicit().get("journey.actorColours"), names.len());
     // `drawActorLegend`.
     let max_width = actor_legend(&mut d, &names, &legend, &colours)?;
     let left_margin = d.conf.left_margin + max_width;
@@ -222,7 +213,7 @@ pub(crate) fn render(
     }
     // What the boxes grew by moves each row below them by as much.
     let grow = d.conf.box_height - d.conf.height;
-    draw_tasks(&mut d, &tasks, &names, &colours, left_margin, id, &mut bounds)?;
+    draw_tasks(&mut d, &tasks, &names, &colours, left_margin, &mut bounds)?;
     let (ch, mx, my) = (d.conf.height, d.conf.diagram_margin_x, d.conf.diagram_margin_y);
     // The axis arrow below (stroke width 4) at `height * 4`: Mermaid's
     // bounds miss it when there are no tasks.
@@ -243,25 +234,55 @@ pub(crate) fn render(
     let mut title_box = None;
     if !db.title.is_empty() {
         let (size, family) = (js_attr(jc, "titleFontSize"), js_attr(jc, "titleFontFamily"));
-        let t = d.dom.append(root, "text");
-        d.dom.text(t, &db.title);
-        d.dom.attr_num(t, "x", left_margin);
-        d.dom.attr(t, "font-size", &size);
-        d.dom.attr(t, "font-weight", "bold");
-        d.dom.attr(t, "y", "25");
-        if let Some(c) = title_color {
-            d.dom.attr(t, "fill", c);
+        let px = title_font_size(&size, d.book, d.font);
+        let drawn_family = if crate::text::fonts::parse_family_list(&family).is_ok() {
+            family.as_str()
+        } else {
+            d.family.as_str()
+        };
+        let font = crate::text::inline::LabelFont {
+            weight: 700,
+            ..crate::text::inline::LabelFont::new(drawn_family, px)
+        };
+        let laid = if px <= TITLE_SIZE_MAX {
+            crate::diagrams::label::label(d.book, d.icons, font, &db.title, Default::default())?
+        } else {
+            None
+        };
+        if let Some(laid) = laid {
+            let at = crate::text::inline::Placed {
+                x: left_margin,
+                // Its last line keeps the title's place.
+                y: 25.0 - crate::diagrams::label::extra_height(Some(&laid)),
+                color: title_color.as_deref(),
+                ..Default::default()
+            };
+            let g = crate::text::inline::append(&mut d.dom, root, &laid, &at)?;
+            crate::output::paint::inline_styles(&mut d.dom, g, &|dom, n| d.theme.label_rules(dom, n));
+            let b = at.bounds(&laid);
+            title_box = Some([b.x, b.y, b.x + b.w, b.y + b.h]);
+        } else {
+            let t = d.dom.append(root, "text");
+            d.dom.text(t, &db.title);
+            d.dom.attr_num(t, "x", left_margin);
+            d.dom.attr(t, "font-size", &size);
+            d.dom.attr(t, "font-weight", "bold");
+            d.dom.attr(t, "y", "25");
+            if let Some(c) = title_color {
+                d.dom.attr(t, "fill", c);
+            }
+            d.dom.attr(t, "font-family", &family);
+            title_box = measure_title(d.book, (d.font, &d.family), &db.title, &size, &family, left_margin)?;
         }
-        d.dom.attr(t, "font-family", &family);
-        title_box = measure_title(d.book, (d.font, &d.family), &db.title, &size, &family, left_margin)?;
     }
     let height = box_[3] - box_[1] + 2.0 * my;
     let width = left_margin + box_[2] + 2.0 * mx;
     let extra = if db.title.is_empty() { 0.0 } else { 70.0 };
     // Mermaid's viewBox starts at y = -25 whatever the margin, so without
     // a title it ends 5 px above the drawing's bottom; it is extended to
-    // reach it.
-    let mut view = [box_[0], -25.0, width, (height + extra).max(box_[3] + 25.0)];
+    // reach it, and the axis arrow's head (without tasks the lowest part).
+    let bottom = box_[3].max(axis_y + draw::ARROWHEAD_HALF_HEIGHT);
+    let mut view = [box_[0], -25.0, width, (height + extra).max(bottom + 25.0)];
     if let Some([left, top, right, bottom]) = title_box {
         // Mermaid's view box leaves the title out; zonks grows it to
         // hold the title, moving nothing inside.
@@ -285,7 +306,8 @@ pub(crate) fn render(
     d.dom.attr_num(l, "y2", axis_y);
     d.dom.attr(l, "stroke-width", "4");
     d.dom.attr(l, "stroke", "black");
-    d.dom.attr(l, "marker-end", format!("url(#{id}-arrowhead)"));
+    d.theme.line().write(&mut d.dom, l, None);
+    draw::arrowhead(&mut d.dom, l, width - left_margin - 4.0, axis_y);
     d.dom.attr(
         root,
         "viewBox",
@@ -293,8 +315,37 @@ pub(crate) fn render(
     );
     d.dom.attr(root, "preserveAspectRatio", "xMinYMin meet");
     d.dom.attr_num(root, "height", view_height + 25.0);
-    crate::diagrams::document::a11y(&mut d.dom, root, id, "journey", &db.acc_title, &db.acc_description);
-    Ok(crate::diagrams::document::finish(&d.dom, root))
+    crate::diagrams::document::mermaid13_root(
+        &mut d.dom,
+        root,
+        &config.resolved.config,
+        (id, "mermaid mermaid-journey", "journey"),
+        &db.acc_title,
+        &db.acc_description,
+        Some(&crate::output::paint::Paint::default()),
+    )?;
+    Ok(d.dom.document(root, true))
+}
+
+/// Mermaid 12.4.1's `journey.actorColours` default.
+const DEFAULT_ACTOR_COLOURS: [&str; 6] = ["#8FBC8F", "#7CFC00", "#00FFFF", "#20B2AA", "#B0E0E6", "#FFFFE0"];
+
+/// The colour of each of `count` actors. An `actorColours` list the user
+/// wrote replaces the defaults and cycles from the first actor (Mermaid 13;
+/// a non-string entry takes the default of its slot). Mermaid 12.4.1's
+/// configuration merge appended it to the six defaults (`merged`), so it
+/// reached actor 7 on.
+fn actor_colours(merged: &[String], authored: Option<&Value>, count: usize) -> Vec<String> {
+    let authored = authored.and_then(Value::as_array).filter(|list| !list.is_empty());
+    (0..count)
+        .map(|i| match authored {
+            Some(list) => list[i % list.len()]
+                .as_str()
+                .unwrap_or(DEFAULT_ACTOR_COLOURS[i % DEFAULT_ACTOR_COLOURS.len()])
+                .to_owned(),
+            None => merged[i % merged.len()].clone(),
+        })
+        .collect()
 }
 
 impl Conf {

@@ -13,7 +13,9 @@
 //! ```
 //!
 //! White space is skipped (a run starting with a blank swallows its line
-//! breaks), so a text is its tokens concatenated without the blanks.
+//! breaks). A text outside quotes joins its tokens with one space where
+//! blanks lay between them (Mermaid 13, #683; 12.4.1 joined them with
+//! none), so `title Sales Report` reads `Sales Report`.
 use super::db::{Text, XyDb};
 use crate::diagnostics::ParseFailure;
 use crate::parse::jison_lex::{Lexer, Rule, Token, Tokens, line_len, run, spaces_len, word};
@@ -284,7 +286,9 @@ fn expect<'a>(p: &mut P<'a>, kind: K, what: &str) -> Result<Token<'a, K>, ParseF
     if t.kind == kind { Ok(t) } else { Err(p.expected(&t, what)) }
 }
 
-/// `text`: a string, or `alphaNumToken`s concatenated.
+/// `text`: a string, or `alphaNumToken`s joined with one space where
+/// blanks lay between two of them (a line break after a blank is one of
+/// the blanks).
 fn text(p: &mut P<'_>) -> Result<Text, ParseFailure> {
     let t = p.bump()?;
     if !t.kind.text_start() {
@@ -292,8 +296,14 @@ fn text(p: &mut P<'_>) -> Result<Text, ParseFailure> {
     }
     let mut out = t.text.to_owned();
     if t.kind != K::Str {
+        let mut end = t.at + t.text.len();
         while p.peek()?.kind.alpha_num() {
-            out.push_str(p.bump()?.text);
+            let next = p.bump()?;
+            if p.text()[end..next.at].starts_with(js_space) {
+                out.push(' ');
+            }
+            out.push_str(next.text);
+            end = next.at + next.text.len();
         }
     }
     Ok(Text { text: out })

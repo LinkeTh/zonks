@@ -62,13 +62,13 @@ fn remembers_successes_only() {
     assert_eq!(computed, 1);
     assert_eq!(caches.used(), ENTRY_OVERHEAD + 10);
     let failed = caches.remember(
-        &caches.styles,
-        (text(Value::Null), "flowchart", vec![], "d".into()),
-        || Err::<String, _>("no"),
+        &caches.shared,
+        (text(Value::Null), "flowchart".into(), vec![], "d".into()),
+        || Err::<SharedValue, _>("no"),
         |_, _| 0,
     );
-    assert_eq!(failed, Err("no"));
-    assert_eq!(caches.styles.len(), 0);
+    assert_eq!(failed.err(), Some("no"));
+    assert_eq!(caches.shared.len(), 0);
 }
 
 #[test]
@@ -79,27 +79,27 @@ fn a_full_budget_clears_the_cache_then_all() {
     put(&caches, "b", 100);
     caches
         .remember(
-            &caches.styles,
-            (text(Value::Null), "pie", vec![], "d".into()),
-            || Ok::<_, ()>(String::new()),
+            &caches.shared,
+            (text(Value::Null), "pie".into(), vec![], "d".into()),
+            || Ok::<_, ()>(Arc::new(()) as SharedValue),
             |_, _| 100,
         )
         .unwrap();
     assert_eq!(caches.used(), 3 * entry);
     // The theme cache makes room by clearing itself.
     put(&caches, "c", 100);
-    assert_eq!((caches.themes.len(), caches.styles.len()), (1, 1));
+    assert_eq!((caches.themes.len(), caches.shared.len()), (1, 1));
     assert_eq!(caches.used(), 2 * entry);
     // A larger entry clears every cache.
     caches
         .remember(
-            &caches.styles,
-            (text(Value::Null), "pie", vec![], "e".into()),
-            || Ok::<_, ()>(String::new()),
+            &caches.shared,
+            (text(Value::Null), "pie".into(), vec![], "e".into()),
+            || Ok::<_, ()>(Arc::new(()) as SharedValue),
             |_, _| 2 * entry,
         )
         .unwrap();
-    assert_eq!((caches.themes.len(), caches.styles.len()), (0, 1));
+    assert_eq!((caches.themes.len(), caches.shared.len()), (0, 1));
     assert_eq!(caches.used(), ENTRY_OVERHEAD + 2 * entry);
     // One larger than the budget is computed but not kept.
     put(&caches, "huge", 3 * entry);

@@ -8,12 +8,13 @@ mod calendar;
 mod dateformat;
 mod db;
 mod draw;
+mod paint;
 mod parser;
 mod ticks;
 
 use crate::config::zonks_defaults::gantt_left_padding;
 use crate::output::dom::{Dom, num};
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, bail};
 use db::{Db, max_intersections};
 use draw::{Chart, Conf, conf};
 use serde_json::Value;
@@ -51,20 +52,38 @@ pub(crate) fn render(
     id: &str,
     config: &crate::config::RenderConfig,
     fonts: &crate::fonts::RenderFonts,
+    icons: &crate::engine::IconPacks,
     host: Host,
 ) -> Result<crate::output::Rendered> {
     let cfg = &config.resolved.config;
     let Host { width, now } = host;
     let mut db = parse_db_with(&*config.code_for(source)?, cfg, now)?;
-    let mut conf = conf(&cfg["gantt"])?;
+    let mut conf = conf(cfg);
+    cfg["themeVariables"]["fontFamily"].as_str().context("themeVariables.fontFamily")?;
+    let theme = config
+        .resolved
+        .shared("gantt", "", &[], crate::config::SHARED_THEME_BYTES, || paint::Theme::new(cfg))?;
 
     // `draw`.
     let w = conf.use_width.unwrap_or(width);
     db.compile()?;
-    ensure!(
-        db.tasks.iter().all(|t| t.start_time.is_some() && t.end_time.is_some()),
-        "gantt tasks without valid start and end dates are not implemented"
-    );
+    // Tasks whose `after`/`until` lists wait for each other keep their row
+    // but draw no bar and no label (Mermaid 13, #4424).
+    let unresolved: Vec<&str> = db
+        .tasks
+        .iter()
+        .filter(|t| t.start_time.is_none() || t.end_time.is_none())
+        .map(|t| t.id.as_deref().unwrap_or("undefined"))
+        .collect();
+    if !unresolved.is_empty() {
+        crate::engine::warn(
+            crate::engine::WarningKind::ConflictingConstraint,
+            format!(
+                "no dates could be worked out for gantt task(s) {}: their `after`/`until` ids wait for each other; drawn without a bar",
+                unresolved.iter().map(|id| format!("\"{id}\"")).collect::<Vec<_>>().join(", ")
+            ),
+        );
+    }
     let non_vert: Vec<usize> = (0..db.tasks.len()).filter(|&i| !db.tasks[i].vert).collect();
     // The compact mode's `categoryElements[section].push` throws for an
     // `Object.prototype` member (it finds the inherited member).
@@ -88,11 +107,11 @@ pub(crate) fn render(
     let gap = conf.bar_height + conf.bar_gap;
     let (h, heights) = category_heights(&mut db, &conf, &non_vert, &categories, gap);
     if !config.explicit().contains("gantt.leftPadding") {
-        let widest = widest_section_label(&heights, &conf, cfg, fonts)?;
+        let widest = widest_section_label(&heights, &conf, (&theme, cfg), fonts, icons)?;
         conf.left_padding = gantt_left_padding(conf.left_padding, widest, w);
     }
 
-    let mut dom = svg_root(id, config, w, h)?;
+    let mut dom = svg_root(id, w, h)?;
     let svg = Dom::ROOT;
 
     // The domain (NaN without tasks).
@@ -120,8 +139,16 @@ pub(crate) fn render(
         categories,
         task_ids,
         ids: std::cell::RefCell::new(ids),
+        theme: &theme,
     };
-    chart.draw_exclude_days(&mut dom, &db, &order)?;
+    let resolved = |order: &[usize]| -> Vec<usize> {
+        order
+            .iter()
+            .copied()
+            .filter(|&i| db.tasks[i].start_time.is_some() && db.tasks[i].end_time.is_some())
+            .collect()
+    };
+    chart.draw_exclude_days(&mut dom, &db, &resolved(&order))?;
     chart.make_grid(&mut dom, &db)?;
     // `drawRects`: the vertical markers last.
     order.sort_by_key(|&i| db.tasks[i].vert);
@@ -129,37 +156,51 @@ pub(crate) fn render(
     chart.draw_section_rects(&mut dom, &db, &non_vert_sorted);
     let tasks_g = dom.append(svg, "g");
     let rows = non_vert_sorted.len() as f64;
-    chart.draw_task_rects(&mut dom, tasks_g, &db, &order, rows);
-    chart.draw_task_labels(&mut dom, tasks_g, &db, &order, rows, cfg, fonts)?;
-    chart.vert_labels(&mut dom, &heights);
+    let drawn = resolved(&order);
+    chart.draw_task_rects(&mut dom, tasks_g, &db, &drawn, rows);
+    let text = draw::Text::new(&theme, cfg, fonts, icons)?;
+    chart.draw_task_labels(&mut dom, tasks_g, &db, &drawn, rows, &text)?;
+    chart.link_tasks(&mut dom, tasks_g, &db, &drawn);
+    chart.vert_labels(&mut dom, &heights, &text)?;
     chart.draw_today(&mut dom, &db, now);
 
-    finish(dom, &conf, &db, id, w, h)
+    finish(dom, (&conf, cfg), &db, id, w, h, &text, &theme)
 }
 
 /// The widest line of the section titles `vertLabels` draws (at x = 10,
 /// in the `sectionFontSize` attribute's size, unwrapped).
-fn widest_section_label(heights: &[(String, f64)], conf: &Conf, cfg: &Value, fonts: &crate::fonts::RenderFonts) -> Result<f64> {
+fn widest_section_label(
+    heights: &[(String, f64)],
+    conf: &Conf,
+    (theme, cfg): (&paint::Theme, &Value),
+    fonts: &crate::fonts::RenderFonts,
+    icons: &crate::engine::IconPacks,
+) -> Result<f64> {
     if heights.is_empty() {
         return Ok(0.0);
     }
     let size = crate::config::js::parse_font_size(&Value::String(conf.section_font_size.clone())).unwrap_or(conf.font_size);
-    let family = cfg["themeVariables"]["fontFamily"].as_str().context("themeVariables.fontFamily")?;
     let book = fonts.book()?;
-    let font = book.font_or_standard(family, 400, false, size)?;
-    heights
-        .iter()
-        .flat_map(|(category, _)| crate::text::measure::split_line_breaks(category))
-        .try_fold(0.0_f64, |widest, row| {
+    let font = book.font_or_standard(&theme.family, 400, false, size)?;
+    let text = draw::Text::new(theme, cfg, fonts, icons)?;
+    let mut widest = 0.0_f64;
+    for (category, _) in heights {
+        if let Some(label) = text.section(category, conf)? {
+            widest = widest.max(label.width);
+            continue;
+        }
+        for row in crate::text::measure::split_line_breaks(category) {
             let text = crate::text::sanitize::text_value(row);
             let width = crate::text::measure::svg_line_edges(book, font, &text, 0.0)?.map_or(0.0, |e| e.width);
-            Ok(widest.max(width))
-        })
+            widest = widest.max(width);
+        }
+    }
+    Ok(widest)
 }
 
-/// The svg root (`appendDivSvgG`) with the stylesheet and its viewBox.
-fn svg_root(id: &str, config: &crate::config::RenderConfig, w: f64, h: f64) -> Result<Dom> {
-    let mut dom = crate::diagrams::document::svg_root(id, &config.stylesheet(id)?)?;
+/// The svg root (`appendDivSvgG`) with its paint and its viewBox.
+fn svg_root(id: &str, w: f64, h: f64) -> Result<Dom> {
+    let mut dom = crate::diagrams::document::painted_root(id)?;
     let svg = Dom::ROOT;
     dom.attr(svg, "viewBox", format!("0 0 {} {}", num(w), num(h)));
     Ok(dom)
@@ -167,18 +208,63 @@ fn svg_root(id: &str, config: &crate::config::RenderConfig, w: f64, h: f64) -> R
 
 /// `configureSvgSize`, the title, the accessibility attributes and the
 /// serialized document.
-fn finish(mut dom: Dom, conf: &Conf, db: &Db, id: &str, w: f64, h: f64) -> Result<crate::output::Rendered> {
+#[expect(clippy::too_many_arguments)]
+fn finish(
+    mut dom: Dom,
+    (conf, cfg): (&Conf, &Value),
+    db: &Db,
+    id: &str,
+    w: f64,
+    h: f64,
+    text: &draw::Text,
+    theme: &paint::Theme,
+) -> Result<crate::output::Rendered> {
     let svg = Dom::ROOT;
     // `configureSvgSize(svg, h, w, useMaxWidth)`.
     crate::diagrams::document::configure_size(&mut dom, svg, conf.use_max_width, w, h);
-    let title = dom.append(svg, "text");
-    dom.text(title, &db.title);
-    dom.attr_num(title, "x", w / 2.0);
-    dom.attr_num(title, "y", conf.title_top_margin);
-    dom.attr(title, "class", "titleText");
+    if let Some(label) = text.title(&db.title)? {
+        let extra = crate::diagrams::label::extra_height(Some(&label));
+        if extra > 0.0 {
+            crate::diagrams::document::configure_size(&mut dom, svg, conf.use_max_width, w, h + extra);
+            dom.attr(svg, "viewBox", format!("0 {} {} {}", num(-extra), num(w), num(h + extra)));
+        }
+        let at = crate::text::inline::Placed {
+            x: w / 2.0,
+            // Its last line keeps the title's place, the view grows above.
+            y: conf.title_top_margin - extra,
+            anchor: crate::text::inline::Anchor::Middle,
+            class: "titleText",
+            text_class: "titleText",
+            ..Default::default()
+        };
+        let g = crate::text::inline::append(&mut dom, svg, &label, &at)?;
+        // `.titleText` on the group and on the label's text.
+        crate::output::paint::inline_styles(&mut dom, g, &|d, n| {
+            if n == g {
+                Some(theme.title().clone())
+            } else {
+                theme.label_rules(d, n, Some(theme.title()))
+            }
+        });
+    } else {
+        let title = dom.append(svg, "text");
+        dom.text(title, &db.title);
+        dom.attr_num(title, "x", w / 2.0);
+        dom.attr_num(title, "y", conf.title_top_margin);
+        dom.attr(title, "class", "titleText");
+        theme.title().write(&mut dom, title, None);
+    }
 
-    crate::diagrams::document::a11y(&mut dom, svg, id, "gantt", &db.acc_title, &db.acc_description);
-    Ok(crate::diagrams::document::finish(&dom, svg))
+    crate::diagrams::document::mermaid13_root(
+        &mut dom,
+        svg,
+        cfg,
+        (id, "mermaid mermaid-gantt", "gantt"),
+        &db.acc_title,
+        &db.acc_description,
+        Some(&crate::output::paint::Paint::default()),
+    )?;
+    Ok(dom.document(svg, true))
 }
 
 /// The svg height and `categoryHeights` (section → rows, in JavaScript key
@@ -221,3 +307,6 @@ fn category_heights(db: &mut Db, conf: &Conf, non_vert: &[usize], categories: &[
         .collect();
     (h, heights)
 }
+
+#[cfg(test)]
+mod tests;

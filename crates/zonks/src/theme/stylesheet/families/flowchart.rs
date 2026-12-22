@@ -1,104 +1,24 @@
 //! `diagrams/flowchart/styles.ts` (also the `flowchart-elk` and `swimlane`
 //! diagrams, `diagrams/swimlanes/styles.ts` adding the lane rules).
 use super::palette::{color_slot_count, container_palette, is_color_theme, palette};
-use super::{ICON_STYLES, Options, Res, Sheet};
+use super::{Options, Res};
 use crate::theme::khroma;
 use crate::theme::vars::key as K;
-use crate::theme::vars::{nullish, or, to_string};
 
-pub(super) fn styles(s: &mut Sheet, o: &Options) -> Res<()> {
-    colors(s, o)?;
-    let text = to_string(&or(o.get(K::NODE_TEXT_COLOR), o.get(K::TEXT_COLOR)));
-    let stroke = |default: i64| to_string(&nullish(o.get(K::STROKE_WIDTH), Some(default.into())));
-    let label_bkg = fade(&o.text(K::EDGE_LABEL_BACKGROUND), 0.5)?;
-    s.template(
-        r#"
-.label{font-family:${fontFamily};color:${text};}
-.cluster-label text{fill:${titleColor};}
-.cluster-label span{color:${titleColor};}
-.cluster-label span p{background-color:transparent;}
-.label text,span{fill:${text};color:${text};}
-.node rect,.node circle,.node ellipse,.node polygon,.node path{fill:${mainBkg};stroke:${nodeBorder};stroke-width:${nodeStroke}px;}
-.node .label text,.image-shape .label,.icon-shape .label{text-anchor:middle;}
-.node .katex path{fill:#000;stroke:#000;stroke-width:1px;}
-.node .label,.image-shape .label,.icon-shape .label{text-align:center;}
-.node.clickable{cursor:pointer;}
-.root .anchor path{fill:${lineColor}!important;stroke-width:0;stroke:${lineColor};}
-.arrowheadPath{fill:${arrowheadColor};}
-.edgePaths .path{stroke:${lineColor};stroke-width:${edgeStroke}px;}
-.flowchart-link{stroke:${lineColor};fill:none;}
-.edgeLabel{background-color:${edgeLabelBackground};text-align:center;}
-.edgeLabel p{background-color:${edgeLabelBackground};}
-.edgeLabel rect{opacity:0.5;background-color:${edgeLabelBackground};fill:${edgeLabelBackground};}
-.labelBkg{background-color:${labelBkg};}
-.cluster rect{fill:${clusterBkg};stroke:${clusterBorder};stroke-width:1px;}
-.cluster text{fill:${titleColor};}
-.cluster span{color:${titleColor};}
-.node .collapsed-indicator{fill:${clusterBorder};stroke:none;opacity:0.6;}
-.node .collapsed-separator{stroke:${clusterBorder};stroke-width:0.75px;}
-div.mermaidTooltip{position:absolute;text-align:center;max-width:200px;padding:2px;font-family:${fontFamily};font-size:12px;background:${tertiaryColor};border:1px solid ${border2};border-radius:2px;pointer-events:none;z-index:100;}
-.flowchartTitleText{text-anchor:middle;font-size:18px;fill:${textColor};}
-rect.text{fill:none;stroke-width:0;}
-.icon-shape,.image-shape{background-color:${edgeLabelBackground};text-align:center;}
-.icon-shape p,.image-shape p{background-color:${edgeLabelBackground};padding:2px;}
-.icon-shape .label rect,.image-shape .label rect{opacity:0.5;background-color:${edgeLabelBackground};fill:${edgeLabelBackground};}
-"#,
-        o,
-        &[
-            ("text", &text),
-            ("nodeStroke", &stroke(1)),
-            ("edgeStroke", &stroke(2)),
-            ("labelBkg", &label_bkg),
-        ],
-    )?;
-    s.template(ICON_STYLES, o, &[])
-}
-
-/// `diagrams/swimlanes/styles.ts`: the flowchart rules, lane borders hidden.
-pub(super) fn swimlane(s: &mut Sheet, o: &Options) -> Res<()> {
-    styles(s, o)?;
-    s.template(
-        r#"
-.swimlane.cluster:not([data-color-id]) rect{stroke:${clusterBorder}!important;}
-[data-look].cluster rect{filter:none;}
-"#,
-        o,
-        &[],
-    )
-}
-
-/// `fade(color, opacity)`: the colour's channels at `opacity`.
-pub(super) fn fade(color: &str, opacity: f64) -> Res<String> {
+/// `fade(color, opacity)`: the colour's channels at `opacity`; a colour
+/// khroma does not read (`none`, `oklch()`) as it is.
+pub(in crate::theme::stylesheet) fn fade(color: &str, opacity: f64) -> Res<String> {
+    let color = &*crate::theme::stylesheet::split_important(color).0;
     let channel = |name| khroma::channel(color, name);
-    Ok(khroma::rgba_numbers(channel("r")?, channel("g")?, channel("b")?, opacity))
+    let (Ok(r), Ok(g), Ok(b)) = (channel("r"), channel("g"), channel("b")) else {
+        return Ok(color.to_owned());
+    };
+    Ok(khroma::rgba_numbers(r, g, b, opacity))
 }
 
-/// A palette slot's rules (`genColor`) with a lane fill.
-const SLOT_RULES_FILLED: &str = r#"
-[data-look][data-color-id="color-${i}"].cluster:not(.swimlane) rect{stroke:${color};fill:${fill};}
-[data-look][data-color-id="color-${i}"].cluster:not(.swimlane) path{stroke:${color};fill:${fill};}
-[data-look][data-color-id="color-${i}"].swimlane.cluster rect.swimlane-title,[data-look][data-color-id="color-${i}"].swimlane.cluster rect.swimlane-body{stroke:${color};fill:${fill};}
-[data-look][data-color-id="color-${i}"].swimlane.cluster .swimlane-title path:nth-of-type(2),[data-look][data-color-id="color-${i}"].swimlane.cluster .swimlane-body path:nth-of-type(2){stroke:${color};}
-[data-look][data-color-id="color-${i}"].swimlane.cluster .swimlane-title path:first-of-type,[data-look][data-color-id="color-${i}"].swimlane.cluster .swimlane-body path:first-of-type{stroke:${fill};}
-[data-look][data-color-id="color-${i}"].node .collapsed-group,[data-look][data-color-id="color-${i}"].node .collapsed-group path{stroke:${color};fill:${fill};}
-[data-look][data-color-id="color-${i}"].node .collapsed-indicator{fill:${color};}
-[data-look][data-color-id="color-${i}"].node .collapsed-separator{stroke:${color};}
-"#;
-
-/// A palette slot's rules (`genColor`) without lane fills.
-const SLOT_RULES: &str = r#"
-[data-look][data-color-id="color-${i}"].cluster:not(.swimlane) rect{stroke:${color};}
-[data-look][data-color-id="color-${i}"].cluster:not(.swimlane) path{stroke:${color};}
-[data-look][data-color-id="color-${i}"].swimlane.cluster rect.swimlane-title,[data-look][data-color-id="color-${i}"].swimlane.cluster rect.swimlane-body{stroke:${color};}
-[data-look][data-color-id="color-${i}"].swimlane.cluster .swimlane-title path:nth-of-type(2),[data-look][data-color-id="color-${i}"].swimlane.cluster .swimlane-body path:nth-of-type(2){stroke:${color};}
-[data-look][data-color-id="color-${i}"].node .collapsed-group,[data-look][data-color-id="color-${i}"].node .collapsed-group path{stroke:${color};}
-[data-look][data-color-id="color-${i}"].node .collapsed-indicator{fill:${color};}
-[data-look][data-color-id="color-${i}"].node .collapsed-separator{stroke:${color};}
-"#;
-
-/// `genColor(options)`: subgraph containers, lanes and collapsed subgraphs
-/// per palette slot.
-fn colors(s: &mut Sheet, o: &Options) -> Res<()> {
+/// `genColor(options)`'s slots: each slot's border and lane fill (`None`:
+/// the theme fills no lanes).
+pub(in crate::theme::stylesheet) fn slots(o: &Options) -> Res<Vec<(String, Option<String>)>> {
     let border = o.get(K::BORDER_COLOR_ARRAY);
     let (borders, fills, count) = if is_color_theme(&o.get(K::THEME), &border) {
         let count = color_slot_count(&o.get(K::THEME_COLOR_LIMIT), &border);
@@ -108,16 +28,9 @@ fn colors(s: &mut Sheet, o: &Options) -> Res<()> {
         let count = borders.len();
         (borders, fills, count)
     } else {
-        return Ok(());
+        return Ok(vec![]);
     };
-    for i in 0..count {
-        let color = &borders[i % borders.len()];
-        let lane_fill = fills.as_ref().map(|f| &f[i % f.len()]);
-        let i = i.to_string();
-        match lane_fill {
-            Some(f) => s.template(SLOT_RULES_FILLED, o, &[("i", &i), ("color", color), ("fill", f)])?,
-            None => s.template(SLOT_RULES, o, &[("i", &i), ("color", color)])?,
-        }
-    }
-    Ok(())
+    Ok((0..count)
+        .map(|i| (borders[i % borders.len()].clone(), fills.as_ref().map(|f| f[i % f.len()].clone())))
+        .collect())
 }

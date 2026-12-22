@@ -16,11 +16,26 @@ fn class_rules_come_from_the_database() {
     let mut session = crate::engine::EngineSession::new(crate::fonts::default());
     session.initialize(None);
     for source in [
-        "flowchart LR\nA:::a --> B; classDef a fill:red\n",
-        "agentflow-beta TB\n  a[\"A\"]\n  classDef a fill:red\n",
+        "flowchart LR\nA:::a --> B; classDef a fill:red,color:blue\n",
+        "agentflow-beta TB\n  a[\"A\"]\n  classDef a fill:red,color:blue\n  class a a\n",
     ] {
         let svg = session.render_svg(source, "x").unwrap();
-        assert!(svg.contains("#x .a span{fill:red!important;}"), "{source:?}");
+        // The class rules `.a > *{fill:red!important}` and
+        // `.a tspan{fill:blue!important}` paint the node's shape and its text.
+        let doc = roxmltree::Document::parse(&svg).unwrap();
+        let node = doc
+            .descendants()
+            .find(|n| {
+                n.attribute("class")
+                    .is_some_and(|c| c.starts_with("node ") && c.split(' ').any(|c| c == "a"))
+            })
+            .unwrap_or_else(|| panic!("{source:?}"));
+        let fill = |class: &str| {
+            let has = |n: &roxmltree::Node| n.attribute("class").is_some_and(|c| c.split(' ').any(|c| c == class));
+            let drawn = node.descendants().find(has).unwrap_or_else(|| panic!("{class} {source:?}"));
+            crate::tests::effective(drawn, "fill")
+        };
+        assert_eq!((fill("label-container"), fill("nodeLabel")), (Some("red"), Some("blue")), "{source:?}");
     }
 }
 

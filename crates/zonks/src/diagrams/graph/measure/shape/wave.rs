@@ -153,10 +153,6 @@ impl Measure<'_> {
         let t = (-(bw / 2.0) + OFFSET / 2.0 - lx, -(bh / 2.0) + OFFSET / 2.0 - ly);
         let outline = Outline::Polygon(vec![(x - OFFSET, y - OFFSET), (x - OFFSET, y + h), (x + w, y + h), (x + w, y - OFFSET)]);
         let paint = self.rough_paint(node)?;
-        ensure!(
-            !["none", "transparent", ""].contains(&paint.fill.as_str()) && paint.stroke != "none",
-            "window panes without fill or stroke are not implemented"
-        );
         // The path's three subpaths: the frame, then the two pane
         // lines; the solid fill keeps only the frame.
         use crate::diagrams::graph::measure::{line_path, polyline};

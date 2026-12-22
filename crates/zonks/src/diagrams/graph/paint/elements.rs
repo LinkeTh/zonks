@@ -2,32 +2,40 @@
 //! edge paths, edge labels and nodes with their bounding box.
 use super::Painting;
 use super::clusters::cluster;
-use super::edges::{ColoredMarker, edge_path, edge_site};
+use super::edges::{ColoredMarker, EdgeShape, edge_path, edge_site};
 use super::labels::{append_html_label, edge_labels};
 use super::nodes::paint_node;
+use super::style::Groups;
 use crate::diagnostics::{At, Site};
 use crate::diagrams::graph::measure::Painted;
 use crate::output::dom::bbox::grow;
-use crate::output::dom::{Dom, NodeId};
+use crate::output::dom::{Dom, Fragment, NodeId};
 use crate::svg::Bounds as Rect;
 use crate::svg::common::number as n;
 use anyhow::{Context, Result, ensure};
 
 /// The groups of a `root` element (`createLayoutElementGroups`: clusters,
 /// edge paths, edge labels, nodes), outside the tree, and their bounding
-/// box.
-pub(crate) fn root_content(p: &Painting, dom: &mut Dom) -> Result<(Vec<NodeId>, Option<Rect>, Vec<ColoredMarker>)> {
+/// box. The group they go into states what `groups.root` says.
+pub(crate) fn root_content(p: &Painting, dom: &mut Dom, groups: &Groups) -> Result<(Vec<NodeId>, Option<Rect>)> {
     crate::inspect::record_layout(|| captured(p));
     // The element being painted, named by a failure.
     let current = std::cell::RefCell::new(None);
-    root_elements(p, dom, &current).map_err(|e| match current.take() {
+    root_elements(p, dom, groups, &current).map_err(|e| match current.take() {
         Some(site) => Err::<(), _>(e).at(site).unwrap_err(),
         None => e,
     })
 }
 
-fn root_elements(p: &Painting, dom: &mut Dom, current: &std::cell::RefCell<Option<Site>>) -> Result<(Vec<NodeId>, Option<Rect>, Vec<ColoredMarker>)> {
+fn root_elements(p: &Painting, dom: &mut Dom, groups: &Groups, current: &std::cell::RefCell<Option<Site>>) -> Result<(Vec<NodeId>, Option<Rect>)> {
     let data = p.data;
+    // About what a flowchart's elements take.
+    let (nodes, edges, labels) = (data.nodes.len(), data.edges.len(), p.edge_labels.iter().flatten().count());
+    dom.reserve(
+        7 * nodes + 4 * edges + 8 * labels,
+        28 * (nodes + edges) + 45 * labels,
+        450 * (nodes + edges) + 600 * labels,
+    );
     let mut clones: Vec<ColoredMarker> = vec![];
     // Chromium unites each container's children in DOM order: the four
     // groups first on their own, then the groups.
@@ -35,24 +43,28 @@ fn root_elements(p: &Painting, dom: &mut Dom, current: &std::cell::RefCell<Optio
         (None, None, None, None);
 
     // Each visible edge's path, outside the tree, and its box.
-    let mut paths: Vec<(NodeId, Rect)> = vec![];
+    let mut paths: Vec<EdgeShape> = vec![];
     for (edge, placed) in data.edges.iter().zip(p.edges) {
         *current.borrow_mut() = Some(edge_site(edge));
         paths.push(edge_path(p, dom, edge, placed, &mut clones)?);
     }
     *current.borrow_mut() = None;
-    for (_, b) in &paths {
-        grow(&mut paths_box, *b);
+    for edge in &paths {
+        grow(&mut paths_box, edge.bbox);
     }
 
-    let labels = edge_labels(p, dom, current, &mut labels_box)?;
+    let labels = edge_labels(p, dom, &groups.labels.settled.inner, current, &mut labels_box)?;
 
     let clusters = dom.detached("g");
-    let nodes = node_elements(p, dom, current, clusters, &mut clusters_box, &mut nodes_box)?;
+    let nodes = node_elements(p, dom, groups, current, clusters, &mut clusters_box, &mut nodes_box)?;
 
     if p.settings.layout_algorithm == "block" {
-        let (content, bbox) = block_content(p, dom, &nodes, &paths, &labels, clusters)?;
-        return Ok((vec![content], bbox, clones));
+        let (content, bbox) = block_content(p, dom, groups, &nodes, &paths, &labels, clusters)?;
+        let assets = super::markers::marker_assets(super::marker_shapes::BLOCK, p.config, p.id, None)?;
+        for edge in &paths {
+            paint_edge(p, dom, groups, edge, &assets, &clones)?;
+        }
+        return Ok((vec![content], bbox));
     }
     let mut bbox: Option<Rect> = None;
     *current.borrow_mut() = None;
@@ -69,20 +81,39 @@ fn root_elements(p: &Painting, dom: &mut Dom, current: &std::cell::RefCell<Optio
     };
     dom.attr(clusters, "class", clusters_class);
     let paths_group = dom.detached_with("g", &[("class", paths_class)]);
-    for (path, _) in paths {
-        dom.adopt(paths_group, path);
+    groups.paths.settled.write(dom, paths_group);
+    let assets = super::markers::marker_assets(
+        super::chrome(&p.settings.diagram_type)?.markers,
+        p.config,
+        p.id,
+        (p.settings.diagram_type == "swimlane").then_some(p.settings.diagram_type.as_str()),
+    )?;
+    // Each path with its arrowheads after it: they are appended, as the
+    // path is the group's last child when they are drawn.
+    for edge in &paths {
+        dom.adopt(paths_group, edge.path);
+        paint_edge(p, dom, groups, edge, &assets, &clones)?;
     }
     let labels_group = dom.detached_with("g", &[("class", "edgeLabels")]);
+    groups.labels.settled.write(dom, labels_group);
     for (_, elements) in labels {
         for element in elements {
             dom.adopt(labels_group, element);
         }
     }
     let nodes_group = dom.detached_with("g", &[("class", "nodes")]);
+    groups.nodes.settled.write(dom, nodes_group);
     for element in nodes.into_iter().filter_map(|(_, element)| element) {
         dom.adopt(nodes_group, element);
     }
-    Ok((vec![clusters, paths_group, labels_group, nodes_group], bbox, clones))
+    Ok((vec![clusters, paths_group, labels_group, nodes_group], bbox))
+}
+
+/// A placed edge's path painted, its arrowheads drawn after it.
+fn paint_edge(p: &Painting, dom: &mut Dom, groups: &Groups, edge: &EdgeShape, assets: &Fragment, clones: &[ColoredMarker]) -> Result<()> {
+    let above = &groups.paths.settled.inner;
+    let painted = p.style.paint_edge_path(dom, edge.path, edge.dash.as_deref(), above);
+    super::arrowheads(p, dom, above, edge.path, &painted.paint, &edge.marks, assets, clones)
 }
 
 /// The nodes (`insertNode` output, `positionNode`, outside the tree) in
@@ -91,6 +122,7 @@ fn root_elements(p: &Painting, dom: &mut Dom, current: &std::cell::RefCell<Optio
 fn node_elements(
     p: &Painting,
     dom: &mut Dom,
+    groups: &Groups,
     current: &std::cell::RefCell<Option<Site>>,
     clusters: NodeId,
     clusters_box: &mut Option<Rect>,
@@ -111,6 +143,9 @@ fn node_elements(
         if node.is_group {
             nodes.push((i, None));
             cluster(dom, clusters, clusters_box, p, i)?;
+            if let Some(&group) = dom.children(clusters).last() {
+                p.style.paint_cluster(dom, group, &groups.root.settled.inner);
+            }
             continue;
         }
         let measured = p.measured[i].as_ref().context("node measurement")?;
@@ -132,10 +167,12 @@ fn node_elements(
             dom.attr(label, "transform", format!("translate({}, {})", n(tx), n(ty)));
             dom.append(label, "rect");
             append_html_label(dom, label, &measured.label, "nodeLabel", crate::output::svg_text::Background::None, "")?;
+            p.style.paint_label_node(dom, g, &groups.nodes.settled.inner);
             grow(nodes_box, measured.bbox.translated(placed.x, placed.y));
             continue;
         }
         let element = paint_node(dom, p.config, id, node, measured, placed, false)?;
+        p.style.paint_node(dom, element, &groups.nodes.settled.inner);
         nodes.push((i, Some(element)));
         // A grown shape's box scales with it, about the node's centre.
         let mut bbox = measured.bbox;
@@ -157,14 +194,16 @@ fn node_elements(
 fn block_content(
     p: &Painting,
     dom: &mut Dom,
+    groups: &Groups,
     nodes: &[(usize, Option<NodeId>)],
-    paths: &[(NodeId, Rect)],
+    paths: &[EdgeShape],
     labels: &[(usize, Vec<NodeId>)],
     clusters: NodeId,
 ) -> Result<(NodeId, Option<Rect>)> {
     let data = p.data;
     ensure!(dom.children(clusters).is_empty(), "block clusters are not painted");
     let content = dom.detached_with("g", &[("class", "block")]);
+    groups.root.settled.write(dom, content);
     let mut bbox: Option<Rect> = None;
     for &(i, element) in nodes {
         if let Some(element) = element {
@@ -175,9 +214,9 @@ fn block_content(
         grow(&mut bbox, measured.bbox.translated(p.nodes[i].x, p.nodes[i].y));
     }
     ensure!(labels.len() == paths.len(), "one label slot per block edge");
-    for (&(path, path_box), (k, elements)) in paths.iter().zip(labels) {
-        dom.adopt(content, path);
-        grow(&mut bbox, path_box);
+    for (edge, (k, elements)) in paths.iter().zip(labels) {
+        dom.adopt(content, edge.path);
+        grow(&mut bbox, edge.bbox);
         for &element in elements {
             dom.adopt(content, element);
         }

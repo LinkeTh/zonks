@@ -44,3 +44,23 @@ fn an_explicit_section_width_keeps_mermaids_meaning() {
         assert_eq!(items, [expected - 15.0, expected - 15.0], "{value}");
     }
 }
+
+/// A board without columns renders (Mermaid 13 draws it empty); the
+/// accessible title and description are written; only the four priorities
+/// with a colour draw a bar.
+#[test]
+fn empty_boards_accessibility_and_priority_bars() {
+    let mut s = crate::engine::EngineSession::new(crate::fonts::default());
+    let svg = s.render_svg("kanban\n", "m").unwrap();
+    assert!(svg.contains("viewBox="), "{svg}");
+    let svg = s
+        .render_svg(
+            "kanban\n  accTitle: Board\n  accDescr: All work\n  todo[Todo]\n    a[A]@{ priority: 'Medium' }\n    b[B]@{ priority: 'Very High' }\n",
+            "m",
+        )
+        .unwrap();
+    assert!(svg.contains("<title id=\"m-title\">Board</title>"), "{svg}");
+    assert!(svg.contains("<desc id=\"m-desc\">All work</desc>"), "{svg}");
+    assert_eq!(svg.matches("<line").count(), 1, "{svg}");
+    assert!(svg.contains("stroke=\"red\""));
+}

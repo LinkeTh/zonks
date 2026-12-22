@@ -1,12 +1,16 @@
-//! The user's rules (`createCssStyles`): `themeCSS`, the `:root` font
-//! custom properties and the class definitions. Bounded: only rules that
+//! The user's rules (`createCssStyles`): the `:root` font custom
+//! properties and the class definitions (`themeCSS` is gone, as in
+//! Mermaid 13). Bounded: only rules that
 //! cannot change label metrics, fetch resources or escape the SVG are
 //! accepted; anything else fails explicitly.
-use crate::theme::classes::{ClassDef, class_rules};
+#[cfg(test)]
+use crate::theme::classes::class_rules;
+use crate::theme::classes::{ClassDef, check_names};
 use crate::theme::vars::to_string;
 use serde_json::Value;
 
 /// A rule: selector list and declarations.
+#[cfg(test)]
 pub(crate) type Rule = (String, String);
 
 /// A custom property value kept as written: identifiers, numbers, commas and
@@ -40,74 +44,29 @@ fn custom_property_value(text: &str) -> bool {
     any
 }
 
-/// `themeCSS`: paint rules on a few selectors (flowchart node shapes,
-/// sequence loop texts and label boxes), declarations kept as written.
-fn theme_css(input: &str) -> Result<Vec<Rule>, String> {
-    if input.len() > 16384 {
-        return Err("themeCSS exceeds supported length".into());
-    }
-    // Mermaid's `sanitizeCss` replacement for unbalanced CSS: one rule with
-    // an empty prelude, which the browser drops.
-    if input.trim_ascii() == "{ /* ERROR: Unbalanced CSS */ }" {
-        return Ok(vec![]);
-    }
-    // Comments, strings and escapes would need CSS tokenization.
-    if input.contains("/*") || input.contains(['"', '\'', '\\']) {
-        return Err("themeCSS with comments, strings or escapes is not implemented".into());
-    }
-    let mut rest = input.trim_ascii();
-    let mut rules = vec![];
-    while !rest.is_empty() {
-        let (selector, after) = rest.split_once('{').ok_or("invalid themeCSS rule")?;
-        let (declarations, next) = after.split_once('}').ok_or("unterminated themeCSS rule")?;
-        let selector = selector.split_ascii_whitespace().collect::<Vec<_>>().join(" ");
-        // A stray `}` before a rule is part of its prelude: an invalid
-        // selector, so the browser drops the rule (`'} * { background: red }'`).
-        if (selector.is_empty() || selector.contains('}')) && !declarations.contains(['{', '}']) {
-            rest = next.trim_ascii();
-            continue;
-        }
-        if ![".node rect", ".node polygon", ".loopText", ".labelBox"].contains(&selector.as_str()) {
-            return Err(format!("unsupported themeCSS selector {selector}"));
-        }
-        let mut body = String::new();
-        for declaration in declarations.split(';').filter(|s| !s.trim_ascii().is_empty()) {
-            let (property, value) = declaration.split_once(':').ok_or("invalid themeCSS declaration")?;
-            let (property, value) = (property.trim_ascii(), value.trim_ascii());
-            let (value, important) = match value.strip_suffix("important") {
-                Some(v) if v.trim_ascii_end().ends_with('!') => (v.trim_ascii_end().trim_end_matches('!').trim_ascii_end(), "!important"),
-                _ => (value, ""),
-            };
-            if value.contains('!') {
-                return Err("unsupported themeCSS priority".into());
-            }
-            if !["fill", "stroke"].contains(&property) {
-                return Err(format!("unsupported themeCSS property {property}"));
-            }
-            let named = ["white", "black", "red", "blue", "green", "none", "transparent"];
-            let hex = value
-                .strip_prefix('#')
-                .is_some_and(|h| [3, 6].contains(&h.len()) && h.bytes().all(|c| c.is_ascii_hexdigit()));
-            if !named.contains(&value) && !hex {
-                return Err("unsupported themeCSS paint value".into());
-            }
-            body.push_str(&format!("{property}:{value}{important};"));
-        }
-        rules.push((selector, body));
-        rest = next.trim_ascii();
-    }
+/// Fails where [`rules`] does.
+pub(crate) fn check(config: &Value, classes: &[ClassDef]) -> Result<(), String> {
+    font_properties(config)?;
+    check_names(classes)
+}
+
+/// `createCssStyles(config, classDefs)`: the `:root` font custom
+/// properties and the class definition rules.
+#[cfg(test)]
+pub(crate) fn rules(config: &Value, classes: &[ClassDef]) -> Result<Vec<Rule>, String> {
+    // `themeCSS` is gone (Mermaid 13): the render warns and leaves it out
+    // (`engine::dispatch`).
+    let mut rules: Vec<Rule> = font_properties(config)?
+        .into_iter()
+        .map(|(property, text)| (":root".into(), format!("{property}:{text};")))
+        .collect();
+    rules.extend(class_rules(classes)?);
     Ok(rules)
 }
 
-/// `createCssStyles(config, classDefs)`: `themeCSS`, the `:root` font
-/// custom properties and the class definition rules.
-pub(crate) fn rules(config: &Value, classes: &[ClassDef]) -> Result<Vec<Rule>, String> {
-    let theme = match config.get("themeCSS") {
-        None | Some(Value::Null) => vec![],
-        Some(Value::String(css)) => theme_css(css)?,
-        Some(_) => return Err("themeCSS must be a string".into()),
-    };
-    let mut rules = theme;
+/// The font custom properties and their values.
+fn font_properties(config: &Value) -> Result<Vec<(&'static str, String)>, String> {
+    let mut properties = vec![];
     for (key, property) in [("fontFamily", "--mermaid-font-family"), ("altFontFamily", "--mermaid-alt-font-family")] {
         let Some(value) = config.get(key).filter(|v| !v.is_null()) else {
             continue;
@@ -120,10 +79,9 @@ pub(crate) fn rules(config: &Value, classes: &[ClassDef]) -> Result<Vec<Rule>, S
         if !custom_property_value(text) {
             return Err(format!("unsupported {key} value {text:?}"));
         }
-        rules.push((":root".into(), format!("{property}:{text};")));
+        properties.push((property, text.to_owned()));
     }
-    rules.extend(class_rules(classes)?);
-    Ok(rules)
+    Ok(properties)
 }
 
 #[cfg(test)]

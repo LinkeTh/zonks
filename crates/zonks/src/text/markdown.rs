@@ -1,10 +1,10 @@
 //! Mermaid's markdown strings (backtick labels) on `pulldown-cmark`
-//! (CommonMark with GFM tables and strikethrough), reduced to what
-//! Mermaid's `markdownToHTML` and `markdownToLines` read from marked's
-//! tokens: paragraphs of text, strong and em runs and inline HTML. Every
+//! (CommonMark with GFM tables and strikethrough), reduced to Mermaid 13's
+//! subset: paragraphs of text, strong and em runs, code spans, inline
+//! links, `-`/`*` bullet lists (one nested level) and inline HTML. Every
 //! other construct keeps its source text, which Mermaid shows as typed
-//! (headings, lists, code, links, strikethrough, line breaks, tables,
-//! link definitions); GFM's bare URLs and emails, which pulldown-cmark does
+//! (headings, ordered lists, strikethrough, line breaks, tables, link
+//! definitions); GFM's bare URLs and emails, which pulldown-cmark does
 //! not link, are split from the text as marked does.
 //!
 //! Text keeps its source spelling as marked's tokens do: character
@@ -17,10 +17,21 @@ use std::ops::Range;
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Block {
     Paragraph(Vec<Inline>),
+    /// A `-`/`*` bullet list (Mermaid 13): its items, each nested one
+    /// level or not.
+    List(Vec<ListItem>),
     /// An HTML block's source.
     Html(String),
     /// Any other block's source.
     Other(String),
+}
+
+/// An item of a [`Block::List`].
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ListItem {
+    /// Indented under another item (Mermaid 13 draws one nested level).
+    pub(crate) nested: bool,
+    pub(crate) inlines: Vec<Inline>,
 }
 
 /// An inline token of a paragraph.
@@ -34,14 +45,22 @@ pub(crate) enum Inline {
     Em(Vec<Inline>),
     /// An inline HTML tag or comment.
     Html(String),
-    /// Any other inline construct's source (code spans, links, bare URLs
-    /// and emails, images, strikethrough, hard line breaks).
+    /// A code span's text (Mermaid 13 draws it monospace).
+    Code(String),
+    /// An inline link `[text](dest "title")` (Mermaid 13).
+    Link {
+        dest: String,
+        title: String,
+        children: Vec<Inline>,
+    },
+    /// Any other inline construct's source (reference and auto links,
+    /// bare URLs and emails, images, strikethrough, hard line breaks).
     Other(String),
 }
 
 /// The blocks of `src` (line endings normalized to `\n` first).
 pub(crate) fn parse(src: &str) -> Vec<Block> {
-    let src = src.replace("\r\n", "\n").replace('\r', "\n");
+    let src = lone_backticks(src.replace("\r\n", "\n").replace('\r', "\n"));
     let mut options = Options::empty();
     options.insert(Options::ENABLE_TABLES);
     options.insert(Options::ENABLE_STRIKETHROUGH);
@@ -84,6 +103,11 @@ pub(crate) fn parse(src: &str) -> Vec<Block> {
                 skip(&mut events);
                 blocks.push(Block::Html(text()));
             }
+            Event::Start(Tag::List(None)) => {
+                skip(&mut events);
+                let source = text();
+                blocks.push(list(&source).unwrap_or(Block::Other(source)));
+            }
             Event::Start(_) => {
                 skip(&mut events);
                 blocks.push(Block::Other(text()));
@@ -93,6 +117,97 @@ pub(crate) fn parse(src: &str) -> Vec<Block> {
     }
     gap(&mut blocks, covered, src.len());
     blocks
+}
+
+/// `src` with each run of backticks that no other run of its line closes
+/// as character references: Mermaid 13 reads Markdown line by line, so a
+/// code span ends in its line and a lone backtick is text.
+fn lone_backticks(src: String) -> String {
+    if !src.contains('`') || !src.contains('\n') {
+        return src;
+    }
+    let mut out = String::with_capacity(src.len());
+    for line in src.split_inclusive('\n') {
+        // The line's runs of backticks: their place, length and whether a
+        // backslash escapes their first.
+        let mut runs: Vec<(usize, usize, bool)> = vec![];
+        let bytes = line.as_bytes();
+        let mut at = 0;
+        let mut slashes = 0;
+        while at < bytes.len() {
+            if bytes[at] == b'`' {
+                let len = bytes[at..].iter().take_while(|&&b| b == b'`').count();
+                runs.push((at, len, slashes % 2 == 1));
+                at += len;
+                slashes = 0;
+            } else {
+                slashes = if bytes[at] == b'\\' { slashes + 1 } else { 0 };
+                at += 1;
+            }
+        }
+        // The last run of each length: one after an opening run closes it.
+        let mut last = std::collections::HashMap::new();
+        for (i, &(_, len, _)) in runs.iter().enumerate() {
+            last.insert(len, i);
+        }
+        let mut copied = 0;
+        let mut i = 0;
+        while let Some(&(start, len, escaped)) = runs.get(i) {
+            // An escaped backtick is text; the rest of its run opens.
+            let (start, len) = (start + usize::from(escaped), len - usize::from(escaped));
+            if last.get(&len).is_some_and(|&last| last > i) {
+                i += 1;
+                while runs[i].1 != len {
+                    i += 1;
+                }
+            } else {
+                out.push_str(&line[copied..start]);
+                out.push_str(&"&#96;".repeat(len));
+                copied = start + len;
+            }
+            i += 1;
+        }
+        out.push_str(&line[copied..]);
+    }
+    out
+}
+
+/// A bullet list's source as Mermaid 13 reads it (`markdownLines`): lines
+/// that start with `- ` or `* ` are items (indented: nested), other lines
+/// continue the item before them. `None` for another marker (`+`).
+fn list(source: &str) -> Option<Block> {
+    let mut items: Vec<(bool, String)> = vec![];
+    for line in source.lines() {
+        let text = line.trim_start_matches([' ', '\t']);
+        if text.is_empty() {
+            continue;
+        }
+        let item = ["- ", "* ", "-\t", "*\t"]
+            .iter()
+            .find_map(|m| text.strip_prefix(m))
+            .or_else(|| (text == "-" || text == "*").then_some(""));
+        match item {
+            Some(rest) => items.push((text.len() < line.len(), rest.trim().to_owned())),
+            None => {
+                let (_, last) = items.last_mut()?;
+                last.push(' ');
+                last.push_str(text.trim_end());
+            }
+        }
+    }
+    let items = items
+        .into_iter()
+        .map(|(nested, text)| {
+            let inlines = match parse(&text).into_iter().next() {
+                Some(Block::Paragraph(inlines)) => inlines,
+                Some(Block::Html(s) | Block::Other(s)) => vec![Inline::Text(s.trim_end().to_owned())],
+                Some(Block::List(_)) => vec![Inline::Text(text)],
+                None => vec![],
+            };
+            ListItem { nested, inlines }
+        })
+        .collect::<Vec<_>>();
+    (!items.is_empty()).then_some(Block::List(items))
 }
 
 type Events<'a> = pulldown_cmark::OffsetIter<'a>;
@@ -166,6 +281,26 @@ impl<'s> Inlines<'s> {
                     let end = if strong { TagEnd::Strong } else { TagEnd::Emphasis };
                     let children = self.read(events, end);
                     out.push(if strong { Inline::Strong(children) } else { Inline::Em(children) });
+                }
+                Event::Code(code) => {
+                    self.flush(&mut out);
+                    out.push(Inline::Code(code.into_string()));
+                }
+                Event::Start(Tag::Link {
+                    link_type: pulldown_cmark::LinkType::Inline,
+                    dest_url,
+                    title,
+                    ..
+                }) => {
+                    self.flush(&mut out);
+                    self.pos = range.start + 1;
+                    let children = self.read(events, TagEnd::Link);
+                    self.pos = self.pos.max(range.end);
+                    out.push(Inline::Link {
+                        dest: dest_url.into_string(),
+                        title: title.into_string(),
+                        children,
+                    });
                 }
                 Event::InlineHtml(_) | Event::Html(_) => {
                     self.flush(&mut out);

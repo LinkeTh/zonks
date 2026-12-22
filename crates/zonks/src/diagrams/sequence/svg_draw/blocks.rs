@@ -1,5 +1,6 @@
 //! Participant boxes, activations and loops (`drawBox`, `drawActivation`,
 //! `drawLoop`).
+use super::paint::{El, Tag, class};
 use super::{Draw, LoopModel, Rect, TextData, palette_color};
 use crate::output::dom::{Dom, NodeId, num};
 use crate::output::svg_text::TextLabel;
@@ -24,7 +25,17 @@ impl Draw<'_> {
         let root = self.root();
         let g = self.dom.append(root, "g");
         self.draw_background_rect(g, startx, starty, stopx, stopy, Some(fill.to_owned()), Some("rgb(0,0,0, 0.5)".into()));
-        if let Some(name) = name.filter(|n| !n.is_empty()) {
+        let font = &self.conf.message_font;
+        if let Some(name) = name.filter(|n| !n.is_empty())
+            && let Some(label) = self.rich(name, font)?
+        {
+            // Measured in the message font (`calculateActorMargins`).
+            let (left, top) = (
+                x + width / 2.0 - label.width / 2.0,
+                y + self.conf.box_text_margin + text_max_height / 2.0 - label.height / 2.0,
+            );
+            self.draw_rich(g, &label, left, top, crate::output::svg_text::Align::Center, "text")?;
+        } else if let Some(name) = name.filter(|n| !n.is_empty()) {
             self.by_tspan(name, g, x, y + self.conf.box_text_margin + text_max_height / 2.0, width, 0.0, "text")?;
         }
         self.dom.lower(g);
@@ -46,6 +57,7 @@ impl Draw<'_> {
         let mut rect = Rect::note();
         rect.x = startx;
         rect.y = starty;
+        let classes = [class::ACTIVATION0, class::ACTIVATION1, class::ACTIVATION2][activations % 3];
         rect.class = Some(format!("activation{}", activations % 3));
         rect.width = stopx - startx;
         rect.height = vertical_pos - starty;
@@ -57,6 +69,7 @@ impl Draw<'_> {
             let fill = palette_color(&tv["bkgColorArray"], index).or_else(|| tv["mainBkg"].as_str().map(str::to_owned));
             self.dom.style(elem, "fill", fill.as_deref())?;
         }
+        self.paint(elem, El::new(Tag::Rect, classes).looked().in_g(true));
         Ok(())
     }
 
@@ -98,15 +111,22 @@ impl Draw<'_> {
             d.attr(n, "class", "loopLine");
             n
         };
-        line(&mut self.dom, &left, &top, &right, &top);
-        line(&mut self.dom, &right, &top, &right, &bottom);
-        line(&mut self.dom, &left, &bottom, &right, &bottom);
-        line(&mut self.dom, &left, &top, &left, &bottom);
+        let loop_line = El::new(Tag::Line, class::LOOP_LINE);
+        for (x1, y1, x2, y2) in [
+            (&left, &top, &right, &top),
+            (&right, &top, &right, &bottom),
+            (&left, &bottom, &right, &bottom),
+            (&left, &top, &left, &bottom),
+        ] {
+            let n = line(&mut self.dom, x1, y1, x2, y2);
+            self.paint(n, loop_line);
+        }
         if let Some(sections) = &l.sections {
             for s in sections {
                 let y = num(s.y);
                 let n = line(&mut self.dom, &left, &y, &right, &y);
                 self.dom.style(n, "stroke-dasharray", Some("3, 3"))?;
+                self.paint(n, loop_line);
             }
         }
         let font = &c.message_font;

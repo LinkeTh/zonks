@@ -22,10 +22,9 @@ fn label_text_anchors_from_user_styles_fail_explicitly() {
     let svg = serde_json::json!({"fontFamily": "courier"});
     let source = "mindmap\n  root((Cell))\n    a[Square]";
     assert!(render_with(svg.clone(), source).is_ok());
-    // The measurement takes the anchor from the family stylesheet; a
-    // user rule changing it is rejected, not ignored.
+    // The measurement takes the anchor from the family stylesheet;
+    // `themeCSS` is left out (Mermaid 13 removed it).
     let mut themed = svg.clone();
     themed["themeCSS"] = Value::from(".node .label text { text-anchor: middle; }");
-    let e = render_with(themed, source).unwrap_err();
-    assert!(format!("{e:#}").contains("themeCSS"), "{e:#}");
+    assert_eq!(render_with(themed, source).unwrap(), render_with(svg, source).unwrap());
 }

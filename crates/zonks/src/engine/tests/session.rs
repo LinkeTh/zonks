@@ -71,7 +71,23 @@ fn registered_icons_with_shape_bodies_are_drawn_as_written() {
         "usecase-beta\nactor u@{ icon: \"lu:cpu\" }\nA(A)\nu --> A\n",
     ] {
         let svg = engine.render_svg(source, "a").unwrap_or_else(|e| panic!("{source}: {e:?}"));
-        assert!(svg.contains(&format!("viewBox=\"0 0 24 24\">{body}</svg>")), "{source}: {svg}");
+        // The body's elements as written, in order, with their attributes:
+        // the stylesheet may add paint after them, never change them.
+        let doc = roxmltree::Document::parse(&svg).unwrap();
+        let icon = doc
+            .descendants()
+            .find(|n| n.has_tag_name("svg") && n.attribute("viewBox") == Some("0 0 24 24"))
+            .unwrap_or_else(|| panic!("{source}: no icon: {svg}"));
+        let written = roxmltree::Document::parse(body).unwrap();
+        let drawn: Vec<_> = icon.descendants().skip(1).filter(roxmltree::Node::is_element).collect();
+        let wanted: Vec<_> = written.descendants().filter(roxmltree::Node::is_element).collect();
+        assert_eq!(drawn.len(), wanted.len(), "{source}: {svg}");
+        for (drawn, wanted) in drawn.iter().zip(&wanted) {
+            assert_eq!(drawn.tag_name().name(), wanted.tag_name().name(), "{source}: {svg}");
+            let attributes = |n: &roxmltree::Node| n.attributes().map(|a| (a.name().to_owned(), a.value().to_owned())).collect::<Vec<_>>();
+            let (drawn, wanted) = (attributes(drawn), attributes(wanted));
+            assert_eq!(drawn[..wanted.len().min(drawn.len())], wanted[..], "{source}: {svg}");
+        }
     }
 }
 #[test]
@@ -188,15 +204,15 @@ fn sessions_rerender_recover_and_do_not_share_configuration() {
 fn per_render_configuration_does_not_leak() {
     let mut session = EngineSession::new(session_fonts());
     let a = session.render_svg("---\ndescription: ignored metadata\nconfig:\n  fontFamily: courier\n  securityLevel: loose\n---\n%% comment\nflowchart TD\nn0[Box] --> n1(Curve)", "id").unwrap();
-    assert!(a.contains("font-family:courier"), "{a}");
+    assert!(a.contains("font-family=\"courier\""), "{a}");
     let b = session.render_svg("graph LR\nA-->B", "id").unwrap();
     let fresh = EngineSession::new(session_fonts()).render_svg("graph LR\nA-->B", "id").unwrap();
     assert_eq!(b, fresh);
-    assert!(!b.contains("font-family:courier"));
+    assert!(!b.contains("courier"), "{b}");
 }
 
-/// `securityLevel: sandbox` (Mermaid's iframe wrapper) renders as
-/// `strict`; an unknown level fails in every family.
+/// Mermaid 13's retired levels (`sandbox`, `antiscript`, `default`) and
+/// unknown ones render as `strict` with a warning, in every family.
 #[test]
 fn sandbox_renders_as_strict() {
     let render = |level: &str, source: &str| {
@@ -211,17 +227,121 @@ fn sandbox_renders_as_strict() {
         "graph TD\n  A[\"<b>x</b>\"] --> B\n  click A \"https://example.com\"\n",
         "sequenceDiagram\nA->>B: hi\n",
         "journey\n  section S\n    T: 3: Me\n",
+        "pie\n  \"a\" : 1\n",
     ] {
-        assert_eq!(render("sandbox", source).unwrap(), render("strict", source).unwrap(), "{source}");
+        for level in [json!("sandbox"), json!("antiscript"), json!("default"), json!("bogus"), json!(5)] {
+            let mut session = EngineSession::new(crate::fonts::default());
+            session.initialize(Some(&json!({ "securityLevel": level })));
+            let svg = session.render_svg(source, "x").unwrap();
+            assert_eq!(svg, render("strict", source).unwrap(), "{level} {source}");
+            let warnings = session.warnings();
+            assert_eq!(warnings.len(), 1, "{level} {source}: {warnings:?}");
+            assert_eq!(warnings[0].kind, WarningKind::UnsupportedSetting);
+            assert!(warnings[0].message.contains("renders as `strict`"), "{warnings:?}");
+        }
     }
-    // An unknown level fails in every family, not only the graph ones.
-    for source in ["graph TD\n  A --> B\n", "sequenceDiagram\nA->>B: hi\n", "pie\n  \"a\" : 1\n"] {
-        assert!(render("bogus", source).is_err(), "{source}");
+}
+
+/// `securityLevel: stricter` (Mermaid 13) keeps relative links only, in
+/// node links, label anchors and label images; other output is `strict`'s.
+#[test]
+fn stricter_keeps_relative_links_only() {
+    let render = |level: &str, source: &str| {
+        let mut session = EngineSession::new(crate::fonts::default());
+        session.initialize(Some(&json!({"securityLevel": level, "htmlLabels": true})));
+        let svg = session.render_svg(source, "x").unwrap();
+        assert!(session.warnings().is_empty(), "{level}: {:?}", session.warnings());
+        svg
+    };
+    let plain = "graph TD\n  A --> B\n";
+    assert_eq!(render("stricter", plain), render("strict", plain));
+    let source = "graph TD\n  A --> B\n  click A \"https://example.com/a\"\n  click B \"docs/b.html\"\n";
+    let strict = render("strict", source);
+    assert!(strict.contains("https://example.com/a") && strict.contains("docs/b.html"), "{strict}");
+    let stricter = render("stricter", source);
+    assert!(!stricter.contains("example.com") && stricter.contains("docs/b.html"), "{stricter}");
+    let source = "graph TD\n  A[\"<a href='https://example.com/x'>x</a> <a href='#y'>y</a>\"]\n  click B \"//host/b\"\n";
+    let stricter = render("stricter", source);
+    assert!(
+        !stricter.contains("example.com") && !stricter.contains("//host") && stricter.contains("#y"),
+        "{stricter}"
+    );
+    assert!(render("loose", source).contains("https://example.com/x"));
+}
+
+/// `linkSchemes` (Mermaid 13, integrator only) replaces the schemes links
+/// may have, in label anchors and clicks of every family that draws links;
+/// a diagram cannot set it.
+#[test]
+fn link_schemes_decide_the_links_drawn() {
+    let render = |config: serde_json::Value, source: &str| {
+        let mut session = EngineSession::new(crate::fonts::default());
+        session.initialize(Some(&config));
+        let svg = session.render_svg(source, "x").unwrap();
+        (svg, session.warnings().iter().map(|w| w.message.clone()).collect::<Vec<_>>())
+    };
+    let links = "a[\"<a href='tel:+1'>t</a> <a href='https://e.org/l'>h</a>\"]";
+    let sources = [
+        format!("flowchart TD\n  {links}\n  c\n  click c \"vscode://file/x\"\n  b\n  click b \"https://e.org/c\"\n"),
+        "classDiagram\n  class A\n  link A \"vscode://file/x\"\n  class B\n  link B \"https://e.org/c\"\n".to_owned(),
+        "stateDiagram-v2\n  A --> B\n  click A \"vscode://file/x\" \"t\"\n  click B \"https://e.org/c\" \"t\"\n".to_owned(),
+        "sequenceDiagram\n  participant A\n  participant B\n  link A: E @ vscode://file/x\n  link B: E @ https://e.org/c\n  A->>B: x\n".to_owned(),
+    ];
+    for source in &sources {
+        let (svg, warnings) = render(json!({}), source);
+        assert!(!svg.contains("href=\"vscode:") && !svg.contains("href=\"tel:"), "{svg}");
+        assert!(svg.contains("href=\"https://e.org/c\"") && warnings.is_empty(), "{warnings:?} {svg}");
+        let (svg, warnings) = render(json!({"linkSchemes": ["vscode", "tel"]}), source);
+        assert!(svg.contains("href=\"vscode://file/x\"") && !svg.contains("href=\"https:"), "{svg}");
+        assert_eq!(svg.contains("href=\"tel:+1\""), source.contains("tel:"), "{svg}");
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let (svg, _) = render(json!({"linkSchemes": ["vscode", "tel"], "securityLevel": "stricter"}), source);
+        assert!(
+            !svg.contains("href=\"vscode:") && !svg.contains("href=\"tel:") && !svg.contains("href=\"https:"),
+            "{svg}"
+        );
     }
-    // A level that is not a string is unknown too.
-    let mut session = EngineSession::new(crate::fonts::default());
-    session.initialize(Some(&json!({"securityLevel": 5})));
-    assert!(session.render_svg("pie\n  \"a\" : 1\n", "x").is_err());
+    // Front matter and directives cannot set it.
+    for prefix in [
+        "---\nconfig:\n  linkSchemes: [vscode, tel]\n---\n",
+        "%%{init: {'linkSchemes': ['vscode', 'tel']}}%%\n",
+    ] {
+        let (svg, _) = render(json!({}), &format!("{prefix}{}", sources[0]));
+        assert!(!svg.contains("href=\"vscode:") && !svg.contains("href=\"tel:"), "{svg}");
+        assert!(svg.contains("href=\"https://e.org/l\""), "{svg}");
+    }
+    // An embedded diagram has its host's policy.
+    let nested = format!("flowchart TD\n  mermaid m[\"T\"] {{\n    flowchart TD\n      {links}\n  }}\n");
+    let (svg, _) = render(json!({"linkSchemes": ["tel"]}), &nested);
+    assert!(svg.contains("href=\"tel:+1\"") && !svg.contains("href=\"https:"), "{svg}");
+}
+
+/// `linkSchemes` entries that allow nothing warn: script schemes stay
+/// refused in labels and clicks, names that are no scheme match nothing.
+#[test]
+fn link_schemes_warn_about_entries_that_allow_nothing() {
+    let render = |config: serde_json::Value| {
+        let mut session = EngineSession::new(crate::fonts::default());
+        session.initialize(Some(&config));
+        let source = "flowchart TD\n  a[\"<a href='JavaScript:x()'>t</a> <a href='https://e.org/l'>h</a>\"]\n  click a \"data:text/html,x\"\n";
+        let svg = session.render_svg(source, "x").unwrap();
+        assert!(!svg.to_lowercase().contains("javascript:") && !svg.contains("data:text"), "{svg}");
+        let warnings = session.warnings().iter().map(|w| w.message.clone()).collect::<Vec<_>>();
+        assert!(session.warnings().iter().all(|w| w.kind == crate::WarningKind::InvalidSetting));
+        (svg.contains("https://e.org/l"), warnings)
+    };
+    let (https, warnings) = render(json!({"linkSchemes": ["javascript", "Data", "https"]}));
+    assert!(
+        https && warnings.len() == 2 && warnings.iter().all(|w| w.contains("never allowed")),
+        "{warnings:?}"
+    );
+    let (https, warnings) = render(json!({"linkSchemes": ["tel:", 5]}));
+    assert!(
+        !https && warnings.len() == 2 && warnings.iter().all(|w| w.contains("is not a scheme")),
+        "{warnings:?}"
+    );
+    let (https, warnings) = render(json!({"linkSchemes": "tel"}));
+    assert!(https && warnings.len() == 1 && warnings[0].contains("not a list"), "{warnings:?}");
 }
 
 /// A render depends on its input and options alone: the families that keep
@@ -303,7 +423,7 @@ fn cached_renders_equal_fresh_ones() {
         assert_eq!(shared.cache_bytes() > 0, budget > 0, "{budget}");
         if budget == crate::engine::DEFAULT_CACHE_BUDGET {
             let caches = &shared.caches;
-            let sizes = [caches.runs.len(), caches.styles.len(), caches.themes.len()];
+            let sizes = [caches.runs.len(), caches.shared.len(), caches.themes.len()];
             assert!(sizes.iter().all(|&n| n > 0), "{sizes:?}");
         }
         shared.clear_caches();
@@ -668,23 +788,37 @@ fn native_palettes_reach_graphs_notes_charts_and_zenuml() {
             assert!(flow.contains(color), "{theme} flowchart is missing {color}");
         }
         let seq = session.render_svg("sequenceDiagram\n A->>B: hello\n Note over B: note", "chart").unwrap();
-        assert!(seq.contains(&format!("fill:{note}")), "{theme} note fill");
-        assert!(seq.contains(&format!("fill:{note_text}")), "{theme} note text");
+        let fill_of = |svg: &str, class: &str| {
+            let doc = roxmltree::Document::parse(svg).unwrap();
+            let n = doc.descendants().find(|n| n.attribute("class") == Some(class));
+            n.and_then(|n| n.attribute("fill")).map(str::to_owned)
+        };
+        assert_eq!(fill_of(&seq, "note").as_deref(), Some(note), "{theme} note fill");
+        assert_eq!(fill_of(&seq, "noteText").as_deref(), Some(note_text), "{theme} note text");
         let pie = session.render_svg("pie\n \"A\": 2\n \"B\": 1", "chart").unwrap();
         assert!(pie.contains(pie2), "{theme} second pie color");
         let zen = session
             .render_svg("zenuml\n Client.checkout() { Cart.validate() { verify() { return Ok } } }", "chart")
             .unwrap();
-        // ZenUML is styled as a sequence diagram.
-        let sheet = |svg: &str| {
+        // ZenUML is styled as a sequence diagram: the root and the
+        // participants, lifelines and messages they share are painted alike.
+        let paint = |svg: &str| {
             let doc = roxmltree::Document::parse(svg).unwrap();
-            // The diagram's stylesheet, not the embedded faces'.
-            let style = doc
-                .descendants()
-                .find(|n| n.has_tag_name("style") && !n.text().unwrap().starts_with("@font-face"));
-            style.unwrap().text().unwrap().to_owned()
+            let names = ["fill", "stroke", "stroke-width", "font-family", "font-size", "font-weight"];
+            let of = |n: roxmltree::Node| names.map(|name| n.attribute(name).map(str::to_owned));
+            let mut painted = std::collections::BTreeSet::new();
+            painted.insert(("root".to_owned(), of(doc.root_element())));
+            for n in doc.descendants() {
+                let Some(class) = n.attribute("class") else { continue };
+                if ["actor actor-top", "actor actor-box", "actor-line 200", "messageLine0", "messageText"].contains(&class) {
+                    painted.insert((class.to_owned(), of(n)));
+                }
+            }
+            painted
         };
-        assert_eq!(sheet(&zen), sheet(&seq), "{theme}");
+        let (zen, seq) = (paint(&zen), paint(&seq));
+        assert_eq!(zen.len(), 6, "{theme}: {zen:?}");
+        assert_eq!(zen, seq, "{theme}");
     }
 }
 
@@ -712,20 +846,24 @@ fn native_xy_bar_labels_follow_placement_and_overrides() {
 #[test]
 fn zonks_stylesheets_match_a_root_named_id() {
     let mut session = EngineSession::new(session_fonts());
-    for theme in ["zonks", "zonks-dark"] {
+    // The `#id …` rules reach the shapes: they carry the theme's node colour.
+    for (theme, node) in [("zonks", "#a7d1aa"), ("zonks-dark", "#295847")] {
         session.initialize(Some(&json!({"theme": theme})));
-        for source in [
-            "graph LR\nA-->B",
-            "zenuml\n Client.checkout() { Cart.validate() { verify() { return Ok } } }",
+        for (source, class) in [
+            ("graph LR\nA-->B", "basic label-container"),
+            (
+                "zenuml\n Client.checkout() { Cart.validate() { verify() { return Ok } } }",
+                "actor actor-top",
+            ),
         ] {
             let svg = session.render_svg(source, "id").unwrap();
             let doc = roxmltree::Document::parse(&svg).unwrap();
             assert_eq!(doc.root_element().attribute("id"), Some("id"));
-            assert!(
-                doc.descendants()
-                    .filter(|n| n.has_tag_name("style"))
-                    .any(|n| n.text().is_some_and(|s| s.contains("#id ")))
-            );
+            let shape = doc
+                .descendants()
+                .find(|n| n.has_tag_name("rect") && n.attribute("class") == Some(class))
+                .unwrap_or_else(|| panic!("{theme} {source}: {svg}"));
+            assert_eq!(crate::tests::effective(shape, "fill"), Some(node), "{theme} {source}");
         }
     }
     session.initialize(None);
@@ -745,17 +883,184 @@ fn layout_refinement_off_changes_one_render_only() {
     assert_eq!(s.render_svg(source, "r").unwrap(), refined);
 }
 #[test]
-fn graph_labels_with_markup_beside_math_warn_and_render() {
-    for source in [
-        "flowchart LR\nA[\"$$x^2$$ <b>bold</b>\"]\n",
-        "flowchart LR\nA[\"$$x^2$$ &amp; y\"]\n",
-        "flowchart LR\nA[\"$$a$$<br>$$b$$\"]\n",
+fn graph_labels_draw_markup_beside_math() {
+    for (source, formulas, lines, drawn) in [
+        ("flowchart LR\nA[\"$$x^2$$ <b>bold</b>\"]\n", 1, 1, r#"font-weight="700">bold<"#),
+        ("flowchart LR\nA[\"$$a$$<br>$$b$$ c\"]\n", 2, 2, "c<"),
+        ("flowchart LR\nA[\"`**bold** $$x*y*z$$ *it*`\"]\n", 1, 1, r#"font-style="italic">it<"#),
+        ("flowchart LR\nA --\"`*it* $$x$$`\"--> B\n", 1, 1, r#"font-style="italic">it<"#),
+        (
+            "flowchart LR\nsubgraph s[\"`*it* $$x$$`\"]\n A\nend\n",
+            1,
+            1,
+            r#"font-style="italic">it<"#,
+        ),
+        ("flowchart LR\nA[\"a $$x$$\nb\"]\n", 1, 2, "b<"),
+        ("flowchart LR\nA[\"a $$x$$ b $$ c\"]\n", 1, 1, "b $$ c<"),
     ] {
         let mut engine = EngineSession::new(crate::fonts::default());
         engine.initialize(None);
-        engine.render_svg(source, "g").unwrap();
+        let svg = engine.render_svg(source, "g").unwrap();
+        // The core fonts lack the formula's `∗` (a `MissingGlyph` warning).
+        let unread = engine.warnings().iter().any(|w| w.kind == WarningKind::UnsupportedMarkup);
+        assert!(!unread, "{source}: {:?}", engine.warnings());
+        assert_eq!(svg.matches(r#"role="math""#).count(), formulas, "{source}: {svg}");
+        assert!(svg.contains(drawn), "{source}: {svg}");
+        // A second line makes the node taller.
+        let plain = engine.render_svg("flowchart LR\nA[\"$$x$$ b\"]\n", "g").unwrap();
+        let height = |svg: &str| super::family_math::view_box(svg)[3];
+        assert_eq!(
+            height(&svg) > height(&plain) + 15.0,
+            lines == 2 || source.contains("subgraph"),
+            "{source}"
+        );
+    }
+}
+
+/// TeX in a graph label is read as its characters, not as the label's
+/// markup: its `&` separates columns, `<` and `&lt;` are a relation; so are
+/// the characters beside a formula. Markup in either stays text.
+#[test]
+fn tex_in_graph_labels_is_no_markup() {
+    let mut engine = EngineSession::new(crate::fonts::default());
+    engine.initialize(None);
+    let cases = r"$$\begin{cases}a&b\end{cases}$$";
+    for source in [
+        format!("flowchart LR\n  a[\"{cases}\"]\n"),
+        format!("flowchart LR\n  a[\"`{cases}`\"]\n"),
+        format!("flowchart LR\n  a -->|\"{cases}\"| b\n"),
+        format!("flowchart LR\n  subgraph s[\"{cases}\"]\n  a\n  end\n"),
+        format!("classDiagram\n  class A[\"{cases}\"]\n"),
+        format!("classDiagram\n  A --> B : {cases}\n"),
+        format!("classDiagram\n  class A\n  note for A \"{cases}\"\n"),
+        format!("stateDiagram-v2\n  a: {cases}\n"),
+        format!("erDiagram\n  A ||--o{{ B : \"{cases}\"\n"),
+        format!("requirementDiagram\n  requirement a {{\n  id: 1\n  text: \"{cases}\"\n  }}\n"),
+        format!("mindmap\n  root[\"{cases}\"]\n"),
+        format!("kanban\n  a[\"{cases}\"]\n"),
+        format!("block\n  a[\"{cases}\"]\n"),
+        format!("ishikawa\n  {cases}\n  b\n"),
+    ] {
+        let svg = engine.render_svg(&source, "m").unwrap();
+        assert!(engine.warnings().is_empty(), "{source}: {:?}", engine.warnings());
+        assert!(svg.contains(r#"aria-label="\begin{cases}a&amp;b\end{cases}""#), "{source}: {svg}");
+        assert!(!svg.contains(">;<"), "{source}: {svg}");
+    }
+    for (tex, name) in [("x &lt; y", "x &lt; y"), ("x < y", "x &lt; y"), ("x #lt; y", "x &lt; y")] {
+        let svg = engine.render_svg(&format!("flowchart LR\n  a[\"$${tex}$$\"]\n"), "m").unwrap();
+        assert!(svg.contains(&format!("aria-label=\"{name}\"")), "{tex}: {svg}");
+    }
+    let svg = engine
+        .render_svg("flowchart LR\n  a[\"R&D $$x$$ <img src=x onerror=alert(1)> $$a & b$$\"]\n", "m")
+        .unwrap();
+    assert!(svg.contains("R&amp;D") && svg.contains("$$a &amp; b$$"), "{svg}");
+    assert!(svg.contains("&lt;img src=x onerror=alert(1)&gt;") && !svg.contains("<img"), "{svg}");
+}
+
+/// The entity codes beside (and in) a sequence message's formula are their
+/// characters, also when the formula does not typeset.
+#[test]
+fn sequence_math_reads_entity_codes() {
+    let mut engine = EngineSession::new(crate::fonts::default());
+    engine.initialize(None);
+    let svg = engine
+        .render_svg(
+            "sequenceDiagram\n  A->>B: $$a & b$$ #35; y\n  A->>B: $$x #lt; y$$ #lt;script#gt;\n  Note over A: #35;1<br>$$z$$\n",
+            "m",
+        )
+        .unwrap();
+    assert!(
+        svg.contains("$$a &amp; b$$ # y") && svg.contains("&lt;script&gt;") && svg.contains("#1"),
+        "{svg}"
+    );
+    assert!(svg.contains(r#"aria-label="x &lt; y""#), "{svg}");
+    assert!(!svg.contains('\u{fb02}') && !svg.contains("<script"), "{svg}");
+}
+
+/// TeX that does not parse is drawn as written with a warning (Mermaid 13's
+/// `MATH_ERROR`), in every label kind that typesets math; the formulas that
+/// do typeset carry their TeX as their accessible name.
+#[test]
+fn invalid_math_is_shown_as_written() {
+    let mut engine = EngineSession::new(crate::fonts::default());
+    engine.initialize(None);
+    for source in [
+        "flowchart LR\n  A[\"$$\\frac{$$\"] -->|\"$$x^2$$ and $$\\frac{$$\"| B\n",
+        "sequenceDiagram\n  A->>B: $$\\frac{$$\n  Note over A: $$x^2$$ and $$\\frac{$$\n",
+        "classDiagram\n  class A[\"$$\\frac{$$\"]\n",
+        "stateDiagram-v2\n  s1: $$\\frac{$$\n",
+        "mindmap\n  root((\"$$\\frac{$$\"))\n",
+    ] {
+        let svg = engine.render_svg(source, "m").unwrap();
+        assert!(svg.contains("$$\\frac{$$"), "{source}: {svg}");
         let kinds: Vec<_> = engine.warnings().iter().map(|w| w.kind).collect();
-        assert_eq!(kinds, [WarningKind::UnsupportedMarkup], "{source}");
+        assert_eq!(kinds, [WarningKind::UnrenderedMath], "{source}");
+        if source.contains("x^2") {
+            assert!(svg.contains(r#"<g role="math" aria-label="x^2">"#), "{svg}");
+        }
+    }
+    // White space in the accessible name collapses.
+    let svg = engine.render_svg("flowchart LR\n  A[\"$$a \n +  b$$\"]\n", "m").unwrap();
+    assert!(svg.contains(r#"aria-label="a + b""#), "{svg}");
+    // Macro output past its bound still fails the render.
+    let long = format!("flowchart LR\n  A[\"$$\\def\\a{{{}}}{}$$\"]\n", "x".repeat(2000), "\\a".repeat(500));
+    assert_eq!(engine.render_svg(&long, "m").unwrap_err().category, ErrorCategory::LimitExceeded);
+}
+
+/// A formula nested deeper than the parser's bound is drawn as written with
+/// the warning; the formulas beside it are typeset.
+#[test]
+fn math_nested_too_deep_is_shown_as_written() {
+    let mut engine = EngineSession::new(crate::fonts::default());
+    engine.initialize(None);
+    for (open, close) in [("{", "}"), ("\\sqrt{", "}"), ("\\left(", "\\right)")] {
+        let deep = format!("$${}x{}$$", open.repeat(200), close.repeat(200));
+        for source in [
+            format!("flowchart LR\n  A[\"{deep} and $$y^2$$\"]\n"),
+            format!("sequenceDiagram\n  A->>B: {deep} and $$y^2$$\n"),
+            format!("mindmap\n  root[\"{deep} and $$y^2$$\"]\n"),
+        ] {
+            let svg = engine.render_svg(&source, "m").unwrap();
+            let kinds: Vec<_> = engine.warnings().iter().map(|w| w.kind).collect();
+            assert_eq!(kinds, [WarningKind::UnrenderedMath], "{source}");
+            assert!(svg.contains(r#"aria-label="y^2""#), "{source}");
+            let text = svg.split('<').filter_map(|t| t.split_once('>')).map(|(_, t)| t).collect::<String>();
+            assert!(text.contains(&deep), "{source}: {svg}");
+        }
+    }
+    let endless = engine.render_svg("flowchart LR\n  A[\"$$\\def\\f{\\sqrt{\\f}}\\f$$\"]\n", "m");
+    assert!(endless.unwrap().contains("$$\\def\\f"));
+}
+
+/// A label typesets at most 32 formulas; the rest are drawn as written.
+#[test]
+fn formulas_past_the_inline_limit_are_shown_as_written() {
+    let mut engine = EngineSession::new(crate::fonts::default());
+    engine.initialize(None);
+    let label = |n: usize| (0..n).map(|i| format!("$$x_{{{i}}}$$")).collect::<Vec<_>>().join(" ");
+    let svg = engine.render_svg(&format!("flowchart LR\n  A[\"{}\"]\n", label(32)), "m").unwrap();
+    assert_eq!(svg.matches(r#"role="math""#).count(), 32);
+    assert!(engine.warnings().is_empty());
+    let svg = engine.render_svg(&format!("flowchart LR\n  A[\"{}\"]\n", label(33)), "m").unwrap();
+    assert_eq!(svg.matches(r#"role="math""#).count(), 32);
+    assert!(svg.contains("$$x_{32}$$"), "{svg}");
+    let kinds: Vec<_> = engine.warnings().iter().map(|w| w.kind).collect();
+    assert_eq!(kinds, [WarningKind::UnrenderedMath]);
+}
+
+/// Every family typesets formulas where Mermaid 13 does; none warns for
+/// one it draws. A lone `$$`, or a pair split over lines, is no formula.
+#[test]
+fn families_draw_formulas_without_a_warning() {
+    let mut engine = EngineSession::new(crate::fonts::default());
+    engine.initialize(None);
+    for source in [
+        "C4Context\n  Person(a, \"$$x^2$$\")\n",
+        "C4Context\n  Person(a, \"$$5\")\n  Person(b, \"b$$\")\n",
+        "flowchart LR\n  A[\"$$x^2$$\"]\n",
+    ] {
+        engine.render_svg(source, "p").unwrap();
+        assert!(engine.warnings().is_empty(), "{source}: {:?}", engine.warnings());
     }
 }
 
@@ -1045,4 +1350,90 @@ fn grid_line_hops_warn_unless_false() {
     engine.initialize(None);
     let elk_plain = engine.render_svg(body, "h").unwrap();
     assert!(line_hops_messages(&mut engine, &front("arc"), &elk_plain).is_empty());
+}
+
+/// Mermaid 13's `classic` and `classic-dark` name the themes zonks calls
+/// `default` and `dark`, at the site, in front matter, in a directive and
+/// in a diagram section.
+#[test]
+fn classic_themes_alias_default_and_dark() {
+    let render = |site: Value, source: &str| {
+        let mut session = EngineSession::new(crate::fonts::default());
+        session.initialize(Some(&site));
+        let svg = session.render_svg(source, "x").unwrap();
+        assert!(session.warnings().is_empty(), "{source}: {:?}", session.warnings());
+        svg
+    };
+    let graph = "graph TD\n  A --> B\n";
+    for (alias, theme) in [("classic", "default"), ("classic-dark", "dark")] {
+        let want = render(json!({"theme": theme}), graph);
+        assert_ne!(want, render(json!({"theme": "forest"}), graph));
+        assert_eq!(render(json!({"theme": alias}), graph), want, "{alias}");
+        let front = format!("---\nconfig:\n  theme: {alias}\n---\n{graph}");
+        assert_eq!(render(json!({}), &front), render(json!({}), &front.replace(alias, theme)), "{alias}");
+        let directive = format!("%%{{init: {{'theme': '{alias}'}}}}%%\n{graph}");
+        assert_eq!(
+            render(json!({}), &directive),
+            render(json!({}), &directive.replace(alias, theme)),
+            "{alias}"
+        );
+        let section = json!({"flowchart": {"theme": alias}});
+        assert_eq!(render(section, graph), render(json!({"flowchart": {"theme": theme}}), graph), "{alias}");
+    }
+}
+
+/// Mermaid 13's layout names render with zonks's engines; a name Mermaid 13
+/// does not know draws with the family's default and warns, as there.
+#[test]
+fn mermaid_13_layout_names_render_and_unknown_ones_warn() {
+    let render = |layout: Value, source: &str| {
+        let mut session = EngineSession::new(crate::fonts::default());
+        session.initialize(Some(&json!({ "layout": layout })));
+        let svg = session.render_svg(source, "x").unwrap();
+        (svg, session.warnings().iter().map(|w| (w.kind, w.message.clone())).collect::<Vec<_>>())
+    };
+    let graph = "graph TD\n  A --> B\n";
+    let mindmap = "mindmap\n  root\n    a\n";
+    let (default, _) = render(Value::Null, graph);
+    for (layout, source) in [
+        ("layered", graph),
+        ("dagre", graph),
+        ("compass", graph),
+        ("elk.radial", graph),
+        ("tree", mindmap),
+        ("cose-bilkent", mindmap),
+        ("layered", "architecture\nservice a(server)[A]\n"),
+    ] {
+        let (_, warnings) = render(json!(layout), source);
+        assert!(warnings.is_empty(), "{layout}: {warnings:?}");
+    }
+    for (layout, source) in [
+        (json!("tree"), graph),
+        (json!("bogus"), graph),
+        (json!(3), graph),
+        (json!("tala"), mindmap),
+    ] {
+        let (svg, warnings) = render(layout.clone(), source);
+        assert_eq!(warnings.len(), 1, "{layout}: {warnings:?}");
+        assert_eq!(warnings[0].0, WarningKind::InvalidSetting);
+        assert!(warnings[0].1.contains("is not a known layout"), "{warnings:?}");
+        if source == graph {
+            assert_eq!(svg, default, "{layout}");
+        }
+    }
+}
+
+/// Mermaid 13 raises the default `maxEdges` from 500 to 5000; an
+/// `initialize` value still sets the limit.
+#[test]
+fn max_edges_defaults_to_5000() {
+    let source: String = std::iter::once("graph LR\n".to_owned())
+        .chain((0..600).map(|i| format!("  a{i} --> b{i}\n")))
+        .collect();
+    let mut session = EngineSession::new(crate::fonts::default());
+    session.initialize(None);
+    session.render_svg(&source, "x").unwrap();
+    session.initialize(Some(&json!({"maxEdges": 500})));
+    let e = session.render_svg(&source, "x").unwrap_err();
+    assert!(e.message.contains("Edge limit exceeded. 500 edges found, but the limit is 500"), "{e}");
 }

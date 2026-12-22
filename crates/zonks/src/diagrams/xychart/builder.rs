@@ -313,7 +313,9 @@ fn plot_drawables(db: &XyDb, plot: Rect, x_axis: &Axis, y_axis: &Axis) -> Result
                         }
                     })
                     .collect();
-                drawables.push(Drawable::new(&["plot", &format!("bar-plot-{i}")], Shapes::Rect(rects)));
+                let mut bars = Drawable::new(&["plot", &format!("bar-plot-{i}")], Shapes::Rect(rects));
+                bars.labels = Some(p.data.iter().map(|d| d.1).collect());
+                drawables.push(bars);
             }
         }
     }

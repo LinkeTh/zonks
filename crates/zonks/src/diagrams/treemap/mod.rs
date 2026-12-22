@@ -4,19 +4,20 @@
 mod db;
 mod draw;
 mod layout;
+mod paint;
 mod parser;
 
 use crate::config::js::number_truthy;
+use crate::output::dom::Dom;
 use crate::output::dom::bbox::{grow, rect};
 use crate::svg::Bounds as Rect;
-use crate::svg::{common::number as n, escape as e};
+use crate::svg::common::number as n;
 use crate::text::d3_format::Format;
 use anyhow::{Context, Result, ensure};
 use db::{class_defs, items};
 use draw::Draw;
 use layout::{hierarchy, layout};
 use serde_json::Value;
-use std::fmt::Write;
 
 const DEFAULT_INNER_PADDING: f64 = 10.0;
 const SECTION_INNER_PADDING: f64 = 10.0;
@@ -32,7 +33,7 @@ struct Class {
 /// A `TreemapNode` of `buildHierarchy`.
 #[derive(Default)]
 struct Item {
-    name: String,
+    name: crate::diagrams::label::LabelText,
     value: Option<f64>,
     /// `None` for leaves, `Some` (possibly empty) for sections.
     children: Option<Vec<usize>>,
@@ -55,7 +56,13 @@ struct HNode {
 }
 
 /// The SVG for `source` rendered as `id`.
-pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfig, fonts: &crate::fonts::RenderFonts) -> Result<String> {
+pub(crate) fn render(
+    source: &str,
+    id: &str,
+    config: &crate::config::RenderConfig,
+    fonts: &crate::fonts::RenderFonts,
+    icons: &crate::engine::IconPacks,
+) -> Result<crate::output::Rendered> {
     let cfg = &config.resolved.config;
     let db = parser::parse_db_with(&*config.code_for(source)?, cfg)?;
     let common = db.common.clone();
@@ -98,17 +105,43 @@ pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfi
     let mut fill_scale = Ordinal {
         range: palette("cScale", true)?,
         domain: vec![],
+        reserved: 1,
     };
     let mut peer_scale = Ordinal {
         range: palette("cScalePeer", true)?,
         domain: vec![],
+        reserved: 1,
     };
     let mut label_scale = Ordinal {
         range: palette("cScaleLabel", false)?,
         domain: vec![],
+        reserved: 0,
     };
     let family = theme["fontFamily"].as_str().context("themeVariables.fontFamily")?.to_owned();
     let book = fonts.book()?;
+    let class_defs: Vec<crate::theme::classes::ClassDef> = classes
+        .iter()
+        .map(|c| crate::theme::classes::ClassDef {
+            id: c.id.clone(),
+            styles: c.styles.clone(),
+            text_styles: c.text_styles.clone(),
+            comma_split: true,
+        })
+        .collect();
+    // Mermaid's treemap renderer omits the literal id `id` (restored where
+    // a native theme needs it, `output::restore_scope_id`): the
+    // stylesheet's rules, scoped by that id, then paint nothing.
+    let scoped = crate::diagrams::document::scoped_without_default_id(id, cfg);
+    let paints = config
+        .resolved
+        .shared("treemap", id, &class_defs, crate::config::SHARED_THEME_BYTES, || {
+            paint::Theme::new(cfg, &class_defs, scoped)
+        })?;
+    let mut dom = crate::diagrams::document::painted_root(id)?;
+    let root = Dom::ROOT;
+    if id == "id" {
+        dom.remove_attr(root, "id");
+    }
     let draw = Draw {
         id,
         h: &h,
@@ -117,6 +150,8 @@ pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfi
         family: &family,
         show_values,
         format: &format,
+        icons,
+        theme: &paints,
     };
     let name = |i: usize| draw.name(i);
     // Breadth-first descendants and pre-order leaves.
@@ -147,106 +182,135 @@ pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfi
         .collect();
     // The title above a container moved down by its 30px.
     let title_height = if common.title.is_empty() { 0.0 } else { 30.0 };
-    let mut body = String::new();
+    let mut title_drawn = false;
     if title_height > 0.0 {
-        let size = title_font_size(theme)?;
+        let size = title_font_size(theme);
+        // Mermaid 13 lays the title out with its inline boxes.
+        let title_color = theme
+            .pointer("/treemap/titleColor")
+            .and_then(Value::as_str)
+            .or_else(|| theme["titleColor"].as_str());
+        let at = crate::text::inline::Placed {
+            x: width / 2.0,
+            y: title_height / 2.0,
+            anchor: crate::text::inline::Anchor::Middle,
+            baseline: crate::text::inline::Baseline::Middle,
+            class: "treemapTitle",
+            color: title_color,
+            ..Default::default()
+        };
+        let font = crate::text::inline::LabelFont::new(&family, size);
+        if let Some((label, b)) = draw::inline_label(book, icons, font, &common.title, &at)? {
+            grow(&mut bounds, b);
+            let g = draw::append_inline(&mut dom, root, &label, &at, None)?;
+            paints.title(&mut dom, g);
+            title_drawn = true;
+        }
+    }
+    if title_height > 0.0 && !title_drawn {
+        let size = title_font_size(theme);
         let font = book.font_or_standard(&family, 400, false, size)?;
         let shift = crate::text::measure::dominant_baseline_shift(book, font, "middle")?;
-        let b = crate::text::measure::svg_text_box_at(book, &[(font, common.title.clone())], title_height / 2.0 + shift)?;
+        let b = crate::text::measure::svg_text_box_at(book, &[(font, common.title.to_string())], title_height / 2.0 + shift)?;
         if b.width > 0.0 {
             grow(&mut bounds, rect(width / 2.0 + b.x, b.y, b.width, b.height));
         }
-        write!(
-            body,
-            "<text x=\"{}\" y=\"{}\" class=\"treemapTitle\" text-anchor=\"middle\" dominant-baseline=\"middle\">{}</text>",
-            n(width / 2.0),
-            n(title_height / 2.0),
-            e(&common.title)
-        )?;
+        let t = dom.append(root, "text");
+        dom.attrs(
+            t,
+            &[
+                ("x", &n(width / 2.0)),
+                ("y", &n(title_height / 2.0)),
+                ("class", "treemapTitle"),
+                ("text-anchor", "middle"),
+                ("dominant-baseline", "middle"),
+            ],
+        );
+        dom.text(t, &common.title);
+        paints.title(&mut dom, t);
     }
-    write!(body, "<g transform=\"translate(0, {})\" class=\"treemapContainer\">", n(title_height))?;
+    let container = dom.append(root, "g");
+    dom.attr(container, "transform", format!("translate(0, {})", n(title_height)));
+    dom.attr(container, "class", "treemapContainer");
     let mut drawn: Option<Rect> = None;
-    body.push_str(&draw.sections(&branches, &fills, &peers, &section_labels, &mut drawn)?);
+    draw.sections((&mut dom, container), &branches, &fills, &peers, &section_labels, &mut drawn)?;
     let complex = leaves.len() > 20;
     let leaf_fills: Vec<String> = leaves.iter().map(|&i| fill_scale.get(name(h[i].parent.unwrap_or(i)))).collect();
     let leaf_labels: Vec<String> = leaves.iter().map(|&i| label_scale.get(name(i))).collect();
-    draw.leaves(&mut body, &leaves, &leaf_fills, &leaf_labels, complex, &mut drawn)?;
-    body.push_str("</g>");
+    draw.leaves((&mut dom, container), &leaves, &leaf_fills, &leaf_labels, complex, &mut drawn)?;
     if let Some(d) = drawn {
         grow(&mut bounds, rect(d.x, d.y + title_height, d.w, d.h));
     }
     // `setupViewPortForSVG(svg, diagramPadding, 'flowchart', useMaxWidth)`.
-    let b = bounds.context("treemaps without visible boxes are not implemented")?;
+    // Nothing visible (every leaf `NaN`, `"a": .`): the canvas, as an empty
+    // treemap's (Mermaid 13 draws such a treemap without boxes, D402).
+    let b = bounds.unwrap_or_else(|| rect(0.0, 0.0, width, height));
     let (vw, vh) = (b.w + diagram_padding * 2.0, b.h + diagram_padding * 2.0);
-    let sizing = if use_max_width {
-        format!("width=\"100%\" style=\"max-width: {}px;\"", n(vw))
-    } else {
-        format!("height=\"{}\" width=\"{}\"", n(vh), n(vw))
-    };
-    let class_defs: Vec<crate::theme::classes::ClassDef> = classes
-        .iter()
-        .map(|c| crate::theme::classes::ClassDef {
-            id: c.id.clone(),
-            styles: c.styles.clone(),
-            text_styles: c.text_styles.clone(),
-            comma_split: true,
-        })
-        .collect();
-    let stylesheet = config.resolved.stylesheet_with(id, &class_defs)?;
-    let attrs = crate::svg::common::id_attributes(id)?;
-    // `addSVGa11yTitleDescription`.
-    let mut a11y_attrs = String::new();
-    let mut a11y = String::new();
-    if !common.acc_title.is_empty() {
-        write!(a11y_attrs, " aria-labelledby=\"chart-title-{id}\"")?;
-        write!(a11y, "<title id=\"chart-title-{id}\">{}</title>", e(&common.acc_title))?;
-    }
-    if !common.acc_description.is_empty() {
-        write!(a11y_attrs, " aria-describedby=\"chart-desc-{id}\"")?;
-        write!(a11y, "<desc id=\"chart-desc-{id}\">{}</desc>", e(&common.acc_description))?;
-    }
-    Ok(format!(
-        "<svg{attrs} {sizing} xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"{} {} {} {}\" class=\"flowchart\" role=\"graphics-document document\" aria-roledescription=\"treemap\"{a11y_attrs}>{a11y}<style>{}</style><g></g>{body}</svg>",
-        n(b.x - diagram_padding),
-        n(b.y - diagram_padding),
-        n(vw),
-        n(vh),
-        e(&stylesheet)
-    ))
+    crate::diagrams::document::configure_size(&mut dom, root, use_max_width, vw, vh);
+    dom.attr(
+        root,
+        "viewBox",
+        format!("{} {} {} {}", n(b.x - diagram_padding), n(b.y - diagram_padding), n(vw), n(vh)),
+    );
+    crate::diagrams::document::mermaid13_root(
+        &mut dom,
+        root,
+        cfg,
+        (id, "mermaid mermaid-treemap", "treemap"),
+        &common.acc_title,
+        &common.acc_description,
+        scoped.then_some(&crate::output::paint::Paint::default()),
+    )?;
+    Ok(dom.document(root, true))
 }
 
-/// The title's computed font size: `.treemapTitle{font-size:…}` from
-/// `themeVariables.treemap.titleFontSize` (default `14px`), relative units
-/// resolved against the SVG's `font-size` (`themeVariables.fontSize`) and
-/// the page root's 16px.
-fn title_font_size(theme: &Value) -> Result<f64> {
-    const UNSUPPORTED: &str = "treemap title font sizes other than px, pt, em, rem and % are not implemented";
-    let Some(value) = theme.pointer("/treemap/titleFontSize") else {
-        return Ok(14.0);
+/// The title's font size in pixels ([`written_title_size`]), 14 without one.
+fn title_font_size(theme: &Value) -> f64 {
+    written_title_size(theme).map_or(14.0, |(size, _)| size)
+}
+
+/// The title's computed font size and unit: `.treemapTitle{font-size:…}`
+/// from `themeVariables.treemap.titleFontSize`, relative units resolved
+/// against the SVG's `font-size` (`themeVariables.fontSize`) and the page
+/// root's 16px; a bare number is pixels. `None` without a setting and for a
+/// size of nothing or in another unit (`1vw`).
+fn written_title_size(theme: &Value) -> Option<(f64, String)> {
+    let text = match theme.pointer("/treemap/titleFontSize")? {
+        Value::Number(n) => n.to_string(),
+        value => value.as_str()?.trim().to_owned(),
     };
-    let text = value.as_str().context(UNSUPPORTED)?.trim();
     let unit_at = text.find(|c: char| !(c.is_ascii_digit() || c == '.')).unwrap_or(text.len());
     let (number, unit) = text.split_at(unit_at);
-    let valid_number = !number.is_empty() && !number.ends_with('.') && number.matches('.').count() <= 1;
-    let number: f64 = number.parse().ok().filter(|_| valid_number).context(UNSUPPORTED)?;
-    let parent = || -> Result<f64> {
-        theme["fontSize"]
-            .as_str()
-            .and_then(|s| s.strip_suffix("px"))
-            .and_then(|s| s.parse::<f64>().ok())
-            .filter(|v| v.is_finite() && *v > 0.0)
-            .context("relative treemap title font sizes need themeVariables.fontSize in px")
-    };
-    let size = match unit.to_ascii_lowercase().as_str() {
-        "px" => number,
+    let number: f64 = number.parse().ok().filter(|_| !number.ends_with('.'))?;
+    let parent = || crate::diagrams::px_size(theme.get("fontSize"));
+    let unit = unit.to_ascii_lowercase();
+    let size = match unit.as_str() {
+        "px" | "" => number,
         "pt" => number * 4.0 / 3.0,
         "em" => number * parent()?,
         "%" => number / 100.0 * parent()?,
         "rem" => number * 16.0,
-        _ => anyhow::bail!(UNSUPPORTED),
+        _ => return None,
     };
-    ensure!(size.is_finite() && size > 0.0 && size <= 1e4, UNSUPPORTED);
-    Ok(size)
+    (size.is_finite() && size > 0.0 && size <= 1e4).then_some((size, unit))
+}
+
+/// The title's `font-size` as written, in pixels where that is no size:
+/// `14px` with a warning for an unusable one.
+fn title_size_css(theme: &Value, written: &str) -> String {
+    match written_title_size(theme) {
+        Some((size, unit)) if unit.is_empty() => format!("{}px", crate::svg::common::number(size)),
+        Some(_) => written.to_owned(),
+        None => {
+            if theme.pointer("/treemap/titleFontSize").is_some_and(|v| !v.is_null()) {
+                crate::engine::warn(
+                    crate::engine::WarningKind::InvalidSetting,
+                    format!("themeVariables.treemap.titleFontSize `{written}` is not a size in px, pt, em, rem or %; it is ignored and 14px is used"),
+                );
+            }
+            "14px".to_owned()
+        }
+    }
 }
 
 /// `treemapDb.getConfig()`: the treemap defaults and user settings.
@@ -295,54 +359,57 @@ impl Config {
     }
 }
 
-/// The value format (`config.valueFormat || ','`): a d3 format, or the
-/// specifier of a dollar variant (`Err`), which d3 parses when formatting.
-struct ValueFormat(std::result::Result<Format, String>);
+/// The value format (`config.valueFormat || ','`), as Mermaid 13 reads it
+/// (D409, D900): `$0,0` is `$` and `,`; any other `$x` formats with the
+/// full specifier `x` and prefixes `$` (12.4.1 kept only the precision of a
+/// `$` specifier with a comma, so `$,.2f` printed `$1.2e+3`); a specifier
+/// d3 rejects is `,` (12.4.1 failed on `$abc`).
+struct ValueFormat {
+    format: Format,
+    dollar: bool,
+}
 
 impl ValueFormat {
     fn new(tc: &Value) -> Result<Self> {
         let format_str = match tc.get("valueFormat") {
-            Some(Value::String(s)) if !s.is_empty() => s.clone(),
-            _ => ",".into(),
+            Some(Value::String(s)) if !s.is_empty() => s.as_str(),
+            _ => ",",
         };
-        let make = |spec: &str| -> Result<Format> {
+        // `None` where d3 rejects the specifier.
+        let make = |spec: &str| -> Result<Option<Format>> {
             match Format::new(spec) {
-                Ok(f) => Ok(f),
-                // `catch`: the default format.
-                Err(err) if err.to_string().starts_with("invalid format:") => Format::new(","),
+                Ok(f) => Ok(Some(f)),
+                Err(err) if err.to_string().starts_with("invalid format:") => Ok(None),
                 Err(err) => Err(err),
             }
         };
-        // The dollar variants call `format(…)` inside their closures, outside
-        // the creation-time `catch`: an invalid specifier fails when a value is
-        // formatted.
-        let format = if format_str == "$0,0" {
-            Err(",".to_owned())
-        } else if format_str.starts_with('$') && format_str.contains(',') {
-            static PRECISION: std::sync::LazyLock<regex::Regex> =
-                std::sync::LazyLock::new(|| regex::Regex::new(r"\.[0-9]+").expect("precision regex"));
-            let precision = PRECISION.find(&format_str).map_or("", |m| m.as_str());
-            Err(format!(",{precision}"))
-        } else if let Some(rest) = format_str.strip_prefix('$') {
-            Err(rest.to_owned())
-        } else {
-            Ok(make(&format_str)?)
+        let (spec, dollar) = match format_str {
+            "$0,0" => (",", true),
+            s => s.strip_prefix('$').map_or((s, false), |rest| (rest, true)),
         };
-        Ok(Self(format))
+        Ok(match make(spec)? {
+            Some(format) => Self { format, dollar },
+            None => Self {
+                format: Format::new(",")?,
+                dollar: false,
+            },
+        })
     }
 
     fn format(&self, v: f64) -> Result<String> {
-        match &self.0 {
-            Ok(f) => f.format(v),
-            Err(spec) => Ok(format!("${}", Format::new(spec)?.format(v)?)),
-        }
+        let text = self.format.format(v)?;
+        Ok(if self.dollar { format!("${text}") } else { text })
     }
 }
 
-/// d3's `scaleOrdinal().range([...])` with an implicit domain.
+/// d3's `scaleOrdinal().range([...])` with an implicit domain. The first
+/// `reserved` names keep their own slots and the rest cycle through the
+/// slots past them, so the hidden root keeps the fills' `transparent`
+/// (Mermaid 13, D612; 12.4.1 wrapped the 13th section name onto it).
 struct Ordinal {
     range: Vec<String>,
     domain: Vec<String>,
+    reserved: usize,
 }
 impl Ordinal {
     fn get(&mut self, name: &str) -> String {
@@ -353,6 +420,8 @@ impl Ordinal {
                 self.domain.len() - 1
             }
         };
-        self.range[i % self.range.len()].clone()
+        let r = self.reserved;
+        let slot = if i < r { i } else { r + (i - r) % (self.range.len() - r) };
+        self.range[slot].clone()
     }
 }

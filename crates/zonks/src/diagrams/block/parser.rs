@@ -460,12 +460,10 @@ impl<'a> Parser<'a> {
                     let d = self.bump()?;
                     match d.kind {
                         K::Dir => {
-                            // `yytext.replace(/^,\s*/, '')`.
-                            let text = match d.text.strip_prefix(',') {
-                                Some(after) => after.trim_start_matches(js_space),
-                                None => d.text,
-                            };
-                            dirs.push(text.to_owned());
+                            // `yytext.replace(/^,\s*/, '')`, trimmed (Mermaid
+                            // 13, D445: `( right , left )` draws).
+                            let text = d.text.strip_prefix(',').unwrap_or(d.text);
+                            dirs.push(text.trim_matches(js_space).to_owned());
                         }
                         // `yytext = ']>'`.
                         K::ArrowEnd if !dirs.is_empty() => break,
@@ -507,45 +505,43 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// `nodeStatement`.
+    /// `nodeStatement`: a block, or a chain of blocks and the edges between
+    /// them (Mermaid 13 declares every block and edge of `a --> b --> c`,
+    /// D442; Mermaid 12 kept only an unnamed block, an undrawn edge and `c`).
+    /// As in Mermaid 12, a span after the first block only counts when no
+    /// link follows.
     fn node_statement(&mut self) -> Result<Item, ParseFailure> {
         let first = self.node()?;
         let width = if self.peek()?.kind == K::Size {
             let t = self.bump()?;
-            let width = parse_int(&t.text[1..]).map_err(|m| failure_at(t.at, m))?;
-            // Mermaid's layout divides by it: such a block, and its row, are
-            // drawn at `NaN` and infinite positions.
-            if width == 0 {
-                return Err(failure_at(
-                    t.at,
-                    "blocks 0 columns wide are not implemented (Mermaid places them at infinite positions)",
-                ));
-            }
-            width
+            span(parse_count(&t.text[1..]))
         } else {
             1
         };
-        let mut item = Item::One(Raw {
+        let first = Raw {
             id: Some(first.id),
             label: first.label,
             kind: type_str_to_type(first.type_str.as_deref()).to_owned(),
             directions: first.directions,
             width_in_columns: Some(width),
             ..Raw::default()
-        });
+        };
+        if !matches!(self.peek()?.kind, K::Link | K::StartLink) {
+            return Ok(Item::One(first));
+        }
+        let mut prev = first.id.clone().unwrap_or_default();
+        let mut raws = vec![Raw {
+            width_in_columns: None,
+            ..first
+        }];
         while matches!(self.peek()?.kind, K::Link | K::StartLink) {
             let link = self.link()?;
             let end = self.node()?;
-            // A chain's `$1` is the previous edge's array, whose `id`,
-            // `label` and `type` are `undefined`: Mermaid keeps only an
-            // unnamed block, an edge it does not draw and the end block.
-            let first = match item {
-                Item::One(first) => first,
-                Item::Many(_) => Raw::default(),
-            };
-            item = Item::Many(edge(first, link, end));
+            let next = end.id.clone();
+            raws.extend(edge(&prev, link, end));
+            prev = next;
         }
-        Ok(item)
+        Ok(Item::Many(raws))
     }
 
     /// `document`: statements up to the end of the input. Composite
@@ -583,19 +579,25 @@ impl<'a> Parser<'a> {
     fn close(&mut self, open: Open, children: Vec<Item>) -> Result<Item, ParseFailure> {
         let children = Some(Children::new(children));
         Ok(Item::One(match open {
-            // `{ ...$2, type: 'composite' }`: an edge header's array spreads
-            // no `id` or `label`.
-            Open::Named { header } => Raw {
-                kind: "composite".into(),
-                children,
-                ..match *header {
-                    Item::One(raw) => raw,
-                    Item::Many(_) => Raw::default(),
+            // `{ ...$2, type: 'composite' }`: the header's first block; the
+            // rest of a chain stands beside it (Mermaid 13, D442).
+            Open::Named { header } => {
+                let (first, rest) = match *header {
+                    Item::One(raw) => (raw, vec![]),
+                    Item::Many(mut raws) => {
+                        let rest = raws.split_off(1);
+                        (raws.pop().unwrap_or_default(), rest)
+                    }
+                };
+                Raw {
+                    kind: "composite".into(),
+                    children,
+                    header_rest: rest,
+                    ..first
                 }
-            },
-            // Its id is generated after its statements'.
-            Open::Anonymous => Raw {
-                id: Some(self.generate_id()),
+            }
+            Open::Anonymous { id } => Raw {
+                id: Some(id),
                 kind: "composite".into(),
                 label: Some(String::new()),
                 children,
@@ -614,10 +616,16 @@ impl<'a> Parser<'a> {
             K::Columns => {
                 self.bump()?;
                 let c = t.text["columns".len()..].trim_start_matches(js_space);
-                let columns = if c == "auto" {
-                    -1
-                } else {
-                    parse_int(c).map_err(|m| failure_at(t.at, m))?
+                let columns = match c {
+                    "auto" => -1,
+                    _ => match parse_int(c).map_err(|m| failure_at(t.at, m))? {
+                        // Mermaid 13 (D445); Mermaid 12 drew `NaN`.
+                        0 => {
+                            warn_size_invalid();
+                            -1
+                        }
+                        n => n,
+                    },
                 };
                 Raw {
                     kind: "column-setting".into(),
@@ -628,7 +636,15 @@ impl<'a> Parser<'a> {
             K::SpaceBlock => {
                 self.bump()?;
                 let num = match t.text.strip_prefix("space:") {
-                    Some(n) => parse_int(n).map_err(|m| failure_at(t.at, m))?,
+                    Some(n) => {
+                        let n = parse_count(n);
+                        if n > MAX_SPACE_CELLS {
+                            warn_truncated();
+                            MAX_SPACE_CELLS
+                        } else {
+                            n
+                        }
+                    }
                     None => 1,
                 };
                 Raw {
@@ -636,7 +652,6 @@ impl<'a> Parser<'a> {
                     kind: "space".into(),
                     label: Some(String::new()),
                     width: Some(num),
-                    children: Some(Children::default()),
                     ..Raw::default()
                 }
             }
@@ -647,7 +662,9 @@ impl<'a> Parser<'a> {
             }
             K::BlockKey => {
                 self.bump()?;
-                return Ok(Line::Open(Open::Anonymous));
+                // Generated ids are numbered in source order (Mermaid 13).
+                let id = self.generate_id();
+                return Ok(Line::Open(Open::Anonymous { id }));
             }
             K::ClassDef => {
                 self.bump()?;
@@ -688,10 +705,10 @@ impl<'a> Parser<'a> {
 }
 
 /// A composite block whose statements are being read: `id-block` with its
-/// header, or `block`.
+/// header, or `block` with its generated id.
 enum Open {
     Named { header: Box<Item> },
-    Anonymous,
+    Anonymous { id: String },
 }
 
 /// A line of a document: a statement, or a composite block's opening.
@@ -702,26 +719,18 @@ enum Line {
     Open(Open),
 }
 
-/// `nodeStatement link node`: the start node, the edge and the end node.
-fn edge(first: Raw, link: Link, end: Node) -> Vec<Raw> {
+/// `link node` after block `start`: the edge and the end block.
+fn edge(start: &str, link: Link, end: Node) -> [Raw; 2] {
     let edge_type = link.edge_type;
-    vec![
+    [
         Raw {
-            id: first.id.clone(),
-            label: first.label.clone(),
-            kind: first.kind.clone(),
-            directions: first.directions.clone(),
-            ..Raw::default()
-        },
-        Raw {
-            id: Some(format!("{}-{}", first.id.as_deref().unwrap_or("undefined"), end.id)),
-            start: first.id.clone(),
+            id: Some(format!("{start}-{}", end.id)),
+            start: Some(start.to_owned()),
             end: Some(end.id.clone()),
             label: Some(link.label),
             kind: "edge".into(),
             thickness: Some(if edge_type.contains("==") { "thick" } else { "normal" }.into()),
             pattern: Some(if edge_type.contains(".-") { "dotted" } else { "solid" }.into()),
-            directions: end.directions.clone(),
             arrow_type_end: Some(edge_end(&edge_type).into()),
             arrow_type_start: Some(edge_start(&edge_type).into()),
             ..Raw::default()
@@ -734,6 +743,47 @@ fn edge(first: Raw, link: Link, end: Node) -> Vec<Raw> {
             ..Raw::default()
         },
     ]
+}
+
+/// The largest span (Mermaid 13, D445).
+const MAX_SPAN: i64 = 1_000;
+/// The most cells of one `space:n` (Mermaid 13, D445).
+const MAX_SPACE_CELLS: i64 = 100_000;
+
+/// A span as Mermaid 13 reads it (D445): `:0` is 1 and one over
+/// [`MAX_SPAN`] is the cap, each with a warning.
+fn span(n: i64) -> i64 {
+    if n == 0 {
+        warn_size_invalid();
+        1
+    } else if n > MAX_SPAN {
+        warn_truncated();
+        MAX_SPAN
+    } else {
+        n
+    }
+}
+
+fn warn_size_invalid() {
+    crate::engine::warn(
+        crate::engine::WarningKind::OutOfRangeSetting,
+        "a block diagram has `columns 0` or a span `:0`; they are read as `columns auto` and `:1`",
+    );
+}
+
+fn warn_truncated() {
+    crate::engine::warn(
+        crate::engine::WarningKind::OutOfRangeSetting,
+        format!("a block diagram has a span over {MAX_SPAN} columns or a `space` over {MAX_SPACE_CELLS} cells; it is cut to that"),
+    );
+}
+
+/// A digit string's value, saturating (a span or a space size, capped
+/// later).
+fn parse_count(s: &str) -> i64 {
+    s.bytes()
+        .take_while(u8::is_ascii_digit)
+        .fold(0i64, |n, d| n.saturating_mul(10).saturating_add(i64::from(d - b'0')))
 }
 
 /// `typeStr2Type(typeStr)`.

@@ -34,6 +34,13 @@ fn resolves_families_aliases_and_fallback_faces() {
     assert_eq!(name("Courier New", 700).unwrap(), "NotoSansMono-Bold");
     assert_eq!(name("monospace", 400).unwrap(), "NotoSansMono-Regular");
     assert_eq!(name("verdana, sans-serif", 400).unwrap(), "NotoSans-Regular");
+    // Mermaid 13's default stack.
+    assert_eq!(
+        name(r#"Arimo, Arial, "Liberation Sans", Helvetica, sans-serif"#, 400).unwrap(),
+        "NotoSans-Regular"
+    );
+    assert_eq!(name("arimo", 400).unwrap(), "NotoSans-Regular");
+    assert_eq!(name("\"Liberation Sans\"", 400).unwrap(), "NotoSans-Regular");
     assert_eq!(name("DejaVu Sans", 400).unwrap(), "DejaVuSans");
     assert!(name("verdana", 400).is_err());
     // Per-glyph fallback: a supplied face that covers the character.

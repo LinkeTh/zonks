@@ -15,6 +15,9 @@ const CONFIG_KEYS: &[&str] = &[
     "activeTaskBorderColor",
     "actorBkg",
     "actorBorder",
+    // Mermaid 13 keeps `journey.actorColours` in front matter and
+    // directives (12.4.1's `configKeys` did not list it).
+    "actorColours",
     "actorFont",
     "actorFontFamily",
     "actorFontSize",
@@ -76,6 +79,7 @@ const CONFIG_KEYS: &[&str] = &[
     "c4ShapeInRow",
     "c4ShapeMargin",
     "c4ShapePadding",
+    "c4beta",
     "cScale0",
     "cScale1",
     "cScale10",
@@ -136,6 +140,7 @@ const CONFIG_KEYS: &[&str] = &[
     "cliffWidth",
     "clusterBkg",
     "clusterBorder",
+    "collapseDepth",
     "colorBy",
     "colorScheme",
     "columnGap",
@@ -369,6 +374,7 @@ const CONFIG_KEYS: &[&str] = &[
     "handDrawnSeed",
     "height",
     "hideEmptyMembersBox",
+    "hideStereotypes",
     "hideUnusedParticipants",
     "hierarchicalNamespaces",
     "highlightSlice",
@@ -377,11 +383,13 @@ const CONFIG_KEYS: &[&str] = &[
     "iconSize",
     "idealEdgeLengthMultiplier",
     "ignoreCrossLaneEdges",
+    "imageLabels",
     "inheritDir",
     "innerEndBackground",
     "ishikawa",
     "itemFontSize",
     "journey",
+    "json",
     "kanban",
     "keepEntryNodeOnTop",
     "labelBackground",
@@ -416,6 +424,7 @@ const CONFIG_KEYS: &[&str] = &[
     "lineThickness",
     "line_height",
     "linkColor",
+    "linkSchemes",
     "linkStroke",
     "logLevel",
     "look",
@@ -427,12 +436,14 @@ const CONFIG_KEYS: &[&str] = &[
     "marginLeft",
     "marginRight",
     "marginTop",
+    "markdownAlwaysOn",
     "markdownAutoWrap",
     "markerFill",
     "maxEdges",
     "maxLabelWidth",
     "maxNodeWidth",
     "maxTextSize",
+    "maxValueWidth",
     "mergeEdges",
     "messageAlign",
     "messageFont",
@@ -486,6 +497,7 @@ const CONFIG_KEYS: &[&str] = &[
     "personFontFamily",
     "personFontSize",
     "personFontWeight",
+    "personWrappingWidth",
     "person_bg_color",
     "person_border_color",
     "pie",
@@ -598,6 +610,7 @@ const CONFIG_KEYS: &[&str] = &[
     "showLabel",
     "showLegend",
     "showSequenceNumbers",
+    "showStereotypes",
     "showTick",
     "showTitle",
     "showValues",
@@ -747,6 +760,12 @@ const CONFIG_KEYS: &[&str] = &[
     "yAxisTitleColor",
 ];
 
+/// The configuration keys, for tests that sweep them.
+#[cfg(test)]
+pub(crate) fn config_keys() -> &'static [&'static str] {
+    CONFIG_KEYS
+}
+
 /// Whether `key` is a configuration key: directives keep only these.
 pub(super) fn is_config_key(key: &str) -> bool {
     CONFIG_KEYS.binary_search(&key).is_ok()
@@ -763,11 +782,13 @@ const ALIASES: &[(&str, &str)] = &[
     ("railroadAbnf", "railroad"),
     ("railroadEbnf", "railroad"),
     ("railroadPeg", "railroad"),
+    // Mermaid 13: YAML diagrams are JSON diagrams.
+    ("yaml", "json"),
 ];
 
 /// `getDiagramConfigKey(diagramType)`: the configuration section of a
 /// diagram type.
-pub(super) fn config_key(diagram_type: &str) -> &str {
+pub(crate) fn config_key(diagram_type: &str) -> &str {
     ALIASES
         .iter()
         .find(|(alias, _)| *alias == diagram_type)
@@ -785,10 +806,27 @@ mod tests {
 
     /// The keys are Mermaid 12.4.1's `configKeys`
     /// (`fixtures/mermaid-config-keys.json`, captured with
-    /// `tools/chromium-captures/capture.mjs config`) plus zonks' own.
+    /// `tools/chromium-captures/capture.mjs config`) plus zonks' own and
+    /// those Mermaid 13 adds.
     #[test]
     fn the_keys_are_mermaids_and_zonks_own() {
-        const ZONKS_OWN: &[&str] = &["containerBorderColors", "containerColors", "containerFillColors"];
+        // Zonks's own keys, and Mermaid 13's that the pinned 12.4.1 capture lacks.
+        const ZONKS_OWN: &[&str] = &[
+            "containerBorderColors",
+            "containerColors",
+            "containerFillColors",
+            "actorColours",
+            "imageLabels",
+            "linkSchemes",
+            "markdownAlwaysOn",
+            "c4beta",
+            "hideStereotypes",
+            "personWrappingWidth",
+            "showStereotypes",
+            "json",
+            "maxValueWidth",
+            "collapseDepth",
+        ];
         let capture: serde_json::Value = serde_json::from_str(include_str!("../../fixtures/mermaid-config-keys.json")).unwrap();
         let mermaid: Vec<&str> = capture["keys"].as_array().unwrap().iter().map(|k| k.as_str().unwrap()).collect();
         let ours: Vec<&str> = CONFIG_KEYS.iter().copied().filter(|k| !ZONKS_OWN.contains(k)).collect();
@@ -805,7 +843,7 @@ mod tests {
         assert_eq!(config_key("flowchart-v2"), "flowchart");
         assert_eq!(config_key("railroadPeg"), "railroad");
         assert_eq!(config_key("pie"), "pie");
-        assert_eq!(ALIASES.len(), 8);
+        assert_eq!(ALIASES.len(), 9);
         assert!(ALIASES.iter().all(|(_, key)| is_config_key(key)));
     }
 }

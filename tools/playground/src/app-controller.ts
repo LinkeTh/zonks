@@ -20,6 +20,8 @@ export interface AppState {
   error: Failure | null;
   /** The fallbacks the engine took for the diagram shown (none after a failure). */
   warnings: RenderWarning[];
+  /** What to do about the warnings, where the playground knows. */
+  hint: string | null;
   /** The diagram type of the source last rendered, as Mermaid detects it. */
   diagram: string | null;
   exporting: "running" | null;
@@ -55,7 +57,7 @@ export class AppController {
     this.idleStatus = idleStatus(mermaidVersion);
     this.state = {
       session, rendering: false, previewCurrent: false, hasDiagram: false,
-      error: null, warnings: [], diagram: null, exporting: null, formatting: false, status: notice ?? this.idleStatus,
+      error: null, warnings: [], hint: null, diagram: null, exporting: null, formatting: false, status: notice ?? this.idleStatus,
       canUndo: false, canRedo: false, searchOpen: false, cursor: { line: 1, column: 1 },
       settingsOpen: false, metrics: null,
     };
@@ -122,7 +124,7 @@ export class AppController {
     if (!source.trim()) {
       this.preview?.clear();
       this.editor?.showDiagnostics([]);
-      this.update({ error: null, warnings: [], diagram: null, hasDiagram: false, previewCurrent: true, rendering: false, metrics: null });
+      this.update({ error: null, warnings: [], hint: null, diagram: null, hasDiagram: false, previewCurrent: true, rendering: false, metrics: null });
       return;
     }
     this.update({ rendering: true });
@@ -140,14 +142,15 @@ export class AppController {
       this.editor?.showDiagnostics(warnings.flatMap(({ message, location }) =>
         location ? [{ message, ...location, severity: "warning" as const }] : []));
       this.update({
-        rendering: false, previewCurrent: true, hasDiagram: this.preview?.hasDiagram ?? false, error: null, warnings, diagram: result.diagram,
+        rendering: false, previewCurrent: true, hasDiagram: this.preview?.hasDiagram ?? false, error: null, warnings,
+        hint: result.hint ?? null, diagram: result.diagram,
         metrics: result.ms === undefined ? null : { ms: result.ms, bytes: new Blob([result.svg]).size },
       });
     } else {
       const error = result.error;
       this.editor?.showDiagnostics(error?.location ? [{ message: error.message, ...error.location, severity: "error" }] : []);
       this.update({
-        rendering: false, previewCurrent: false, error, warnings: [], diagram: result.diagram,
+        rendering: false, previewCurrent: false, error, warnings: [], hint: null, diagram: result.diagram,
         metrics: result.ms === undefined ? null : { ms: result.ms, bytes: null },
       });
     }
@@ -157,7 +160,7 @@ export class AppController {
     this.documentId++;
     this.updateSession({ path, code, saved: code });
     this.editor?.load(code);
-    this.update({ cursor: { line: 1, column: 1 }, canUndo: false, canRedo: false, searchOpen: false, error: null, warnings: [] });
+    this.update({ cursor: { line: 1, column: 1 }, canUndo: false, canRedo: false, searchOpen: false, error: null, warnings: [], hint: null });
     this.fitNext = true;
     this.refresh();
   }

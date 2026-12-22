@@ -37,8 +37,7 @@ pub(super) fn horizontal(
     sections: &[String],
     left_margin: f64,
     multicolor: bool,
-    title_text: &str,
-    id: &str,
+    title_text: &crate::diagrams::label::LabelText,
 ) -> Result<()> {
     let node_width = node_width(d, tasks, sections)?;
     let pitch = node_width + GAP;
@@ -83,7 +82,6 @@ pub(super) fn horizontal(
         max_event_line = max_event_line.max(temp);
     }
     let has_sections = !sections.is_empty();
-    let marker = format!("url(#{id}-arrowhead)");
     let draw_tasks = |d: &mut Draw,
                       tasks: &[&Task],
                       mut section_color: i64,
@@ -139,7 +137,7 @@ pub(super) fn horizontal(
             );
             d.dom.attr(l, "stroke-width", "2");
             d.dom.attr(l, "stroke", "black");
-            d.dom.attr(l, "marker-end", marker.clone());
+            d.wrapper_line(l);
             d.dom.attr(l, "stroke-dasharray", "5,5");
             master_x += pitch;
             if without_sections && multicolor {
@@ -189,7 +187,7 @@ pub(super) fn horizontal(
     let l = d.line(lw, left_margin, depth, b.w + 3.0 * left_margin, depth);
     d.dom.attr(l, "stroke-width", "4");
     d.dom.attr(l, "stroke", "black");
-    d.dom.attr(l, "marker-end", marker);
+    d.wrapper_line(l);
     Ok(())
 }
 

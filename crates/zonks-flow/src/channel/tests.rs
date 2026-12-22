@@ -841,3 +841,41 @@ fn verticals_closer_than_the_separation_order_like_verticals_on_one_line() {
         }
     }
 }
+
+/// A hyper of band-edge ports `(upper, lower)`.
+fn edge_hyper(ends: &[(f64, f64)]) -> Hyper {
+    let xs = || ends.iter().flat_map(|&(u, l)| [u, l]);
+    Hyper {
+        members: (0..ends.len()).collect(),
+        low: xs().fold(f64::INFINITY, f64::min),
+        high: xs().fold(f64::NEG_INFINITY, f64::max),
+        ends: ends.iter().map(|&(u, l)| ((u, None), (l, None))).unzip(),
+    }
+}
+
+#[test]
+fn many_crossings_never_outweigh_a_forced_order() {
+    // jdi #549. A fans out from 100 to the right of 300, B fans in from
+    // left of 100 to 200: every pair crosses twice with B's track first and
+    // never with A's, so the crossings prefer A first, by 2·n² of them.
+    // But A's lower end at -100 lies 2 px from B's upper end at -98 (closer
+    // than the routes' separation): with A first the two verticals would
+    // run a hair beside each other, which the first orders weigh `FORCED`.
+    for n in [10, 30] {
+        let mut a: Vec<(f64, f64)> = (0..n).map(|i| (100.0, 300.0 + 10.0 * i as f64)).collect();
+        a.push((100.0, -100.0));
+        let mut b: Vec<(f64, f64)> = (0..n).map(|i| (2.0 * i as f64, 200.0)).collect();
+        b.push((-98.0, 200.0));
+        let hypers = [edge_hyper(&a), edge_hyper(&b)];
+        let ranges = [(0.0, 100.0); 2];
+        let (levels, dropped) = levels(&hypers, &ranges, 8.0, Orders::Weighed, &TrackOrders::new()).unwrap();
+        assert_eq!(dropped, [false, false]);
+        // B's track runs first however many crossings A first would save.
+        assert!(levels[1] < levels[0], "n = {n}: {levels:?}");
+        // Without the weighed orders the crossings decide.
+        let (levels, _) = levels_with(&hypers, &ranges, 8.0, Orders::Loose, &TrackOrders::new(), false)
+            .map(|(l, d, _)| (l, d))
+            .unwrap();
+        assert!(levels[0] < levels[1], "n = {n}: {levels:?}");
+    }
+}

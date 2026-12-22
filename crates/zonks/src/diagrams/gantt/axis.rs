@@ -37,6 +37,15 @@ pub(super) fn custom_ticks(text: Option<&str>, weekday: &str, domain: (f64, f64)
         ((max - min) / ms).ceil()
     };
     if estimate > 1e4 {
+        let why = if min > max {
+            "the chart starts after it ends".to_owned()
+        } else {
+            format!("it would draw about {} ticks, over 10000", num(estimate))
+        };
+        crate::engine::warn(
+            crate::engine::WarningKind::OutOfRangeSetting,
+            format!("gantt tickInterval {text} is not used: {why}; automatic ticks are drawn"),
+        );
         return Ok(None);
     }
     Ok(Some(Interval::every(unit, every)))

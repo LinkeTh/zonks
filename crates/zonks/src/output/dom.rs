@@ -27,13 +27,16 @@ const KNOWN_NAMES: &[&str] = &[
     "circle",
     "class",
     "clipPath",
+    "color",
     "cx",
     "cy",
     "d",
     "data-color-id",
+    "data-edge",
     "data-et",
     "data-id",
     "data-look",
+    "data-points",
     "data-type",
     "defs",
     "desc",
@@ -93,6 +96,7 @@ const KNOWN_NAMES: &[&str] = &[
     "stop-opacity",
     "stroke",
     "stroke-dasharray",
+    "stroke-dashoffset",
     "stroke-linecap",
     "stroke-linejoin",
     "stroke-opacity",
@@ -113,6 +117,7 @@ const KNOWN_NAMES: &[&str] = &[
     "x1",
     "x2",
     "xlink:href",
+    "xml:space",
     "xmlns",
     "y",
     "y1",
@@ -211,7 +216,11 @@ impl Runs {
     /// `entry` inserted at `index` (at most the run's length).
     fn insert(&mut self, run: &mut Run, index: usize, entry: (Name, Val)) {
         self.move_to_end(run);
-        self.0.insert(run.start + index, entry);
+        if index == run.len {
+            self.0.push(entry);
+        } else {
+            self.0.insert(run.start + index, entry);
+        }
         run.len += 1;
     }
 
@@ -385,6 +394,14 @@ impl Dom {
         id
     }
 
+    /// Room for about `nodes` more nodes with `attrs` attributes and
+    /// `values` bytes of values: a large tree does not grow step by step.
+    pub(crate) fn reserve(&mut self, nodes: usize, attrs: usize, values: usize) {
+        self.nodes.reserve(nodes);
+        self.attrs.0.reserve(attrs);
+        self.values.reserve(values);
+    }
+
     /// [`Self::attr`] for each of `attrs`, in order.
     pub(crate) fn attrs(&mut self, node: NodeId, attrs: &[(&str, &str)]) {
         for (name, value) in attrs {
@@ -466,6 +483,99 @@ impl Dom {
         id
     }
 
+    /// A verbatim node's markup.
+    pub(crate) fn raw(&self, node: NodeId) -> Option<&str> {
+        match &self.nodes[node].kind {
+            Kind::Raw(markup) => Some(markup),
+            _ => None,
+        }
+    }
+
+    /// A verbatim node's markup replaced.
+    pub(crate) fn set_raw(&mut self, node: NodeId, markup: String) {
+        if let Kind::Raw(m) = &mut self.nodes[node].kind {
+            *m = markup;
+        }
+    }
+
+    /// The element's parent.
+    pub(crate) fn parent(&self, node: NodeId) -> Option<NodeId> {
+        self.nodes[node].parent
+    }
+
+    /// Whether `node` is an element (not text or verbatim markup).
+    pub(crate) fn is_element(&self, node: NodeId) -> bool {
+        matches!(self.nodes[node].kind, Kind::Element(_))
+    }
+
+    /// The element's attributes, in order (inline style declarations not
+    /// included).
+    pub(crate) fn attributes(&self, node: NodeId) -> impl Iterator<Item = (&str, &str)> {
+        self.attrs.get(self.nodes[node].attrs).iter().map(|(k, v)| (k.as_ref(), self.val(*v)))
+    }
+
+    /// The element's inline style declarations as the document writes them
+    /// (`name: value;` each, unescaped); `None` without a style.
+    pub(crate) fn inline_style(&self, node: NodeId) -> Option<String> {
+        let run = self.nodes[node].style?;
+        let decls = self.decls.get(run);
+        let mut out = String::with_capacity(decls.iter().map(|(k, v)| k.len() + (v.end - v.start) + 4).sum());
+        for (i, (k, v)) in decls.iter().enumerate() {
+            if i > 0 {
+                out.push(' ');
+            }
+            out.push_str(k);
+            out.push_str(": ");
+            out.push_str(self.val(*v));
+            out.push(';');
+        }
+        Some(out)
+    }
+
+    /// The element's inline style declarations, in order; `None` without a
+    /// style.
+    pub(crate) fn declarations(&self, node: NodeId) -> Option<impl Iterator<Item = (&str, &str)> + Clone> {
+        let run = self.nodes[node].style?;
+        Some(self.decls.get(run).iter().map(|(k, v)| (k.as_ref(), self.val(*v))))
+    }
+
+    /// A declaration appended to the inline style as it is: a property the
+    /// element does not declare yet, with a value CSS keeps ([`Self::style`]
+    /// checks both).
+    pub(crate) fn declare(&mut self, node: NodeId, name: &'static str, value: &str) {
+        debug_assert!(
+            self.declarations(node).is_none_or(|mut d| d.all(|(k, _)| k != name)),
+            "{name} is declared"
+        );
+        let value = self.store(value);
+        let run = self.nodes[node].style.get_or_insert_default();
+        self.decls.insert(run, run.len, (Name::Borrowed(name), value));
+    }
+
+    /// The inline style replaced by attributes, set in the order of
+    /// `named`: each names a declaration (by its index) as its attribute,
+    /// as [`Self::attr_static`] takes it.
+    pub(crate) fn declarations_to_attrs(&mut self, node: NodeId, named: impl Iterator<Item = (usize, &'static str)>) {
+        let Some(run) = self.nodes[node].style.take() else { return };
+        for (index, name) in named {
+            let value = self.decls.get(run)[index].1;
+            self.set_attr_named(node, name, value, Name::Borrowed);
+        }
+    }
+
+    /// The inline style declarations removed (the `style` attribute stays).
+    pub(crate) fn clear_style(&mut self, node: NodeId) {
+        self.nodes[node].style = None;
+    }
+
+    /// A `tag` element inserted among `parent`'s children at `index`.
+    pub(crate) fn insert_at(&mut self, parent: NodeId, index: usize, tag: &str) -> NodeId {
+        let id = self.create(Kind::Element(intern(tag)), parent);
+        let children = &mut self.nodes[parent].children;
+        children.insert(index.min(children.len()), id);
+        id
+    }
+
     /// `selection.remove()`: the node leaves its parent.
     pub(crate) fn remove(&mut self, node: NodeId) {
         if let Some(parent) = self.nodes[node].parent.take() {
@@ -529,11 +639,42 @@ impl Dom {
 
     /// [`Self::attr`] of a stored value.
     fn set_attr(&mut self, node: NodeId, name: &str, value: Val) {
+        self.set_attr_named(node, name, value, intern);
+    }
+
+    /// [`Self::attr`] of a static name that is an XML name without a prefix
+    /// (a presentation property's): kept without looking it up
+    /// ([`intern`]).
+    pub(crate) fn attr_static(&mut self, node: NodeId, name: &'static str, value: &str) {
+        debug_assert!(crate::output::xml_name(name) && !name.contains(':') && name != "xmlns", "{name}");
+        let value = self.store(value);
+        self.set_attr_named(node, name, value, Name::Borrowed);
+    }
+
+    /// Attributes the element does not have yet appended in order, each
+    /// name as [`Self::attr_static`] takes it.
+    pub(crate) fn append_attrs(&mut self, node: NodeId, attrs: &[(&'static str, std::sync::Arc<str>)]) {
+        if attrs.is_empty() {
+            return;
+        }
+        let mut run = self.nodes[node].attrs;
+        self.attrs.move_to_end(&mut run);
+        for (name, value) in attrs {
+            debug_assert!(crate::output::xml_name(name) && !name.contains(':') && *name != "xmlns", "{name}");
+            debug_assert!(self.attr_index(node, name).is_none(), "{name} is set");
+            let value = self.store(value);
+            self.attrs.0.push((Name::Borrowed(name), value));
+        }
+        run.len += attrs.len();
+        self.nodes[node].attrs = run;
+    }
+
+    fn set_attr_named<'n>(&mut self, node: NodeId, name: &'n str, value: Val, named: impl FnOnce(&'n str) -> Name) {
         self.xlink |= name.starts_with("xlink:");
         let run = &mut self.nodes[node].attrs;
         match self.attrs.get_mut(*run).iter_mut().find(|(k, _)| *k == name) {
             Some(entry) => entry.1 = value,
-            None => self.attrs.insert(run, run.len, (intern(name), value)),
+            None => self.attrs.insert(run, run.len, (named(name), value)),
         }
     }
 
@@ -548,6 +689,17 @@ impl Dom {
         let value = self.store(value.as_ref());
         let run = &mut self.nodes[node].attrs;
         self.attrs.insert(run, index.min(run.len), (intern(name), value));
+    }
+
+    /// Attribute `from` replaced in its place by `to` with `value` (an
+    /// element without `from` is left as it is; `to` must not be set).
+    pub(crate) fn rename_attr(&mut self, node: NodeId, from: &str, to: &str, value: &str) {
+        let Some(at) = self.attr_index(node, from) else { return };
+        debug_assert!(self.attr_index(node, to).is_none(), "{to} is set");
+        self.xlink |= to.starts_with("xlink:");
+        let value = self.store(value);
+        let run = self.nodes[node].attrs;
+        self.attrs.get_mut(run)[at] = (intern(to), value);
     }
 
     /// The position of attribute `name` among the element's attributes.
@@ -672,6 +824,35 @@ impl Dom {
             self.adopt(group, node);
         }
         Some(group)
+    }
+
+    /// Replaces every `<a>` with an `xlink:href` below `node` by its
+    /// children; whether there was one. Nested `<svg>`s and verbatim markup
+    /// keep theirs.
+    pub(crate) fn unwrap_links(&mut self, node: NodeId) -> bool {
+        let mut found = false;
+        let mut stack = vec![node];
+        while let Some(node) = stack.pop() {
+            let mut i = 0;
+            while let Some(&child) = self.nodes[node].children.get(i) {
+                if self.tag(child) == Some("a") && self.get_attr(child, "xlink:href").is_some() {
+                    found = true;
+                    let inner = std::mem::take(&mut self.nodes[child].children);
+                    for &c in &inner {
+                        self.nodes[c].parent = Some(node);
+                    }
+                    self.nodes[child].parent = None;
+                    // The children take its place and are looked at next.
+                    self.nodes[node].children.splice(i..=i, inner);
+                    continue;
+                }
+                if self.tag(child).is_some_and(|t| t != "svg") {
+                    stack.push(child);
+                }
+                i += 1;
+            }
+        }
+        found
     }
 
     /// The element's tag (`None` for verbatim markup).
@@ -811,7 +992,8 @@ impl Dom {
     /// [`crate::output::xml_output`]'s attribute checks are made while
     /// writing: the document says whether they passed ([`Rendered`]).
     pub(crate) fn document(&self, node: NodeId, trim: bool) -> Rendered {
-        let mut svg = String::new();
+        // About what the tree takes: tags and quotes around its values.
+        let mut svg = String::with_capacity(self.values.len() + self.attrs.0.len() * 8 + self.nodes.len() * 8);
         let checked = self.write(node, &mut svg, trim, true, true);
         Rendered { svg, checked }
     }
@@ -886,7 +1068,7 @@ impl Dom {
             c.scratch.attributes.clear();
         }
         // Each attribute ` name="value"` as the scan reads it.
-        let mut attribute = |out: &mut String, name: &str, value: &dyn Fn(&mut String)| {
+        let mut attribute = |out: &mut String, name: &str, plain: bool, value: &dyn Fn(&mut String)| {
             let at = out.len() - start;
             out.push(' ');
             out.push_str(name);
@@ -896,12 +1078,13 @@ impl Dom {
             let value_end = out.len() - start;
             out.push('"');
             if let Some(c) = check {
-                if crate::output::simple_attribute_name(name) {
+                if plain || crate::output::simple_attribute_name(name) {
                     c.scratch.attributes.push(Attribute {
                         start: at,
                         end: value_end + 1,
                         name: (at + 1, at + 1 + name.len()),
                         value: (value_start, value_end),
+                        plain,
                     });
                 } else {
                     *check = None;
@@ -913,17 +1096,20 @@ impl Dom {
         // The document binds the `xlink` prefix when an attribute uses it
         // (links and images), first among its attributes.
         if document && node == Self::ROOT && self.get_attr(node, "xmlns:xlink").is_none() && self.uses_xlink(node) {
-            attribute(out, "xmlns:xlink", &|out| out.push_str(XLINK_NAMESPACE));
+            attribute(out, "xmlns:xlink", false, &|out| out.push_str(XLINK_NAMESPACE));
         }
         for (k, v) in self.attrs.get(n.attrs) {
             let v = self.val(*v);
             let v = if trim && k != "value" { crate::parse::trim(v) } else { v };
-            attribute(out, k, &|out| push_escaped(out, v, document));
+            // A borrowed name is one of [`KNOWN_NAMES`] or a name
+            // [`Self::attr_static`] keeps: XML names. `xml` is always bound.
+            let plain = matches!(k, Name::Borrowed(_)) && k != "xmlns" && (k == "xml:space" || !k.contains(':'));
+            attribute(out, k, plain, &|out| push_escaped(out, v, document));
         }
         // Chrome synchronizes the inline style into the `style` attribute
         // lazily: it is created (last) when the tree is serialized.
         if let Some(decls) = n.style {
-            attribute(out, "style", &|out| {
+            attribute(out, "style", true, &|out| {
                 for (i, (k, v)) in self.decls.get(decls).iter().enumerate() {
                     if i > 0 {
                         out.push(' ');
@@ -937,7 +1123,7 @@ impl Dom {
         }
         out.push('>');
         if let Some(c) = check
-            && !c.start_tag(&out[start..], tag)
+            && !c.start_tag(&out[start..], tag, n.style.is_none() || self.attr_index(node, "style").is_none())
         {
             *check = None;
         }
@@ -971,8 +1157,20 @@ struct Check<'d> {
 
 impl<'d> Check<'d> {
     /// Whether the scan keeps start tag `tag` (of element `name`, its
-    /// attributes in the scratch) as it is; opens its scope.
-    fn start_tag(&mut self, tag: &str, name: &'d str) -> bool {
+    /// attributes in the scratch, `distinct`: each name once) as it is;
+    /// opens its scope.
+    fn start_tag(&mut self, tag: &str, name: &'d str, distinct: bool) -> bool {
+        // Plain names bind and use no prefix: only their values are checked.
+        if distinct && self.scratch.attributes.iter().all(|a| a.plain) {
+            let kept = |a: &Attribute| crate::output::purify_keeps(name, &tag[a.name.0..a.name.1], &tag[a.value.0..a.value.1]);
+            if !self.scratch.attributes.iter().all(kept) {
+                return false;
+            }
+            if !crate::output::VOID.contains(&name) {
+                self.scopes.push((name, vec![]));
+            }
+            return true;
+        }
         match crate::output::tag_attribute_names(tag, name, &self.scopes, &mut self.scratch, true, true) {
             Some((None, bindings, false)) => {
                 if !crate::output::VOID.contains(&name) {
@@ -1068,12 +1266,8 @@ fn push_escaped(out: &mut String, value: &str, attribute: bool) {
     // whole characters.
     let bytes = value.as_bytes();
     let word = |w: u64| {
-        scan::has(w, b'&')
-            || scan::has(w, b'<')
-            || scan::has(w, b'>')
-            || scan::has(w, b'"')
-            || scan::has(w, b'\'')
-            || (attribute && (scan::has(w, b'\t') || scan::has(w, b'\n') || scan::has(w, b'\r')))
+        // `&` and `'`, `<` and `>` differ in one bit.
+        scan::has_masked(w, 1, b'&') || scan::has_masked(w, 2, b'<') || scan::has(w, b'"') || (attribute && scan::has_below(w, b'\r' + 1))
     };
     let reference = |b: u8| match b {
         b'&' => Some("&amp;"),
@@ -1127,7 +1321,7 @@ fn markup_uses_xlink(markup: &str) -> bool {
 
 /// What `selection.style(name, value)` keeps of `value`: [`css_value`],
 /// and nothing of a font family a style attribute would drop.
-fn style_value<'v>(name: &str, value: &'v str) -> Option<&'v str> {
+pub(crate) fn style_value<'v>(name: &str, value: &'v str) -> Option<&'v str> {
     if name == "font-family" && crate::text::fonts::dropped_family(value) {
         return None;
     }

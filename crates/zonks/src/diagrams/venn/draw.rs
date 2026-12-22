@@ -4,6 +4,7 @@
 use super::cssom::cssom_value;
 use super::vennjs::{self, Circle};
 use super::{Db, StyleEntry, Subset, TextNode, as_area, theme};
+use crate::diagrams::label::{self, LabelText, Reader};
 use crate::output::dom::{Dom, NodeId, num};
 use crate::parse::js_sort;
 use anyhow::{Context, Result, bail, ensure};
@@ -55,6 +56,8 @@ pub(super) fn draw_areas(
     data: &[Subset],
     circles: &vennjs::Circles,
     centres: &[(String, vennjs::Pt)],
+    reader: Reader,
+    boxed: &mut Vec<Option<(LabelText, f64, f64)>>,
 ) -> Result<Vec<(NodeId, NodeId, NodeId)>> {
     let mut colour_map: Vec<(String, &'static str)> = vec![];
     let mut colour_index = 0;
@@ -99,10 +102,30 @@ pub(super) fn draw_areas(
         dom.attr(g, "class", format!("venn-area venn-{kind}"));
         dom.attr(g, "data-venn-sets", d.sets.join("_"));
         let p = dom.append(g, "path");
-        let t = dom.append(g, "text");
+        // `wrapText`: the chart's detached text measures 0, so the words
+        // stay on one line.
+        let label = label_of(d)?.unwrap_or_default();
+        // `split(/\s+/)`: runs of white space split once.
+        let mut words = split_ws(&label);
+        words.reverse();
+        let mut line = vec![words.pop().unwrap_or_default()];
+        while let Some(w) = words.pop() {
+            if w.is_empty() {
+                break;
+            }
+            line.push(w);
+        }
+        let line = line.join(" ");
+        // A label with markup, formulas or icons is drawn after the
+        // restyling, in its group.
+        let line = reader.quoted(&line)?;
+        let inline = line.has_boxes();
+        let t = dom.append(g, if inline { "g" } else { "text" });
         dom.attr(t, "class", "label");
-        dom.attr(t, "text-anchor", "middle");
-        dom.attr(t, "dy", ".35em");
+        if !inline {
+            dom.attr(t, "text-anchor", "middle");
+            dom.attr(t, "dy", ".35em");
+        }
         dom.style(p, "fill-opacity", Some("0"))?;
         let key = d.sets.join(",");
         if d.sets.len() == 1 {
@@ -122,24 +145,17 @@ pub(super) fn draw_areas(
         let Some(centre) = centres.iter().find(|c| c.0 == key).map(|c| c.1) else {
             bail!("venn text centre missing for {key}");
         };
+        if inline {
+            boxed.push(Some((line, centre.x.floor(), centre.y.floor())));
+            groups.push((g, p, t));
+            continue;
+        }
+        boxed.push(None);
         let (x, y) = (num(centre.x.floor()), num(centre.y.floor()));
         dom.attr(t, "x", x.as_str());
         dom.attr(t, "y", y.as_str());
-        // `wrapText`: the chart's detached text measures 0, so the words
-        // stay on one line.
-        let label = label_of(d)?.unwrap_or_default();
-        // `split(/\s+/)`: runs of white space split once.
-        let mut words = split_ws(&label);
-        words.reverse();
-        let mut line = vec![words.pop().unwrap_or_default()];
-        while let Some(w) = words.pop() {
-            if w.is_empty() {
-                break;
-            }
-            line.push(w);
-        }
         let ts = dom.append(t, "tspan");
-        dom.text(ts, &line.join(" "));
+        dom.text(ts, &line);
         dom.attr(ts, "x", x.as_str());
         dom.attr(ts, "y", y.as_str());
         dom.attr(ts, "dy", "0.35em");
@@ -160,12 +176,13 @@ pub(super) fn restyle(
     style_of: &dyn Fn(&str, &str) -> Option<String>,
     scale: f64,
     default_text: Option<&String>,
-) -> Result<()> {
+) -> Result<Vec<Option<String>>> {
+    let mut colours = vec![None; data.len()];
     let background = theme(tv, "background").unwrap_or_else(|| "#f4f4f4".into());
-    let dark = crate::theme::khroma::is_dark(&background).map_err(anyhow::Error::msg)?;
+    let dark = crate::theme::khroma::is_dark(&background).unwrap_or(false);
     let primary = theme(tv, "primaryColor");
     let mut circle_index = 0usize;
-    for (d, &(g, p, t)) in data.iter().zip(groups) {
+    for (k, (d, &(g, p, t))) in data.iter().zip(groups).enumerate() {
         let key = d.sets.join("|");
         if d.sets.len() == 1 {
             let i = circle_index;
@@ -200,14 +217,16 @@ pub(super) fn restyle(
             dom.style(p, "stroke-opacity", Some("0.95"))?;
             let text_colour = match style_of(&key, "color").filter(|s| !s.is_empty()) {
                 Some(c) => c,
-                None if dark => crate::theme::khroma::lighten(&base, 30.0).map_err(anyhow::Error::msg)?,
-                None => crate::theme::khroma::darken(&base, 30.0).map_err(anyhow::Error::msg)?,
+                // A fill khroma does not read (`oklch()`) colours its text as it is.
+                None if dark => crate::theme::khroma::lighten(&base, 30.0).unwrap_or_else(|_| base.clone()),
+                None => crate::theme::khroma::darken(&base, 30.0).unwrap_or_else(|_| base.clone()),
             };
             dom.style(t, "font-size", Some(&format!("{}px", num(48.0 * scale))))?;
             dom.style(t, "fill", Some(&text_colour))?;
+            colours[k] = Some(text_colour);
         }
     }
-    for (d, &(_, _, t)) in data.iter().zip(groups) {
+    for (k, (d, &(_, _, t))) in data.iter().zip(groups).enumerate() {
         if d.sets.len() == 1 {
             continue;
         }
@@ -217,6 +236,7 @@ pub(super) fn restyle(
             .or_else(|| theme(tv, "vennSetTextColor"))
             .or_else(|| default_text.cloned());
         dom.style(t, "fill", fill.as_deref())?;
+        colours[k] = fill;
     }
     for (d, &(_, p, _)) in data.iter().zip(groups) {
         if d.sets.len() == 1 {
@@ -228,7 +248,7 @@ pub(super) fn restyle(
         let fill = style_of(&key, "fill").unwrap_or_else(|| "transparent".into());
         dom.style(p, "fill", Some(&fill))?;
     }
-    Ok(())
+    Ok(colours)
 }
 
 /// `text.split(/\s+/)` (JavaScript white space).
@@ -262,9 +282,11 @@ pub(super) fn render_text_nodes(
     scale: f64,
     style_of: &dyn Fn(&str, &str) -> Option<String>,
     book: &crate::text::fonts::FontBook,
+    icons: &crate::engine::IconPacks,
+    reader: Reader,
     family: &str,
     debug: bool,
-) -> Result<()> {
+) -> Result<NodeId> {
     let text_group = dom.append(parent, "g");
     dom.attr(text_group, "class", "venn-text-nodes");
     let mut by_area: Vec<(String, Vec<&TextNode>)> = vec![];
@@ -357,15 +379,29 @@ pub(super) fn render_text_nodes(
             let size = 40.0 * scale;
             let fonts = |style: crate::text::measure::TextStyle| book.font_or_standard(family, style.weight, style.italic, size);
             let text = node.2.as_deref().unwrap_or(&node.1);
-            let lines = vec![vec![(
-                crate::text::sanitize::text_value(text),
-                crate::text::measure::TextStyle::default(),
-            )]];
+            let text = reader.quoted(text)?;
+            let colour = style_of(&node.1, "color").filter(|c| !c.is_empty());
+            // Laid out with markup, formulas or icons, it wraps to the cell.
+            let how = crate::text::inline::Lines {
+                wrap: bw,
+                ..Default::default()
+            };
+            if let Some(laid) = label::label(book, icons, crate::text::inline::LabelFont::new(family, size), &text, how)? {
+                let at = crate::text::inline::Placed {
+                    x,
+                    y,
+                    anchor: crate::text::inline::Anchor::Middle,
+                    baseline: crate::text::inline::Baseline::Middle,
+                    class: "venn-text-node-fo",
+                    color: colour.as_deref(),
+                    ..Default::default()
+                };
+                crate::text::inline::append(dom, g, &laid, &at)?;
+                continue;
+            }
+            let lines = vec![vec![(text.to_string(), crate::text::measure::TextStyle::default())]];
             let label = crate::text::measure::boxed_label(book, &fonts, family, &lines, (bw, bh))?;
-            let color = style_of(&node.1, "color")
-                .filter(|c| !c.is_empty())
-                .map(|c| format!("color: {c}"))
-                .unwrap_or_default();
+            let color = colour.map(|c| format!("color: {c}")).unwrap_or_default();
             let fo = dom.append(g, "g");
             dom.attr(fo, "class", "venn-text-node-fo");
             dom.attr(fo, "transform", format!("translate({}, {})", num(x - bw / 2.0), num(y - bh / 2.0)));
@@ -381,5 +417,5 @@ pub(super) fn render_text_nodes(
             )?;
         }
     }
-    Ok(())
+    Ok(text_group)
 }

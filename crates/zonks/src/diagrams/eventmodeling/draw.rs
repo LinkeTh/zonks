@@ -58,7 +58,7 @@ pub(super) fn draw_swimlanes(dom: &mut Dom, boxes: &mut Boxes, state: &State, tv
 
 /// The frame boxes with their purified HTML texts, drawn as SVG text in
 /// the text box (centred both ways, as the `table-cell` places it).
-pub(super) fn draw_boxes(dom: &mut Dom, boxes: &mut Boxes, state: &State, tv: &Value, book: &FontBook) -> Result<()> {
+pub(super) fn draw_boxes(dom: &mut Dom, boxes: &mut Boxes, state: &State, tv: &Value, book: &FontBook, paints: &super::paint::Paints) -> Result<()> {
     let root = Dom::ROOT;
     let family = tv["fontFamily"].as_str().context("themeVariables.fontFamily")?;
     let css_size: f64 = tv["fontSize"]
@@ -71,6 +71,7 @@ pub(super) fn draw_boxes(dom: &mut Dom, boxes: &mut Boxes, state: &State, tv: &V
         let y = state.lanes[b.lane].y + SWIMLANE_PADDING;
         let g = dom.append(root, "g");
         dom.attr(g, "class", "em-box");
+        paints.em_box.write(dom, g, None);
         let r = dom.append(g, "rect");
         for (k, v) in [
             ("x", num(b.x)),
@@ -89,18 +90,20 @@ pub(super) fn draw_boxes(dom: &mut Dom, boxes: &mut Boxes, state: &State, tv: &V
         let text_box = dom.append(g, "g");
         dom.attr(text_box, "transform", format!("translate({}, {})", num(fx), num(fy)));
         boxes.leaf(text_box, rect(fx, fy, fw, fh));
-        // `.html(box.text)`: the markup's lines. Its user parts went
-        // through `sanitizeText` (`Measure::props`); `inline_html_lines`
-        // accepts only text, `b`/`strong`, `i`/`em`, `br` and plain `span`s.
         append_box_text(dom, text_box, book, &fonts, family, &b.text, fw, fh)?;
+        crate::output::paint::label(dom, text_box, &paints.svg);
     }
     Ok(())
 }
 
-/// A frame box's text: the centred inline lines, then the data block
-/// (`<code style="text-align: left; display: block">`, in the user agent's
-/// 13px monospace), stacked and centred vertically in the box, appended to
-/// `parent`.
+/// The data's font: the user agent's 13px monospace, as in `<code>`.
+pub(super) fn data_font(book: &FontBook) -> Result<crate::text::fonts::Font> {
+    book.font_or_standard("monospace", 400, false, 13.0)
+}
+
+/// A frame box's text: the centred name, then its data's lines (left
+/// aligned, in monospace), stacked and centred vertically in the box,
+/// appended to `parent`.
 #[expect(clippy::too_many_arguments)]
 fn append_box_text(
     dom: &mut Dom,
@@ -108,45 +111,41 @@ fn append_box_text(
     book: &FontBook,
     fonts: &dyn Fn(crate::text::measure::TextStyle) -> Result<crate::text::fonts::Font>,
     family: &str,
-    html: &str,
+    text: &super::BoxText,
     width: f64,
     height: f64,
 ) -> Result<()> {
+    use crate::output::svg_text::Align;
     use crate::text::measure::{TextStyle, boxed_label, inline_html_lines, normal_line_spacing};
-    let (head, code) = match html.find("<code") {
-        Some(at) => {
-            let body = &html[at..];
-            let open = body.find('>').context("unterminated data block")?;
-            let inner = body[open + 1..].strip_suffix("</code>").context("data block followed by other content")?;
-            (&html[..at], Some(inner))
-        }
-        None => (html, None),
-    };
-    let mono = |style: TextStyle| book.font_or_standard("monospace", style.weight, style.italic, 13.0);
-    let mut parts = vec![];
-    for (part, fonts, family, align) in [
-        (Some(head), fonts, family, crate::output::svg_text::Align::Center),
-        (
-            code,
+    // The user's part of the name went through `sanitizeText`.
+    let name: Vec<Vec<(String, TextStyle)>> = inline_html_lines(&text.name)?
+        .into_iter()
+        .map(|line| line.into_iter().map(|(t, s)| (crate::text::sanitize::text_value(&t), s)).collect())
+        .collect();
+    let data: Vec<Vec<(String, TextStyle)>> = text.data.iter().map(|line| vec![(line.clone(), TextStyle::default())]).collect();
+    let mono = |_: TextStyle| data_font(book);
+    let mut parts = vec![(name, fonts, family, Align::Center, 0)];
+    if !data.is_empty() {
+        parts.push((
+            data,
             &mono as &dyn Fn(TextStyle) -> Result<crate::text::fonts::Font>,
             "monospace",
-            crate::output::svg_text::Align::Start,
-        ),
-    ] {
-        let Some(part) = part else { continue };
-        let lines: Vec<Vec<(String, TextStyle)>> = inline_html_lines(part)?
-            .into_iter()
-            .map(|line| line.into_iter().map(|(t, s)| (crate::text::sanitize::text_value(&t), s)).collect())
-            .collect();
+            Align::Start,
+            super::DATA_GAP_LINES,
+        ));
+    }
+    let mut laid = vec![];
+    for (lines, fonts, family, align, gap) in parts {
         let line_box = normal_line_spacing(book, fonts(TextStyle::default())?)?;
         let mut label = boxed_label(book, fonts, family, &lines, (width, 0.0))?;
         label.align = align;
         let block = label.lines.len() as f64 * line_box;
-        parts.push((label, block));
+        laid.push((label, gap as f64 * line_box, block));
     }
-    let total: f64 = parts.iter().map(|(_, h)| h).sum();
+    let total: f64 = laid.iter().map(|(_, gap, block)| gap + block).sum();
     let mut top = (height - total) / 2.0;
-    for (label, block) in parts {
+    for (label, gap, block) in laid {
+        top += gap;
         // `boxed_label` centred the lines on the top edge.
         let g = dom.append(parent, "g");
         dom.attr(g, "transform", format!("translate(0, {})", num(top + block / 2.0)));
@@ -157,7 +156,7 @@ fn append_box_text(
 }
 
 /// The relations between frames, as straight arrows.
-pub(super) fn draw_relations(dom: &mut Dom, boxes: &mut Boxes, state: &State, tv: &Value, arrowhead: &str) -> Result<()> {
+pub(super) fn draw_relations(dom: &mut Dom, boxes: &mut Boxes, state: &State, tv: &Value) -> Result<()> {
     let root = Dom::ROOT;
     let relation_stroke = |fallback: &str| theme_attr(tv, "emRelationStroke", fallback);
     for rel in &state.relations {
@@ -173,35 +172,47 @@ pub(super) fn draw_relations(dom: &mut Dom, boxes: &mut Boxes, state: &State, tv
             ("fill", "none".into()),
             ("stroke", relation_stroke("#000")),
             ("stroke-width", "1".into()),
-            ("marker-end", format!("url(#{arrowhead})")),
             ("d", format!("M{} {} L{} {}", num(sx), num(sy), num(tx), num(ty))),
         ] {
             dom.attr(p, k, v);
         }
+        arrowhead(dom, p, tv, (sx, sy), (tx, ty));
         boxes.leaf(p, bbox::line(sx, sy, tx, ty));
     }
     Ok(())
 }
 
-/// The relations' arrowhead marker.
-pub(super) fn draw_marker(dom: &mut Dom, tv: &Value, arrowhead: &str) -> Result<()> {
-    let root = Dom::ROOT;
-    let defs = dom.append(root, "defs");
-    let marker = dom.append(defs, "marker");
-    for (k, v) in [
-        ("id", arrowhead),
-        ("markerWidth", "10"),
-        ("markerHeight", "7"),
-        ("refX", "10"),
-        ("refY", "3.5"),
-        ("orient", "auto"),
-    ] {
-        dom.attr(marker, k, v);
-    }
-    let poly = dom.append(marker, "polygon");
+/// The arrowhead Mermaid's `<marker>` drew at a relation's end (`<polygon
+/// points="0 0, 10 3.5, 0 7">`, `refX` 10, `refY` 3.5, `10`×`7` in stroke
+/// widths, `orient="auto"`), drawn in place after the relation's path from
+/// `start` to `end` (`stroke-width="1"`).
+fn arrowhead(dom: &mut Dom, path: NodeId, tv: &Value, start: (f64, f64), end: (f64, f64)) {
+    use crate::output::paint::{EdgeEnd, MarkerSpec, Orient};
+    const SPEC: MarkerSpec = MarkerSpec {
+        view_box: None,
+        reference: (10.0, 3.5),
+        size: (10.0, 7.0),
+        stroke_units: true,
+        orient: Orient::Auto,
+        aspect: None,
+        bounds: Some((0.0, 0.0, 10.0, 7.0)),
+    };
+    let into = (end.0 - start.0, end.1 - start.1);
+    let angle = if into == (0.0, 0.0) {
+        0.0
+    } else {
+        zonks_num::math::atan2(into.1, into.0).to_degrees()
+    };
+    let at = EdgeEnd {
+        x: end.0,
+        y: end.1,
+        angle,
+        start: false,
+    };
+    let content = crate::output::paint::arrowhead(dom, path, "marker", &SPEC, at, 1.0);
+    let poly = dom.append(content, "polygon");
     dom.attr(poly, "points", "0 0, 10 3.5, 0 7");
     dom.attr(poly, "fill", theme_attr(tv, "emArrowhead", "#000000"));
-    Ok(())
 }
 
 /// The diagram title (`title` or the front matter title), bold and centred

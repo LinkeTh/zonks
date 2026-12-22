@@ -26,8 +26,23 @@ fn nodes() {
 
 #[test]
 fn errors() {
-    for (input, offset) in [("treeView-beta\na\n  title x\n", 16), ("treeView-beta\n\"a\n", 14), ("treeView\n", 0)] {
+    for (input, offset) in [
+        ("treeView-beta\na\n  title x\n", 16),
+        ("treeView-beta\n\"a\n", 14),
+        ("treeViewx\n", 0),
+        ("treeView x\n", 0),
+    ] {
         let e = parse(input).unwrap_err();
         assert_eq!(e.offset, Some(offset), "{input:?}: {}", e.message);
     }
+}
+
+#[test]
+fn bare_header() {
+    let d = db_of("treeView\ntreeView\n  a\n").unwrap();
+    assert_eq!(d.root.children[0].name, "treeView");
+    assert_eq!(d.root.children[0].children[0].name, "a");
+    // The box drawing preprocessing finds the bare header line too.
+    let text = preprocess("treeView\nsrc\n\u{251c}\u{2500}\u{2500} a\n").unwrap();
+    assert!(!text.contains('\u{251c}'), "{text:?}");
 }

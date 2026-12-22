@@ -111,15 +111,14 @@ pub(crate) fn render(tex: &str) -> Result<String> {
         .max_nesting(MAX_MATH_NESTING)
         .max_expanded_tokens(MAX_EXPANDED_TOKENS)
         .build();
-    // KaTeX's `TooDeeplyNested` and `TooManyExpandedTokens` are limits of
-    // the input (`LimitExceeded`).
+    // KaTeX's `TooManyExpandedTokens` is a limit of the input
+    // (`LimitExceeded`); a formula nested too deep is drawn as written, as
+    // one that does not parse (the parser stops at its bound).
     let raw = katex::render_to_string(&CONTEXT, tex, &settings)
         .map_err(|err| {
             let message = format!("native math: {err}");
             match *err.kind {
-                katex::types::ParseErrorKind::TooDeeplyNested { .. } | katex::types::ParseErrorKind::TooManyExpandedTokens { .. } => {
-                    crate::diagnostics::input_limit("math labels", message)
-                }
+                katex::types::ParseErrorKind::TooManyExpandedTokens { .. } => crate::diagnostics::input_limit("math labels", message),
                 _ => anyhow::Error::msg(message),
             }
         })?

@@ -46,7 +46,7 @@ fn unknown_key(path: &str) {
 }
 
 /// `GRID_CURVES`: the shared edge renderer's named curves.
-const CURVES: [&str; 13] = [
+pub(crate) const CURVES: [&str; 13] = [
     "basis",
     "bumpX",
     "bumpY",

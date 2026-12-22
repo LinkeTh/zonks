@@ -16,7 +16,8 @@ fn render_without(theme: &str, missing: &[&str]) -> String {
     let db = super::super::parse_db_with(&code, &cfg).unwrap();
     let set = crate::fonts::default();
     let book = set.book().unwrap();
-    Renderer::render(&db, "g", &cfg, "", &book).unwrap().into_string()
+    let theme = crate::theme::stylesheet::families::git::theme(&crate::theme::stylesheet::Options::of(&cfg, "g")).unwrap();
+    Renderer::render(&db, "g", &cfg, &theme, &book).unwrap().into_string()
 }
 
 /// A colour the theme leaves unset falls back to the `default` theme's, where
@@ -38,7 +39,7 @@ fn missing_theme_colours_fall_back_to_the_default_theme() {
     let neutral = render_without("neutral", &missing);
     assert!(!neutral.contains("undefined"), "{neutral}");
     let shadow = default["dropShadow"].as_str().unwrap();
-    assert!(neutral.contains(&format!("filter:{shadow}")), "{neutral}");
+    assert!(neutral.contains(&format!("filter=\"{shadow}\"")), "{neutral}");
     // Set variables are written as they are.
     let set = render_without("redux", &[]);
     assert!(set.contains("flood-color=\"#000000\""), "{set}");

@@ -33,6 +33,19 @@ fn kind(node: &Node) -> &'static str {
     }
 }
 
+/// The `usecase` setting `key` (`actorFontSize`) in pixels: a positive
+/// number, also with `px`; the default for any other size (with a warning).
+pub(crate) fn font_px(conf: &Value, key: &str) -> f64 {
+    let path = format!("usecase.{key}");
+    let value = conf.get(key);
+    let size = crate::diagrams::px_size(value).unwrap_or_else(|| crate::config::number_or_default(value, &path));
+    if size > 0.0 {
+        size
+    } else {
+        crate::config::number_or_default(None, &path)
+    }
+}
+
 /// The CSS font of a node's label (`.usecase-actor .nodeLabel`,
 /// `.usecase-element .nodeLabel`).
 fn label_font(node: &Node, conf: &Value) -> Result<Option<(String, f64, u16)>> {
@@ -52,10 +65,7 @@ fn label_font(node: &Node, conf: &Value) -> Result<Option<(String, f64, u16)>> {
     let family = conf[format!("{prefix}FontFamily")]
         .as_str()
         .with_context(|| format!("usecase.{prefix}FontFamily"))?;
-    let size = conf[format!("{prefix}FontSize")]
-        .as_f64()
-        .filter(|s| s.fract() == 0.0 && *s > 0.0)
-        .with_context(|| format!("whole-pixel usecase.{prefix}FontSize"))?;
+    let size = font_px(conf, &format!("{prefix}FontSize"));
     Ok(Some((family.to_owned(), size, weight)))
 }
 
@@ -191,40 +201,21 @@ fn annotate(dom: &mut Dom, data: &Data, id: &str) -> Result<()> {
     Ok(())
 }
 
-/// `applyUsecaseFonts(svg, data)`: the font custom properties on the root
-/// `style` (after `max-width`, which `setupViewPortForSVG` replaced it
-/// with).
-fn apply_fonts(dom: &mut Dom, conf: &Value) -> Result<()> {
-    let px = |key: &str| -> Result<String> {
-        let v = crate::config::number_or_default(conf.get(key), &format!("usecase.{key}"));
-        Ok(format!("{}px", crate::svg::common::number(v)))
-    };
-    let s = |key: &str| -> Result<String> { Ok(conf[key].as_str().with_context(|| format!("usecase.{key}"))?.to_owned()) };
-    let vars = format!(
-        " --mermaid-usecase-actor-font-size: {}; --mermaid-usecase-actor-font-family: {}; --mermaid-usecase-actor-font-weight: {}; --mermaid-usecase-font-size: {}; --mermaid-usecase-font-family: {}; --mermaid-usecase-font-weight: {};",
-        px("actorFontSize")?,
-        s("actorFontFamily")?,
-        s("actorFontWeight")?,
-        px("usecaseFontSize")?,
-        s("usecaseFontFamily")?,
-        s("usecaseFontWeight")?,
-    );
+/// `applyUsecaseFonts(svg, data)`'s rewrite of the root `style`: the
+/// CSSOM serializes the `max-width` it re-writes with six significant
+/// digits, and another root style is dropped. Its font custom properties
+/// are not written: the painter resolved the rules' `var()`s already
+/// (`style::usecase`).
+fn apply_fonts(dom: &mut Dom) {
     let Some(value) = dom.get_attr(Dom::ROOT, "style") else {
-        // Without `useMaxWidth` the variables are the root's only style,
-        // set before the viewport's attributes but after the others.
-        dom.attr(Dom::ROOT, "style", vars.trim_start());
-        return Ok(());
+        return;
     };
-    // The CSSOM serializes the declarations it re-writes: `max-width` with
-    // six significant digits.
-    // Another root style is dropped.
     let value = value
         .strip_prefix("max-width: ")
         .and_then(|v| v.strip_suffix("px;"))
         .and_then(|v| v.parse::<f64>().ok())
         .map_or_else(String::new, |width| format!("max-width: {}px;", crate::svg::values::css_number(width)));
-    dom.attr(Dom::ROOT, "style", format!("{value}{vars}"));
-    Ok(())
+    dom.attr(Dom::ROOT, "style", value);
 }
 
 /// The SVG for `source` rendered as `id`.
@@ -254,24 +245,8 @@ pub(crate) fn render(
         edges: data.edges.iter().map(layout_edge).collect(),
     };
     crate::diagrams::graph::wrap::grow_node_labels(&mut layout.nodes, config, "usecase.wrappingWidth", GRAPH_NODE_WRAP);
-    // `commit`: commonDb's `setAccTitle` (sanitized, leading white space
-    // dropped) and `setAccDescription` (white space after line breaks
-    // dropped).
-    let sanitize = |t: &str| crate::text::sanitize::sanitize_text(t, cfg).map_err(anyhow::Error::new);
-    let acc_title = sanitize(&model.acc_title)?.trim_start_matches(crate::parse::js_space).to_owned();
-    let mut acc_description = String::new();
-    let mut rest = sanitize(&model.acc_description)?;
-    while let Some(i) = rest.find('\n') {
-        acc_description.push_str(&rest[..=i]);
-        let after = &rest[i + 1..];
-        let trimmed = after.trim_start_matches(crate::parse::js_space);
-        if trimmed.len() == after.len() {
-            rest = after.to_owned();
-        } else {
-            rest = trimmed.to_owned();
-        }
-    }
-    acc_description.push_str(&rest);
+    let acc_title = crate::parse::common::acc_title(&model.acc_title);
+    let acc_description = crate::parse::common::acc_description(&model.acc_description);
     let site = |kind: crate::diagnostics::Element, id: &str| map.site(model.declared_at(kind, id)?);
     let mut dom = render_front_dom(
         Front {
@@ -290,8 +265,8 @@ pub(crate) fn render(
         icons,
     )?;
     annotate(&mut dom, &data, id)?;
-    apply_fonts(&mut dom, conf)?;
+    apply_fonts(&mut dom);
     // Characters XML 1.0 cannot represent become U+FFFD in the common
     // output pass (`output::xml_chars`).
-    Ok(crate::diagrams::graph::paint::document(dom))
+    Ok(general::finish(dom, id))
 }

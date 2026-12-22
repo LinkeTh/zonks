@@ -3,7 +3,7 @@
 
 use super::boundaries::insert;
 use super::{Bounds, Font, Geom, Renderer, Text, TextKey, css_weight, js_string};
-use crate::diagrams::c4::db::{Bag, OBJECT, Val};
+use crate::diagrams::c4::db::{Bag, Direction, OBJECT, Val};
 use crate::diagrams::graph::data::{C4Node, LayoutNode, Preset};
 use crate::diagrams::graph::measure::MeasuredNode;
 use crate::diagrams::graph::placed::PlacedNode;
@@ -205,7 +205,10 @@ impl<'a> Renderer<'a> {
                 label_style: String::new(),
             })),
             c4: Some(Box::new(C4Node {
-                stereotype: stereotype(bag),
+                stereotype: match self.db.beta.as_deref().and_then(|b| b.stereotypes.get(i)) {
+                    Some(line) => line.clone(),
+                    None => stereotype(bag),
+                },
                 description: descr,
                 font_family: family,
                 font_size: size,
@@ -224,7 +227,7 @@ impl<'a> Renderer<'a> {
     }
 
     /// `drawC4ShapeArray(currentBounds, diagram, c4ShapeArray, keys)`.
-    pub(super) fn draw_shapes(&mut self, bounds: &mut Bounds, shapes: &[usize], shape_in_row: i64) -> Result<()> {
+    pub(super) fn draw_shapes(&mut self, bounds: &mut Bounds, shapes: &[usize], shape_in_row: i64, direction: Option<Direction>) -> Result<()> {
         // Pass 1: the shapes' own sizes.
         let mut measured = Vec::with_capacity(shapes.len());
         for &i in shapes {
@@ -237,10 +240,55 @@ impl<'a> Renderer<'a> {
             });
             measured.push((node, m));
         }
-        for &i in shapes {
-            let mut g = self.shape_geom[i].expect("measured");
-            insert(bounds, &mut g, self.conf.shape_margin, self.conf.next_line_padding_x, shape_in_row);
-            self.shape_geom[i] = Some(g);
+        let direction = direction.unwrap_or(Direction::TB);
+        let columns = matches!(direction, Direction::LR | Direction::RL);
+        if columns {
+            // A line of `c4ShapeInRow` members is a column, the lines go
+            // right (Mermaid 13, #730): rows of the transposed grid, each
+            // started on a fresh line.
+            let per = shape_in_row.max(1) as usize;
+            let lines = shapes.len().div_ceil(per);
+            for row in 0..per {
+                for (column, k) in (0..lines).map(|c| (c, c * per + row)).filter(|&(_, k)| k < shapes.len()) {
+                    if row > 0 && column == 0 {
+                        bounds.cnt = lines as i64;
+                    }
+                    let i = shapes[k];
+                    let mut g = self.shape_geom[i].expect("measured");
+                    insert(bounds, &mut g, self.conf.shape_margin, self.conf.next_line_padding_x, lines as i64);
+                    self.shape_geom[i] = Some(g);
+                }
+            }
+        } else {
+            for &i in shapes {
+                let mut g = self.shape_geom[i].expect("measured");
+                insert(bounds, &mut g, self.conf.shape_margin, self.conf.next_line_padding_x, shape_in_row);
+                self.shape_geom[i] = Some(g);
+            }
+        }
+        // BT and RL: the lines in the opposite order, mirrored within the
+        // extent the shapes take.
+        if matches!(direction, Direction::BT | Direction::RL) {
+            let geoms: Vec<Geom> = shapes.iter().map(|&i| self.shape_geom[i].expect("placed")).collect();
+            let (lo, hi) = if columns {
+                (
+                    geoms.iter().map(|g| g.x).fold(f64::INFINITY, f64::min),
+                    geoms.iter().map(|g| g.x + g.width).fold(f64::NEG_INFINITY, f64::max),
+                )
+            } else {
+                (
+                    geoms.iter().map(|g| g.y).fold(f64::INFINITY, f64::min),
+                    geoms.iter().map(|g| g.y + g.height).fold(f64::NEG_INFINITY, f64::max),
+                )
+            };
+            for (&i, mut g) in shapes.iter().zip(geoms) {
+                if columns {
+                    g.x = lo + hi - g.x - g.width;
+                } else {
+                    g.y = lo + hi - g.y - g.height;
+                }
+                self.shape_geom[i] = Some(g);
+            }
         }
         // Pass 2: each shape drawn into a group at its centre.
         // A shape's measure depends on its bag and the configuration only,
@@ -268,6 +316,7 @@ impl<'a> Renderer<'a> {
                 },
                 true,
             )?;
+            self.paints.shape(&mut self.dom, element);
             self.dom.adopt(group, element);
             self.dom.keep_values(element);
             self.shape_outline[i] = Some((m.outline.clone(), m.width, m.height));
@@ -302,6 +351,16 @@ impl<'a> Renderer<'a> {
     }
 
     fn measure_text(&self, text: &str, font: &Font, wrap: bool, limit: f64) -> Result<Text> {
+        // A text laid out with its markup, formulas and icons: their box is
+        // the text's.
+        if let Some(label) = self.inline_text(text, font, wrap.then_some(limit), false)? {
+            return Ok(Text {
+                text: text.to_owned(),
+                width: if wrap { limit.max(label.width) } else { label.width },
+                height: label.height,
+                y: 0.0,
+            });
+        }
         if wrap {
             let weight = font.weight_number();
             let measure =
@@ -324,8 +383,29 @@ impl<'a> Renderer<'a> {
         })
     }
 
+    /// `text` in `font` (italic: `italic`) laid out with its markup,
+    /// formulas and icons, wrapped at `wrap`; `None` when it has none.
+    fn inline_text(&self, text: &str, font: &Font, wrap: Option<f64>, italic: bool) -> Result<Option<crate::output::svg_text::TextLabel>> {
+        use crate::text::inline::{LabelFont, Lines};
+        let font = LabelFont {
+            family: &font.family,
+            size: font.size,
+            weight: font.weight_number(),
+            italic,
+        };
+        let how = Lines {
+            height: Some(font.size),
+            wrap: wrap.unwrap_or(f64::INFINITY),
+        };
+        let labels = crate::diagrams::label::Reader::new(self.db.config(), "c4");
+        labels.quoted_lines(self.book, self.icons, font, text, how)
+    }
+
     /// `calculateTextWidth(text, font)`.
     pub(super) fn text_width(&self, text: &str, font: &Font) -> Result<f64> {
+        if let Some(label) = self.inline_text(text, font, None, false)? {
+            return Ok(label.width);
+        }
         Ok(crate::text::measure::calculate_text_dimensions(self.book, text, &font.family, font.size, font.weight_number())?.0)
     }
 
@@ -341,6 +421,46 @@ impl<'a> Renderer<'a> {
         attrs: &[(&str, &str)],
         font: &Font,
     ) -> Result<()> {
+        let italic = attrs.iter().any(|&(k, v)| k == "font-style" && v == "italic");
+        // Italic text is a technology in brackets, whose box was measured
+        // upright and without them: it breaks where it was measured to.
+        let mut wrap = width.max(1.0);
+        if italic
+            && let Some(slanted) = self.inline_text(content, font, None, true)?
+            && let Some(upright) = self.inline_text(content, font, None, false)?
+            && upright.width > 0.0
+        {
+            wrap = wrap * (slanted.width / upright.width).max(1.0) + self.text_width("[]", font)?;
+        }
+        if let Some(label) = self.inline_text(content, font, Some(wrap), italic)? {
+            use crate::text::inline::{Anchor, Baseline, Placed, append};
+            let color = attrs.iter().find(|(k, _)| *k == "fill").map(|(_, v)| *v);
+            let at = if self.conf.text_by_text {
+                Placed {
+                    x: x + width / 2.0,
+                    y: y + height / 2.0 + 5.0,
+                    anchor: Anchor::Middle,
+                    color,
+                    ..Default::default()
+                }
+            } else {
+                Placed {
+                    x: x + width / 2.0,
+                    y,
+                    anchor: Anchor::Middle,
+                    baseline: Baseline::Middle,
+                    color,
+                    ..Default::default()
+                }
+            };
+            let before = self.dom.children(g).len();
+            append(&mut self.dom, g, &label, &at)?;
+            for at in before..self.dom.children(g).len() {
+                let node = self.dom.children(g)[at];
+                self.paints.drawn(&mut self.dom, node);
+            }
+            return Ok(());
+        }
         if !self.conf.text_by_text {
             return self.by_tspan(g, content, x, y, width, attrs, font);
         }
@@ -353,6 +473,7 @@ impl<'a> Renderer<'a> {
         for (k, v) in attrs {
             self.dom.attr(text, k, *v);
         }
+        self.paints.drawn(&mut self.dom, text);
         Ok(())
     }
 
@@ -380,6 +501,7 @@ impl<'a> Renderer<'a> {
             self.dom.attr_num(tspan, "dy", dy);
             self.dom.text(tspan, &crate::text::sanitize::text_value(line));
             self.dom.attr(tspan, "alignment-baseline", "mathematical");
+            self.paints.drawn(&mut self.dom, text);
         }
         Ok(())
     }

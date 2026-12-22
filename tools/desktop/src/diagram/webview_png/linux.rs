@@ -249,8 +249,8 @@ async fn render_view(
     let data = surface.data().map_err(|error| error.to_string())?;
     let mut rgba = Vec::with_capacity(width as usize * height as usize * 4);
     for row in data.chunks_exact(stride).take(height as usize) {
-        for pixel in row[..width as usize * 4].chunks_exact(4) {
-            let argb = u32::from_ne_bytes(pixel.try_into().unwrap());
+        for pixel in row[..width as usize * 4].as_chunks::<4>().0 {
+            let argb = u32::from_ne_bytes(*pixel);
             rgba.extend_from_slice(&[
                 (argb >> 16) as u8,
                 (argb >> 8) as u8,
@@ -281,7 +281,7 @@ mod tests {
             let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 80"><foreignObject width="120" height="80"><div xmlns="http://www.w3.org/1999/xhtml" style="width:120px;height:80px;background:#ff0000;color:#ffffff;font:16px sans-serif">HTML <b>bold</b><br/>Second line</div></foreignObject></svg>"#;
             let raster = capture(svg, "white", &cancel, deadline()).await.unwrap();
             assert_eq!((raster.width, raster.height), (240, 160));
-            let pixels: Vec<_> = raster.rgba.chunks_exact(4).collect();
+            let pixels: Vec<_> = raster.rgba.as_chunks::<4>().0.iter().collect();
             assert!(pixels.iter().all(|p| p[3] == 255));
             assert!(pixels.iter().filter(|p| p[0] > 240 && p[1] < 20 && p[2] < 20).count() > 30_000);
             assert!(pixels.iter().filter(|p| p[0] > 240 && p[1] > 240 && p[2] > 240).count() > 100);

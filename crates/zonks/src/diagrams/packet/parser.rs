@@ -5,6 +5,7 @@
 //! PacketBlock: ((start=INT ("-" end=INT)?) | ("+" bits=INT)) ":" label=STRING EOL
 //! ```
 use crate::diagnostics::ParseFailure;
+use crate::diagrams::label::{LabelText, Reader};
 use crate::parse::common::{self, CommonDb, Statements};
 use crate::parse::{Scanner, convert_string, string_len};
 use anyhow::{Context, Result, bail, ensure};
@@ -37,7 +38,7 @@ pub(crate) struct Field {
     pub(crate) start: u64,
     pub(crate) end: u64,
     pub(crate) bits: u64,
-    pub(crate) label: String,
+    pub(crate) label: LabelText,
 }
 
 /// `PacketDB` after the parse.
@@ -141,17 +142,14 @@ pub(crate) fn parse(input: &str) -> Result<Ast, ParseFailure> {
 /// `populate`: the blocks made contiguous and split into rows of
 /// `bits_per_row` bits.
 pub(crate) fn db(ast: Ast, frontmatter_title: Option<&str>, config: &Value, bits_per_row: u64) -> Result<Db> {
-    // The title as written (entities still encoded) is plain text.
-    for title in [frontmatter_title, ast.common.title.as_deref()].into_iter().flatten() {
-        super::plain(title)?;
-    }
-    let common = common::populate(&ast.common, frontmatter_title, config)?;
+    let common = common::populate(&ast.common, frontmatter_title, Some(Reader::new(config, "packet")))?;
     ensure!(bits_per_row > 0, "packet.bitsPerRow must be positive");
+    let labels = Reader::new(config, "packet");
     let mut words: Vec<Vec<Field>> = vec![];
     let mut last_bit: i128 = -1;
     let mut word: Vec<Field> = vec![];
     let mut row: u64 = 1;
-    for Block { start, end, bits, label } in ast.blocks {
+    'blocks: for Block { start, end, bits, label } in ast.blocks {
         if let (Some(start), Some(end)) = (start, end)
             && end < start
         {
@@ -180,12 +178,20 @@ pub(crate) fn db(ast: Ast, frontmatter_title: Option<&str>, config: &Value, bits
                 .context("packet block size out of range")?,
         };
         last_bit = i128::from(end);
+        let label = labels.quoted(&label)?;
         let mut block = Field { start, end, bits, label };
         loop {
-            ensure!(
-                words.len() < MAX_PACKET_SIZE,
-                "packets of more than {MAX_PACKET_SIZE} rows are not implemented"
-            );
+            // Mermaid 13 (D342): the rows past the cap are not drawn.
+            if words.len() >= MAX_PACKET_SIZE {
+                crate::engine::warn(
+                    crate::engine::WarningKind::InvalidValue,
+                    format!(
+                        "The packet has more than {MAX_PACKET_SIZE} rows: bit {} and the bits after it are not drawn.",
+                        block.start
+                    ),
+                );
+                break 'blocks;
+            }
             // `getNextFittingBlock`.
             let row_end = row * bits_per_row - 1;
             let rest = (block.end > row_end).then(|| Field {

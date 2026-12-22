@@ -193,7 +193,7 @@ fn a_wide_title_widens_the_view_box() {
     let b = title_box(title, "4ex", "\"trebuchet ms\", verdana, arial, sans-serif", 150.0);
     assert!(b[2] > 400.0, "{b:?}");
     assert!(inside(view, b), "{view:?} {b:?}");
-    assert!(svg.contains(&format!("max-width: {}px;", view[2])), "{svg}");
+    assert!(svg.contains(&format!("max-width: {}px;\"", view[2])), "{svg}");
 }
 
 #[test]
@@ -206,6 +206,27 @@ fn a_title_that_fits_keeps_mermaids_view_box() {
         svg.contains(r#"style="max-width: 1300px;" viewBox="0 -25 1300 540" preserveAspectRatio="xMinYMin meet" height="565""#),
         "{svg}"
     );
+}
+
+#[test]
+fn the_axis_arrow_is_inside_the_view_box() {
+    let mut s = crate::engine::EngineSession::new(crate::fonts::default());
+    // Without tasks the arrow is the lowest part, and below tall boxes; the
+    // title's room (the last source) held it before.
+    for (source, axis, bottom) in [
+        ("journey\n  section A\n  section B\n", 200.0, 208.0),
+        (
+            "---\nconfig:\n  journey:\n    height: 120\n---\njourney\n  section S\n    T: 5: Me\n",
+            480.0,
+            488.0,
+        ),
+        ("journey\n  title T\n", 200.0, 267.0),
+    ] {
+        let svg = s.render_svg(source, "m").unwrap();
+        assert!(svg.contains(&format!(r#" y2="{axis}" stroke-width="4""#)), "{svg}");
+        let view = view_box(&svg);
+        assert_eq!(view[1] + view[3], bottom, "{source}");
+    }
 }
 
 #[test]
@@ -240,4 +261,47 @@ fn title_attributes_a_browser_ignores_keep_the_render() {
         let svg = s.render_svg(&source, "m").unwrap_or_else(|e| panic!("{key}: {e:#}"));
         assert!(svg.contains("viewBox=\"0 -25 500 540\""), "{key} {value}: {svg}");
     }
+}
+
+/// Mermaid 13: an `actorColours` list replaces the defaults, cycling from
+/// the first actor (Mermaid 12.4.1 appended it to the six defaults).
+#[test]
+fn actor_colours_replace_the_defaults() {
+    let fills = |source: &str| -> Vec<String> {
+        let mut s = crate::engine::EngineSession::new(crate::fonts::default());
+        let svg = s.render_svg(source, "m").unwrap();
+        // The legend's circles come first, one per actor.
+        svg.split("<circle ")
+            .skip(1)
+            .take(3)
+            .map(|c| {
+                let at = c.find(" fill=\"").unwrap() + 7;
+                c[at..at + c[at..].find('"').unwrap()].to_owned()
+            })
+            .collect()
+    };
+    let body = "journey\nsection S\n  T: 3: A, B, C\n";
+    assert_eq!(fills(body), ["#8FBC8F", "#7CFC00", "#00FFFF"]);
+    let set = format!("---\nconfig:\n  journey:\n    actorColours: ['#ff0000', '#00ff00']\n---\n{body}");
+    assert_eq!(fills(&set), ["#ff0000", "#00ff00", "#ff0000"]);
+}
+
+#[test]
+fn the_painter_writes_mermaid_13s_structure() {
+    let mut s = crate::engine::EngineSession::new(crate::fonts::default());
+    s.set_embed_fonts(false);
+    let svg = s.render_svg("journey\n  section S\n    Tea: 5: Me\n", "m").unwrap();
+    assert!(!svg.contains("<style") && !svg.contains("<marker") && !svg.contains("<defs"), "{svg}");
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    assert_eq!(doc.root_element().attribute("class"), Some("mermaid mermaid-journey"));
+    let class = |c: &str| doc.descendants().find(|n| n.attribute("class") == Some(c)).unwrap();
+    // `line{stroke:${textColor}}` over the line's own stroke; the id as `data-id`.
+    let line = class("task-line");
+    assert_eq!((line.attribute("data-id"), line.attribute("stroke")), (Some("task0"), Some("#333")));
+    assert_eq!(class("face").attribute("fill"), Some("#FFF8DC"));
+    assert_eq!(class("task task-type-0").attribute("fill"), Some("#ECECFF"));
+    // The axis arrowhead in place: a stroke-width-4 copy at the line's end.
+    let marker = class("marker");
+    assert!(marker.attribute("transform").unwrap().starts_with("matrix(4,0,0,4,"), "{svg}");
+    assert_eq!(marker.prev_sibling_element().unwrap().tag_name().name(), "line");
 }

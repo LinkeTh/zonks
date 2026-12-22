@@ -255,6 +255,7 @@ pub(super) fn route(cx: &Component<'_>, repairs: &Repairs, placed: &Placed, rout
     keep_partial(router, &record);
     let inputs = crate::routing::Inputs {
         protect_stubs: repairs.protect_stubs,
+        check_stubs: request.options.placement.is_grid() && !repairs.loose_stubs,
         request,
         h,
         regions: &placement.regions,

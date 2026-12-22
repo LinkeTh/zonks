@@ -1,5 +1,5 @@
 //! Mermaid's `timelineDb.js` and the common db fields it uses.
-use crate::text::sanitize::sanitize_text;
+use crate::diagrams::label::{LabelText, Reader};
 #[cfg(test)]
 use serde::Serialize;
 use serde_json::Value;
@@ -26,7 +26,7 @@ pub(crate) struct Db<'c> {
     pub(crate) tasks: Vec<Task>,
     #[cfg_attr(test, serde(skip))]
     current_section: String,
-    pub(crate) title: String,
+    pub(crate) title: LabelText,
     pub(crate) acc_title: String,
     pub(crate) acc_description: String,
 }
@@ -39,43 +39,26 @@ impl<'c> Db<'c> {
             sections: vec![],
             tasks: vec![],
             current_section: String::new(),
-            title: String::new(),
+            title: LabelText::default(),
             acc_title: String::new(),
             acc_description: String::new(),
         }
     }
 
-    fn sanitize(&self, t: &str) -> Res<String> {
-        sanitize_text(t, self.config)
-            .map(|t| crate::text::sanitize::text_value(&t))
-            .map_err(String::from)
-    }
-
     /// `commonDb.setDiagramTitle`.
     pub(crate) fn set_title(&mut self, t: &str) -> Res<()> {
-        self.title = self.sanitize(t)?;
+        self.title = Reader::new(self.config, "timeline").label(t).map_err(|e| format!("{e:#}"))?;
         Ok(())
     }
 
     pub(super) fn set_acc_title(&mut self, t: &str) -> Res<()> {
-        self.acc_title = self.sanitize(t)?.trim_start_matches(crate::parse::js_space).to_owned();
+        self.acc_title = crate::parse::common::acc_title(t);
         Ok(())
     }
 
     /// `sanitizeText(txt).replace(/\n\s+/g, '\n')`.
     pub(super) fn set_acc_description(&mut self, t: &str) -> Res<()> {
-        let t = self.sanitize(t)?;
-        let mut out = String::new();
-        let mut chars = t.chars().peekable();
-        while let Some(c) = chars.next() {
-            out.push(c);
-            if c == '\n' {
-                while chars.peek().is_some_and(|c| crate::parse::js_space(*c)) {
-                    chars.next();
-                }
-            }
-        }
-        self.acc_description = out;
+        self.acc_description = crate::parse::common::acc_description(t);
         Ok(())
     }
 

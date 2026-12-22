@@ -28,9 +28,13 @@ fn paragraphs_keep_their_source_text() {
             text(" "),
             Inline::Other("~~d~~".into()),
             text(" "),
-            Inline::Other("`c`".into()),
+            Inline::Code("c".into()),
             text(" "),
-            Inline::Other("[l](u)".into()),
+            Inline::Link {
+                dest: "u".into(),
+                title: String::new(),
+                children: vec![text("l")],
+            },
             Inline::Other("  \n".into()),
             text("x\ny"),
         ])]
@@ -41,7 +45,7 @@ fn paragraphs_keep_their_source_text() {
         [Block::Paragraph(vec![
             Inline::Em(vec![Inline::Escape("*".into()), text("a")]),
             text(" "),
-            Inline::Other("`x\\`".into()),
+            Inline::Code("x\\".into()),
             text("b"),
         ])]
     );
@@ -55,7 +59,10 @@ fn other_blocks_keep_their_source() {
             Block::Other("# h\n".into()),
             Block::Html("<div>x</div>\n".into()),
             Block::Other("[r]: /u\n\n".into()),
-            Block::Other("- a\n\n".into()),
+            Block::List(vec![ListItem {
+                nested: false,
+                inlines: vec![text("a")],
+            }]),
             Block::Paragraph(vec![text("para")]),
         ]
     );
@@ -87,4 +94,29 @@ fn bare_urls_and_emails_are_links() {
     assert_eq!(para("a@b.cd- x@y z@w.v"), [other("a@b.c"), text("d- x@y "), other("z@w.v")]);
     assert_eq!(para("no www. or http:// here"), [text("no www. or http:// here")]);
     assert_eq!(para("http://a.b... x.y@z.com"), [other("http://a.b"), text("... "), other("x.y@z.com")]);
+}
+
+/// A code span ends in its line (Mermaid 13 reads Markdown line by line): a
+/// backtick without another in its line is text.
+#[test]
+fn code_spans_end_in_their_line() {
+    assert_eq!(
+        parse("`**Start** with\na second line`"),
+        [Block::Paragraph(vec![
+            text("&#96;"),
+            Inline::Strong(vec![text("Start")]),
+            text(" with\na second line&#96;"),
+        ])]
+    );
+    assert_eq!(
+        parse("`a` b `c\n``d` e`` f"),
+        [Block::Paragraph(vec![
+            Inline::Code("a".into()),
+            text(" b &#96;c\n"),
+            Inline::Code("d` e".into()),
+            text(" f"),
+        ])]
+    );
+    // An escaped backtick opens no span.
+    assert_eq!(parse("\\`a\n`b"), [Block::Paragraph(vec![Inline::Escape("`".into()), text("a\n&#96;b")])]);
 }

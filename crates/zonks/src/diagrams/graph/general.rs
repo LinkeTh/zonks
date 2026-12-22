@@ -8,6 +8,7 @@ use super::placed::{NodeInput, PlacedEdge, PlacedNode};
 use crate::config::RenderConfig;
 use crate::config::zonks_defaults::GRAPH_NODE_WRAP;
 use crate::diagnostics::{At, Site};
+use crate::theme::stylesheet::Mentions;
 use anyhow::{Context, Result, ensure};
 
 /// What a diagram's front end (parser and database) hands the shared
@@ -68,7 +69,7 @@ pub(crate) fn source<'c>(config: &'c RenderConfig, source: &str, id: &str, types
     Ok((Source { code, exceeded }, settings))
 }
 
-/// [`render_front_dom`] serialized ([`super::paint::document`]).
+/// [`render_front_dom`] serialized ([`finish`]).
 pub(crate) fn render_front(
     front: Front,
     id: &str,
@@ -76,7 +77,17 @@ pub(crate) fn render_front(
     fonts: &crate::fonts::RenderFonts,
     icons: &crate::engine::IconPacks,
 ) -> Result<crate::output::Rendered> {
-    render_front_dom(front, id, config, fonts, icons).map(super::paint::document)
+    let dom = render_front_dom(front, id, config, fonts, icons)?;
+    Ok(finish(dom, id))
+}
+
+/// A graph family's finished tree as its document (the family's own
+/// annotations made): the ids nothing refers to become `data-id`s, as
+/// Mermaid 13 writes them.
+pub(crate) fn finish(mut dom: crate::output::dom::Dom, id: &str) -> crate::output::Rendered {
+    let root = crate::output::dom::Dom::ROOT;
+    crate::output::paint::unreferenced_ids(&mut dom, id);
+    dom.document(root, false)
 }
 
 /// Mermaid's `render(data4Layout, svg)` (measurement, the layout, painting)
@@ -102,35 +113,38 @@ pub(crate) fn render_front_dom(
     crate::inspect::record_data(&settings.diagram_type, &settings.layout_algorithm, data);
     let diagram_type = settings.diagram_type.as_str();
     let book = fonts.book()?;
-    let stylesheet = match &front.class_defs {
-        Some(defs) => config.resolved.stylesheet_with(id, defs),
-        None => config.stylesheet(id),
-    }?;
+    let class_defs = front.class_defs.as_deref().unwrap_or_default();
+    crate::theme::classes::warn_split_values(class_defs);
+    crate::theme::classes::warn_unsupported_declarations(class_defs);
+    let mentions = Mentions::new(cfg, diagram_type, class_defs, id).map_err(anyhow::Error::msg)?;
     let measure = Measure {
         config: cfg,
         fonts: book,
         icons,
         merged_svg: false,
-        stylesheet: Some(&stylesheet),
+        mentions: Some(&mentions),
         overrides: super::measure::Overrides {
             wrapping_width: super::wrap::node_wrapping(config, "flowchart.wrappingWidth", GRAPH_NODE_WRAP),
             edge_wrapping_width: Some(super::wrap::edge_wrapping(config)),
             ..Default::default()
         },
     };
-    // The title's box, at the baseline `insertTitle` puts it on.
-    let title_box = if front.title.is_empty() {
+    // The title, at the baseline `insertTitle` puts it on.
+    let title = if front.title.is_empty() {
         None
     } else {
         let margin = super::paint::title_top_margin(diagram_type, cfg)?;
         let size = super::paint::chrome(diagram_type)?.title_font_size;
-        Some(measure.title_box(&front.title, -margin, size)?)
+        let labels = crate::diagrams::label::Reader::new(cfg, crate::config::config_key(diagram_type));
+        let title = labels.label(&front.title)?;
+        Some(measure.title(title, -margin, size)?)
     };
     if settings.layout_algorithm == "tidy-tree" {
         // It needs the `rootNode` only MindmapDB's data carries ("Root node
         // is required").
         anyhow::ensure!(diagram_type == "mindmap", "the tidy-tree layout for {diagram_type} is not implemented");
-        return render_tidy_tree(&front, data, id, cfg, &stylesheet, &measure, title_box);
+        let style = super::paint::style::Style::in_render(config, diagram_type, id, class_defs)?;
+        return render_tidy_tree(&front, data, id, cfg, &style, &measure, title.as_ref());
     }
     // Swimlanes on zonks-flow: lanes and the default lane in the data.
     let lanes = diagram_type == "swimlane";
@@ -217,7 +231,7 @@ pub(crate) fn render_front_dom(
     let painted = super::paint::paint(&super::paint::Painting {
         id,
         config: cfg,
-        stylesheet: &stylesheet,
+        style: &super::paint::style::Style::in_render(config, diagram_type, id, class_defs)?,
         data,
         settings,
         measured: &measured,
@@ -228,9 +242,8 @@ pub(crate) fn render_front_dom(
         order: &order,
         edges: &edges,
         measure: &measure,
-        title: &front.title,
+        title: title.as_ref(),
         acc_title: &front.acc_title,
-        title_box,
         acc_description: &front.acc_description,
         swimlane: extras.as_ref(),
     });
@@ -307,9 +320,9 @@ fn render_tidy_tree(
     data: &super::data::LayoutData,
     id: &str,
     cfg: &serde_json::Value,
-    stylesheet: &str,
+    style: &super::paint::style::Style,
     measure: &Measure,
-    title_box: Option<crate::svg::Bounds>,
+    title: Option<&super::measure::Title>,
 ) -> Result<crate::output::dom::Dom> {
     use crate::diagnostics::Element;
     let site = front.site;
@@ -363,18 +376,7 @@ fn render_tidy_tree(
             terminal_centers: vec![],
         })
         .collect();
-    paint_tree_layout(
-        front,
-        data,
-        id,
-        cfg,
-        stylesheet,
-        measure,
-        title_box,
-        &measured,
-        &placed_nodes,
-        placed_edges,
-    )
+    paint_tree_layout(front, data, id, cfg, style, measure, title, &measured, &placed_nodes, placed_edges)
 }
 
 /// The tree layout's painting: every edge with its (empty) label.
@@ -384,9 +386,9 @@ fn paint_tree_layout(
     data: &super::data::LayoutData,
     id: &str,
     cfg: &serde_json::Value,
-    stylesheet: &str,
+    style: &super::paint::style::Style,
     measure: &Measure,
-    title_box: Option<crate::svg::Bounds>,
+    title: Option<&super::measure::Title>,
     measured: &[Option<super::measure::MeasuredNode>],
     placed_nodes: &[PlacedNode],
     placed_edges: Vec<PlacedEdge>,
@@ -413,7 +415,7 @@ fn paint_tree_layout(
     let painted = super::paint::paint(&super::paint::Painting {
         id,
         config: cfg,
-        stylesheet,
+        style,
         data,
         settings: &front.settings,
         measured,
@@ -424,9 +426,8 @@ fn paint_tree_layout(
         order: &order,
         edges: &placed_edges,
         measure,
-        title: &front.title,
+        title,
         acc_title: &front.acc_title,
-        title_box,
         acc_description: &front.acc_description,
         swimlane: None,
     });

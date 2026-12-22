@@ -342,6 +342,117 @@ impl Measure<'_> {
     }
 }
 
+impl Measure<'_> {
+    /// `imageSquare` (`@{ img: … }`): the image above or below its label,
+    /// Mermaid 12's geometry at Mermaid 13's image size
+    /// ([`super::super::image_size`]: zonks never fetches the image). The
+    /// source passes Mermaid 13's `checkImageUrl` rules
+    /// ([`crate::text::sanitize::checked_image_source`]); a refused one
+    /// keeps its box, empty. `constraint: on` keeps the image's aspect
+    /// inside the box (Mermaid 13's `xMidYMid meet`).
+    pub(super) fn image_square(&self, input: &ShapeInput<'_>, state: &mut ShapeState) -> Result<(Outline, Painted)> {
+        let ShapeInput { node, label, bw, bh, .. } = *input;
+        let ShapeState {
+            bounds,
+            label_translate,
+            label_tight,
+            group_class,
+            rough_size,
+            ..
+        } = state;
+        let (iw, ih) = super::super::image_size(node);
+        *group_class = Some("image-shape default".to_owned());
+        let top = node.pos.as_deref() == Some("t");
+        let label_padding = if node.label.is_empty() { 0.0 } else { 8.0 };
+        let outer_w = iw.max(bw);
+        let outer_h = ih + bh + label_padding;
+        let mut after = Fragment::new();
+        let g = after.append(Fragment::ROOT, "g");
+        after.append_with(
+            g,
+            "path",
+            &[
+                (
+                    "d",
+                    &format!(
+                        "M{x0} {y0} L{x1} {y0} L{x1} {y1} L{x0} {y1}",
+                        x0 = n(-outer_w / 2.0),
+                        y0 = n(-outer_h / 2.0),
+                        x1 = n(outer_w / 2.0),
+                        y1 = n(outer_h / 2.0)
+                    ),
+                ),
+                ("stroke", "none"),
+                ("stroke-width", "0"),
+                ("fill", "transparent"),
+            ],
+        );
+        let image_top = if top { outer_h / 2.0 - ih } else { -outer_h / 2.0 };
+        if let Some(href) = node.img.as_deref().and_then(crate::text::sanitize::checked_image_source) {
+            let aspect = if node.constraint.as_deref() == Some("on") {
+                "xMidYMid meet"
+            } else {
+                "none"
+            };
+            after.append_with(
+                Fragment::ROOT,
+                "image",
+                &[
+                    ("href", &href),
+                    ("width", &n(iw)),
+                    ("height", &n(ih)),
+                    ("preserveAspectRatio", aspect),
+                    ("transform", &format!("translate({},{})", n(-iw / 2.0), n(image_top))),
+                ],
+            );
+        }
+        let (lx, _) = label_origin(label);
+        let t = (-bw / 2.0 - lx, if top { -outer_h / 2.0 } else { outer_h / 2.0 - bh });
+        *label_tight = true;
+        *label_translate = Some(t);
+        bounds.label_at(label, t.0, t.1);
+        bounds.rect(-iw / 2.0, image_top, iw, ih);
+        bounds.rect(-outer_w / 2.0, -outer_h / 2.0, outer_w, outer_h);
+        let painted = Painted::Split {
+            before: Fragment::new(),
+            after,
+        };
+        let outline = if node.label.is_empty() {
+            Outline::Rect
+        } else {
+            // `node.intersect`: the image and the label's band.
+            let nh = rough_size.map_or(outer_h, |(_, h)| h);
+            let half = bw / 2.0;
+            let band = -nh / 2.0 + if top { bh + label_padding } else { ih };
+            let points = if top {
+                vec![
+                    (-half, -nh / 2.0),
+                    (half, -nh / 2.0),
+                    (half, band),
+                    (iw / 2.0, band),
+                    (iw / 2.0, nh / 2.0),
+                    (-iw / 2.0, nh / 2.0),
+                    (-iw / 2.0, band),
+                    (-half, band),
+                ]
+            } else {
+                vec![
+                    (-iw / 2.0, -nh / 2.0),
+                    (iw / 2.0, -nh / 2.0),
+                    (iw / 2.0, band),
+                    (half, band),
+                    (half, nh / 2.0),
+                    (-half, nh / 2.0),
+                    (-half, band),
+                    (-iw / 2.0, band),
+                ]
+            };
+            Outline::Polygon(points)
+        };
+        Ok((outline, painted))
+    }
+}
+
 /// `getIconSVG`'s `<svg>` (Iconify's `iconToHTML`) `size` pixels square,
 /// appended to `parent`: a registered icon's body (its `viewBox`, the
 /// pack's markup, inserted as written), else the built-in unknown icon.

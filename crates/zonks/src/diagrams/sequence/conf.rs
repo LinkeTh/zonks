@@ -119,6 +119,9 @@ pub(crate) struct Conf<'c> {
     pub(crate) actor_font: FontConf,
     pub(crate) note_font: FontConf,
     pub(crate) message_font: FontConf,
+    /// The diagram title's font: the root's (`themeVariables.fontFamily` up
+    /// to its `;`, `themeVariables.fontSize`), read by the label path.
+    pub(crate) title_font: FontConf,
     pub(crate) message_align: String,
     pub(crate) note_align: String,
     /// `conf.sequence.labelBoxHeight` (the nested section `setConf` copied).
@@ -153,10 +156,16 @@ impl<'c> Conf<'c> {
         let truthy = |v: &Value| crate::config::js::truthy(v);
         // An unreadable font size or weight falls back to the section's default.
         let default = |key: &str| crate::config::default_value(&format!("sequence.{key}")).unwrap_or(&NULL);
-        // A font from its family, size and weight settings.
+        // A font from its family, size and weight settings: a per-key value
+        // the user set wins (Mermaid 13, D132/D620), then the top-level
+        // setting, then the section's. 12.4.1 let the top-level `fontSize`
+        // and `fontFamily`, set by default, overwrite the per-key ones.
+        // (Mermaid 13 falls back to the theme's size, 14 px under the
+        // redux themes; zonks keeps the top-level default.)
         let font = |[family, size, weight]: [&str; 3]| -> FontConf {
-            let pick = |own: &str, top: &str| match config.get(top) {
-                Some(top) if truthy(top) => top,
+            let pick = |own: &str, top: &str| match (explicit.get(&format!("sequence.{own}")), config.get(top)) {
+                (Some(own), _) => own,
+                (None, Some(top)) if truthy(top) => top,
                 _ => seq.get(own).unwrap_or(&NULL),
             };
             let family = match pick(family, "fontFamily") {
@@ -202,6 +211,12 @@ impl<'c> Conf<'c> {
             actor_font: font(["actorFontFamily", "actorFontSize", "actorFontWeight"]),
             note_font: font(["noteFontFamily", "noteFontSize", "noteFontWeight"]),
             message_font: font(["messageFontFamily", "messageFontSize", "messageFontWeight"]),
+            title_font: {
+                let tv = config.get("themeVariables").unwrap_or(&NULL);
+                let family = tv.get("fontFamily").and_then(Value::as_str).unwrap_or_default();
+                let family = family.split(';').next().unwrap_or(family).to_owned();
+                FontConf::new(family, tv.get("fontSize").unwrap_or(&NULL), &NULL)
+            },
             message_align: text("messageAlign"),
             note_align: text("noteAlign"),
             sequence_label_box_height: label_box_height,

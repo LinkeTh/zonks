@@ -220,7 +220,16 @@ fn values_dompurify_removes_drop_the_attribute_only() {
     session.initialize(None);
     let svg = session.render_svg("flowchart LR\n a-->b\n linkStyle 0 stroke:foo:bar\n", "p").unwrap();
     assert!(!svg.contains("=\"foo:bar\""), "{svg}");
-    assert!(svg.contains("stroke:foo:bar"), "{svg}");
+    // An unparsable colour is dropped, as CSS drops it: the edge keeps the
+    // theme's stroke.
+    assert!(!svg.contains("foo:bar"), "{svg}");
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let edge = doc.descendants().find(|n| n.attribute("data-edge").is_some()).unwrap();
+    assert_eq!(
+        ["fill", "stroke", "stroke-width"].map(|name| crate::tests::effective(edge, name)),
+        [Some("none"), Some("#000000"), Some("2px")],
+        "{svg}"
+    );
 }
 
 #[test]
@@ -250,6 +259,32 @@ fn word_scans_find_what_byte_scans_find() {
                 let expected = (b < 0x20 || b == 0xEF).then_some(at);
                 assert_eq!(found(0), expected, "{len} {at} {b}");
                 assert_eq!(found(at + 1), None);
+            }
+        }
+    }
+}
+
+/// Values escape as [`crate::svg::escape`] does, wherever the character
+/// stands, in an attribute also the white space it would lose.
+#[test]
+fn written_values_escape_every_character_anywhere() {
+    for len in [1, 7, 8, 9, 17] {
+        for at in 0..len {
+            for b in 0..128u8 {
+                let mut text = vec![b'a'; len];
+                text[at] = b;
+                let text = String::from_utf8(text).unwrap();
+                let mut dom = super::dom::Dom::new("g");
+                dom.attr(super::dom::Dom::ROOT, "class", &text);
+                let escaped = crate::svg::escape(&text)
+                    .replace('\t', "&#9;")
+                    .replace('\n', "&#10;")
+                    .replace('\r', "&#13;");
+                assert_eq!(
+                    dom.markup(super::dom::Dom::ROOT),
+                    format!("<g class=\"{escaped}\"></g>"),
+                    "{len} {at} {b}"
+                );
             }
         }
     }

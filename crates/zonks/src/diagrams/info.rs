@@ -63,7 +63,6 @@ pub(crate) fn parse_db_with(code: &crate::config::Preprocessed, config: &Value) 
 pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfig) -> Result<Rendered> {
     parse_db_with(&*config.code_for(source)?, &config.resolved.config)?;
     let mut dom = crate::diagrams::document::svg_root_without_default_id(id)?;
-    let css = config.stylesheet(id)?;
     let root = Dom::ROOT;
     dom.attrs(
         root,
@@ -72,14 +71,20 @@ pub(crate) fn render(source: &str, id: &str, config: &crate::config::RenderConfi
             ("xmlns", "http://www.w3.org/2000/svg"),
             ("style", "max-width: 540px;"),
             ("viewBox", "0 0 540 200"),
-            ("role", "graphics-document document"),
-            ("aria-roledescription", "info"),
         ],
     );
-    let style = dom.append(root, "style");
-    dom.text(style, &css);
+    crate::diagrams::document::mermaid13_root(
+        &mut dom,
+        root,
+        &config.resolved.config,
+        (id, "mermaid mermaid-info", "info"),
+        "",
+        "",
+        crate::diagrams::document::scoped_without_default_id(id, &config.resolved.config).then_some(&crate::output::paint::Paint::default()),
+    )?;
     // zonks's own drawing (no Mermaid parity): the dragon, the zonks
-    // version and the pinned Mermaid syntax version.
+    // version and the pinned Mermaid syntax version. No rule of the
+    // stylesheet reached it: it takes the root's paint.
     let g = dom.append(root, "g");
     append_dragon(&mut dom, g);
     let version = dom.append_with(

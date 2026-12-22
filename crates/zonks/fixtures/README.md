@@ -14,3 +14,6 @@ Sans Math (`fonts-noto-core`, SIL OFL 1.1) from Debian bookworm, after the bundl
 family list (`math::fixture_fonts`). The `.copyright` files are the packages' license notices. The fixtures are not
 part of the published crate. The native measurement is compared with the MathML captures only horizontally (advances),
 within a pixel.
+
+`embedded/` holds Mermaid 13.0.0's end-to-end cases of embedded diagram blocks (`e2e/diagrams/flowchart/*/embedded`,
+`e2e/diagrams/state-diagram-v2/baseline/embedded`, MIT), unmodified: every one renders.

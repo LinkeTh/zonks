@@ -63,6 +63,12 @@ fn forbidden_key(key: &str) -> bool {
     key.starts_with("__") || key.contains("proto") || key.contains("constr")
 }
 
+/// Whether diagram text may hold `c` in a theme variable
+/// (`/^[\d "#%(),.;A-Za-z]+$/`).
+pub(super) fn theme_variable_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || " \"#%(),.;".contains(c)
+}
+
 /// `sanitizeDirective(args)`; `config_keys` is `defaultConfig.ts` `configKeys`.
 pub(crate) fn sanitize_directive(args: &mut Value, config_keys: &dyn Fn(&str) -> bool) {
     match args {
@@ -115,7 +121,7 @@ pub(crate) fn sanitize_directive(args: &mut Value, config_keys: &dyn Fn(&str) ->
                 for value in variables.values_mut() {
                     if value
                         .as_str()
-                        .is_some_and(|text| text.is_empty() || !text.chars().all(|c| c.is_ascii_alphanumeric() || " \"#%(),.;".contains(c)))
+                        .is_some_and(|text| text.is_empty() || !text.chars().all(theme_variable_char))
                     {
                         *value = Value::String(String::new());
                     }

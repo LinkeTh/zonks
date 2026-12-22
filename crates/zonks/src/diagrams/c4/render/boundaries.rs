@@ -2,7 +2,7 @@
 //! row.
 
 use super::{Bounds, Geom, Renderer, update};
-use crate::diagrams::c4::db::{Key, Val};
+use crate::diagrams::c4::db::{Direction, Key, Val};
 use crate::output::dom::Dom;
 use anyhow::{Context, Result, ensure};
 use zonks_num::math::{max as js_max, min as js_min};
@@ -15,7 +15,7 @@ impl<'a> Renderer<'a> {
     /// boundaries are drawn as the next level, then it is closed (drawn,
     /// and its extent added to the enclosing bounds).
     pub(super) fn draw_inside(&mut self, parent: &mut Bounds, boundaries: &[usize]) -> Result<()> {
-        let mut levels = vec![Level::new(self, parent.width_limit, boundaries.to_vec())];
+        let mut levels = vec![Level::new(self, parent.width_limit, boundaries.to_vec(), None)];
         while let Some(level) = levels.last_mut() {
             if let Some(b) = level.open.take() {
                 // Its nested boundaries are drawn: close it.
@@ -35,13 +35,21 @@ impl<'a> Renderer<'a> {
                 _ => parent.clone(),
             };
             let level = levels.last_mut().expect("a level");
-            self.open_boundary(i, b, &enclosing, &mut level.current)?;
-            level.open = Some(b);
             let alias = self.db.boundaries[b].key("alias").unwrap_or(Key::Name(""));
+            // Its own `direction`, else its parent's (Mermaid 13, #730).
+            let direction = self.db.direction(alias).or(level.direction);
+            self.open_boundary(i, b, &enclosing, &mut level.current, direction)?;
+            level.open = Some(b);
             let nested = self.children.boundaries_in(alias);
             if !nested.is_empty() {
                 let width_limit = level.current.width_limit;
-                levels.push(Level::new(self, width_limit, nested.to_vec()));
+                let mut nested = nested.to_vec();
+                // BT and RL: the first statement comes last (approximated:
+                // the boundaries' order is reversed, their rows kept).
+                if matches!(direction, Some(Direction::BT | Direction::RL)) {
+                    nested.reverse();
+                }
+                levels.push(Level::new(self, width_limit, nested, direction));
             }
         }
         Ok(())
@@ -50,7 +58,7 @@ impl<'a> Renderer<'a> {
     /// The first part of `drawInsideBoundary`'s loop body for boundary `b`,
     /// the `i`th of its level: its texts, its position in `current` (the
     /// level's bounds, after `parent`'s bounds) and its shapes.
-    fn open_boundary(&mut self, i: usize, b: usize, parent: &Bounds, current: &mut Bounds) -> Result<()> {
+    fn open_boundary(&mut self, i: usize, b: usize, parent: &Bounds, current: &mut Bounds, direction: Option<Direction>) -> Result<()> {
         let in_row = self.db.boundary_in_row;
         let bag = &self.db.boundaries[b];
         let mut y = 0.0;
@@ -69,8 +77,13 @@ impl<'a> Renderer<'a> {
         label.y = y + 8.0;
         y = label.y + label.height;
         let mut kind = None;
-        if let Some(t) = bag.text("type").filter(|t| !t.is_empty()) {
-            let mut text = self.text(&format!("[{t}]"), kind_font, wrap, limit)?;
+        // A c4-beta boundary's type line is its own (`[Linux] x3`).
+        let line = match self.db.beta.as_deref().and_then(|beta| beta.boundary_types.get(b)) {
+            Some(line) => Some(line.clone()).filter(|l| !l.is_empty()),
+            None => bag.text("type").filter(|t| !t.is_empty()).map(|t| format!("[{t}]")),
+        };
+        if let Some(line) = line {
+            let mut text = self.text(&line, kind_font, wrap, limit)?;
             text.y = y + 5.0;
             y = text.y + text.height;
             kind = Some(text);
@@ -104,7 +117,7 @@ impl<'a> Renderer<'a> {
         let shapes = self.children.shapes_in(alias).to_vec();
         if !shapes.is_empty() {
             let in_row = self.db.shape_in_row;
-            self.draw_shapes(current, &shapes, in_row)?;
+            self.draw_shapes(current, &shapes, in_row, direction)?;
         }
         Ok(())
     }
@@ -113,7 +126,7 @@ impl<'a> Renderer<'a> {
     /// boundaries: it is drawn in `current` (its level's bounds), and
     /// `parent`'s bounds grow to hold it.
     fn close_boundary(&mut self, b: usize, current: &Bounds, parent: &mut Bounds) -> Result<()> {
-        if self.db.boundaries[b].str("alias").unwrap_or("") != "global" {
+        if !self.db.boundaries[b].is_root() {
             self.draw_boundary(b, current)?;
         }
         let stopy = current.data.stopy.context("bounds")? + self.conf.shape_margin;
@@ -240,11 +253,13 @@ struct Level {
     next: usize,
     open: Option<usize>,
     current: Bounds,
+    /// The fill order of the boundary that holds these boundaries.
+    direction: Option<Direction>,
 }
 
 impl Level {
     /// A level of `boundaries` inside bounds of width limit `width_limit`.
-    fn new(r: &Renderer<'_>, width_limit: f64, boundaries: Vec<usize>) -> Self {
+    fn new(r: &Renderer<'_>, width_limit: f64, boundaries: Vec<usize>, direction: Option<Direction>) -> Self {
         let current = Bounds {
             width_limit: width_limit / (r.db.boundary_in_row.min(boundaries.len() as i64)) as f64,
             ..Bounds::default()
@@ -254,6 +269,7 @@ impl Level {
             next: 0,
             open: None,
             current,
+            direction,
         }
     }
 }

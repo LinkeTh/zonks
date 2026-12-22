@@ -9,12 +9,14 @@ fn records() {
             Record {
                 source: "A".into(),
                 target: "B, \"\"quoted\"\"".into(),
-                value: "1.5".into()
+                value: "1.5".into(),
+                markdown: [false, false],
             },
             Record {
                 source: " a b ".into(),
                 target: "c".into(),
-                value: "2".into()
+                value: "2".into(),
+                markdown: [false, false],
             },
         ]
     );

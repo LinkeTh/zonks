@@ -1,51 +1,15 @@
 //! The map's frame: markers, background, axes, stages, grid, annotations,
 //! notes and (de)accelerators.
 
-use super::{Annotation, Ctx, attrs};
+use super::{Annotation, Ctx, Kind, attrs, styled_text, text};
+use crate::diagrams::label::{self, LabelText};
 use crate::output::dom::{Dom, NodeId, num};
 use anyhow::Result;
 
 const DEFAULT_STAGES: [&str; 4] = ["Genesis", "Custom Built", "Product", "Commodity"];
 
-/// The arrow markers of the trends and links.
-pub(super) fn draw_markers(dom: &mut Dom, svg: NodeId, ctx: &Ctx) {
-    let link_stroke = &ctx.theme.link_stroke;
-    let evolution_stroke = &ctx.theme.evolution_stroke;
-    let id = ctx.id;
-    let defs = dom.append(svg, "defs");
-    for (mid, w, refx, d, orient, fill) in [
-        (
-            format!("arrow-{id}"),
-            "6",
-            "9",
-            "M 0 0 L 10 5 L 0 10 z",
-            "auto-start-reverse",
-            evolution_stroke,
-        ),
-        (format!("link-arrow-end-{id}"), "5", "9", "M 0 0 L 10 5 L 0 10 z", "auto", link_stroke),
-        (format!("link-arrow-start-{id}"), "5", "1", "M 10 0 L 0 5 L 10 10 z", "auto", link_stroke),
-    ] {
-        let m = dom.append(defs, "marker");
-        attrs(
-            dom,
-            m,
-            &[
-                ("id", mid),
-                ("viewBox", "0 0 10 10".into()),
-                ("refX", refx.into()),
-                ("refY", "5".into()),
-                ("markerWidth", w.into()),
-                ("markerHeight", w.into()),
-                ("orient", orient.into()),
-            ],
-        );
-        let p = dom.append(m, "path");
-        attrs(dom, p, &[("d", d.into()), ("fill", fill.clone()), ("stroke", "none".into())]);
-    }
-}
-
 /// The background and the title.
-pub(super) fn draw_background(dom: &mut Dom, root: NodeId, ctx: &Ctx) {
+pub(super) fn draw_background(dom: &mut Dom, root: NodeId, ctx: &Ctx) -> Result<()> {
     let conf = ctx.conf;
     let padding = conf.padding;
     let axis_font_size = conf.axis_font_size;
@@ -65,11 +29,12 @@ pub(super) fn draw_background(dom: &mut Dom, root: NodeId, ctx: &Ctx) {
             ("fill", background.clone()),
         ],
     );
+    ctx.paints.paint(dom, r, Kind::Background);
     if !title.is_empty() {
-        let t = dom.append(root, "text");
-        attrs(
+        text(
             dom,
-            t,
+            root,
+            ctx,
             &[
                 ("class", "wardley-title".into()),
                 ("x", num(width / 2.0)),
@@ -80,13 +45,14 @@ pub(super) fn draw_background(dom: &mut Dom, root: NodeId, ctx: &Ctx) {
                 ("text-anchor", "middle".into()),
                 ("dominant-baseline", "middle".into()),
             ],
-        );
-        dom.text(t, title);
+            title,
+        )?;
     }
+    Ok(())
 }
 
 /// The evolution and visibility axes with their labels.
-pub(super) fn draw_axes(dom: &mut Dom, root: NodeId, ctx: &Ctx) {
+pub(super) fn draw_axes(dom: &mut Dom, root: NodeId, ctx: &Ctx) -> Result<()> {
     let conf = ctx.conf;
     let padding = conf.padding;
     let axis_font_size = conf.axis_font_size;
@@ -115,11 +81,12 @@ pub(super) fn draw_axes(dom: &mut Dom, root: NodeId, ctx: &Ctx) {
                 ("stroke-width", "1".into()),
             ],
         );
+        ctx.paints.paint(dom, l, Kind::AxisLine);
     }
-    let t = dom.append(axes, "text");
-    attrs(
+    text(
         dom,
-        t,
+        axes,
+        ctx,
         &[
             ("class", "wardley-axis-label wardley-axis-label-x".into()),
             ("x", num(padding + chart_w / 2.0)),
@@ -129,13 +96,13 @@ pub(super) fn draw_axes(dom: &mut Dom, root: NodeId, ctx: &Ctx) {
             ("font-weight", "bold".into()),
             ("text-anchor", "middle".into()),
         ],
-    );
-    dom.text(t, "Evolution");
+        &"Evolution".into(),
+    )?;
     let (yx, yy) = (padding / 3.0, padding + chart_h / 2.0);
-    let t = dom.append(axes, "text");
-    attrs(
+    text(
         dom,
-        t,
+        axes,
+        ctx,
         &[
             ("class", "wardley-axis-label wardley-axis-label-y".into()),
             ("x", num(yx)),
@@ -146,12 +113,13 @@ pub(super) fn draw_axes(dom: &mut Dom, root: NodeId, ctx: &Ctx) {
             ("text-anchor", "middle".into()),
             ("transform", format!("rotate(-90 {} {})", num(yx), num(yy))),
         ],
-    );
-    dom.text(t, "Visibility");
+        &"Visibility".into(),
+    )?;
+    Ok(())
 }
 
 /// The evolution stages: their boundaries and labels.
-pub(super) fn draw_stages(dom: &mut Dom, root: NodeId, ctx: &Ctx) {
+pub(super) fn draw_stages(dom: &mut Dom, root: NodeId, ctx: &Ctx) -> Result<()> {
     let conf = ctx.conf;
     let padding = conf.padding;
     let axis_font_size = conf.axis_font_size;
@@ -159,9 +127,9 @@ pub(super) fn draw_stages(dom: &mut Dom, root: NodeId, ctx: &Ctx) {
     let chart_w = conf.chart_w();
     let axis_text = &ctx.theme.axis_text;
     let data = ctx.data;
-    let stages: Vec<String> = match &data.stages {
+    let stages: Vec<LabelText> = match &data.stages {
         Some(s) if !s.is_empty() => s.clone(),
-        _ => DEFAULT_STAGES.iter().map(|s| (*s).to_owned()).collect(),
+        _ => DEFAULT_STAGES.iter().map(|&s| s.into()).collect(),
     };
     let stage_g = dom.append(root, "g");
     dom.attr(stage_g, "class", "wardley-stages");
@@ -209,10 +177,10 @@ pub(super) fn draw_stages(dom: &mut Dom, root: NodeId, ctx: &Ctx) {
                 ],
             );
         }
-        let t = dom.append(stage_g, "text");
-        attrs(
+        text(
             dom,
-            t,
+            stage_g,
+            ctx,
             &[
                 ("class", "wardley-stage-label".into()),
                 ("x", num((sx + ex) / 2.0)),
@@ -221,9 +189,10 @@ pub(super) fn draw_stages(dom: &mut Dom, root: NodeId, ctx: &Ctx) {
                 ("font-size", num(axis_font_size - 2.0)),
                 ("text-anchor", "middle".into()),
             ],
-        );
-        dom.text(t, stage);
+            stage,
+        )?;
     }
+    Ok(())
 }
 
 /// The optional quarter grid.
@@ -255,12 +224,13 @@ pub(super) fn draw_grid(dom: &mut Dom, root: NodeId, ctx: &Ctx) {
                     ("stroke-dasharray", "2 6".into()),
                 ],
             );
+            ctx.paints.paint(dom, l, Kind::GridLine);
         }
     }
 }
 
 /// The numbered annotations and their legend box.
-pub(super) fn draw_annotations(dom: &mut Dom, root: NodeId, ctx: &Ctx, fonts: &crate::fonts::RenderFonts) -> Result<()> {
+pub(super) fn draw_annotations(dom: &mut Dom, root: NodeId, ctx: &Ctx) -> Result<()> {
     let conf = ctx.conf;
     let axis_color = &ctx.theme.axis_color;
     let axis_text = &ctx.theme.axis_text;
@@ -285,6 +255,7 @@ pub(super) fn draw_annotations(dom: &mut Dom, root: NodeId, ctx: &Ctx, fonts: &c
                     ("stroke-dasharray", "4 4".into()),
                 ],
             );
+            ctx.paints.paint(dom, l, Kind::AnnotationLine);
         }
         for c in &coords {
             let ag = dom.append(group, "g");
@@ -302,10 +273,12 @@ pub(super) fn draw_annotations(dom: &mut Dom, root: NodeId, ctx: &Ctx, fonts: &c
                     ("stroke-width", "1.5".into()),
                 ],
             );
-            let t = dom.append(ag, "text");
-            attrs(
+            ctx.paints.paint(dom, ci, Kind::AnnotationCircle);
+            styled_text(
                 dom,
-                t,
+                ag,
+                ctx,
+                ("annotationTextColor", Kind::AnnotationText),
                 &[
                     ("x", num(c.0)),
                     ("y", num(c.1)),
@@ -315,19 +288,19 @@ pub(super) fn draw_annotations(dom: &mut Dom, root: NodeId, ctx: &Ctx, fonts: &c
                     ("fill", axis_text.clone()),
                     ("font-weight", "bold".into()),
                 ],
-            );
-            dom.text(t, &num(a.number));
+                &num(a.number).into(),
+            )?;
         }
     }
     if let Some(origin) = data.annotations_box {
-        draw_annotations_box(dom, group, ctx, fonts, origin)?;
+        draw_annotations_box(dom, group, ctx, origin)?;
     }
     Ok(())
 }
 
 /// The annotations legend: the texts sorted by number in a box kept
 /// inside the chart.
-fn draw_annotations_box(dom: &mut Dom, group: NodeId, ctx: &Ctx, fonts: &crate::fonts::RenderFonts, (bx0, by0): (f64, f64)) -> Result<()> {
+fn draw_annotations_box(dom: &mut Dom, group: NodeId, ctx: &Ctx, (bx0, by0): (f64, f64)) -> Result<()> {
     let conf = ctx.conf;
     let padding = conf.padding;
     let width = conf.width;
@@ -346,15 +319,29 @@ fn draw_annotations_box(dom: &mut Dom, group: NodeId, ctx: &Ctx, fonts: &crate::
         .collect();
     sorted.sort_by(|a, b| zonks_num::order::num(a.number, b.number));
     if !sorted.is_empty() {
-        let book = fonts.book()?;
+        let book = ctx.book;
         let font = book.font_or_standard(ctx.font_family, 400, false, 11.0)?;
         let (mut max_w, mut max_h) = (0.0_f64, 0.0_f64);
-        let lines: Vec<String> = sorted
+        let lines: Vec<LabelText> = sorted
             .iter()
-            .map(|a| format!("{}. {}", num(a.number), a.text.as_deref().unwrap_or("")))
+            .filter_map(|a| Some(a.text.as_ref()?.prefixed(&format!("{}. ", num(a.number)))))
             .collect();
+        // A line broken into lines moves the ones below it down.
+        let mut rows = vec![];
+        let mut below = 0.0;
         for line in &lines {
-            let collapsed = crate::text::measure::svg_collapse(std::slice::from_ref(line))?;
+            // A line with markup, formulas or icons measures as its label.
+            let label = super::inline_label(ctx, &[("font-size", "11".into())], line)?;
+            let extra = label::extra_height(label.as_ref());
+            // The place is the middle of the label.
+            rows.push((rows.len() as f64 + 1.0) * line_height + below + extra / 2.0);
+            below += extra;
+            if let Some(label) = label {
+                max_w = max_w.max(label.width);
+                max_h = max_h.max(label.height - extra);
+                continue;
+            }
+            let collapsed = crate::text::measure::svg_collapse(&[line.to_string()])?;
             let l = collapsed.first().map(|(_, s)| s.as_str()).unwrap_or("");
             let adv = crate::text::measure::advance(book, font, l)?;
             max_w = max_w.max(adv);
@@ -364,7 +351,7 @@ fn draw_annotations_box(dom: &mut Dom, group: NodeId, ctx: &Ctx, fonts: &crate::
             }
         }
         let box_w = max_w + pad * 2.0 + 105.0;
-        let box_h = sorted.len() as f64 * line_height + pad * 2.0 + max_h / 2.0;
+        let box_h = sorted.len() as f64 * line_height + below + pad * 2.0 + max_h / 2.0;
         bx = padding.max(bx.min(width - padding - box_w));
         by = padding.max(by.min(height - padding - box_h));
         let r = dom.append(box_g, "rect");
@@ -383,38 +370,41 @@ fn draw_annotations_box(dom: &mut Dom, group: NodeId, ctx: &Ctx, fonts: &crate::
                 ("ry", "4".into()),
             ],
         );
-        for (idx, line) in lines.iter().enumerate() {
-            let t = dom.append(box_g, "text");
-            attrs(
+        ctx.paints.paint(dom, r, Kind::AnnotationsBoxRect);
+        for (line, y) in lines.iter().zip(&rows) {
+            styled_text(
                 dom,
-                t,
+                box_g,
+                ctx,
+                ("annotationTextColor", Kind::AnnotationsBoxText),
                 &[
                     ("x", num(bx + pad)),
-                    ("y", num(by + pad + (idx as f64 + 1.0) * line_height)),
+                    ("y", num(by + pad + y)),
                     ("font-size", "11".into()),
                     ("fill", axis_text.clone()),
                     ("text-anchor", "start".into()),
                     ("dominant-baseline", "middle".into()),
                 ],
-            );
-            dom.text(t, line);
+                line,
+            )?;
         }
     }
     Ok(())
 }
 
 /// The free-standing notes.
-pub(super) fn draw_notes(dom: &mut Dom, root: NodeId, ctx: &Ctx) {
+pub(super) fn draw_notes(dom: &mut Dom, root: NodeId, ctx: &Ctx) -> Result<()> {
     let conf = ctx.conf;
     let axis_text = &ctx.theme.axis_text;
     let data = ctx.data;
     let g = dom.append(root, "g");
     dom.attr(g, "class", "wardley-notes");
-    for (text, x, y) in &data.notes {
-        let t = dom.append(g, "text");
-        attrs(
+    for (note, x, y) in &data.notes {
+        styled_text(
             dom,
-            t,
+            g,
+            ctx,
+            ("axisTextColor", Kind::NoteText),
             &[
                 ("x", num(conf.px(*x))),
                 ("y", num(conf.py(*y))),
@@ -423,13 +413,14 @@ pub(super) fn draw_notes(dom: &mut Dom, root: NodeId, ctx: &Ctx) {
                 ("fill", axis_text.clone()),
                 ("font-weight", "bold".into()),
             ],
-        );
-        dom.text(t, text);
+            note,
+        )?;
     }
+    Ok(())
 }
 
 /// The accelerator and deaccelerator arrows.
-pub(super) fn draw_accelerators(dom: &mut Dom, root: NodeId, ctx: &Ctx) {
+pub(super) fn draw_accelerators(dom: &mut Dom, root: NodeId, ctx: &Ctx) -> Result<()> {
     let conf = ctx.conf;
     let axis_text = &ctx.theme.axis_text;
     let component_stroke = &ctx.theme.component_stroke;
@@ -484,10 +475,10 @@ pub(super) fn draw_accelerators(dom: &mut Dom, root: NodeId, ctx: &Ctx) {
                     ("stroke-width", "1".into()),
                 ],
             );
-            let t = dom.append(g, "text");
-            attrs(
+            text(
                 dom,
-                t,
+                g,
+                ctx,
                 &[
                     ("x", num(x + w / 2.0)),
                     ("y", num(y + h / 2.0 + 15.0)),
@@ -496,8 +487,9 @@ pub(super) fn draw_accelerators(dom: &mut Dom, root: NodeId, ctx: &Ctx) {
                     ("fill", axis_text.clone()),
                     ("font-weight", "bold".into()),
                 ],
-            );
-            dom.text(t, name);
+                name,
+            )?;
         }
     }
+    Ok(())
 }

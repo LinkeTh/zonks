@@ -16,7 +16,9 @@ pub(crate) mod graph;
 pub(crate) mod info;
 pub(crate) mod ishikawa;
 pub(crate) mod journey;
+pub(crate) mod json;
 pub(crate) mod kanban;
+pub(crate) mod label;
 pub(crate) mod mindmap;
 pub(crate) mod packet;
 pub(crate) mod pie;
@@ -42,11 +44,14 @@ pub(crate) fn theme_px(vars: &serde_json::Value, key: &str, default: f64) -> f64
     px_size(vars.get(key)).unwrap_or(default)
 }
 
-/// A theme font size in pixels (`17px` or a bare `17`), if it is one.
+/// A font size in pixels (`17px`, or a bare `17` as text or number), if it
+/// is one.
 pub(crate) fn px_size(value: Option<&serde_json::Value>) -> Option<f64> {
     value
-        .and_then(serde_json::Value::as_str)
-        .and_then(|s| s.strip_suffix("px").unwrap_or(s).trim().parse().ok())
+        .and_then(|v| match v {
+            serde_json::Value::String(s) => s.strip_suffix("px").unwrap_or(s).trim().parse().ok(),
+            v => v.as_f64(),
+        })
         .filter(|n: &f64| n.is_finite() && *n > 0.0)
 }
 

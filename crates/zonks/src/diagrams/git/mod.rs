@@ -1,6 +1,7 @@
 //! Mermaid's git graph (`gitGraph`): the parse (`parser.rs`), `gitGraphAst`
 //! and `gitGraphRenderer`.
 pub(crate) mod db;
+mod paint;
 mod parser;
 mod render;
 use anyhow::Result;
@@ -21,5 +22,8 @@ pub(crate) fn render(
     let cfg = &config.resolved.config;
     let db = parse_db_with(&*config.code_for(source)?, cfg)?;
     let book = fonts.book()?;
-    render::Renderer::render(&db, id, cfg, &config.stylesheet(id)?, book)
+    let theme = config.resolved.shared("git", id, &[], crate::config::SHARED_THEME_BYTES, || {
+        crate::theme::stylesheet::families::git::theme(&crate::theme::stylesheet::Options::of(cfg, id)).map_err(anyhow::Error::msg)
+    })?;
+    render::Renderer::render(&db, id, cfg, &theme, book)
 }

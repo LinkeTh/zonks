@@ -7,9 +7,15 @@ fn label_boxes(source: &str) -> Vec<Rect> {
     state.initialize(&init).unwrap();
     let resolved = crate::config::Resolved::render(&state, source).unwrap();
     let config = RenderConfig { user: init, resolved };
-    draw(source, "id", &config, &crate::fonts::RenderFonts::new(&crate::fonts::default(), None))
-        .unwrap()
-        .1
+    draw(
+        source,
+        "id",
+        &config,
+        &crate::fonts::RenderFonts::new(&crate::fonts::default(), None),
+        &crate::engine::IconPacks::new(Default::default()),
+    )
+    .unwrap()
+    .1
 }
 
 #[test]

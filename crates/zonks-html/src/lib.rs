@@ -15,5 +15,6 @@
 pub mod entities;
 pub mod html_tree;
 pub mod label;
+pub mod literal;
 pub mod sanitize;
 pub mod style_attribute;

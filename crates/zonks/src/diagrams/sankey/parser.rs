@@ -10,6 +10,7 @@
 //! The keyword is case-insensitive and ends at a word boundary; the text is
 //! `prepareTextForParsing`'d first (outer blanks and blank lines dropped).
 use crate::diagnostics::ParseFailure;
+use crate::diagrams::label::{LabelText, Reader, in_backticks};
 use crate::parse::common::{self, CommonDb, Statements};
 use crate::parse::{Scanner, js_space};
 use anyhow::Result;
@@ -23,18 +24,24 @@ pub(crate) struct Record {
     pub(crate) source: String,
     pub(crate) target: String,
     pub(crate) value: String,
+    /// Whether the source and the target are Markdown strings (`"`…`"`).
+    pub(crate) markdown: [bool; 2],
 }
 
 #[derive(Debug, Serialize)]
 pub(crate) struct Node {
     pub(crate) id: String,
+    /// The name as it is drawn.
+    #[serde(skip)]
+    pub(crate) label: LabelText,
 }
 
 #[derive(Debug, Serialize)]
 pub(crate) struct Link {
     pub(crate) source: String,
     pub(crate) target: String,
-    /// `parseFloat` of the value field: NaN when it is not a number.
+    /// `parseFloat` of the value field; 0 where that is no finite number
+    /// of 0 or more (Mermaid 13, D394).
     pub(crate) value: f64,
 }
 
@@ -124,16 +131,26 @@ pub(crate) fn parse(input: &str) -> Result<Vec<Record>, ParseFailure> {
     }
     let mut records = vec![];
     loop {
+        let quoted = s.rest().starts_with('"');
         let source = field(&mut s)?.to_owned();
+        let markdown = |quoted: bool, name: &str| quoted && in_backticks(name.trim_matches(js_space)).is_some();
+        let from = markdown(quoted, &source);
         let next = |s: &mut Scanner<'_>| -> Result<String, ParseFailure> {
             if !s.eat(",") {
                 return Err(s.expected("`,`"));
             }
             Ok(field(s)?.to_owned())
         };
+        let quoted = s.rest().starts_with(",\"");
         let target = next(&mut s)?;
+        let to = markdown(quoted, &target);
         let value = next(&mut s)?;
-        records.push(Record { source, target, value });
+        records.push(Record {
+            source,
+            target,
+            value,
+            markdown: [from, to],
+        });
         if s.at_end() {
             return Ok(records);
         }
@@ -145,7 +162,7 @@ pub(crate) fn parse(input: &str) -> Result<Vec<Record>, ParseFailure> {
 
 /// `findOrCreateNode` (sanitized IDs) and `addLink` for each record.
 pub(crate) fn db(records: Vec<Record>, frontmatter_title: Option<&str>, config: &Value) -> Result<Db> {
-    let common = common::populate(&Statements::default(), frontmatter_title, config)?;
+    let common = common::populate(&Statements::default(), frontmatter_title, Some(Reader::new(config, "sankey")))?;
     let trim = |t: &str| t.trim_matches(js_space).replace("\"\"", "\"");
     // Entity references become their characters once the name is plain.
     let node = |raw: &str| {
@@ -153,25 +170,56 @@ pub(crate) fn db(records: Vec<Record>, frontmatter_title: Option<&str>, config: 
             .map(|name| crate::text::sanitize::text_value(&name))
             .map_err(anyhow::Error::new)
     };
-    let mut links = Vec::with_capacity(records.len());
-    for r in records {
-        let source = node(&r.source)?;
-        let target = node(&r.target)?;
-        links.push(Link {
-            source,
-            target,
-            value: crate::parse::parse_float(r.value.trim_matches(js_space)).unwrap_or(f64::NAN),
-        });
-    }
-    // First mention determines node order. The links own both endpoints,
-    // so the membership set can borrow the sanitized names.
+    let labels = Reader::new(config, "sankey");
+    // First mention determines node order and how the name is drawn.
     let mut seen = std::collections::HashSet::new();
-    let nodes = links
-        .iter()
-        .flat_map(|l| [&l.source, &l.target])
-        .filter(|id| seen.insert(id.as_str()))
-        .map(|id| Node { id: id.clone() })
-        .collect();
+    let mut nodes = vec![];
+    let mut mention = |raw: &str, markdown: bool| -> Result<String> {
+        let id = node(raw)?;
+        if seen.insert(id.clone()) {
+            let source = trim(raw);
+            let label = if markdown { labels.quoted(&source)? } else { labels.text(&source)? };
+            nodes.push(Node { id: id.clone(), label });
+        }
+        Ok(id)
+    };
+    let mut links = Vec::with_capacity(records.len());
+    // Mermaid 13 (D394): a value that is no finite number of 0 or more
+    // counts as 0, with one warning for all of them.
+    let mut bad: Vec<(String, &'static str)> = vec![];
+    for r in records {
+        let source = mention(&r.source, r.markdown[0])?;
+        let target = mention(&r.target, r.markdown[1])?;
+        let text = r.value.trim_matches(js_space);
+        let mut value = crate::parse::parse_float(text).unwrap_or(f64::NAN);
+        let invalid = if value.is_nan() {
+            Some("is not a number")
+        } else if value == f64::INFINITY {
+            Some("is not a finite number")
+        } else if value < 0.0 {
+            Some("is negative")
+        } else {
+            None
+        };
+        if let Some(why) = invalid {
+            bad.push((format!("the value \"{text}\" of the link from \"{source}\" to \"{target}\""), why));
+            value = 0.0;
+        }
+        links.push(Link { source, target, value });
+    }
+    if let Some((first, why)) = bad.first() {
+        let message = if bad.len() == 1 {
+            let mut upper = first.clone();
+            upper.replace_range(..1, "T");
+            format!("{upper} {why}, so the link counts as 0.")
+        } else {
+            format!(
+                "{} links have a value that is not a finite number of 0 or more (the first is {first}), so each counts as 0.",
+                bad.len()
+            )
+        };
+        crate::engine::warn(crate::engine::WarningKind::InvalidValue, message);
+    }
     Ok(Db { common, nodes, links })
 }
 

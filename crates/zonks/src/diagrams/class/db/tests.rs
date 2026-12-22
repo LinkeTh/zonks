@@ -122,7 +122,9 @@ fn layout_data_matches_mermaid() {
     for case in data["cases"].as_array().unwrap() {
         let id = case["id"].as_str().unwrap();
         let test = &tests[id];
-        let mut init = json!({"startOnLoad": false, "securityLevel": "strict"});
+        // Mermaid 12's class labels are Markdown: Mermaid 13's
+        // `class.markdownAlwaysOn` keeps them so.
+        let mut init = json!({"startOnLoad": false, "securityLevel": "strict", "class": {"markdownAlwaysOn": true}});
         if let Some(config) = test["config"].as_object() {
             for (k, v) in config {
                 init[k] = v.clone();
@@ -228,4 +230,28 @@ fn namespaces_notes_and_interfaces_have_no_undefined_class_or_style() {
     let bare = json!({});
     let db = ClassDb::from_input(source, None, std::borrow::Cow::Borrowed(&bare)).unwrap();
     assert_eq!(styles(&db.data().unwrap())[2..], ["fill: #fff5ad", "stroke: #aaaa33"]);
+}
+
+/// Mermaid 13 applies a `classDef` to every class with its CSS class,
+/// wherever the `classDef` stands; 12.4.1 only to the classes that had the
+/// CSS class when the `classDef` was read.
+#[test]
+fn class_defs_apply_regardless_of_line_order() {
+    let styles = |source: &str| {
+        let config = json!({});
+        let db = ClassDb::from_input(source, None, std::borrow::Cow::Borrowed(&config)).unwrap();
+        db.class_defs().into_iter().map(|c| (c.id, c.styles)).collect::<Vec<_>>()
+    };
+    let pet = |id: &str| (id.to_owned(), vec!["fill:#f96".to_owned()]);
+    assert_eq!(styles("classDiagram\nclass Cat:::pet\nclassDef pet fill:#f96\n"), [pet("Cat")]);
+    assert_eq!(styles("classDiagram\nclassDef pet fill:#f96\nclass Cat:::pet\n"), [pet("Cat")]);
+    assert_eq!(
+        styles("classDiagram\nclassDef pet fill:#f96\nclass Dog\ncssClass \"Dog\" pet\n"),
+        [pet("Dog")]
+    );
+    // The class's own `style` comes last and wins.
+    assert_eq!(
+        styles("classDiagram\nclassDef pet fill:#f96\nclass Cat:::pet\nstyle Cat fill:#000\n"),
+        [("Cat".to_owned(), vec!["fill:#f96".to_owned(), "fill:#000".to_owned()])]
+    );
 }

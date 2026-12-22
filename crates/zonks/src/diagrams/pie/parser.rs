@@ -5,6 +5,7 @@
 //! PieSection: label=STRING ":" value=NUMBER_PIE EOL
 //! ```
 use crate::diagnostics::ParseFailure;
+use crate::diagrams::label::{LabelText, Reader};
 use crate::parse::common::{self, CommonDb, Statements};
 use crate::parse::{Scanner, convert_string, string_len};
 use anyhow::{Result, bail};
@@ -34,7 +35,7 @@ pub(crate) struct Db {
 #[derive(Debug)]
 #[cfg_attr(test, derive(Serialize))]
 pub(crate) struct Section {
-    pub(crate) label: String,
+    pub(crate) label: LabelText,
     pub(crate) value: f64,
 }
 
@@ -121,7 +122,8 @@ pub(crate) fn parse(input: &str) -> Result<Ast, ParseFailure> {
 /// `populateDb`: the common statements, `showData` and `addSection` (the
 /// first value of each label; negative values fail).
 pub(crate) fn db(ast: Ast, frontmatter_title: Option<&str>, config: &Value) -> Result<Db> {
-    let common = common::populate(&ast.common, frontmatter_title, config)?;
+    let common = common::populate(&ast.common, frontmatter_title, Some(Reader::new(config, "pie")))?;
+    let labels = Reader::new(config, "pie");
     let mut sections: Vec<Section> = vec![];
     for (label, value) in ast.sections {
         if value < 0.0 {
@@ -130,7 +132,15 @@ pub(crate) fn db(ast: Ast, frontmatter_title: Option<&str>, config: &Value) -> R
                 crate::output::dom::num(value)
             );
         }
-        let label = crate::text::sanitize::text_value(&label);
+        let label = labels.quoted(&label)?;
+        // Mermaid 13 (D226): a value too large for a double is left out.
+        if !value.is_finite() {
+            crate::engine::warn(
+                crate::engine::WarningKind::InvalidValue,
+                format!("\"{label}\" has a value too large to draw: the section is left out. Slice values must be below 1.8e308."),
+            );
+            continue;
+        }
         if !sections.iter().any(|s| s.label == label) {
             sections.push(Section { label, value });
         }

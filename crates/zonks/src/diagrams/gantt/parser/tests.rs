@@ -29,7 +29,6 @@ fn errors_have_positions() {
     for (source, line, column) in [
         ("gantt\n  Task one\n", 2, 11),
         ("gantt\n  2024-01-01 : x\n", 2, 3),
-        ("gantt\n  topAxis\n", 2, 3),
         ("gantt\n  click a1 x\n", 2, 12),
     ] {
         let e = db(source).unwrap_err();
@@ -67,4 +66,42 @@ fn iso_week_year_format_reads_the_input_year() {
     d.compile().unwrap();
     // 2020-01-05T00:00:00Z.
     assert_eq!(d.tasks[0].start_time, Some(1_578_182_400_000));
+}
+
+#[test]
+fn the_top_axis_statement_is_accepted() {
+    // Mermaid 13 (D273); Mermaid 12.4.1 threw `yy.TopAxis is not a function`.
+    let d = db("gantt\n  topAxis\n  A : 2024-01-01, 1d\n").unwrap();
+    assert!(d.top_axis);
+    assert!(!db("gantt\n  A : 2024-01-01, 1d\n").unwrap().top_axis);
+}
+
+/// Mermaid 13 (#4424): `after` waits for every task it names, also those
+/// defined later, and takes the latest end; `until` the earliest start.
+/// Mermaid 12.4.1 took the tasks resolved so far and stopped after ten
+/// passes.
+#[test]
+fn forward_references_resolve_fully() {
+    const DAY: i64 = 86_400_000;
+    let d0 = 1_704_067_200_000; // 2024-01-01
+    let mut d = db("gantt\ndateFormat YYYY-MM-DD\nA : a, 2024-01-01, 1d\nC : c, after a b, 1d\nB : b, 2024-01-01, 5d\n").unwrap();
+    d.compile().unwrap();
+    assert_eq!(d.tasks[1].start_time, Some(d0 + 5 * DAY));
+    let mut d = db("gantt\ndateFormat YYYY-MM-DD\nU : u, 2024-01-01, until x y\nX : x, 2024-01-09, 1d\nY : y, 2024-01-05, 1d\n").unwrap();
+    d.compile().unwrap();
+    assert_eq!(d.tasks[0].end_time, Some(d0 + 4 * DAY));
+    // A chain of forward references longer than ten passes.
+    let mut chain = "gantt\ndateFormat YYYY-MM-DD\n".to_owned();
+    for i in 0..30 {
+        chain += &format!("T{i} : t{i}, after t{}, 1d\n", i + 1);
+    }
+    chain += "T30 : t30, 2024-01-01, 1d\n";
+    let mut d = db(&chain).unwrap();
+    d.compile().unwrap();
+    assert_eq!(d.tasks[0].start_time, Some(d0 + 30 * DAY));
+    // A cycle stays unresolved; the others resolve.
+    let mut d = db("gantt\ndateFormat YYYY-MM-DD\nA : a, after b, 1d\nB : b, after a, 1d\nC : c, 2024-01-01, 1d\n").unwrap();
+    d.compile().unwrap();
+    assert_eq!((d.tasks[0].start_time, d.tasks[1].start_time), (None, None));
+    assert_eq!(d.tasks[2].end_time, Some(d0 + DAY));
 }

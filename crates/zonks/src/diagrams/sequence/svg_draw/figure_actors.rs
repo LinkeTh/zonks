@@ -1,4 +1,5 @@
 //! The glyph participant shapes: actor, control, entity and boundary.
+use super::paint::{El, Tag, class};
 use super::{ACTOR_GLYPH_BOTTOM, ACTOR_GLYPH_HEIGHT, ACTOR_TYPE_WIDTH, Draw, GLYPH_BAND_HEIGHT, RActor};
 use crate::output::dom::{Dom, num};
 use anyhow::Result;
@@ -21,18 +22,19 @@ impl Draw<'_> {
             None => actor_y + offset,
         };
         let gx = |offset: f64| center + offset * scale;
-        let torso = self.actor_part_id("actor-man-torso", a, footer)?;
-        let arms = self.actor_part_id("actor-man-arms", a, footer)?;
-        let d = &mut self.dom;
+        let torso = Self::part_data_id("actor-man-torso", a, footer)?;
+        let arms = Self::part_data_id("actor-man-arms", a, footer)?;
+        let (d, theme) = (&mut self.dom, &self.theme);
         let line = |d: &mut Dom, id: Option<String>, x1: f64, y1: f64, x2: f64, y2: f64| {
             let l = d.append(act, "line");
             if let Some(id) = id {
-                d.attr(l, "id", id);
+                d.attr(l, "data-id", id);
             }
             d.attr_num(l, "x1", x1);
             d.attr_num(l, "y1", y1);
             d.attr_num(l, "x2", x2);
             d.attr_num(l, "y2", y2);
+            theme.write(d, l, El::new(Tag::Line, 0));
         };
         line(d, Some(torso), center, gy(25.0), center, gy(45.0));
         line(d, Some(arms), gx(-ACTOR_TYPE_WIDTH / 2.0), gy(33.0), gx(ACTOR_TYPE_WIDTH / 2.0), gy(33.0));
@@ -44,6 +46,7 @@ impl Draw<'_> {
         d.attr_num(circle, "r", 15.0 * scale);
         d.attr_num(circle, "width", a.width);
         d.attr_num(circle, "height", a.height);
+        self.paint(circle, El::new(Tag::Circle, 0).in_actor_man());
         if bands.is_none() {
             a.height = ACTOR_GLYPH_HEIGHT;
         }
@@ -59,6 +62,7 @@ impl Draw<'_> {
             None => actor_y + 35.0,
         };
         self.text_candidate(&description, act, a.x, y, a.width, a.height, "actor actor-man")?;
+        self.paint(act, El::new(Tag::G, class::ACTOR_MAN));
         Ok(a.height)
     }
 
@@ -73,27 +77,16 @@ impl Draw<'_> {
         let cy = bands.map_or(actor_y + 32.0, |b| b.glyph_bottom_y - 22.0);
         let r = 22.0;
         let id = self.id.clone();
-        let head = self.actor_part_id("filled-head-control", a, footer)?;
         let d = &mut self.dom;
-        let defs = d.append(act, "defs");
-        let marker = d.append(defs, "marker");
-        d.attr(marker, "id", head.as_str());
-        d.attr(marker, "refX", "11");
-        d.attr(marker, "refY", "5.8");
-        d.attr(marker, "markerWidth", "20");
-        d.attr(marker, "markerHeight", "28");
-        d.attr(marker, "orient", "172.5");
-        d.attr(marker, "stroke-width", "1.2");
-        let path = d.append(marker, "path");
-        d.attr(path, "d", "M 14.4 5.6 L 7.2 10.4 L 8.8 5.6 L 7.2 0.8 Z");
         let circle = d.append(act, "circle");
         d.attr_num(circle, "cx", cx);
         d.attr_num(circle, "cy", cy);
         d.attr_num(circle, "r", r);
         d.attr(circle, "filter", format!("url(#{id}-drop-shadow)"));
+        self.theme.write(d, circle, El::new(Tag::Circle, 0).in_actor_man());
         let l = d.append(act, "line");
-        d.attr(l, "marker-end", format!("url(#{head})"));
-        d.attr(l, "transform", format!("translate({}, {})", num(cx), num(cy - r)));
+        let transform = format!("translate({}, {})", num(cx), num(cy - r));
+        d.attr(l, "transform", transform.as_str());
         if self.color_theme() {
             self.palette(act, index, true)?;
         } else {
@@ -101,6 +94,12 @@ impl Draw<'_> {
             self.dom.style(act, "stroke", tv["actorBorder"].as_str())?;
             self.dom.style(act, "fill", tv["actorBkg"].as_str())?;
         }
+        // The arrow (Mermaid's `filled-head-control` marker), drawn in place.
+        if let Some([_, end]) = super::paint::line_ends(&self.dom, l) {
+            let at = super::paint::Placement::in_actor_man(transform);
+            self.theme.arrowhead(&mut self.dom, l, 0, super::paint::MarkerKind::Control, end, &at);
+        }
+        self.paint(l, El::new(Tag::Line, 0));
         if bands.is_none() {
             // The circle's box (the arrow line is a point on its top).
             a.height = 2.0 * r + 2.0 * self.conf.sequence_label_box_height.unwrap_or(0.0);
@@ -116,6 +115,7 @@ impl Draw<'_> {
             self.dom.attr(act, "data-type", "control");
             self.dom.attr(act, "data-id", a.name.as_str());
         }
+        self.paint(act, El::new(Tag::G, class::ACTOR_MAN));
         Ok(a.height)
     }
 
@@ -136,12 +136,14 @@ impl Draw<'_> {
         d.attr_num(circle, "r", r);
         d.attr_num(circle, "width", a.width);
         d.attr_num(circle, "height", a.height);
+        self.theme.write(d, circle, El::new(Tag::Circle, 0));
         let l = d.append(act, "line");
         d.attr_num(l, "x1", cx - r);
         d.attr_num(l, "x2", cx + r);
         d.attr_num(l, "y1", cy + r);
         d.attr_num(l, "y2", cy + r);
         d.attr(l, "stroke-width", "2");
+        self.theme.write(d, l, El::new(Tag::Line, 0));
         let s = self.drop_shadow();
         self.dom.attr(act, "filter", s);
         if self.color_theme() {
@@ -170,6 +172,7 @@ impl Draw<'_> {
             self.dom.attr(act, "data-type", "entity");
             self.dom.attr(act, "data-id", a.name.as_str());
         }
+        self.paint(act, El::new(Tag::G, class::ACTOR));
         Ok(a.height)
     }
 
@@ -182,26 +185,29 @@ impl Draw<'_> {
         let icon_y = bands.map_or(actor_y + 12.0, |b| b.glyph_bottom_y - radius);
         let (_, act) = self.figure_groups(a, footer, center, center_y, "actor-man", true);
         let rect_h = a.height;
-        let torso_id = self.actor_part_id("actor-man-torso", a, footer)?;
-        let arms_id = self.actor_part_id("actor-man-arms", a, footer)?;
+        let torso_id = Self::part_data_id("actor-man-torso", a, footer)?;
+        let arms_id = Self::part_data_id("actor-man-arms", a, footer)?;
         let mid = a.x + a.width / 2.0;
         let d = &mut self.dom;
         let torso = d.append(act, "line");
-        d.attr(torso, "id", torso_id);
+        d.attr(torso, "data-id", torso_id);
         d.attr_num(torso, "x1", mid - radius * 2.5);
         d.attr_num(torso, "y1", icon_y);
         d.attr_num(torso, "x2", mid - 15.0);
         d.attr_num(torso, "y2", icon_y);
+        self.theme.write(d, torso, El::new(Tag::Line, 0));
         let arms = d.append(act, "line");
-        d.attr(arms, "id", arms_id);
+        d.attr(arms, "data-id", arms_id);
         d.attr_num(arms, "x1", mid - radius * 2.5);
         d.attr_num(arms, "y1", icon_y - 10.0);
         d.attr_num(arms, "x2", mid - radius * 2.5);
         d.attr_num(arms, "y2", icon_y + 10.0);
+        self.theme.write(d, arms, El::new(Tag::Line, 0));
         let circle = d.append(act, "circle");
         d.attr_num(circle, "cx", mid);
         d.attr_num(circle, "cy", icon_y);
         d.attr_num(circle, "r", radius);
+        self.theme.write(d, circle, El::new(Tag::Circle, 0).in_actor_man());
         let s = self.drop_shadow();
         self.dom.attr(act, "filter", s);
         if self.color_theme() {
@@ -229,6 +235,7 @@ impl Draw<'_> {
             self.dom.attr(act, "data-type", "boundary");
             self.dom.attr(act, "data-id", a.name.as_str());
         }
+        self.paint(act, El::new(Tag::G, class::ACTOR_MAN));
         Ok(a.height)
     }
 }

@@ -33,6 +33,12 @@ enum K {
     Eof,
     NodeDescr,
     NodeEnd,
+    /// `accTitle: …` at a line start, to the line end (Mermaid 13, D742;
+    /// Mermaid 12 read the line as an item).
+    AccTitle,
+    /// `accDescr: …` to the line end, or `accDescr { … }` to its `}`
+    /// (D742).
+    AccDescr,
     /// `$end`.
     End,
 }
@@ -165,11 +171,36 @@ fn initial<'a>(lx: &mut Lexer<'a, S>, rest: &'a str) -> Rule<K> {
     if lead > 0 {
         return Some((lead, Some(K::SpaceList)));
     }
+    if let Some(acc) = accessibility(lx, rest) {
+        return Some(acc);
+    }
     let id = run(rest, |c| !matches!(c, '(' | '[' | '\n' | ')' | '{' | '}' | '@'));
     if id > 0 {
         return Some((id, Some(K::NodeId)));
     }
     rest.is_empty().then_some((0, Some(K::Eof)))
+}
+
+/// `accTitle[\t ]*:` or `accDescr[\t ]*:` to the line end, or
+/// `accDescr[\t ]*{` to the next `}` (to the end of the text without one),
+/// without regard to case, with only blanks before it on its line (Mermaid
+/// 13, D742).
+fn accessibility(lx: &Lexer<'_, S>, rest: &str) -> Rule<K> {
+    let title = crate::parse::lines::keyword(rest, "accTitle");
+    if !title && !crate::parse::lines::keyword(rest, "accDescr") {
+        return None;
+    }
+    let before = &lx.text[..lx.pos];
+    let line = before.rfind('\n').map_or(before, |i| &before[i + 1..]);
+    if !line.chars().all(|c| matches!(c, ' ' | '\t')) {
+        return None;
+    }
+    let r = 8 + run(&rest[8..], |c| matches!(c, ' ' | '\t'));
+    match rest[r..].chars().next() {
+        Some(':') => Some((r + 1 + dot_len(&rest[r + 1..]), Some(if title { K::AccTitle } else { K::AccDescr }))),
+        Some('{') if !title => Some((rest[r..].find('}').map_or(rest.len(), |c| r + c + 1), Some(K::AccDescr))),
+        _ => None,
+    }
 }
 
 fn node<'a>(lx: &mut Lexer<'a, S>, rest: &'a str) -> Rule<K> {
@@ -224,11 +255,11 @@ fn shape_data(t: &Token<'_, K>) -> String {
     }
 }
 
-/// A `node`: its id and description.
-fn node_rule<'a>(p: &mut P<'a>) -> Result<(&'a str, &'a str), ParseFailure> {
+/// A `node`: its id, its description and whether it has a shape.
+fn node_rule<'a>(p: &mut P<'a>) -> Result<(&'a str, &'a str, bool), ParseFailure> {
     let first = p.bump()?;
     let id = match first.kind {
-        K::NodeId if p.peek()?.kind != K::NodeStart => return Ok((first.text, first.text)),
+        K::NodeId if p.peek()?.kind != K::NodeStart => return Ok((first.text, first.text, false)),
         K::NodeId => {
             p.bump()?;
             Some(first.text)
@@ -243,7 +274,7 @@ fn node_rule<'a>(p: &mut P<'a>) -> Result<(&'a str, &'a str), ParseFailure> {
     if end.kind != K::NodeEnd {
         return Err(p.expected(&end, "the end of the node shape"));
     }
-    Ok((id.unwrap_or(descr.text), descr.text))
+    Ok((id.unwrap_or(descr.text), descr.text, true))
 }
 
 fn statement(p: &mut P<'_>, db: &mut KanbanDb<'_>) -> Result<(), ParseFailure> {
@@ -260,6 +291,22 @@ fn statement(p: &mut P<'_>, db: &mut KanbanDb<'_>) -> Result<(), ParseFailure> {
     };
     let t = p.peek()?;
     match t.kind {
+        K::AccTitle | K::AccDescr => {
+            p.bump()?;
+            let (kind, keyword) = if t.kind == K::AccTitle {
+                (crate::parse::common::Kind::AccTitle, "accTitle")
+            } else {
+                (crate::parse::common::Kind::AccDescr, "accDescr")
+            };
+            // The keyword as the value reader finds it: the lexer reads it
+            // without regard to case.
+            let image = format!("{keyword}{}", &t.text[keyword.len()..]);
+            if kind == crate::parse::common::Kind::AccDescr && !image.ends_with('}') && image[8..].trim_start_matches([' ', '\t']).starts_with('{') {
+                return Err(failure_at(t.at, "Unclosed description: the `accDescr {` has no closing `}`"));
+            }
+            db.statements.set(kind, crate::parse::common::value(kind, &image));
+            Ok(())
+        }
         K::Icon => {
             p.bump()?;
             db.decorate_node(Some(t.text), None).map_err(db_error)
@@ -269,13 +316,13 @@ fn statement(p: &mut P<'_>, db: &mut KanbanDb<'_>) -> Result<(), ParseFailure> {
             db.decorate_node(None, Some(t.text)).map_err(db_error)
         }
         K::NodeId | K::NodeStart => {
-            let (id, descr) = node_rule(p)?;
+            let (id, descr, shaped) = node_rule(p)?;
             let mut data = None::<String>;
             while matches!(p.peek()?.kind, K::ShapeOpen | K::ShapeData | K::ShapeDataText) {
                 let piece = shape_data(&p.bump()?);
                 data.get_or_insert_default().push_str(&piece);
             }
-            db.add_node(level, id, descr, data.as_deref()).map_err(db_error)
+            db.add_node(level, id, descr, shaped, data.as_deref()).map_err(db_error)
         }
         // `statement -> SPACELIST`.
         _ if level > 0 => Ok(()),

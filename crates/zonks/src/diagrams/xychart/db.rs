@@ -67,7 +67,7 @@ pub(crate) struct XyDb<'c> {
 
 impl<'c> XyDb<'c> {
     /// `clear()` with the configuration's orientation and palette.
-    pub(crate) fn new(config: &'c Value, horizontal: bool, palette: &str) -> Self {
+    pub(crate) fn new(config: &'c Value, horizontal: bool, palette: Vec<String>) -> Self {
         Self {
             config,
             horizontal,
@@ -84,7 +84,7 @@ impl<'c> XyDb<'c> {
             title: String::new(),
             acc_title: String::new(),
             acc_description: String::new(),
-            palette: palette.split(',').map(|c| c.trim_matches(crate::parse::js_space).to_owned()).collect(),
+            palette,
             has_set_x_axis: false,
             has_set_y_axis: false,
         }
@@ -109,24 +109,12 @@ impl<'c> XyDb<'c> {
     }
 
     pub(super) fn set_acc_title(&mut self, text: &str) -> Result<(), String> {
-        self.acc_title = crate::text::sanitize::text_value(self.sanitize(text)?.trim_start_matches(crate::parse::js_space));
+        self.acc_title = crate::parse::common::acc_title(text);
         Ok(())
     }
 
     pub(super) fn set_acc_description(&mut self, text: &str) -> Result<(), String> {
-        // `sanitizeText(txt).replace(/\n\s+/g, '\n')`.
-        let text = crate::text::sanitize::text_value(&self.sanitize(text)?);
-        let mut out = String::new();
-        let mut chars = text.chars().peekable();
-        while let Some(c) = chars.next() {
-            out.push(c);
-            if c == '\n' {
-                while chars.peek().is_some_and(|c| crate::parse::js_space(*c)) {
-                    chars.next();
-                }
-            }
-        }
-        self.acc_description = out;
+        self.acc_description = crate::parse::common::acc_description(text);
         Ok(())
     }
 

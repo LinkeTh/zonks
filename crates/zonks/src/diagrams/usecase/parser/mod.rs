@@ -262,9 +262,16 @@ impl<'a> Parser<'a> {
 
     // ---- rules ----
 
-    /// `start`.
+    /// `start`: `usecase-beta`, or Mermaid 13's bare `usecase` (D946), a
+    /// header only as the first token (later it is an `IDENTIFIER`).
     pub(crate) fn start(&mut self) -> Res<()> {
-        self.consume(Kind::Usecase)?;
+        let first = self.la(1);
+        let bare = first.kind == Kind::Identifier && self.image(first) == "usecase" && !self.text[self.span(first).1..].starts_with('-');
+        if bare {
+            self.take();
+        } else {
+            self.consume(Kind::Usecase)?;
+        }
         self.line_end()?;
         while matches!(self.kind(1), Kind::NewLine | Kind::Comment) || statement_start(self.kind(1)) {
             self.line()?;

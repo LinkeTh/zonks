@@ -4,18 +4,21 @@
 mod components;
 mod db;
 mod draw;
+mod paint;
 mod parser;
 
+use crate::diagrams::label::{self, LabelText};
 use crate::output::dom::{Dom, NodeId, num};
 use anyhow::{Context, Result};
 use components::{draw_links, draw_nodes, draw_pipelines, draw_trends};
-use draw::{draw_accelerators, draw_annotations, draw_axes, draw_background, draw_grid, draw_markers, draw_notes, draw_stages};
+use draw::{draw_accelerators, draw_annotations, draw_axes, draw_background, draw_grid, draw_notes, draw_stages};
+use paint::{Kind, Paints};
 use serde_json::Value;
 
 #[derive(Clone, Default)]
 struct WNode {
     id: String,
-    label: String,
+    label: LabelText,
     x: Option<f64>,
     y: Option<f64>,
     class_name: Option<String>,
@@ -32,7 +35,7 @@ struct WLink {
     source: String,
     target: String,
     dashed: bool,
-    label: Option<String>,
+    label: Option<LabelText>,
     flow: Option<&'static str>,
 }
 
@@ -44,7 +47,7 @@ struct Pipeline {
 struct Annotation {
     number: f64,
     coordinates: Vec<(f64, f64)>,
-    text: Option<String>,
+    text: Option<LabelText>,
 }
 
 /// `WardleyBuilder` (maps in insertion order).
@@ -57,11 +60,11 @@ struct Builder {
     pipelines: Vec<Pipeline>,
     annotations: Vec<Annotation>,
     /// `(text, x, y)`.
-    notes: Vec<(String, f64, f64)>,
-    accelerators: Vec<(String, f64, f64)>,
-    deaccelerators: Vec<(String, f64, f64)>,
+    notes: Vec<(LabelText, f64, f64)>,
+    accelerators: Vec<(LabelText, f64, f64)>,
+    deaccelerators: Vec<(LabelText, f64, f64)>,
     annotations_box: Option<(f64, f64)>,
-    stages: Option<Vec<String>>,
+    stages: Option<Vec<LabelText>>,
     stage_boundaries: Option<Vec<f64>>,
     size: Option<(f64, f64)>,
 }
@@ -107,6 +110,91 @@ fn attrs(dom: &mut Dom, node: NodeId, list: &[(&str, String)]) {
     for (k, v) in list {
         dom.attr(node, k, v.as_str());
     }
+}
+
+/// A `<text>` with the attributes `list` holding `content`, returned for
+/// more attributes; or, when `content` holds markup, formulas or icons, its
+/// label drawn where that text would be, and `None`.
+fn text(dom: &mut Dom, parent: NodeId, ctx: &Ctx, list: &[(&str, String)], content: &LabelText) -> Result<Option<NodeId>> {
+    let class = list.iter().find(|(k, _)| *k == "class").map(|(_, v)| v.as_str());
+    let (css, own) = match class.and_then(|c| c.split_ascii_whitespace().next()) {
+        Some("wardley-axis-label") => (Some("axisTextColor"), Some(Kind::AxisLabel)),
+        Some("wardley-stage-label") => (Some("axisTextColor"), Some(Kind::StageLabel)),
+        Some("wardley-link-label") => (Some("axisTextColor"), Some(Kind::LinkLabel)),
+        Some("wardley-node-label") => (Some("componentLabelColor"), Some(Kind::NodeLabel)),
+        _ => (None, None),
+    };
+    drawn_text(dom, parent, ctx, (css, own, None), list, content)
+}
+
+/// [`text`] in a group whose stylesheet rule fills its text (`texts`)
+/// with the theme's `wardley` colour `css`: an inline label takes that
+/// colour, as the rule overrides the text's `fill`.
+fn styled_text(
+    dom: &mut Dom,
+    parent: NodeId,
+    ctx: &Ctx,
+    (css, texts): (&str, Kind),
+    list: &[(&str, String)],
+    content: &LabelText,
+) -> Result<Option<NodeId>> {
+    drawn_text(dom, parent, ctx, (Some(css), None, Some(texts)), list, content)
+}
+
+/// [`text`] with the `wardley` colour `css` of its rule, the paint of its
+/// class (`own`) and of its group's rule over texts (`texts`).
+fn drawn_text(
+    dom: &mut Dom,
+    parent: NodeId,
+    ctx: &Ctx,
+    (css, own, texts): (Option<&str>, Option<Kind>, Option<Kind>),
+    list: &[(&str, String)],
+    content: &LabelText,
+) -> Result<Option<NodeId>> {
+    if let Some(label) = inline_label(ctx, list, content)? {
+        use crate::text::inline;
+        let get = |key: &str| list.iter().find(|(k, _)| *k == key).map(|(_, v)| v.as_str());
+        let color = css.and_then(|key| ctx.wardley_vars[key].as_str()).or_else(|| get("fill"));
+        let number = |key: &str| get(key).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0);
+        let g = inline::append(
+            dom,
+            parent,
+            &label,
+            &inline::Placed {
+                x: number("x"),
+                y: number("y"),
+                anchor: inline::Anchor::of(get("text-anchor").unwrap_or("start")),
+                baseline: inline::Baseline::of(get("dominant-baseline").unwrap_or("auto")),
+                class: get("class").unwrap_or_default(),
+                text_class: "",
+                color,
+                transform: get("transform"),
+            },
+        )?;
+        ctx.paints.label(dom, g, own, texts);
+        return Ok(None);
+    }
+    let t = dom.append(parent, "text");
+    attrs(dom, t, list);
+    dom.text(t, content);
+    if let Some(kind) = own.or(texts) {
+        ctx.paints.paint(dom, t, kind);
+    }
+    Ok(Some(t))
+}
+
+/// The label of a text with the attributes `list` and `content` when it
+/// holds markup, formulas or icons (see [`text`]).
+fn inline_label(ctx: &Ctx, list: &[(&str, String)], content: &LabelText) -> Result<Option<crate::output::svg_text::TextLabel>> {
+    use crate::text::inline;
+    let get = |key: &str| list.iter().find(|(k, _)| *k == key).map(|(_, v)| v.as_str());
+    let font = inline::LabelFont {
+        family: ctx.font_family,
+        size: get("font-size").and_then(|v| v.parse().ok()).unwrap_or(16.0),
+        weight: if get("font-weight") == Some("bold") { 700 } else { 400 },
+        italic: false,
+    };
+    label::label(ctx.book, ctx.icons, font, content, Default::default())
 }
 
 /// `getConfigValues`: the `wardley-beta` options.
@@ -224,14 +312,20 @@ impl Theme {
 
 /// What the drawing steps share.
 struct Ctx<'a> {
-    id: &'a str,
-    title: &'a str,
+    title: &'a LabelText,
     data: &'a Builder,
     conf: Config,
     theme: Theme,
     native_canvas: Option<&'a str>,
     /// `themeVariables.fontFamily`, which the stylesheet gives the text.
     font_family: &'a str,
+    book: &'a crate::text::fonts::FontBook<'a>,
+    /// `themeVariables.wardley`, whose colours the stylesheet gives text.
+    wardley_vars: &'a Value,
+    /// The render's icon packs, for the labels' Font Awesome icons.
+    icons: &'a crate::engine::IconPacks,
+    /// The paint of each element kind.
+    paints: &'a Paints,
 }
 
 impl Ctx<'_> {
@@ -246,20 +340,27 @@ pub(crate) fn render(
     id: &str,
     config: &crate::config::RenderConfig,
     fonts: &crate::fonts::RenderFonts,
+    icons: &crate::engine::IconPacks,
 ) -> Result<crate::output::Rendered> {
     let cfg = &config.resolved.config;
     let (common, data) = db::parse_db_with(&*config.code_for(source)?, cfg)?;
 
     let conf = Config::from_config(&cfg["wardley-beta"], data.size)?;
     let theme = Theme::from_config(&cfg["themeVariables"])?;
+    let paints = config
+        .resolved
+        .shared("wardley", "", &[], crate::config::SHARED_THEME_BYTES, || Paints::new(cfg))?;
     let ctx = Ctx {
-        id,
         title: &common.title,
         data: &data,
         conf,
         theme,
         native_canvas: crate::theme::native_variables(cfg).and_then(|v| v["background"].as_str()),
         font_family: cfg["themeVariables"]["fontFamily"].as_str().context("themeVariables.fontFamily")?,
+        book: fonts.book()?,
+        wardley_vars: &cfg["themeVariables"]["wardley"],
+        icons,
+        paints: &paints,
     };
     let Config {
         width,
@@ -268,31 +369,37 @@ pub(crate) fn render(
         ..
     } = conf;
 
-    // Unlike Mermaid, whose `svg.selectAll('*').remove()` drops it, the stylesheet stays.
-    let mut dom = crate::diagrams::document::svg_root(id, &config.stylesheet(id)?)?;
+    let mut dom = crate::diagrams::document::painted_root(id)?;
     let svg = Dom::ROOT;
     crate::diagrams::document::configure_size(&mut dom, svg, use_max_width, width, height);
     dom.attr(svg, "viewBox", format!("0 0 {} {}", num(width), num(height)));
     let root = dom.append(svg, "g");
     dom.attr(root, "class", "wardley-map");
-    draw_markers(&mut dom, svg, &ctx);
-    draw_background(&mut dom, root, &ctx);
-    draw_axes(&mut dom, root, &ctx);
-    draw_stages(&mut dom, root, &ctx);
+    draw_background(&mut dom, root, &ctx)?;
+    draw_axes(&mut dom, root, &ctx)?;
+    draw_stages(&mut dom, root, &ctx)?;
     if ctx.conf.show_grid {
         draw_grid(&mut dom, root, &ctx);
     }
     let pos = draw_pipelines(&mut dom, root, &ctx);
     draw_links(&mut dom, root, &ctx, &pos)?;
     draw_trends(&mut dom, root, &ctx, &pos);
-    draw_nodes(&mut dom, root, &ctx, &pos);
+    draw_nodes(&mut dom, root, &ctx, &pos)?;
     if !ctx.data.annotations.is_empty() {
-        draw_annotations(&mut dom, root, &ctx, fonts)?;
+        draw_annotations(&mut dom, root, &ctx)?;
     }
     if !ctx.data.notes.is_empty() {
-        draw_notes(&mut dom, root, &ctx);
+        draw_notes(&mut dom, root, &ctx)?;
     }
-    draw_accelerators(&mut dom, root, &ctx);
-    crate::diagrams::document::a11y(&mut dom, svg, id, "wardley", &common.acc_title, &common.acc_description);
-    Ok(crate::diagrams::document::finish(&dom, svg))
+    draw_accelerators(&mut dom, root, &ctx)?;
+    crate::diagrams::document::mermaid13_root(
+        &mut dom,
+        svg,
+        cfg,
+        (id, "mermaid mermaid-wardley", "wardley"),
+        &common.acc_title,
+        &common.acc_description,
+        Some(&crate::output::paint::Paint::default()),
+    )?;
+    Ok(dom.document(svg, true))
 }

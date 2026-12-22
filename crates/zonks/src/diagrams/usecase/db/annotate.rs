@@ -1,19 +1,13 @@
-//! `draw`'s accessible names and `prepareUsecaseLayoutData`'s escaping and
-//! stereotype folding.
-use super::{Edge, Node, escape_markdown, escape_plain};
-use crate::diagrams::usecase::{LabelType, generate_dom_id};
+//! `draw`'s accessible names and `prepareUsecaseLayoutData`'s stereotype
+//! folding. Mermaid escapes the plain labels there (`escapePlainLabel`);
+//! here they are sanitized markup already, whose tags and character
+//! references Mermaid 13 draws.
+use super::{Edge, Node, as_written};
+use crate::diagrams::usecase::generate_dom_id;
 
-/// The plain text of a label for its accessible name (markdown flattened).
+/// The plain text of a label for its accessible name.
 fn accessible(label: &str, label_type: &str) -> Result<String, String> {
-    if label_type != "markdown" {
-        return Ok(label.to_owned());
-    }
-    let lines = crate::diagrams::graph::measure::svg_markdown_lines(label).map_err(|e| format!("{e:#}"))?;
-    Ok(lines
-        .iter()
-        .map(|l| l.iter().map(|w| w.content.as_str()).collect::<Vec<_>>().join(" "))
-        .collect::<Vec<_>>()
-        .join("\n"))
+    crate::diagrams::graph::measure::label_text(label, label_type == "markdown").map_err(|e| format!("{e:#}"))
 }
 
 /// `draw`'s accessible names, before `prepareUsecaseLayoutData`.
@@ -71,42 +65,28 @@ fn node_accessible_name(node: &Node, label: String, label_of: &dyn Fn(&str) -> O
     }
 }
 
-/// `prepareUsecaseLayoutData`: dom ids, escaped plain labels and the
+/// `prepareUsecaseLayoutData`: dom ids, the texts drawn as written and the
 /// stereotypes folded into ellipse and rect labels.
-pub(super) fn prepare_layout(nodes: &mut [Node], edges: &mut [Edge]) {
+pub(super) fn prepare_layout(nodes: &mut [Node]) {
     for node in nodes.iter_mut() {
         node.dom_id = generate_dom_id(&node.id);
-        if node.label_type == "text" {
-            node.label = escape_plain(&node.label);
-        }
         if let Some(s) = &mut node.stereotype {
-            *s = escape_plain(s);
+            *s = as_written(s);
         }
         if let Some(rows) = &mut node.json_rows {
             for row in rows {
-                row.key = escape_plain(&row.key);
-                row.value = escape_plain(&row.value);
+                row.key = as_written(&row.key);
+                row.value = as_written(&row.value);
             }
         }
         if !node.is_group
             && matches!(node.shape.as_str(), "usecaseEllipse" | "rect")
             && let Some(stereotype) = node.stereotype.take()
         {
-            let label = if node.label_type == "text" {
-                escape_markdown(&node.label)
-            } else {
-                node.label.clone()
-            };
-            node.label = format!("\u{ab}{}\u{bb}<br/>{label}", escape_markdown(&stereotype));
-            node.label_type = LabelType::Markdown.name();
+            // Mermaid folds into a Markdown label, its own Markdown escaped;
+            // the label keeps its type here.
+            node.label = format!("\u{ab}{stereotype}\u{bb}<br/>{}", node.label);
             node.has_folded_stereotype = true;
-        }
-    }
-    for edge in edges.iter_mut() {
-        if edge.label_type == Some("text")
-            && let Some(label) = &mut edge.label
-        {
-            *label = escape_plain(label);
         }
     }
 }

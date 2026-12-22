@@ -6,10 +6,12 @@ use crate::diagnostics::Site;
 use crate::diagrams::graph::measure::LabelBox;
 use crate::output::dom::bbox::grow;
 use crate::output::dom::{Dom, NodeId};
+use crate::output::paint::inherit::Inherited;
 use crate::output::svg_text::Background;
 use crate::svg::Bounds as Rect;
 use crate::svg::common::number as n;
 use anyhow::{Context, Result};
+use std::sync::Arc;
 
 /// `createText`'s `nodeLabelTextStyle` for SVG node labels: strokes and
 /// fills removed, `color` as `fill`.
@@ -74,19 +76,7 @@ fn html_edge_label(dom: &mut Dom, parent: NodeId, label: &LabelBox, has_text: bo
         &[("labelBkg", 0.0, label.width)]
     };
     for &(class, x, width) in boxes {
-        dom.append_with(
-            parent,
-            "rect",
-            &[
-                ("class", class),
-                ("x", &n(x)),
-                ("y", "0"),
-                ("width", &n(width)),
-                ("height", &n(label.height)),
-                ("fill", "none"),
-                ("style", "stroke: none;"),
-            ],
-        );
+        crate::output::svg_text::label_box(dom, parent, class, x, width, label.height);
     }
     let inner = dom.append_with(parent, "g", &[("transform", &format!("translate({}, 0)", n(pad)))]);
     append_html_label(dom, inner, label, "edgeLabel", Background::None, style)
@@ -95,7 +85,7 @@ fn html_edge_label(dom: &mut Dom, parent: NodeId, label: &LabelBox, has_text: bo
 /// `insertEdgeLabel`'s `edgeTerminals` groups of edge `k` (outside the
 /// tree), placed by `positionRenderedEdgeLabel` (`terminalLabelTranslate`:
 /// the ELK centres) or `positionEdgeLabel` (along the path).
-fn terminal_labels(p: &Painting, dom: &mut Dom, k: usize, labels_box: &mut Option<Rect>) -> Result<Vec<NodeId>> {
+fn terminal_labels(p: &Painting, dom: &mut Dom, k: usize, above: &Arc<Inherited>, labels_box: &mut Option<Rect>) -> Result<Vec<NodeId>> {
     let mut all = vec![];
     let measure = || p.measure.terminal_labels(&p.data.edges[k], &p.settings.diagram_type);
     let measured;
@@ -132,6 +122,7 @@ fn terminal_labels(p: &Painting, dom: &mut Dom, k: usize, labels_box: &mut Optio
         // The CSS size is the foreignObject's box.
         let local = Rect { x: 0.0, y: 0.0, w: css_w, h };
         grow(labels_box, local.translated(-w / 2.0, -h / 2.0).translated(centre.x, centre.y));
+        p.style.paint_terminal_label(dom, group, above);
         all.push(group);
     }
     Ok(all)
@@ -181,10 +172,12 @@ fn text_lines(dom: &mut Dom, text: NodeId, label: &LabelBox, style: Option<&str>
 }
 
 /// The edge labels, in the order `createGraphWithElements` inserted them:
-/// per visible edge, its index and its elements (outside the tree).
+/// per visible edge, its index and its elements (outside the tree),
+/// painted below `above`.
 pub(super) fn edge_labels(
     p: &Painting,
     dom: &mut Dom,
+    above: &Arc<Inherited>,
     current: &std::cell::RefCell<Option<Site>>,
     labels_box: &mut Option<Rect>,
 ) -> Result<Vec<(usize, Vec<NodeId>)>> {
@@ -202,7 +195,7 @@ pub(super) fn edge_labels(
         // label too.
         let (label_style, _) = crate::diagrams::graph::measure::edge_styles_to_strings(edge);
         // The terminal labels, edge by edge.
-        let terminals = terminal_labels(p, dom, k, labels_box)?;
+        let terminals = terminal_labels(p, dom, k, above, labels_box)?;
         let mut elements = vec![];
         if edge.label.is_empty() {
             // Not positioned (`positionEdgeLabel` skips edges without text).
@@ -217,6 +210,7 @@ pub(super) fn edge_labels(
                 ],
             );
             html_edge_label(dom, inner, label, false, &label_style)?;
+            p.style.paint_edge_label(dom, outer, above);
             elements.push(outer);
             elements.extend(terminals);
             labels.last_mut().expect("pushed").1 = elements;
@@ -239,6 +233,7 @@ pub(super) fn edge_labels(
             ],
         );
         html_edge_label(dom, inner, label, true, &label_style)?;
+        p.style.paint_edge_label(dom, outer, above);
         elements.push(outer);
         elements.extend(terminals);
         labels.last_mut().expect("pushed").1 = elements;

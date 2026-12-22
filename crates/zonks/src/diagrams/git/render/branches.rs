@@ -49,6 +49,7 @@ impl<'a> Renderer<'a> {
                 self.dom.attr_num(line, "y2", DEFAULT_POS);
                 self.dom.attr_num(line, "x2", pos);
             }
+            crate::diagrams::git::paint::put(&mut self.dom, line, &self.paint.branch);
             self.lanes.push(spine);
             self.draw_branch_label(g, name, adjust, pos, spine, redux)?;
         }
@@ -145,6 +146,8 @@ impl<'a> Renderer<'a> {
             self.dom
                 .attr(bkg, "transform", format!("translate(-19, {})", num(spine - 12.0 - pad_y / 2.0)));
         }
+        crate::diagrams::git::paint::put_styled(&mut self.dom, bkg, &self.paint.slot(adjust).label_bkg);
+        crate::diagrams::git::paint::put(&mut self.dom, label, &self.paint.slot(adjust).branch_label);
         Ok(())
     }
 }

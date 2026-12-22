@@ -47,8 +47,12 @@ pub(crate) fn builtin_icon(name: &str) -> String {
 
 /// The unknown icon for small sizes (tree views draw it at 14 px, where the
 /// 3-unit pen would be half a pixel): a larger question mark, a 9-unit pen.
+/// Its paint is written as attributes (Mermaid 13's SVG, jdi #697).
 pub(crate) fn unknown_icon_small() -> String {
-    format!(
-        "{ICON_BACKGROUND}<path d=\"M27 30a13 13 0 1 1 19 11.5c-4 2-6 4.5-6 8.5v2\" style=\"fill: none; stroke: #fff; stroke-width: 9px; stroke-linecap: round; stroke-linejoin: round;\"></path><circle cx=\"40\" cy=\"65\" r=\"5.5\" style=\"fill: #fff; stroke: none;\"></circle>"
+    concat!(
+        "<rect width=\"80\" height=\"80\" rx=\"10\" fill=\"#2f6690\" stroke-width=\"0px\"></rect>",
+        "<path d=\"M27 30a13 13 0 1 1 19 11.5c-4 2-6 4.5-6 8.5v2\" fill=\"none\" stroke=\"#fff\" stroke-width=\"9px\" stroke-linecap=\"round\" stroke-linejoin=\"round\"></path>",
+        "<circle cx=\"40\" cy=\"65\" r=\"5.5\" fill=\"#fff\" stroke=\"none\"></circle>"
     )
+    .to_owned()
 }

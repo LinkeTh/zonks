@@ -2,16 +2,16 @@
 //! model (`parser.rs`) into `eventmodelingDb`'s positioned swimlanes, boxes
 //! and relations, drawn as `eventmodeling/renderer.ts` does.
 mod draw;
+mod paint;
 mod parser;
 
 use crate::config::zonks_defaults::eventmodeling_content_start;
 use crate::output::dom::bbox::Boxes;
 use crate::output::dom::{Dom, num};
-use crate::parse::substring;
 use crate::svg::Bounds as Rect;
 use crate::text::fonts::FontBook;
 use anyhow::{Context, Result};
-use draw::{draw_boxes, draw_marker, draw_relations, draw_swimlanes, draw_title};
+use draw::{draw_boxes, draw_relations, draw_swimlanes, draw_title};
 use parser::{DataEntity, Frame};
 use serde_json::Value;
 
@@ -23,8 +23,9 @@ const BOX_PADDING: f64 = 10.0;
 const BOX_OVERLAP: f64 = 90.0;
 const BOX_MIN_WIDTH: f64 = 80.0;
 const BOX_MAX_WIDTH: f64 = 450.0;
+/// Mermaid also caps a box at 750 and leaves out the text past it; zonks
+/// draws every line.
 const BOX_MIN_HEIGHT: f64 = 80.0;
-const BOX_MAX_HEIGHT: f64 = 750.0;
 /// Mermaid's x of the first box; zonks may move it right
 /// ([`eventmodeling_content_start`]).
 const CONTENT_START_X: f64 = 250.0;
@@ -55,8 +56,18 @@ struct BoxNode {
     lane: usize,
     fill: String,
     stroke: String,
-    text: String,
+    text: BoxText,
     frame: usize,
+}
+
+/// A box's text and its size.
+struct BoxText {
+    /// The bold name, as inline HTML.
+    name: String,
+    /// The lines of the frame's data, as written.
+    data: Vec<String>,
+    width: f64,
+    height: f64,
 }
 
 struct Relation {
@@ -88,12 +99,6 @@ impl State {
     }
 }
 
-/// `indexOf`/`lastIndexOf` in UTF-16 units (`-1` when absent).
-fn index_of(s: &str, needle: &str, last: bool) -> i64 {
-    let found = if last { s.rfind(needle) } else { s.find(needle) };
-    found.map_or(-1, |i| s[..i].encode_utf16().count() as i64)
-}
-
 /// A theme variable `themeVariables[key] ?? fallback`, as an attribute (a
 /// value that is neither text nor a number is the fallback).
 fn theme_attr(tv: &Value, key: &str, fallback: &str) -> String {
@@ -104,25 +109,30 @@ fn theme_attr(tv: &Value, key: &str, fallback: &str) -> String {
     }
 }
 
-/// `calculateSwimlaneProps`: `findSwimlaneByNamespace` never matches (the
-/// swimlanes carry no `namespace`), so a namespace always takes the next
-/// free index of its band.
+/// `calculateSwimlaneProps`: the lane's index and label. A namespace has one
+/// lane per band (Mermaid 13), at the next free index of the band when its
+/// first frame opens it.
 fn swimlane_props(frame: &Frame, state: &State) -> Result<(i64, String)> {
     let id = frame.entity_identifier.as_str();
     let parts: Vec<&str> = id.split('.').collect();
     let namespace = (parts.len() == 2).then(|| parts[0]).filter(|n| !n.is_empty());
-    let next = |min: i64, max: i64| state.lanes.iter().map(|l| l.index).filter(|&i| i > min && i < max).fold(min, i64::max) + 1;
+    let lane = |min: i64, max: i64, label: String| {
+        // The label names the band and the namespace.
+        let open = state.lanes.iter().find(|l| l.label == label).map(|l| l.index);
+        let next = || state.lanes.iter().map(|l| l.index).filter(|&i| i > min && i < max).fold(min, i64::max) + 1;
+        (open.unwrap_or_else(next), label)
+    };
     Ok(match frame.model_entity_type.as_str() {
         "ui" | "pcr" | "processor" => match namespace {
-            Some(ns) => (next(0, 100), format!("UI/A: {ns}")),
+            Some(ns) => lane(0, 100, format!("UI/A: {ns}")),
             None => (0, "UI/Automation".into()),
         },
         "rmo" | "readmodel" | "cmd" | "command" => match namespace {
-            Some(ns) => (next(100, 200), format!("C/RM: {ns}")),
+            Some(ns) => lane(100, 200, format!("C/RM: {ns}")),
             None => (100, "Command/Read Model".into()),
         },
         _ => match namespace {
-            Some(ns) => (next(200, 300), format!("Stream: {ns}")),
+            Some(ns) => lane(200, 300, format!("Stream: {ns}")),
             None => (200, "Events".into()),
         },
     })
@@ -159,44 +169,117 @@ impl Text<'_> {
         crate::text::sanitize::sanitize_text(text, self.config).map_err(anyhow::Error::new)
     }
 
-    /// `calculateTextProps`: `(content, width, height)`.
-    fn props(&self, frame: &Frame, data: &[DataEntity]) -> Result<(String, f64, f64)> {
+    /// The text of `frame`'s box: its name, and under it the data block it
+    /// references, else its inline data (none when empty).
+    fn props(&self, frame: &Frame, data: &[DataEntity]) -> Result<BoxText> {
         let id = frame.entity_identifier.as_str();
         let parts: Vec<&str> = id.split('.').collect();
         let name = if parts.len() == 2 { parts[1] } else { id };
-        let name = self.sanitize(name)?;
-        let mut content = format!("<b>{}</b>", self.wrap(&name)?);
-        let mut html: Option<String> = None;
-        if let Some(inline) = frame.data_inline_value.as_deref() {
-            let t = substring(inline, index_of(inline, "{", false) + 1, None);
-            let t = substring(&t, 0, Some(index_of(&t, "}", true) - 1));
-            let t = self.wrap(&self.sanitize(&t)?)?;
-            html = Some(t.replace(' ', "&nbsp;"));
+        let name = format!("<b>{}</b>", self.wrap(&self.sanitize(name)?)?);
+        let (mut width, mut height, _) = self.dims(&name)?;
+        let block = frame
+            .data_reference
+            .as_deref()
+            .and_then(|reference| data.iter().find(|d| d.name == reference))
+            .map(|entity| entity.data_block_value.as_str());
+        let mut lines = vec![];
+        if let Some(raw) = block.or(frame.data_inline_value.as_deref()) {
+            let font = draw::data_font(self.book)?;
+            for line in data_text(raw) {
+                self.wrap_data(&crate::text::sanitize::text_value(&line), font, &mut lines)?;
+            }
+            for line in &lines {
+                width = width.max(crate::text::measure::advance(self.book, font, line)?);
+            }
+            if !lines.is_empty() {
+                let line_box = crate::text::measure::normal_line_spacing(self.book, font)?;
+                height += (lines.len() + DATA_GAP_LINES) as f64 * line_box;
+            }
         }
-        if let Some(reference) = frame.data_reference.as_deref()
-            && let Some(entity) = data.iter().find(|d| d.name == reference)
-        {
-            let block = entity.data_block_value.as_str();
-            let t = substring(block, index_of(block, "{\n", false) + 2, None);
-            let t = substring(&t, 0, Some(index_of(&t, "}", true) - 1));
-            let t = self.wrap(&self.sanitize(&t)?)?;
-            html = Some(t.replace(' ', "&nbsp;") + "<br/>");
+        Ok(BoxText {
+            name,
+            data: lines,
+            width,
+            height,
+        })
+    }
+
+    /// A line of data as written, in lines at most [`TEXT_MAX_WIDTH`] wide:
+    /// broken after a blank, or inside a word wider than a line, and
+    /// indented as it is (up to half the width). Blanks become no-break
+    /// spaces, so a run of them stays.
+    fn wrap_data(&self, line: &str, font: crate::text::fonts::Font, out: &mut Vec<String>) -> Result<()> {
+        let blank = crate::text::measure::advance(self.book, font, "\u{a0}")?;
+        let body = line.trim_start_matches(' ');
+        let indent = (line.len() - body.len()).min((TEXT_MAX_WIDTH / 2.0 / blank) as usize);
+        let indent = "\u{a0}".repeat(indent);
+        let room = TEXT_MAX_WIDTH - indent.chars().count() as f64 * blank;
+        let mut current = String::new();
+        let mut width = 0.0;
+        // After the last blank of `current`: its length, and the width.
+        let mut after_blank = None;
+        for c in body.chars() {
+            let c = if c == ' ' { '\u{a0}' } else { c };
+            let advance = crate::text::measure::advance(self.book, font, c.encode_utf8(&mut [0; 4]))?;
+            if width + advance > room && !current.is_empty() && c != '\u{a0}' {
+                let (at, used) = after_blank.take().unwrap_or((current.len(), width));
+                let rest = current.split_off(at);
+                out.push(format!("{indent}{}", current.trim_end_matches('\u{a0}')));
+                current = rest;
+                width -= used;
+            }
+            current.push(c);
+            width += advance;
+            if c == '\u{a0}' {
+                after_blank = Some((current.len(), width));
+            }
         }
-        let rendered = html.is_some();
-        if let Some(h) = html {
-            content += &format!(
-                "<br/><br/><code style=\"text-align: left; display: block;max-width:{}px\">{h}</code>",
-                num(TEXT_MAX_WIDTH)
-            );
-        }
-        let (w, h, _) = self.dims(&content)?;
-        // "a temporal workaround": data boxes use a third of the width.
-        Ok((content, if rendered { w / 3.0 } else { w }, h))
+        out.push(format!("{indent}{current}"));
+        Ok(())
     }
 }
 
+/// The blank lines between a box's name and its data.
+pub(super) const DATA_GAP_LINES: usize = 1;
+
+/// A data token's text (`{ … }`, `"…"`, `'…'`): what is between the
+/// delimiters, without its blank first and last lines, the blanks its lines
+/// end in and the indentation they share, tabs moved to the next fourth
+/// column (Mermaid 13's `dataText`).
+fn data_text(token: &str) -> Vec<String> {
+    let inner = match token.strip_prefix('{') {
+        Some(rest) => rest.rfind('}').map_or(rest, |end| &rest[..end]),
+        None => token.get(1..token.len().saturating_sub(1)).unwrap_or_default(),
+    };
+    let lines: Vec<String> = inner
+        .split('\n')
+        .map(|line| {
+            let mut out = String::new();
+            let mut column = 0;
+            for c in line.trim_end().chars() {
+                let blanks = if c == '\t' { 4 - column % 4 } else { 0 };
+                if blanks > 0 {
+                    out.extend(std::iter::repeat_n(' ', blanks));
+                } else {
+                    out.push(c);
+                }
+                column += blanks.max(1);
+            }
+            out
+        })
+        .collect();
+    let Some(first) = lines.iter().position(|l| !l.trim().is_empty()) else {
+        return vec![];
+    };
+    let last = lines.iter().rposition(|l| !l.trim().is_empty()).unwrap_or(first);
+    let lines = &lines[first..=last];
+    let blanks = |l: &str| l.len() - l.trim_start_matches(' ').len();
+    let indent = lines.iter().filter(|l| !l.is_empty()).map(|l| blanks(l)).min().unwrap_or(0);
+    lines.iter().map(|l| l.get(indent..).unwrap_or_default().to_owned()).collect()
+}
+
 /// `evolveFramePositioned`.
-fn position_frame(state: &mut State, frame: usize, f: &Frame, tv: &Value, text: (String, f64, f64)) -> Result<()> {
+fn position_frame(state: &mut State, frame: usize, f: &Frame, tv: &Value, text: BoxText) -> Result<()> {
     let (fill, stroke) = visual(f, tv)?;
     let (index, label) = swimlane_props(f, state)?;
     let lane = match state.lane(index) {
@@ -219,8 +302,8 @@ fn position_frame(state: &mut State, frame: usize, f: &Frame, tv: &Value, text: 
     } else {
         (lane, false)
     };
-    let width = (text.1 + 2.0 * BOX_TEXT_PADDING).clamp(BOX_MIN_WIDTH, BOX_MAX_WIDTH) + 2.0 * BOX_PADDING;
-    let height = (text.2 + 2.0 * BOX_TEXT_PADDING).clamp(BOX_MIN_HEIGHT, BOX_MAX_HEIGHT) + 2.0 * BOX_PADDING;
+    let width = (text.width + 2.0 * BOX_TEXT_PADDING).clamp(BOX_MIN_WIDTH, BOX_MAX_WIDTH) + 2.0 * BOX_PADDING;
+    let height = (text.height + 2.0 * BOX_TEXT_PADDING).max(BOX_MIN_HEIGHT) + 2.0 * BOX_PADDING;
     // `calculateX`.
     let previous = state.previous_lane.and_then(|i| state.lane(i));
     let x = match previous {
@@ -252,7 +335,7 @@ fn position_frame(state: &mut State, frame: usize, f: &Frame, tv: &Value, text: 
         lane,
         fill,
         stroke,
-        text: text.0,
+        text,
         frame,
     });
     state.previous_lane = Some(state.lanes[lane].index);
@@ -325,14 +408,14 @@ pub(crate) fn render(
     shift_content(&mut state, tv, book)?;
 
     // The DOM.
-    let mut dom = crate::diagrams::document::svg_root(id, &config.stylesheet(id)?)?;
+    // Mermaid 13's structure: the painters write the paint.
+    let paints = paint::Paints::of(cfg)?;
+    let mut dom = crate::diagrams::document::painted_root(id)?;
     let mut boxes = Boxes::default();
     let root = Dom::ROOT;
     draw_swimlanes(&mut dom, &mut boxes, &state, tv, book)?;
-    draw_boxes(&mut dom, &mut boxes, &state, tv, book)?;
-    let arrowhead = format!("em-arrowhead-{id}");
-    draw_relations(&mut dom, &mut boxes, &state, tv, &arrowhead)?;
-    draw_marker(&mut dom, tv, &arrowhead)?;
+    draw_boxes(&mut dom, &mut boxes, &state, tv, book, &paints)?;
+    draw_relations(&mut dom, &mut boxes, &state, tv)?;
     draw_title(&mut dom, &mut boxes, &common.title, tv, book)?;
 
     // `setupGraphViewbox(undefined, svg, padding ?? 30, useMaxWidth)`.
@@ -361,8 +444,16 @@ pub(crate) fn render(
         ),
     );
 
-    crate::diagrams::document::a11y(&mut dom, root, id, "eventmodeling", &common.acc_title, &common.acc_description);
-    Ok(crate::diagrams::document::finish(&dom, root))
+    crate::diagrams::document::mermaid13_root(
+        &mut dom,
+        root,
+        cfg,
+        (id, "mermaid mermaid-eventmodeling", "eventmodeling"),
+        &common.acc_title,
+        &common.acc_description,
+        Some(&crate::output::paint::Paint::default()),
+    )?;
+    Ok(dom.document(root, true))
 }
 
 /// The lane labels' x (`<text x="30">`, also their room on the right).
@@ -415,3 +506,6 @@ fn get_state(frames: &[Frame], data: &[DataEntity], tv: &Value, measure: &Text) 
     }
     Ok(state)
 }
+
+#[cfg(test)]
+mod tests;

@@ -13,7 +13,7 @@ macro_rules! keys {
         }
         $(pub(crate) const $constant: Key = Key::known(Index::$constant as u16);)*
         /// The known names, by slot.
-        pub(super) const NAMES: [&str; Index::Count as usize] = [$($name,)*];
+        pub(crate) const NAMES: [&str; Index::Count as usize] = [$($name,)*];
     };
 }
 
@@ -57,7 +57,6 @@ keys! {
     C_SCALE8 = "cScale8",
     C_SCALE9 = "cScale9",
     C_SCALE_LABEL0 = "cScaleLabel0",
-    C_SCALE_LABEL1 = "cScaleLabel1",
     C_SCALE_LABEL2 = "cScaleLabel2",
     C_SCALE_LABEL3 = "cScaleLabel3",
     CLASS_TEXT = "classText",
@@ -103,7 +102,6 @@ keys! {
     ERROR_BKG_COLOR = "errorBkgColor",
     ERROR_TEXT_COLOR = "errorTextColor",
     EXCLUDE_BKG_COLOR = "excludeBkgColor",
-    FACE_COLOR = "faceColor",
     FILL_TYPE0 = "fillType0",
     FILL_TYPE1 = "fillType1",
     FILL_TYPE2 = "fillType2",

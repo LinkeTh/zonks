@@ -3,8 +3,7 @@
 //! (`docTranslator`, concurrency regions) and the layout data the shared
 //! renderer draws (`stateRenderer-v3-unified`).
 use crate::diagrams::graph::data::{LayoutEdge, LayoutNode};
-use crate::parse::common::collapse_newline_space;
-use crate::parse::{js_space, trim};
+use crate::parse::trim;
 use crate::text::sanitize::sanitize_text;
 use serde_json::Value;
 use std::borrow::Cow;
@@ -269,6 +268,8 @@ pub(crate) struct StateDb<'c> {
     classes: Vec<StyleClass>,
     start_end_count: usize,
     divider_count: usize,
+    /// Whether the empty-last-region warning was given (once per diagram).
+    empty_region_warned: bool,
     pub(crate) acc_title: String,
     pub(crate) acc_description: String,
     pub(crate) diagram_title: String,
@@ -285,6 +286,12 @@ pub(crate) struct StateDb<'c> {
     /// `links` (`addLink`): keyed by each statement's `idStatement` object,
     /// so one entry per root-level `click` statement, in order.
     pub(crate) links: Vec<Link>,
+    /// Embedded diagram blocks (`mermaid id["Title"] {…}`): each id and
+    /// title, in text order.
+    pub(crate) embeds: Vec<(String, Option<String>)>,
+    /// `id@{ view: collapsed }` folds: each id and its statement's parser
+    /// input offset.
+    pub(crate) folds: Vec<(String, usize)>,
     /// The statement tree the parser passed to `setRootDoc` (the oracle's
     /// view).
     #[cfg(test)]
@@ -301,9 +308,12 @@ impl<'c> StateDb<'c> {
             classes: vec![],
             start_end_count: 0,
             divider_count: 0,
+            empty_region_warned: false,
             acc_title: String::new(),
             acc_description: String::new(),
             diagram_title: String::new(),
+            embeds: vec![],
+            folds: vec![],
             nodes: vec![],
             node_index: HashMap::new(),
             edges: vec![],
@@ -348,14 +358,12 @@ impl<'c> StateDb<'c> {
     }
 
     pub(super) fn set_acc_title(&mut self, text: &str) -> Res<()> {
-        let text = self.sanitize(text)?;
-        self.acc_title = text.trim_start_matches(js_space).to_owned();
+        self.acc_title = crate::parse::common::acc_title(text);
         Ok(())
     }
 
     pub(super) fn set_acc_description(&mut self, text: &str) -> Res<()> {
-        let text = self.sanitize(text)?;
-        self.acc_description = collapse_newline_space(&text);
+        self.acc_description = crate::parse::common::acc_description(text);
         Ok(())
     }
 
@@ -444,13 +452,27 @@ impl<'c> StateDb<'c> {
     /// `docTranslator`'s concurrency regions of `doc`: `divider` statements
     /// close the region before them, and a last region after the last
     /// divider gets the next divider id (Mermaid's `generateId()` draws one
-    /// from `Math.random`). A document without dividers, or ending with one,
-    /// stays as it is.
+    /// from `Math.random`). A document without dividers stays as it is; one
+    /// ending with a divider is drawn without regions, its dividers dropped
+    /// with one warning per diagram (Mermaid 13, D115; 12.4.1 failed with
+    /// `No such shape: divider`).
     fn regions(&mut self, doc: Vec<Stmt>) -> Vec<Stmt> {
-        let is_divider = |stmt: &Stmt| matches!(stmt, Stmt::State(s) if s.kind.as_deref() == Some("divider"));
+        // A region has a document, a separator none: the root document is
+        // translated twice (`set_root_doc`, `from_input`).
+        let is_divider = |stmt: &Stmt| matches!(stmt, Stmt::State(s) if s.kind.as_deref() == Some("divider") && s.doc.is_none());
         match doc.iter().rposition(is_divider) {
             Some(last) if last + 1 < doc.len() => {}
-            _ => return doc,
+            Some(_) => {
+                if !self.empty_region_warned {
+                    self.empty_region_warned = true;
+                    crate::engine::warn(
+                        crate::engine::WarningKind::IgnoredStatement,
+                        "a `--` separator needs states after it: a composite state whose last region is empty is drawn without regions",
+                    );
+                }
+                return doc.into_iter().filter(|s| !is_divider(s)).collect();
+            }
+            None => return doc,
         }
         let mut regions = vec![];
         let mut current = vec![];
@@ -654,7 +676,8 @@ impl<'c> StateDb<'c> {
             return;
         }
         let class = &mut self.classes[i];
-        for attribute in attributes.split(',') {
+        // Mermaid 13 joins the pieces of a value the split cut (D706).
+        for attribute in crate::theme::classes::join_valid_style(attributes.split(','), &format!("class {id}")) {
             // `attrib.replace(/([^;]*);/, '$1').trim()`.
             let fixed = match attribute.find(';') {
                 Some(at) => format!("{}{}", &attribute[..at], &attribute[at + 1..]),
@@ -671,7 +694,10 @@ impl<'c> StateDb<'c> {
 
     /// `handleStyleDef(item)`.
     fn handle_style_def(&mut self, ids: &str, style_class: &str) -> Res<()> {
-        let styles: Vec<String> = style_class.split(',').map(|s| trim(&s.replace(';', "")).to_owned()).collect();
+        let styles: Vec<String> = crate::theme::classes::join_valid_style(style_class.split(','), &format!("style {}", trim(ids)))
+            .iter()
+            .map(|s| trim(&s.replace(';', "")).to_owned())
+            .collect();
         for id in trim(ids).split(',') {
             if self.state(id).is_none() {
                 self.add_state(trim(id), "default", None, None, None)?;

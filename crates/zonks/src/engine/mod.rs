@@ -202,7 +202,8 @@ impl std::ops::Deref for IconPacks {
     }
 }
 
-/// No registered packs (families that take none).
+/// No registered packs (tests of families that take some).
+#[cfg(test)]
 pub(crate) static NO_ICON_PACKS: std::sync::LazyLock<IconPacks> = std::sync::LazyLock::new(|| IconPacks::new(Default::default()));
 
 impl IconPackData {
@@ -374,8 +375,8 @@ impl IconPackData {
 
 /// One engine: site configuration, fonts, icon packs and render settings,
 /// with caches a long-lived session reuses across renders (shaped text,
-/// stylesheets, theme variables with overrides) under one byte budget.
-/// Every render starts from fresh per-diagram state and renders the same
+/// theme variables with overrides, the paint derived from them) under one
+/// byte budget. Every render starts from fresh per-diagram state and renders the same
 /// bytes as in a fresh session. A session has one owner at a time (it is
 /// `Send`, not `Sync`).
 pub struct EngineSession {
@@ -599,6 +600,7 @@ impl EngineSession {
     }
     pub fn initialize(&mut self, config: Option<&Value>) {
         self.configuration = config.cloned().unwrap_or_else(|| json!({}));
+        crate::theme::canonicalize(&mut self.configuration);
         self.initialization_error = if self.configuration.is_object() {
             crate::config::theme_color_limit_error(&self.configuration)
         } else {
@@ -672,7 +674,8 @@ impl EngineSession {
         crate::check_render_id(render_id)?;
         let mut svg = self.render_diagram(source, render_id).map_err(RenderError::from_engine)?;
         // The document's size stands for the measuring and painting that
-        // built it (linear in it, not charged on the way); a crossed limit
+        // built it (linear in it, not charged on the way, but for the pixel
+        // look's cell rows, `looks::geometry::pixel`); a crossed limit
         // fails the render.
         let _ = zonks_flow::meter::charge((svg.len() / OUTPUT_BYTES_PER_UNIT) as u64, zonks_flow::meter::Stage::Output);
         // Every renderer writes well-formed XML (the SVG tree's serializer,

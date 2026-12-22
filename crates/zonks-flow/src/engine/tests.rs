@@ -2388,3 +2388,97 @@ fn wrapped_rows_read_the_ordering_placements_child_sizes() {
         .collect();
     assert_eq!(rows.len(), 1);
 }
+
+/// `FUZZ_DERIVED` `FUZZ_SIDES` seed 18116 shrunk (jdi #599): a derived
+/// grid's first round puts a label on the root's shelf below a 12-px
+/// trapezoid, whose 12-px wide arrowhead on its left side docks as low as
+/// the side's docks may lie and reaches past the bottom corner. The shelf
+/// started three clearances below the node, inside that reach
+/// (`marker-label`); it starts below it.
+#[test]
+fn a_grid_shelf_starts_below_arrowheads_past_a_corner() {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/labels");
+    let read = |ext: &str| std::fs::read_to_string(format!("{dir}/shelf-below-corner-arrowhead.{ext}.json")).unwrap();
+    let graph: MeasuredGraph = serde_json::from_str(&read("graph")).unwrap();
+    let options: LayoutOptions = serde_json::from_str(&read("options")).unwrap();
+    let request = LayoutRequest::new(&graph, &options);
+    let h = Hierarchy::build(&graph, &options).unwrap();
+    let cx = Component {
+        request: &request,
+        orders: &crate::scope::Orders::default(),
+        h: &h,
+        validation: crate::components::Validation::Each,
+        scratch: Default::default(),
+    };
+    let spec = CandidateSpec {
+        align_attachments: true,
+        ..CandidateSpec::initial(0)
+    };
+    let repairs = Repairs::new(Placement::Grid);
+    let mut router = Router::new(request.budget, options.edge_clearance);
+    let candidate = solve(&cx, &repairs, &mut BTreeMap::new(), spec, None, &mut router).unwrap();
+    let label = candidate.scene.labels.iter().find(|l| l.edge == EdgeId(12)).unwrap();
+    let node = candidate.scene.nodes.iter().find(|n| n.id == NodeId(3)).unwrap();
+    // The label is on the shelf, below the node.
+    assert!(label.bounds.y > node.outline.bottom(), "{label:?} {node:?}");
+}
+
+/// The documented-loops pass turns the grid borders that topology repairs
+/// name (`Repairs::apply`), but not one on a face the input requests
+/// (`Portal::requested`, jdi #553): docking would put the border on the
+/// turned face, which the validator rejects as `requested-side`, so the
+/// pass's candidate failed whatever else it repaired.
+#[test]
+fn the_documented_loops_pass_keeps_a_requested_grid_face() {
+    for placement in [Placement::Grid, Placement::Cells] {
+        let mut graph = MeasuredGraph::default();
+        graph.add_group(Group::new(100), GroupMeasurement::new(100));
+        let mut inner = Node::new(1);
+        inner.parent = Some(GroupId(100));
+        graph.add_node(inner, NodeMeasurement::new(1, 60.0, 30.0));
+        graph.add_node(Node::new(0), NodeMeasurement::new(0, 60.0, 30.0));
+        let mut edge = Edge::new(0, Endpoint::Node(NodeId(0)), Endpoint::Group(GroupId(100)));
+        edge.source_side = Some(Side::Right);
+        edge.target_side = Some(Side::Left);
+        graph.add_edge(edge, EdgeMeasurement::new(0));
+        if placement == Placement::Cells {
+            for item in [Endpoint::Node(NodeId(0)), Endpoint::Group(GroupId(100)), Endpoint::Node(NodeId(1))] {
+                graph.semantic.cells.push(CellPlacement::new(item));
+            }
+        }
+        let options = LayoutOptions {
+            placement,
+            ..LayoutOptions::default()
+        };
+        let request = LayoutRequest::new(&graph, &options);
+        let h = Hierarchy::build(&graph, &options).unwrap();
+        let cx = Component {
+            request: &request,
+            orders: &crate::scope::Orders::default(),
+            h: &h,
+            validation: crate::components::Validation::Each,
+            scratch: Default::default(),
+        };
+        let portal = h.portals.iter().find(|p| p.edge == EdgeId(0)).unwrap();
+        assert_eq!(portal.kind, PortalKind::GroupEndpoint);
+        let mut repairs = Repairs::new(placement);
+        repairs.documented_loops = true;
+        repairs.apply(
+            &h,
+            &LayoutFeedback::NeedTopologyRevision(TopologyDemand {
+                scope: ScopeId(0),
+                edge: Some(EdgeId(0)),
+                reason: String::new(),
+            }),
+        );
+        let spec = CandidateSpec {
+            align_attachments: true,
+            ..CandidateSpec::initial(0)
+        };
+        let solved = solve(&cx, &repairs, &mut BTreeMap::new(), spec, None, &mut Router::new(request.budget, 8.0));
+        let candidate = solved.unwrap_or_else(|e| panic!("{placement:?}: {e:?}"));
+        let docked = candidate.scene.portals.iter().find(|p| p.id == portal.id).unwrap();
+        assert_eq!(docked.side, Side::Left, "{placement:?}");
+        assert!(!repairs.turned(portal.id), "{placement:?}");
+    }
+}

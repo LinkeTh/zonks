@@ -150,6 +150,7 @@ impl Db {
         // Legal IDs can contain underscores: a_b -> c and a -> b_c have
         // the same DOM stem. Keep declaration order within each stem.
         let mut suffixes = HashMap::<String, usize>::new();
+        let mut ungrouped: Vec<(String, Option<usize>)> = vec![];
         for e in &ast.edges {
             let (lhs, rhs) = (&e.lhs, &e.rhs);
             let dir = |d: &str, side: &str| -> Result<Dir> {
@@ -165,17 +166,27 @@ impl Db {
             if !exists(rhs) {
                 bail!("The right-hand id [{rhs}] does not yet exist. Please create the service/group before declaring an edge to it.");
             }
-            // `this.nodes.get(id).in`: a group end throws.
-            let (Some(l), Some(r)) = (db.node(lhs), db.node(rhs)) else {
-                bail!("Cannot read properties of undefined (reading 'in')");
-            };
-            let (lg, rg) = (l.parent.clone(), r.parent.clone());
+            // D504: an end naming a group is an error of its own (v12 threw a `TypeError`).
+            for (side, id) in [("left", lhs), ("right", rhs)] {
+                if db.node(id).is_none() {
+                    bail!("The {side}-hand id [{id}] is a group. Add {{group}} to a service inside it instead.");
+                }
+            }
+            let (lg, rg) = (db.node(lhs).and_then(|n| n.parent.clone()), db.node(rhs).and_then(|n| n.parent.clone()));
             let same = matches!((&lg, &rg), (Some(a), Some(b)) if a == b);
             if e.lhs_group && same {
                 bail!("The left-hand id [{lhs}] is modified to traverse the group boundary, but the edge does not pass through two groups.");
             }
             if e.rhs_group && same {
                 bail!("The right-hand id [{rhs}] is modified to traverse the group boundary, but the edge does not pass through two groups.");
+            }
+            // D504: `{group}` on an end in no group is ignored (v12 still moved the end).
+            let mut flags = [e.lhs_group, e.rhs_group];
+            for (k, (id, parent)) in [(lhs, &lg), (rhs, &rg)].into_iter().enumerate() {
+                if flags[k] && parent.is_none() {
+                    flags[k] = false;
+                    ungrouped.push((id.clone(), e.group_at[k]));
+                }
             }
             let i = db.edges.len();
             let suffix = suffixes.entry(format!("{lhs}_{rhs}")).or_default();
@@ -186,11 +197,11 @@ impl Db {
                 lhs: lhs.clone(),
                 lhs_dir,
                 lhs_into: e.lhs_into,
-                lhs_group: e.lhs_group,
+                lhs_group: flags[0],
                 rhs: rhs.clone(),
                 rhs_dir,
                 rhs_into: e.rhs_into,
-                rhs_group: e.rhs_group,
+                rhs_group: flags[1],
                 title: e.title.clone(),
             });
             for id in [lhs, rhs] {
@@ -198,6 +209,14 @@ impl Db {
                     n.edges.push(i);
                 }
             }
+        }
+        if let Some((first, at)) = ungrouped.first() {
+            let why = |id: &str| format!("`{{group}}` after `{id}` is ignored: `{id}` is in no group, so the edge has no group border to meet");
+            let mut message = format!("{}. Put `{first}` in a group with `in`, or drop the `{{group}}`.", why(first));
+            for (id, _) in &ungrouped[1..] {
+                message.push_str(&format!(" Also: {}.", why(id)));
+            }
+            crate::engine::warn_at(crate::engine::WarningKind::ConflictingConstraint, message, at.and_then(&locate));
         }
         for a in &ast.alignments {
             let (direction, members) = (&a.direction, &a.members);
@@ -223,3 +242,6 @@ impl Db {
         Ok(db)
     }
 }
+
+#[cfg(test)]
+mod tests;

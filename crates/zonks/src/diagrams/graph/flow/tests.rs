@@ -18,6 +18,7 @@ fn render_with(source: &str, options: &Options) -> anyhow::Result<String> {
         &config,
         &crate::fonts::RenderFonts::new(&options.fonts, None),
         &crate::engine::NO_ICON_PACKS,
+        &crate::diagrams::graph::embed::NoHost,
     )
     .map(crate::output::Rendered::into_string)
 }
@@ -108,7 +109,7 @@ fn a_subgraph_first_named_as_a_node_paints_after_its_parent() {
         ..Default::default()
     };
     let svg = render_with("flowchart LR\n  a --> b\n  subgraph A\n  B\n  end\n  subgraph B\n  b\n  end\n", &options).unwrap();
-    let at = |id: &str| svg.find(&format!("-{id}\" data-look")).unwrap();
+    let at = |id: &str| svg.find(&format!("data-id=\"{id}\" data-look")).unwrap();
     assert!(at("A") < at("B"));
 }
 #[test]
@@ -201,7 +202,7 @@ fn state_notes_lie_beside_their_state() {
         let doc = roxmltree::Document::parse(svg).unwrap();
         let node = doc
             .descendants()
-            .find(|n| n.attribute("id").is_some_and(|i| i.ends_with(id)) && n.attribute("class").is_some_and(|c| c.starts_with("node")))
+            .find(|n| n.attribute("data-id").is_some_and(|i| i.ends_with(id)) && n.attribute("class").is_some_and(|c| c.starts_with("node")))
             .unwrap_or_else(|| panic!("{id}"));
         let t = node.attribute("transform").unwrap();
         let (x, y) = t.trim_start_matches("translate(").trim_end_matches(')').split_once(',').unwrap();
@@ -214,7 +215,7 @@ fn state_notes_lie_beside_their_state() {
             ..Default::default()
         };
         let svg = crate::render_with(&source, &options).unwrap();
-        let state = translate(&svg, "-state-A-2");
+        let state = translate(&svg, "state-A-2");
         let left = translate(&svg, "A----note-1");
         let right = translate(&svg, "A----note-2");
         let split = |p: (f64, f64)| if horizontal { (p.0, p.1) } else { (p.1, p.0) };
@@ -234,7 +235,7 @@ fn several_and_nested_state_notes_lie_beside_their_state() {
         let doc = roxmltree::Document::parse(svg).unwrap();
         let mut out = BTreeMap::new();
         for n in doc.descendants() {
-            let (Some(id), Some(class)) = (n.attribute("id"), n.attribute("class")) else {
+            let (Some(id), Some(class)) = (n.attribute("data-id"), n.attribute("class")) else {
                 continue;
             };
             if class.starts_with("node") {
@@ -251,10 +252,11 @@ fn several_and_nested_state_notes_lie_beside_their_state() {
         }
         out
     };
-    // The box whose id, without its trailing `-<count>`, ends with `name`.
+    // The box of state `name`: a composite state's `data-id` is its name, a
+    // leaf state's `state-<name>-<count>`.
     let find = |b: &BTreeMap<String, (f64, f64, f64, f64)>, name: &str| {
         *b.iter()
-            .find(|(id, _)| id.rsplit_once('-').is_some_and(|(s, _)| s.ends_with(name)))
+            .find(|(id, _)| *id == name || id.rsplit_once('-').is_some_and(|(s, _)| s == format!("state-{name}")))
             .unwrap_or_else(|| panic!("{name} in {:?}", b.keys()))
             .1
     };
@@ -275,7 +277,7 @@ fn several_and_nested_state_notes_lie_beside_their_state() {
             let split = |p: (f64, f64, f64, f64)| {
                 if horizontal { (p.0, p.1) } else { (p.1, p.0) }
             };
-            let state = split(find(&b, "-state-A"));
+            let state = split(find(&b, "A"));
             // The notes in declaration order (their ids count on).
             let mut notes: Vec<(u32, (f64, f64, f64, f64))> = b
                 .iter()
@@ -297,7 +299,7 @@ fn several_and_nested_state_notes_lie_beside_their_state() {
             assert!(l2 < l1 && l1 < state.1, "{source}");
             assert!(state.1 < r1 && r1 < r2 && r2 < r3, "{source}");
             if nested {
-                let c = find(&b, "-state-C");
+                let c = find(&b, "C");
                 for n in 1..=5 {
                     let (x, y, ..) = note(n);
                     assert!(c.0 < x && x < c.2 && c.1 < y && y < c.3, "{source}: note {n} outside the composite state");
@@ -323,15 +325,16 @@ fn a_nested_composite_states_note_lies_in_its_scope() {
             .descendants()
             .find(|n| {
                 n.attribute("class").is_some_and(|c| c.contains("cluster"))
-                    && n.attribute("id")
-                        .is_some_and(|i| i.rsplit_once('-').is_some_and(|(s, _)| s.ends_with(name)))
+                    && n.attribute("data-id")
+                        .is_some_and(|i| i == name || i.rsplit_once('-').is_some_and(|(s, _)| s.ends_with(name)))
             })
             .unwrap_or_else(|| panic!("{name}"));
         let rect = g.children().find(|c| c.has_tag_name("rect")).unwrap();
         let f = |a: &str| rect.attribute(a).unwrap().parse::<f64>().unwrap();
         (f("x"), f("y"), f("x") + f("width"), f("y") + f("height"))
     };
-    let outer = rect("-state-P");
+    // A composite state's `data-id` is its name.
+    let outer = rect("P");
     let note = rect("C----parent");
     assert!(
         outer.0 < note.0 && note.2 < outer.2 && outer.1 < note.1 && note.3 < outer.3,
@@ -407,7 +410,8 @@ fn painted_titles(source: &str, nested: bool) -> (usize, usize) {
         let (centre, width) = group.title.unwrap();
         let cluster = doc
             .descendants()
-            .find(|n| n.attribute("id") == Some(&*format!("float-{}", group.id)))
+            // Mermaid 13's structure: the cluster's id as its `data-id`.
+            .find(|n| n.attribute("data-id") == Some(&*group.id) && n.attribute("class").is_some_and(|c| c.starts_with("cluster")))
             .unwrap();
         let label = cluster.children().find(|n| n.attribute("class") == Some("cluster-label")).unwrap();
         let (lx, ly) = label

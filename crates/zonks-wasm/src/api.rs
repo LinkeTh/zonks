@@ -547,8 +547,9 @@ mod tests {
         let options = json!({ "iconPacks": [pack] }).to_string();
         let svg = render_json(source, &options).unwrap();
         assert!(svg.contains("M0 0h16v16H0z"), "{svg}");
-        let e = render_json(source, "").unwrap_err();
-        assert!(e["message"].as_str().unwrap().contains("fa"), "{e}");
+        // Without the pack the reference is shown as written.
+        let svg = render_json(source, "").unwrap();
+        assert!(svg.contains("fa:fa-dot dot") && !svg.contains("M0 0h16v16H0z"), "{svg}");
         let e = icon_pack_from_iconify("fa", "[]").unwrap_err();
         assert_eq!(e["category"], "ConfigurationError");
     }
@@ -656,7 +657,8 @@ mod tests {
             }
             assert!(renderer.cache_bytes() <= budget, "step {i}");
         }
-        assert_eq!(rendered, 13);
+        // Every step but the failing ones (a missing icon is shown as written).
+        assert_eq!(rendered, 15);
         assert!(renderer.cache_bytes() > 0);
     }
 

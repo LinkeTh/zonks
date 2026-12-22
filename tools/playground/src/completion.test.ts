@@ -3,6 +3,9 @@
 import { expect, test } from 'bun:test';
 import { CompletionContext } from '@codemirror/autocomplete';
 import { EditorState } from '@codemirror/state';
+import { readFileSync } from 'node:fs';
+import { detect, initSync } from 'zonks-wasm/zonks_wasm.js';
+import { DESCRIBED, HEADERS } from './diagram-types';
 import { family, mermaidCompletions } from './completion';
 
 /** The completions at `|` in `text`, or null. */
@@ -125,4 +128,55 @@ test('ids after dash links and ER cardinalities', () => {
   const er = complete('erDiagram\n    CUSTOMER }o--o{ ORDER : places\n    O|')!.labels;
   expect(er).toContain('CUSTOMER');
   expect(er).toContain('ORDER');
+});
+
+// The engine built by `cargo xtask wasm build`: its detectors decide what a header is.
+initSync({ module: readFileSync(new URL('../../../target/wasm-pkg/zonks_wasm_bg.wasm', import.meta.url)) });
+const detected = (header: string) => (detect(header) as { family: string } | null)?.family;
+
+test('the headers are the ones the engine detects, each type offered and named', () => {
+  const offered = new Set(HEADERS.map(([name]) => name));
+  const types = new Set<string>();
+  for (const [name] of HEADERS) {
+    const type = detected(name);
+    expect(DESCRIBED, name).toContain(type!);
+    types.add(type!);
+    // A header that also stands without its `-beta` is offered bare.
+    const bare = name.replace(/-beta$/, '');
+    if (detected(bare) === type) expect(offered, name).toContain(bare);
+  }
+  expect(offered.size).toBe(HEADERS.length);
+  // Every named type has a header, but for the alias and the debugging one.
+  expect(DESCRIBED.filter((type) => !types.has(type))).toEqual(['flowchart-elk', 'info']);
+});
+
+test('bare Mermaid 13 headers share the keywords of their -beta forms', () => {
+  for (const name of ['architecture', 'radar', 'treemap', 'venn', 'wardley', 'swimlane', 'usecase', 'cynefin', 'treeView']) {
+    expect(family(name), name).not.toBeNull();
+    expect(family(name), name).toBe(family(`${name}-beta`));
+  }
+  expect(complete('architecture\n    ser|')!.labels).toContain('service');
+  expect(complete('c4-beta\n    soft|')!.labels).toContain('softwareSystem');
+  expect(complete('usecase\n    sys|')!.labels).toContain('systemBoundary');
+  expect(family('yaml')).toBe('json');
+});
+
+test('an embedded block completes as its own diagram', () => {
+  const host = 'flowchart LR\n    A --> flow\n    mermaid flow["Login {"] {\n';
+  expect(complete('flowchart LR\n    mer|')!.labels).toContain('mermaid');
+  expect(complete('stateDiagram-v2\n    mer|')!.labels).toContain('mermaid');
+  expect(complete('agentflow\n    mer|')!.labels).not.toContain('mermaid');
+  // Its first line is a header, whether or not the block is closed yet.
+  expect(complete(`${host}        seq|`)!.labels).toContain('sequenceDiagram');
+  expect(complete(`${host}        seq|\n    }`)!.labels).toContain('sequenceDiagram');
+  expect(complete(`${host}        ---\n        ti|\n        ---\n    }`)).toBeNull();
+  const inner = complete(`${host}        sequenceDiagram\n        Alice->>Bob: Hi\n        par|\n    }\n    A --> Later`)!.labels;
+  expect(inner).toContain('participant');
+  expect(inner).toContain('Alice');
+  for (const word of ['subgraph', 'flow', 'Later']) expect(inner).not.toContain(word);
+  // After the block, the host again, without the block's names.
+  const after = complete(`${host}        stateDiagram-v2\n        state Deep {\n            In --> Out\n        }\n    }\n    sub|`)!.labels;
+  expect(after).toContain('subgraph');
+  expect(after).toContain('flow');
+  for (const word of ['Deep', 'In', 'Out', 'fork']) expect(after).not.toContain(word);
 });

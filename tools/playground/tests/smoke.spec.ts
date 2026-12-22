@@ -33,13 +33,13 @@ async function openSettings(page: Page) {
 test('renders the default diagram with the fonts passed in and registered', async ({ page }) => {
   await start(page);
   await expect(page.locator('#diagram-type')).toHaveText('Flowchart');
-  await expect(page.locator('#status')).toContainText('Mermaid 12.4.1');
+  await expect(page.locator('#status')).toContainText('Mermaid 13.0.0');
   await expect(page.locator('#render-metrics')).toHaveText(/^[\d.]+ ms · [\d.]+ KiB$/);
   await expect(page.locator('#engine-metrics')).toContainText(/WebAssembly [\d.]+ MiB loaded in [\d.]+ ms · fonts 7\.4 MiB loaded in/);
   // The page draws the families the SVG names with the faces the engine measured.
   const registered = await page.evaluate(() =>
     [...document.fonts].filter((f) => f.status === 'loaded').map((f) => f.family.replace(/"/g, '')));
-  for (const family of ['Trebuchet MS', 'Arial', 'Noto Sans', 'Courier New', 'Times New Roman']) {
+  for (const family of ['Trebuchet MS', 'Arial', 'Arimo', 'Liberation Sans', 'Noto Sans', 'Courier New', 'Times New Roman']) {
     expect(registered).toContain(family);
   }
   await openSettings(page);
@@ -147,6 +147,36 @@ test('completion offers keywords and the ids in the document', async ({ page }) 
   await expect(page.locator('.cm-content')).toContainText('Bet');
   await expect(page.locator('.cm-content')).not.toContainText('Beta\n    Bet');
   await expect.poll(() => page.locator('.cm-line').count()).toBe(5);
+});
+
+test('completion offers the bare Mermaid 13 headers, also in an embedded block', async ({ page }) => {
+  await start(page);
+  const labels = page.locator('.cm-tooltip-autocomplete .cm-completionLabel');
+  await typeSource(page, '');
+  await page.keyboard.type('rad');
+  await expect(labels.filter({ hasText: /^radar$/ })).toBeVisible();
+  await expect(labels.filter({ hasText: /^radar-beta$/ })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await typeSource(page, 'flowchart LR\n    A --> stats\n    mermaid stats["Stats"] {\n        ');
+  await page.keyboard.type('js');
+  await expect(labels.filter({ hasText: /^json$/ })).toBeVisible();
+  await page.waitForTimeout(100); // CodeMirror's `interactionDelay`, see above
+  await page.keyboard.press('Tab');
+  await page.keyboard.insertText('\n{ "visits": 3 }\n    }');
+  await expect.poll(() => previewSvg(page)).toContain('visits');
+  await expect(page.locator('#error')).toBeHidden();
+});
+
+test('the page draws the Noto Sans aliases of the engine as Noto Sans', async ({ page }) => {
+  await start(page);
+  const widths = await page.evaluate(() => {
+    const context = document.createElement('canvas').getContext('2d')!;
+    return ['Noto Sans', 'Arial', 'Arimo', 'Liberation Sans'].map((family) => {
+      context.font = `16px "${family}", monospace`;
+      return context.measureText('Measured Width').width;
+    });
+  });
+  expect(new Set(widths).size).toBe(1);
 });
 
 test('format re-indents, keeps the diagram and undoes in one step', async ({ page }) => {
@@ -271,14 +301,18 @@ test('settings: container colours colour the subgraphs and clear again', async (
 test('an uploaded Iconify pack draws Font Awesome labels', async ({ page }) => {
   await start(page);
   await typeSource(page, 'flowchart LR\n    A["fa:fa-dot dot"] --> B');
-  await expect(page.locator('#error-message')).toContainText('fa');
+  // No pack holds the icon: the reference is shown as written, with a warning.
+  await expect(page.locator('#warning-message')).toContainText('`dot` (`fa:fa-dot`)');
+  await expect(page.locator('#error')).toBeHidden();
+  // The Font Awesome packs are registered, so there is nothing to switch on.
+  await expect(page.locator('#warning-hint')).toHaveCount(0);
   await openSettings(page);
   const iconify = JSON.stringify({ prefix: 'fa', icons: { dot: { body: '<path d="M0 0h16v16H0z"/>' } } });
   await page.getByLabel('Add Iconify icon packs').setInputFiles({
     name: 'fa.json', mimeType: 'application/json', buffer: Buffer.from(iconify),
   });
   await expect(page.locator('#settings .packs')).toContainText('1 icons');
-  await expect(page.locator('#error')).toBeHidden();
+  await expect(page.locator('#warnings')).toBeHidden();
   await expect.poll(() => previewSvg(page)).toContain('M0 0h16v16H0z');
 });
 
@@ -434,7 +468,9 @@ test("lifting Mermaid's size limits", async ({ page }) => {
   const liftLimits = page.getByLabel(/Lift Mermaid's size limits/);
   await expect(liftLimits).toBeChecked();
   await liftLimits.uncheck();
-  const edges = Array.from({ length: 501 }, (_, i) => `    n${i} --> n${i + 1}`).join('\n');
+  // One edge over `maxEdges` (5000), under `maxTextSize`; on few lines, as
+  // typing thousands of them takes the browser most of a minute.
+  const edges = Array.from({ length: 5001 }, (_, i) => `${i % 60}-->${(i * 7 + 1) % 60}${i % 100 === 99 ? '\n' : ';'}`).join('');
   await typeSource(page, `flowchart LR\n${edges}`);
   await expect(page.locator('#error-message')).toContainText('Edge limit exceeded');
   await expect(page.getByLabel('Mermaid configuration (JSON)')).not.toHaveValue(/maxEdges/);
@@ -466,11 +502,13 @@ test('Font Awesome Free icons are registered by default', async ({ page }) => {
   await expect(page.locator('#error')).toBeHidden();
   await expect.poll(async () => (await previewSvg(page))?.match(/class="label-icon"/g)?.length ?? 0).toBe(4);
   await openSettings(page);
+  // Without them the references are shown as written, with a warning.
   await page.getByLabel(/Font Awesome Free icons/).uncheck();
-  await expect(page.locator('#error-message')).toContainText('needs a registered icon pack');
-  await expect(page.locator('#error-details')).toContainText('Font Awesome Free icons');
-  await page.getByLabel(/Font Awesome Free icons/).check();
+  await expect(page.locator('#warning-message')).toContainText('needs a registered icon pack');
+  await expect(page.locator('#warning-hint')).toHaveText('Settings → Font Awesome Free icons');
   await expect(page.locator('#error')).toBeHidden();
+  await page.getByLabel(/Font Awesome Free icons/).check();
+  await expect(page.locator('#warnings')).toBeHidden();
 });
 
 test('the footer credits the Font Awesome Free icons (CC BY 4.0)', async ({ page }) => {
@@ -506,10 +544,10 @@ test('toggling Font Awesome quickly ends in the last state', async ({ page }) =>
   await box.uncheck();
   await box.check();
   await box.uncheck();
-  await expect(page.locator('#error-message')).toContainText('needs a registered icon pack');
+  await expect(page.locator('#warning-message')).toContainText('needs a registered icon pack');
   await expect(page.locator('#preview-state')).not.toHaveText('Rendering…');
   await box.check();
-  await expect(page.locator('#error')).toBeHidden();
+  await expect(page.locator('#warnings')).toBeHidden();
   await expect.poll(async () => (await previewSvg(page))?.includes('label-icon')).toBe(true);
   // Off/on/off/on, then off: a late outcome of an earlier registration must
   // not keep the packs registered.
@@ -519,5 +557,5 @@ test('toggling Font Awesome quickly ends in the last state', async ({ page }) =>
   await box.check();
   await expect(page.locator('#error')).toBeHidden();
   await box.uncheck();
-  await expect(page.locator('#error-message')).toContainText('needs a registered icon pack');
+  await expect(page.locator('#warning-message')).toContainText('needs a registered icon pack');
 });

@@ -27,7 +27,7 @@ fn service_docks_clear_the_caption_and_keep_the_icon_centered() {
         .unwrap()
     });
     let xml = roxmltree::Document::parse(&svg).unwrap();
-    let service = xml.descendants().find(|e| e.attribute("id") == Some("arch-service-a")).unwrap();
+    let service = xml.descendants().find(|e| e.attribute("data-id") == Some("service-a")).unwrap();
     let placed = &inspection.layouts[0].nodes[0];
     let edge = &inspection.layouts[0].edges[0];
     assert!(placed.width > 80.0 && placed.height > 100.0);
@@ -118,7 +118,7 @@ fn horizontal_edges_meet_the_icon_on_both_sides_of_a_tall_caption() {
         format!("architecture-beta\nservice left\nservice center(server)[{caption}]\nservice right\nleft:R -- L:center\ncenter:R -- L:right\n");
     let (svg, inspection) = crate::inspect::capture(|| crate::render(&source, "arch").unwrap());
     let xml = roxmltree::Document::parse(&svg).unwrap();
-    let center = xml.descendants().find(|e| e.attribute("id") == Some("arch-service-center")).unwrap();
+    let center = xml.descendants().find(|e| e.attribute("data-id") == Some("service-center")).unwrap();
     let translated = center
         .attribute("transform")
         .unwrap()
@@ -160,8 +160,8 @@ fn inspection_resolves_nested_group_ends_and_each_drawn_element() {
     ] {
         let n = graph.nodes.iter().find(|n| n.id == id).unwrap();
         assert_eq!((n.parent.as_deref(), n.is_group, n.shape.as_str()), (parent, group, kind));
-        let dom_id = format!("arch-{}", n.dom_id.as_deref().unwrap());
-        assert!(xml.descendants().any(|e| e.attribute("id") == Some(&dom_id)));
+        let dom_id = n.dom_id.as_deref().unwrap();
+        assert!(xml.descendants().any(|e| e.attribute("data-id") == Some(dom_id)), "{dom_id}");
     }
     assert_eq!((&*graph.edges[0].start, &*graph.edges[0].end), ("left", "right"));
 }
@@ -184,10 +184,9 @@ fn labelled_parallel_routes_have_distinct_paths_and_label_ids() {
         assert_eq!(graph.edges.len(), 2);
         for ((e, (id, start, end)), text) in graph.edges.iter().zip(expected).zip(["first", "second"]) {
             assert_eq!((e.id.as_str(), e.start.as_str(), e.end.as_str()), (id, start, end));
-            let path_id = format!("arch-{id}");
-            let paths = xml.descendants().filter(|n| n.attribute("id") == Some(path_id.as_str()));
+            let paths = xml.descendants().filter(|n| n.has_tag_name("path") && n.attribute("data-id") == Some(id));
             assert_eq!(paths.count(), 1);
-            let mut labels = xml.descendants().filter(|n| n.attribute("data-id") == Some(id));
+            let mut labels = xml.descendants().filter(|n| n.has_tag_name("g") && n.attribute("data-id") == Some(id));
             let label = labels.next().unwrap();
             assert!(labels.next().is_none());
             assert!(label.has_tag_name("g"));
@@ -203,7 +202,7 @@ fn icon_size_and_padding_follow_the_configuration() {
     let svg = session.render_svg("architecture-beta\n  service a(server)\n", "a").unwrap();
     assert!(svg.contains("width=\"50.5\" height=\"50.5\" viewBox=\"0 0 80 80\""), "{svg}");
     // `setupGraphViewbox`: the painted box plus the padding on each side.
-    assert!(svg.contains(" 100.5 100.5\" role="), "{svg}");
+    assert!(svg.contains("viewBox=\"-17 -17 100.5 100.5\""), "{svg}");
 }
 
 #[test]
@@ -248,13 +247,16 @@ fn icon_text_is_clamped_to_the_icon_box_with_an_ellipsis() {
 fn a_loop_runs_from_its_ports_to_cytoscapes_loop_midpoint() {
     let svg = crate::render("architecture-beta\n  service a\n  service b\n  a:R --> T:a\n  a:B -- T:b\n", "arch").unwrap();
     let xml = roxmltree::Document::parse(&svg).unwrap();
-    let service = xml.descendants().find(|e| e.attribute("id") == Some("arch-service-a")).unwrap();
+    let service = xml.descendants().find(|e| e.attribute("data-id") == Some("service-a")).unwrap();
     let (x, y) = service.attribute("transform").unwrap()["translate(".len()..]
         .trim_end_matches(')')
         .split_once(',')
         .unwrap();
     let (x, y): (f64, f64) = (x.parse().unwrap(), y.parse().unwrap());
-    let path = xml.descendants().find(|e| e.attribute("id") == Some("arch-L_a_a_0")).unwrap();
+    let path = xml
+        .descendants()
+        .find(|e| e.has_tag_name("path") && e.attribute("data-id") == Some("L_a_a_0"))
+        .unwrap();
     let n = super::n;
     let expected = format!(
         "M {},{} L {},{} L{},{}",
@@ -278,7 +280,7 @@ fn a_loop_runs_from_its_ports_to_cytoscapes_loop_midpoint() {
 fn group_titles_start_at_the_group_corner_beside_the_icon() {
     let svg = crate::render("architecture-beta\n  group g(cloud)[Group G]\n  service a in g\n", "arch").unwrap();
     let xml = roxmltree::Document::parse(&svg).unwrap();
-    let rect = xml.descendants().find(|e| e.attribute("id") == Some("arch-group-g")).unwrap();
+    let rect = xml.descendants().find(|e| e.attribute("data-id") == Some("group-g")).unwrap();
     let at = |k| rect.attribute(k).unwrap().parse::<f64>().unwrap();
     let title = xml.descendants().find(|e| e.attribute("text-anchor") == Some("start")).unwrap();
     // `drawGroups`: the corner plus the group icon (0.75 padding) and 4; down by fontSize / 2 - 3 + 2.
@@ -292,7 +294,10 @@ fn edge_labels_turn_as_draw_edges_turns_them() {
     let turn = |sides: &str| {
         let svg = crate::render(&format!("architecture-beta\n  service a\n  service b\n  a:{sides}\n"), "arch").unwrap();
         let xml = roxmltree::Document::parse(&svg).unwrap();
-        let g = xml.descendants().find(|e| e.attribute("data-id").is_some()).unwrap();
+        let g = xml
+            .descendants()
+            .find(|e| e.has_tag_name("g") && e.attribute("data-id") == Some("L_a_b_0"))
+            .unwrap();
         let tf = g.attribute("transform").unwrap();
         (
             tf[tf.find(')').unwrap() + 1..].to_owned(),
@@ -325,16 +330,20 @@ fn a_turned_label_wider_than_its_column_keeps_its_edge_straight() {
             .render_svg(&source, "arch")
             .unwrap();
         let xml = roxmltree::Document::parse(&svg).unwrap();
-        let path = xml.descendants().find(|e| e.attribute("id") == Some("arch-L_a_c_0")).unwrap();
+        let path = xml
+            .descendants()
+            .find(|e| e.has_tag_name("path") && e.attribute("data-id") == Some("L_a_c_0"))
+            .unwrap();
         // The turned label is wider than the column: the frame makes room beside it.
         assert_eq!(path.attribute("d").unwrap().matches('L').count(), 1, "{label}: {svg}");
     }
 }
 
 #[test]
-fn code_span_titles_render_as_empty_lines() {
-    // `markdownToLines` drops code spans: a title of one is an outer tspan
-    // without words, which adds nothing to the service's box.
+fn code_span_titles_render_monospace() {
+    // Mermaid 13 reads architecture labels as Markdown (`markdownAlwaysOn`)
+    // and draws a code span monospace (Mermaid 12's `markdownToLines`
+    // dropped it).
     let (svg, inspection) = crate::inspect::capture(|| {
         crate::render(
             "architecture-beta\ngroup g(cloud)[`x`]\nservice a(database)[`plain`] in g\nservice b(server)[\"`a`\"] in g\nservice c(disk) in g\nservice d(disk)[\"a<br/>`b`<br/>c\"]\na:R -- L:b\nb:R -- L:c\nc:R -- L:d\n",
@@ -344,27 +353,33 @@ fn code_span_titles_render_as_empty_lines() {
     });
     let xml = roxmltree::Document::parse(&svg).unwrap();
     let rows = |id: &str| -> Vec<(String, usize)> {
-        let service = xml.descendants().find(|e| e.attribute("id") == Some(id)).unwrap();
+        let service = xml.descendants().find(|e| e.attribute("data-id") == Some(id)).unwrap();
         service
             .descendants()
             .filter(|e| e.attribute("class") == Some("text-outer-tspan row"))
             .map(|e| (e.attribute("y").unwrap().to_owned(), e.children().filter(|c| c.is_element()).count()))
             .collect()
     };
-    assert_eq!(rows("arch-service-a"), [("-0.1em".to_owned(), 0)]);
-    assert_eq!(rows("arch-service-b"), [("-0.1em".to_owned(), 0)]);
-    // An empty line between two keeps its index.
-    assert_eq!(
-        rows("arch-service-d"),
-        [("-0.1em".to_owned(), 1), ("1em".to_owned(), 0), ("2.1em".to_owned(), 1)]
-    );
+    assert_eq!(rows("service-a"), [("-0.1em".to_owned(), 1)]);
+    // A quoted markdown string has no code span inside (its backticks are
+    // the quotes): its text through the label path, not monospace.
+    assert_eq!(rows("service-b"), []);
+    let mono = |id: &str, text: &str| {
+        let service = xml.descendants().find(|e| e.attribute("data-id") == Some(id)).unwrap();
+        let run = service.descendants().find(|e| e.is_text() && e.text() == Some(text)).expect("the title");
+        run.ancestors().any(|e| e.attribute("font-family").is_some_and(|f| f.contains("mono")))
+    };
+    assert!(!mono("service-b", "a"), "{svg}");
+    // Tags go through the label path as well.
+    assert!(!mono("service-d", "a") && mono("service-d", "b") && !mono("service-d", "c"), "{svg}");
     let nodes = &inspection.layouts[0].nodes;
     let size = |id: &str| {
         let n = nodes.iter().find(|n| n.id == id).unwrap();
         (n.width, n.height)
     };
-    assert_eq!(size("a"), size("c"));
-    assert_eq!(size("b"), size("c"));
+    // A title now adds its line to the service's box.
+    assert!(size("a").1 > size("c").1);
+    assert!(size("b").1 > size("c").1);
 }
 
 #[test]
@@ -372,7 +387,10 @@ fn edge_labels_sit_where_draw_edges_puts_them() {
     let at = |sides: &str| {
         let svg = crate::render(&format!("architecture-beta\n  service a\n  service b\n  a:{sides}\n"), "arch").unwrap();
         let xml = roxmltree::Document::parse(&svg).unwrap();
-        let path = xml.descendants().find(|e| e.attribute("id") == Some("arch-L_a_b_0")).unwrap();
+        let path = xml
+            .descendants()
+            .find(|e| e.has_tag_name("path") && e.attribute("data-id") == Some("L_a_b_0"))
+            .unwrap();
         let points: Vec<(f64, f64)> = path
             .attribute("d")
             .unwrap()
@@ -382,7 +400,7 @@ fn edge_labels_sit_where_draw_edges_puts_them() {
             .collect();
         let tf = xml
             .descendants()
-            .find(|e| e.attribute("data-id").is_some())
+            .find(|e| e.has_tag_name("g") && e.attribute("data-id") == Some("L_a_b_0"))
             .unwrap()
             .attribute("transform")
             .unwrap();

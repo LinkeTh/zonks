@@ -221,7 +221,7 @@ pub(super) fn build(grid: &Grid<'_>, repairs: &Repairs, shelves: &BTreeSet<Scope
         let ranks: Vec<_> = s.children.iter().map(|e| grid.cells[e].0).collect();
         let space = spacing::plan(graph, h, id, &terms, &ranks, &BTreeMap::new(), clear, repairs, grid.faces);
         let mut content: Option<Footprint> = None;
-        for ((&e, term), &rank) in s.children.iter().zip(space.terminals).zip(&ranks) {
+        for ((&e, &term), &rank) in s.children.iter().zip(&space.terminals).zip(&ranks) {
             let f = items[&e].padded(term);
             let gap = repairs.gap(id, rank);
             cols.reserve(f.x, gap);
@@ -288,7 +288,7 @@ pub(super) fn build(grid: &Grid<'_>, repairs: &Repairs, shelves: &BTreeSet<Scope
         }
         if let Some(labels) = grid.labelled.get(&id) {
             let mut shelf_height = 0.0;
-            let rooms = super::labels::carrier_rooms(grid, id);
+            let rooms = super::labels::carrier_rooms(grid, id, &space);
             for (seg, room) in labels.iter().zip(rooms) {
                 let size = graph.edge(seg.edge).label.expect("measured label");
                 // Reserve the gap used by the measured edge, with the room
@@ -314,7 +314,21 @@ pub(super) fn build(grid: &Grid<'_>, repairs: &Repairs, shelves: &BTreeSet<Scope
                 }
             }
             if shelf_height > 0.0 {
-                f.y.after += shelf_height;
+                // An arrowhead on a node's left or right side, wider than
+                // its dock's distance from the corner, reaches below the
+                // node (as `labels::place` clears it beside a loop's label).
+                // The shelf's labels start three clearances below the
+                // content: where the farthest such reach of any child comes
+                // nearer to them than a clearance, the shelf starts lower
+                // (jdi #599).
+                let overhang = (space.ends.iter())
+                    .filter(|&&(v, .., side, _)| matches!(side, Side::Left | Side::Right) && matches!(s.children[v], Endpoint::Node(_)))
+                    .map(|&(v, .., width)| {
+                        let node = items[&s.children[v]];
+                        width / 2.0 - super::labels::DOCK_INSET * (node.y.before + node.y.after)
+                    })
+                    .fold(0.0, f64::max);
+                f.y.after += (overhang - 2.0 * clear).max(0.0) + shelf_height;
                 shelf_heights.insert(id, shelf_height + insets.bottom);
             }
         }

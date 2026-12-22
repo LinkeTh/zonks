@@ -10,6 +10,38 @@ pub(crate) mod stylesheet;
 mod themes;
 pub(crate) mod vars;
 
+/// Mermaid 13's names for the themes Mermaid 12 called `default` and `dark`
+/// (D909). zonks keeps 12's `default` and `dark`; the new names are aliases.
+const ALIASES: [(&str, &str); 2] = [("classic", "default"), ("classic-dark", "dark")];
+
+/// The built-in theme an alias names, or `name` itself.
+pub(crate) fn canonical_name(name: &str) -> &str {
+    ALIASES.iter().find(|(alias, _)| *alias == name).map_or(name, |(_, theme)| theme)
+}
+
+/// Rewrites theme aliases (`classic`, `classic-dark`) in a configuration's
+/// `theme` and its diagram sections' `theme` to the built-in names.
+pub(crate) fn canonicalize(config: &mut Value) {
+    let Value::Object(object) = config else {
+        return;
+    };
+    let rename = |value: &mut Value| {
+        if let Value::String(name) = value
+            && canonical_name(name) != name
+        {
+            *name = canonical_name(name).to_owned();
+        }
+    };
+    if let Some(theme) = object.get_mut("theme") {
+        rename(theme);
+    }
+    for section in object.values_mut() {
+        if let Some(theme) = section.as_object_mut().and_then(|s| s.get_mut("theme")) {
+            rename(theme);
+        }
+    }
+}
+
 /// The built-in theme names, in registry order.
 pub(crate) fn names() -> impl Iterator<Item = &'static str> {
     themes::names()
@@ -17,6 +49,11 @@ pub(crate) fn names() -> impl Iterator<Item = &'static str> {
 
 pub(crate) fn is_builtin(name: &str) -> bool {
     themes::index(name).is_some()
+}
+
+/// Whether the built-in theme `name` is one of zonks' own.
+pub(crate) fn is_native(name: &str) -> bool {
+    themes::is_native(name)
 }
 
 /// The native themes supply a canvas color and family-specific paint defaults.

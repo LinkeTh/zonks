@@ -3,9 +3,13 @@ use super::axis::{custom_ticks, draw_axis};
 use super::calendar::{self, MS_PER_DAY};
 use super::dateformat;
 use super::db::{Db, Task};
+use super::paint::Place;
 use super::ticks::{TickArg, TimeScale};
+use crate::diagrams::label::{self, LabelText, Reader};
 use crate::output::dom::{Dom, NodeId, num};
-use anyhow::{Context, Result};
+use crate::output::svg_text::TextLabel;
+use crate::text::inline::{LabelFont, Lines};
+use anyhow::Result;
 use serde_json::Value;
 
 /// The `gantt` configuration values the renderer reads.
@@ -30,12 +34,24 @@ pub(super) struct Conf {
     pub(super) use_width: Option<f64>,
 }
 
-pub(super) fn conf(gc: &Value) -> Result<Conf> {
-    // A value of the wrong type falls back to its default.
-    let n = |k: &str| crate::config::number_or_default(gc.get(k), &format!("gantt.{k}"));
+pub(super) fn conf(cfg: &Value) -> Conf {
+    let gc = &cfg["gantt"];
+    // A value of the wrong type or below `min` falls back to its default,
+    // with a warning (Mermaid 13).
+    let at_least = |k: &str, min: f64| {
+        let path = format!("gantt.{k}");
+        let v = crate::config::number_or_default(gc.get(k), &path);
+        if v >= min {
+            return v;
+        }
+        let default = crate::config::number_or_default(None, &path);
+        below(&path, v, min, &num(default));
+        default
+    };
+    let n = |k: &str| at_least(k, 0.0);
     let s = |k: &str| gc.get(k).and_then(Value::as_str).map(str::to_owned);
     let truthy = |k: &str| gc.get(k).is_some_and(crate::config::js::truthy);
-    Ok(Conf {
+    Conf {
         title_top_margin: n("titleTopMargin"),
         bar_height: n("barHeight"),
         bar_gap: n("barGap"),
@@ -43,21 +59,122 @@ pub(super) fn conf(gc: &Value) -> Result<Conf> {
         right_padding: n("rightPadding"),
         left_padding: n("leftPadding"),
         grid_line_start_padding: n("gridLineStartPadding"),
-        font_size: n("fontSize"),
+        font_size: font_size(cfg, "fontSize"),
         section_font_size: match gc.get("sectionFontSize") {
-            Some(Value::String(s)) => s.clone(),
-            _ => num(n("sectionFontSize")),
+            // Written as given where it is a size in px.
+            Some(Value::String(s)) if s.strip_suffix("px").is_some_and(|n| n.parse().is_ok_and(|n: f64| n > 0.0)) => s.clone(),
+            _ => num(font_size(cfg, "sectionFontSize")),
         },
-        // Mermaid's section classes read NaN for 0; zonks takes it as 1.
-        number_section_styles: Some(n("numberSectionStyles")).filter(|n| *n != 0.0).unwrap_or(1.0),
+        number_section_styles: at_least("numberSectionStyles", 1.0).floor(),
         axis_format: s("axisFormat"),
         tick_interval: s("tickInterval"),
         top_axis: truthy("topAxis"),
         compact: gc.get("displayMode").and_then(Value::as_str) == Some("compact"),
         weekday: s("weekday").unwrap_or_else(|| "sunday".into()),
         use_max_width: gc.get("useMaxWidth").is_none_or(crate::config::js::truthy),
-        use_width: gc.get("useWidth").and_then(Value::as_f64),
+        use_width: gc.get("useWidth").and_then(Value::as_f64).filter(|w| {
+            if *w < 0.0 {
+                below("gantt.useWidth", *w, 0.0, "the default width");
+            }
+            *w >= 0.0
+        }),
+    }
+}
+
+/// Warns that the setting `path` is `v`, below `min`.
+fn below(path: &str, v: f64, min: f64, used: &str) {
+    crate::engine::warn(
+        crate::engine::WarningKind::OutOfRangeSetting,
+        format!("`{path}` is {}, below {}; {used} is used", num(v), num(min)),
+    );
+}
+
+/// `gantt.<key>`, a font size, in px: a number, or a CSS size (`14px`,
+/// `1.5em`; relative units against the theme's font size) as Mermaid 13
+/// reads it. Anything else, and 0 or less, is the default with a warning.
+fn font_size(cfg: &Value, key: &str) -> f64 {
+    let path = format!("gantt.{key}");
+    let default = crate::config::number_or_default(None, &path);
+    let value = match cfg["gantt"].get(key) {
+        None | Some(Value::Null) => return default,
+        Some(v) => v,
+    };
+    let base = || crate::config::js::parse_font_size(&cfg["themeVariables"]["fontSize"]).unwrap_or(16.0);
+    let size = match value {
+        Value::Number(n) => n.as_f64(),
+        Value::String(s) => {
+            let s = s.trim();
+            let unit_at = s.find(|c: char| !(c.is_ascii_digit() || c == '.')).unwrap_or(s.len());
+            let (number, unit) = s.split_at(unit_at);
+            number.parse::<f64>().ok().and_then(|n| {
+                Some(match unit.to_ascii_lowercase().as_str() {
+                    "" | "px" => n,
+                    "pt" => n * 4.0 / 3.0,
+                    "em" => n * base(),
+                    "%" => n / 100.0 * base(),
+                    "rem" => n * 16.0,
+                    _ => return None,
+                })
+            })
+        }
+        _ => None,
+    };
+    size.filter(|s| s.is_finite() && *s > 0.0).unwrap_or_else(|| {
+        crate::engine::warn(
+            crate::engine::WarningKind::InvalidSetting,
+            format!("`{path}` is {value}, not a font size; {default} is used"),
+        );
+        default
     })
+}
+
+/// The chart's labels with markup, formulas or icons: the title, the
+/// section titles and the task labels.
+pub(super) struct Text<'a> {
+    book: &'a crate::text::fonts::FontBook<'a>,
+    family: &'a str,
+    icons: &'a crate::engine::IconPacks,
+    labels: Reader<'a>,
+}
+
+impl<'a> Text<'a> {
+    pub(super) fn new(
+        theme: &'a super::paint::Theme,
+        cfg: &'a Value,
+        fonts: &'a crate::fonts::RenderFonts,
+        icons: &'a crate::engine::IconPacks,
+    ) -> Result<Self> {
+        Ok(Self {
+            book: fonts.book()?,
+            family: &theme.family,
+            icons,
+            labels: Reader::new(cfg, "gantt"),
+        })
+    }
+
+    fn label(&self, text: &LabelText, size: f64) -> Result<Option<TextLabel>> {
+        label::label(self.book, self.icons, LabelFont::new(self.family, size), text, Lines::default())
+    }
+
+    /// The title (`.titleText`: 18px).
+    pub(super) fn title(&self, title: &LabelText) -> Result<Option<TextLabel>> {
+        self.label(title, 18.0)
+    }
+
+    /// A task's label at `fontSize`.
+    pub(super) fn task(&self, task: &LabelText, conf: &Conf) -> Result<Option<TextLabel>> {
+        self.label(task, conf.font_size)
+    }
+
+    /// A section title: its lines 1em apart at `sectionFontSize`.
+    pub(super) fn section(&self, category: &str, conf: &Conf) -> Result<Option<TextLabel>> {
+        let size = crate::config::js::parse_font_size(&Value::String(conf.section_font_size.clone())).unwrap_or(conf.font_size);
+        let how = Lines {
+            height: Some(size),
+            ..Lines::default()
+        };
+        self.labels.lines(self.book, self.icons, LabelFont::new(self.family, size), category, how)
+    }
 }
 
 /// The geometry `ganttRenderer.draw` shares between its drawing steps.
@@ -76,9 +193,36 @@ pub(super) struct Chart<'c> {
     pub(super) task_ids: Vec<(String, String)>,
     /// The SVG's id allocator, for the ids drawn after the tasks'.
     pub(super) ids: std::cell::RefCell<crate::svg::ids::Ids>,
+    /// The theme values of the stylesheet's rules.
+    pub(super) theme: &'c super::paint::Theme,
+}
+
+/// A section style number as a class names it (`section{n}`): rules
+/// exist for the whole numbers 0 to 3.
+fn style_number(n: f64) -> Option<usize> {
+    (n.fract() == 0.0 && (0.0..4.0).contains(&n)).then_some(n as usize)
+}
+
+/// A task's state as its classes name it.
+fn state(t: &Task) -> super::paint::State {
+    super::paint::State {
+        active: t.active,
+        done: t.done,
+        crit: t.crit,
+        milestone: t.milestone,
+        vert: t.vert,
+        clickable: t.classes.iter().any(|c| c == "clickable"),
+    }
 }
 
 impl Chart<'_> {
+    /// The element's `data-id`: the id it had, without the render id's
+    /// prefix (Mermaid 13 writes no inner ids nothing refers to).
+    fn data_id(&self, dom: &mut Dom, node: NodeId, id: &str) {
+        let short = id.strip_prefix(self.id).and_then(|r| r.strip_prefix(['-', '_'])).unwrap_or(id);
+        crate::output::paint::data_id(dom, node, short);
+    }
+
     /// The section style number of `section` (its last category index).
     fn section_of(&self, section: &str) -> Option<f64> {
         let mut found = None;
@@ -113,6 +257,10 @@ impl Chart<'_> {
         };
         // Spans of six years or more draw no excluded days.
         if max >= calendar::add_months(min, 72)? {
+            crate::engine::warn(
+                crate::engine::WarningKind::IgnoredStatement,
+                "the gantt chart spans six years or more: its excluded days are not drawn (they still move the task ends)",
+            );
             return Ok(());
         }
         // The group follows the span checks.
@@ -134,13 +282,11 @@ impl Chart<'_> {
         let g = dom.append(self.svg, "g");
         for (i, (start, end)) in ranges.iter().enumerate() {
             let r = dom.append(g, "rect");
-            dom.attr(
-                r,
-                "id",
-                self.ids
-                    .borrow_mut()
-                    .derive(&format!("{}-exclude-{}", self.id, dateformat::format(*start, "YYYY-MM-DD")?)),
-            );
+            let id = self
+                .ids
+                .borrow_mut()
+                .derive(&format!("{}-exclude-{}", self.id, dateformat::format(*start, "YYYY-MM-DD")?));
+            self.data_id(dom, r, &id);
             // The excluded days, clipped to the chart's range: Mermaid
             // starts a range at its first day's midnight, which can lie
             // before the first task (left of the chart, over the labels).
@@ -162,6 +308,7 @@ impl Chart<'_> {
                 ),
             );
             dom.attr(r, "class", "exclude-range");
+            self.theme.exclude().write(dom, r, None);
         }
         Ok(())
     }
@@ -203,24 +350,47 @@ impl Chart<'_> {
             format!("translate({}, {})", num(side_pad), num(self.page_height - 50.0)),
         );
         for t in draw_axis(dom, bottom, false, &self.scale, tick_size, &axis_format, &tick_arg, offset)? {
-            dom.style(t, "text-anchor", Some("middle"))?;
             dom.attr(t, "fill", "#000");
             dom.attr(t, "stroke", "none");
             dom.attr(t, "font-size", "10");
             dom.attr(t, "dy", "1em");
+            self.tick_text(dom, t);
         }
-        if conf.top_axis {
+        self.grid(dom, bottom);
+        if conf.top_axis || db.top_axis {
             let top = dom.append(self.svg, "g");
             dom.attr(top, "class", "grid");
             dom.attr(top, "transform", format!("translate({}, {})", num(side_pad), num(top_pad)));
             for t in draw_axis(dom, top, true, &self.scale, tick_size, &axis_format, &tick_arg, offset)? {
-                dom.style(t, "text-anchor", Some("middle"))?;
                 dom.attr(t, "fill", "#000");
                 dom.attr(t, "stroke", "none");
                 dom.attr(t, "font-size", "10");
+                self.tick_text(dom, t);
             }
+            self.grid(dom, top);
         }
         Ok(())
+    }
+
+    /// An axis tick's text: `.grid .tick text` under its inline
+    /// `text-anchor: middle`.
+    fn tick_text(&self, dom: &mut Dom, t: NodeId) {
+        self.theme
+            .tick_text()
+            .clone()
+            .over(&crate::output::paint::Paint::inline(&[("text-anchor", "middle")]))
+            .write(dom, t, None);
+    }
+
+    /// An axis group's ticks (`.grid .tick`) and domain path (`.grid path`).
+    fn grid(&self, dom: &mut Dom, g: NodeId) {
+        for c in dom.children(g).to_vec() {
+            match dom.tag(c) {
+                Some("g") => self.theme.tick().write(dom, c, None),
+                Some("path") => self.theme.domain().write(dom, c, None),
+                _ => {}
+            }
+        }
     }
 
     /// The section background rows, one per distinct task row.
@@ -239,11 +409,9 @@ impl Chart<'_> {
             dom.attr_num(r, "y", t.order * gap + top_pad - 2.0);
             dom.attr_num(r, "width", self.page_width - self.conf.right_padding / 2.0);
             dom.attr_num(r, "height", gap);
-            let class = match self.section_of(&t.section) {
-                Some(n) => format!("section section{}", num(n)),
-                None => "section section0".into(),
-            };
-            dom.attr(r, "class", class);
+            let n = self.section_of(&t.section).unwrap_or(0.0);
+            dom.attr(r, "class", format!("section section{}", num(n)));
+            self.theme.section(style_number(n)).write(dom, r, None);
         }
     }
 
@@ -259,7 +427,7 @@ impl Chart<'_> {
             let (s, e) = (scale.scale(t.start_time.unwrap()), scale.scale(t.end_time.unwrap()));
             let render_end = scale.scale(t.render_end_time.or(t.end_time).unwrap());
             let r = dom.append(tasks_g, "rect");
-            dom.attr(r, "id", self.task_ids[i].0.as_str());
+            self.data_id(dom, r, &self.task_ids[i].0);
             dom.attr(r, "rx", "3");
             dom.attr(r, "ry", "3");
             let x = if t.milestone {
@@ -286,29 +454,42 @@ impl Chart<'_> {
             );
             let sec = self.section_of(&t.section).unwrap_or(0.0);
             dom.attr(r, "class", format!("task{}{} {}", task_class(t), num(sec), t.classes.join(" ")));
+            self.theme.task(state(t), style_number(sec)).write(dom, r, None);
+        }
+    }
+
+    /// Moves the bar and the label of each linked task into one `<a>` after
+    /// the others (Mermaid 13). A URL the link policy refuses leaves the task
+    /// unlinked. `tasks_g` holds the bars of `order`, then its labels.
+    pub(super) fn link_tasks(&self, dom: &mut Dom, tasks_g: NodeId, db: &Db, order: &[usize]) {
+        let drawn = dom.children(tasks_g).to_vec();
+        let (bars, labels) = drawn.split_at(order.len());
+        for ((&i, &bar), &label) in order.iter().zip(bars).zip(labels) {
+            let Some(href) = db.tasks[i].link.as_deref().and_then(crate::text::sanitize::checked_link) else {
+                continue;
+            };
+            let a = dom.append(tasks_g, "a");
+            dom.attr(a, "xlink:href", href);
+            dom.adopt(a, bar);
+            dom.adopt(a, label);
+            if dom.unwrap_links(a) {
+                crate::engine::warn(
+                    crate::engine::WarningKind::UnsupportedMarkup,
+                    "a link in the label of a linked task is drawn as its text: links do not nest",
+                );
+            }
         }
     }
 
     /// The task labels: measured before their classes apply (the root
     /// font); `rows` is the number of non-vertical tasks.
-    #[expect(clippy::too_many_arguments)]
-    pub(super) fn draw_task_labels(
-        &self,
-        dom: &mut Dom,
-        tasks_g: NodeId,
-        db: &Db,
-        order: &[usize],
-        rows: f64,
-        cfg: &Value,
-        fonts: &crate::fonts::RenderFonts,
-    ) -> Result<()> {
+    pub(super) fn draw_task_labels(&self, dom: &mut Dom, tasks_g: NodeId, db: &Db, order: &[usize], rows: f64, inline: &Text) -> Result<()> {
         let conf = self.conf;
         let (gap, side_pad, top_pad) = (self.gap, conf.left_padding, conf.top_padding);
         let scale = &self.scale;
         let bar = conf.bar_height;
-        let book = fonts.book()?;
-        let family = cfg["themeVariables"]["fontFamily"].as_str().context("themeVariables.fontFamily")?;
-        let font = book.font_or_standard(family, 400, false, conf.font_size)?;
+        let book = inline.book;
+        let font = book.font_or_standard(inline.family, 400, false, conf.font_size)?;
         let measure = |text: &str| -> Result<f64> {
             let collapsed = crate::text::measure::svg_collapse(&[text.to_owned()])?;
             let line = collapsed.first().map(|(_, s)| s.as_str()).unwrap_or("");
@@ -316,10 +497,24 @@ impl Chart<'_> {
         };
         for &i in order {
             let t = &db.tasks[i];
-            let text = dom.append(tasks_g, "text");
-            dom.attr(text, "id", self.task_ids[i].1.as_str());
-            dom.text(text, &t.task);
-            dom.attr_num(text, "font-size", conf.font_size);
+            // Mermaid 13 lays the label out with its inline boxes; its
+            // width decides where it goes.
+            let boxed = inline.task(&t.task, conf)?;
+            let measure = |text: &str| -> Result<f64> {
+                match &boxed {
+                    Some(label) => Ok(label.width),
+                    None => measure(text),
+                }
+            };
+            let text = if boxed.is_some() {
+                dom.append(tasks_g, "g")
+            } else {
+                let text = dom.append(tasks_g, "text");
+                self.data_id(dom, text, &self.task_ids[i].1);
+                dom.text(text, &t.task);
+                dom.attr_num(text, "font-size", conf.font_size);
+                text
+            };
             let (s, e) = (scale.scale(t.start_time.unwrap()), scale.scale(t.end_time.unwrap()));
             let text_width = if t.vert { 0.0 } else { measure(&t.task)? };
             let x = if t.vert {
@@ -341,41 +536,106 @@ impl Chart<'_> {
                     (end_x - start_x) / 2.0 + start_x + side_pad
                 }
             };
-            dom.attr_num(text, "x", x);
             let y = if t.vert {
                 conf.grid_line_start_padding + rows * gap + 60.0
             } else {
                 t.order * gap + conf.bar_height / 2.0 + (conf.font_size / 2.0 - 2.0) + top_pad
             };
-            dom.attr_num(text, "y", y);
             // The class: the end without `renderEndTime`, milestones unshifted.
             let text_width = if t.vert { measure(&t.task)? } else { text_width };
             let start_x = s;
             let end_x = if t.milestone { start_x + bar } else { e };
             let class_str = t.classes.join(" ");
-            let sec = num(self.section_of(&t.section).unwrap_or(0.0));
+            let sec_number = self.section_of(&t.section).unwrap_or(0.0);
+            let sec = num(sec_number);
             let kind = text_kind(t, &sec);
-            let class = if text_width > end_x - start_x {
+            let (class, place) = if text_width > end_x - start_x {
                 if end_x + text_width + 1.5 * conf.left_padding > self.page_width {
-                    format!("{class_str} taskTextOutsideLeft taskTextOutside{sec} {kind}")
+                    (format!("{class_str} taskTextOutsideLeft taskTextOutside{sec} {kind}"), Place::Left)
                 } else {
-                    format!("{class_str} taskTextOutsideRight taskTextOutside{sec} {kind} width-{}", num(text_width))
+                    (
+                        format!("{class_str} taskTextOutsideRight taskTextOutside{sec} {kind} width-{}", num(text_width)),
+                        Place::Right,
+                    )
                 }
             } else {
-                format!("{class_str} taskText taskText{sec} {kind} width-{}", num(text_width))
+                (
+                    format!("{class_str} taskText taskText{sec} {kind} width-{}", num(text_width)),
+                    Place::Inside,
+                )
             };
-            dom.attr(text, "class", class);
+            let paint = self.theme.task_text(state(t), place, style_number(sec_number));
+            match &boxed {
+                Some(label) => {
+                    use crate::text::inline::{Anchor, Placed, append};
+                    // The anchor the class's `text-anchor` gives (vertical
+                    // markers' labels: `taskText`, centred).
+                    let anchor = if class.contains("taskTextOutsideLeft") {
+                        Anchor::End
+                    } else if class.contains("taskTextOutsideRight") {
+                        Anchor::Start
+                    } else {
+                        Anchor::Middle
+                    };
+                    let at = Placed {
+                        x,
+                        y,
+                        anchor,
+                        text_class: &class,
+                        ..Default::default()
+                    };
+                    let g = append(dom, text, label, &at)?;
+                    self.data_id(dom, g, &self.task_ids[i].1);
+                    crate::output::paint::inline_styles(dom, g, &|d, n| self.theme.label_rules(d, n, Some(&paint)));
+                }
+                None => {
+                    dom.attr_num(text, "x", x);
+                    dom.attr_num(text, "y", y);
+                    dom.attr(text, "class", class);
+                    paint.write(dom, text, None);
+                }
+            }
         }
         Ok(())
     }
 
     /// `vertLabels`: the section titles.
-    pub(super) fn vert_labels(&self, dom: &mut Dom, heights: &[(String, f64)]) {
+    pub(super) fn vert_labels(&self, dom: &mut Dom, heights: &[(String, f64)], inline: &Text) -> Result<()> {
         let conf = self.conf;
         let (gap, top_pad) = (self.gap, conf.top_padding);
         let labels = dom.append(self.svg, "g");
         let mut prev_gap = 0.0;
         for (i, (category, height)) in heights.iter().enumerate() {
+            let number = self
+                .categories
+                .iter()
+                .position(|c| c == category)
+                .map(|n| js_rem(n as f64, conf.number_section_styles));
+            let class = match number {
+                Some(n) => format!("sectionTitle sectionTitle{}", num(n)),
+                None => "sectionTitle".into(),
+            };
+            let paint = self.theme.section_title(number.and_then(style_number));
+            let y = if i > 0 {
+                prev_gap += heights[i - 1].1;
+                height * gap / 2.0 + prev_gap * gap + top_pad
+            } else {
+                height * gap / 2.0 + top_pad
+            };
+            // A title with markup, formulas or icons is centred on its rows.
+            if let Some(label) = inline.section(category, conf)? {
+                use crate::text::inline::{Baseline, Placed, append};
+                let at = Placed {
+                    x: 10.0,
+                    y,
+                    baseline: Baseline::Middle,
+                    text_class: &class,
+                    ..Default::default()
+                };
+                let g = append(dom, labels, &label, &at)?;
+                crate::output::paint::inline_styles(dom, g, &|d, n| self.theme.label_rules(d, n, Some(&paint)));
+                continue;
+            }
             let rows = crate::text::measure::split_line_breaks(category);
             let text = dom.append(labels, "text");
             let dy = -(rows.len() as f64 - 1.0) / 2.0;
@@ -390,20 +650,12 @@ impl Chart<'_> {
                 dom.text(tspan, &crate::text::sanitize::text_value(row));
             }
             dom.attr(text, "x", "10");
-            let y = if i > 0 {
-                prev_gap += heights[i - 1].1;
-                height * gap / 2.0 + prev_gap * gap + top_pad
-            } else {
-                height * gap / 2.0 + top_pad
-            };
             dom.attr_num(text, "y", y);
             dom.attr(text, "font-size", &conf.section_font_size);
-            let class = match self.categories.iter().position(|c| c == category) {
-                Some(n) => format!("sectionTitle sectionTitle{}", num(js_rem(n as f64, conf.number_section_styles))),
-                None => "sectionTitle".into(),
-            };
             dom.attr(text, "class", class);
+            paint.write(dom, text, None);
         }
+        Ok(())
     }
 
     /// `drawToday`, only when today lies in the chart's time range: Mermaid
@@ -417,6 +669,7 @@ impl Chart<'_> {
         let conf = self.conf;
         let g = dom.append(self.svg, "g");
         dom.attr(g, "class", "today");
+        self.theme.today().write(dom, g, None);
         let line = dom.append(g, "line");
         let x = self.scale.scale(now) + conf.left_padding;
         dom.attr_num(line, "x1", x);
@@ -427,6 +680,8 @@ impl Chart<'_> {
         if !db.today_marker.is_empty() {
             dom.attr(line, "style", db.today_marker.replace(',', ";"));
         }
+        // `.today` under the marker's own declarations.
+        crate::output::paint::inline_styles(dom, line, &|_, _| Some(self.theme.today().clone()));
     }
 }
 

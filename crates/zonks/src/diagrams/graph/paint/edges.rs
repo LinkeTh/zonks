@@ -213,6 +213,20 @@ pub(crate) fn marker_id(id: &str, diagram_type: &str, arrow: &str, start: bool, 
     Ok(Some((format!("{id}_{diagram_type}-{kind}{suffix}{margin}"), fill)))
 }
 
+/// An edge's markers drawn in place: each attribute (`marker-start`,
+/// `marker-end`) with the marker id.
+pub(crate) type Marks = Vec<(&'static str, String)>;
+
+/// An edge's path, outside the tree and not painted yet.
+pub(super) struct EdgeShape {
+    pub(super) path: NodeId,
+    pub(super) bbox: Rect,
+    pub(super) marks: Marks,
+    /// The dash array between the marker offsets of an edge without styles
+    /// of its own (with them, it is among them in the path's `style`).
+    pub(super) dash: Option<String>,
+}
+
 /// A marker `addEdgeMarker` cloned in an edge's stroke colour.
 #[derive(Clone, Debug)]
 pub(crate) struct ColoredMarker {
@@ -238,7 +252,7 @@ pub(super) fn edge_path(
     edge: &crate::diagrams::graph::data::LayoutEdge,
     placed: &PlacedEdge,
     clones: &mut Vec<ColoredMarker>,
-) -> Result<(NodeId, Rect)> {
+) -> Result<EdgeShape> {
     let id = p.id;
     let animation_class = animation_class(edge)?;
     // `data-look` is the string. `handleUndefinedAttr(edge.look)`: no
@@ -292,18 +306,13 @@ pub(super) fn edge_path(
     let data_points = STANDARD.encode(points_json(placed.data_points.as_deref().unwrap_or(&placed.points)));
     let path = dom.detached("path");
     dom.attr(path, "d", d);
-    let style = if let Some(length) = length {
-        let dash = dash_array(edge, pattern, length);
-        format!("stroke-dasharray: {dash}; stroke-dashoffset: 0;{path_style}")
-    } else {
-        path_style
-    };
+    let mut dash = length.map(|length| dash_array(edge, pattern, length));
+    let styled = path_style.bytes().any(|b| b != b';');
     dom.attrs(
         path,
         &[
             ("id", &format!("{id}-{}", edge.id)),
             ("class", classes),
-            ("style", &style),
             ("data-edge", "true"),
             ("data-et", "edge"),
             ("data-id", &edge.id),
@@ -313,10 +322,20 @@ pub(super) fn edge_path(
     if let Some(look) = look {
         dom.attr(path, "data-look", look);
     }
-    for (name, marker) in markers {
-        dom.attr(path, name, format!("url(#{marker})"));
+    if styled {
+        let style = match dash.take() {
+            Some(dash) => format!("stroke-dasharray: {dash}; stroke-dashoffset: 0;{path_style}"),
+            None => path_style,
+        };
+        dom.attr(path, "style", style);
     }
-    Ok((path, bbox))
+    // The painter draws the markers in place ([`super::arrowheads`]).
+    Ok(EdgeShape {
+        path,
+        bbox,
+        marks: markers,
+        dash,
+    })
 }
 
 /// `insertEdge`'s animation class: `animate` (truthy) is fast, `animation`

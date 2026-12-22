@@ -14,8 +14,8 @@ fn statements() {
          \ny-axis \"Revenue\" 0 --> 10\nline [1, -2.5 \"low\"]; bar b [3, .5]\n")
     .unwrap();
     assert!(d.horizontal);
-    // Blanks are skipped between the tokens of a text.
-    assert_eq!(d.title, "SalesQ1");
+    // Blanks between the tokens of a text are one space (Mermaid 13).
+    assert_eq!(d.title, "Sales Q1");
     let Axis::Band { categories, .. } = &d.x_axis else {
         panic!("{:?}", d.x_axis)
     };
@@ -55,4 +55,20 @@ fn line_and_bar_series_share_the_palette_order() {
         })
         .collect();
     assert_eq!(colors, ["red", "blue", "red"]);
+}
+
+#[test]
+fn blanks_inside_unquoted_text_are_one_space() {
+    let d = db("xychart\ntitle   Sales   Report  \nx-axis [jan feb, janfeb, a+b, a + b]\nbar [1, 2, 3, 4]\n").unwrap();
+    assert_eq!(d.title, "Sales Report");
+    let Axis::Band { categories, .. } = &d.x_axis else {
+        panic!("{:?}", d.x_axis)
+    };
+    assert_eq!(categories, &["jan feb", "janfeb", "a+b", "a + b"]);
+    // A line break after a blank is one of the blanks; without a blank it
+    // ends the statement.
+    let d = db("xychart\ntitle Sales \nReport\nbar [1]\n").unwrap();
+    assert_eq!(d.title, "Sales Report");
+    let d = db("xychart\ntitle Sales\nbar [1]\n").unwrap();
+    assert_eq!(d.title, "Sales");
 }

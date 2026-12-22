@@ -1,7 +1,7 @@
 //! The architecture grammar (`architecture.langium`):
 //!
 //! ```text
-//! Architecture: NEWLINE* "architecture-beta" (NEWLINE | TitleAndAccessibilities | Statement)*
+//! Architecture: NEWLINE* ("architecture-beta" | "architecture") (NEWLINE | TitleAndAccessibilities | Statement)*
 //! Group: "group" id=ID icon=ARCH_ICON? title=ARCH_TITLE? ("in" in=ID)? EOL
 //! Service: "service" id=ID (iconText=STRING | icon=ARCH_ICON)? title=ARCH_TITLE? ("in" in=ID)? EOL
 //! Junction: "junction" id=ID ("in" in=ID)? EOL
@@ -12,8 +12,11 @@
 //!
 //! `ARROW_DIRECTION` (`L|R|T|B`) comes before `ID` and has no longer
 //! alternative, so an id starting with one of these letters does not lex
-//! as an `ID` (`Bob` is `B` and `ob`), as in Mermaid.
+//! as an `ID` (`Bob` is `B` and `ob`), as in Mermaid. Mermaid 13 also
+//! takes a bare `architecture` as the header, as the first word only (D812,
+//! D902); later it is an `ID`.
 use crate::diagnostics::ParseFailure;
+use crate::diagrams::label::quoted_markdown;
 use crate::parse::common::{self, Statements};
 use crate::parse::tokens::{Token, Tokens, hidden_len, unexpected};
 use crate::parse::{convert_string, js_space, string_len};
@@ -34,8 +37,9 @@ enum Kind {
 
 /// The keywords in the lexer's order (the alphabetic ones give way to a
 /// longer `ID`, `--` and `-` to a YAML block).
-const KEYWORDS: [&str; 11] = [
+const KEYWORDS: [&str; 12] = [
     "architecture-beta",
+    "architecture",
     "junction",
     "service",
     "column",
@@ -96,7 +100,11 @@ fn lex(input: &str) -> Result<Vec<Token<'_, Kind>>, ParseFailure> {
                 at += hidden_len(rest);
                 continue;
             }
-            (Kind::Keyword(kw), kw.len())
+            if *kw == "architecture" && out.iter().any(|t: &Token<'_, Kind>| t.kind != Kind::Newline) {
+                (Kind::Id, id)
+            } else {
+                (Kind::Keyword(kw), kw.len())
+            }
         } else if rest.starts_with(['L', 'R', 'T', 'B']) {
             (Kind::Direction, 1)
         } else if rest.starts_with("{group}") {
@@ -154,6 +162,8 @@ pub(crate) struct Edge {
     pub(crate) rhs_dir: String,
     pub(crate) rhs_into: bool,
     pub(crate) rhs_group: bool,
+    /// The byte offsets of the `{group}` modifiers in the parser input (lhs, rhs).
+    pub(crate) group_at: [Option<usize>; 2],
     pub(crate) title: Option<String>,
 }
 
@@ -194,11 +204,15 @@ fn icon(token: &str) -> String {
 }
 
 /// `ArchitectureValueConverter`'s `ARCH_TITLE`: the brackets dropped,
-/// trimmed, outer quotes dropped and `\"`/`\'` unescaped, trimmed.
+/// trimmed, outer quotes dropped and `\"`/`\'` unescaped, trimmed. A
+/// Markdown string keeps its quotes, which tell it from a code span.
 fn title(token: &str) -> String {
     let inner = token.strip_prefix('[').unwrap_or(token);
     let inner = inner.strip_suffix(']').unwrap_or(inner);
     let mut result = inner.trim_matches(js_space).to_owned();
+    if quoted_markdown(&result).is_some() {
+        return result;
+    }
     let quoted = |q: char| result.starts_with(q) && result.ends_with(q);
     if quoted('"') || quoted('\'') {
         result = if result.len() < 2 {
@@ -227,9 +241,12 @@ fn parent(p: &mut P<'_>) -> Result<Option<String>, ParseFailure> {
 }
 
 fn edge(p: &mut P<'_>) -> Result<Edge, ParseFailure> {
+    let lhs = id(p)?;
+    let lhs_group = p.eat(Kind::Group).map(|t| t.at);
     let mut e = Edge {
-        lhs: id(p)?,
-        lhs_group: p.eat(Kind::Group).is_some(),
+        lhs,
+        lhs_group: lhs_group.is_some(),
+        group_at: [lhs_group, None],
         ..Edge::default()
     };
     if !keyword(p, ":") {
@@ -252,7 +269,8 @@ fn edge(p: &mut P<'_>) -> Result<Edge, ParseFailure> {
         return Err(p.expected("`:`"));
     }
     e.rhs = id(p)?;
-    e.rhs_group = p.eat(Kind::Group).is_some();
+    e.group_at[1] = p.eat(Kind::Group).map(|t| t.at);
+    e.rhs_group = e.group_at[1].is_some();
     eol(p)?;
     Ok(e)
 }
@@ -262,8 +280,8 @@ pub(crate) fn parse(input: &str) -> Result<Ast, ParseFailure> {
     let mut p = Tokens::new(lex(input)?, input);
     let mut ast = Ast::default();
     p.skip(Kind::Newline);
-    if !keyword(&mut p, "architecture-beta") {
-        return Err(p.expected("`architecture-beta`"));
+    if !keyword(&mut p, "architecture-beta") && !keyword(&mut p, "architecture") {
+        return Err(p.expected("`architecture` or `architecture-beta`"));
     }
     while let Some(kind) = p.peek() {
         match kind {
@@ -293,7 +311,11 @@ pub(crate) fn parse(input: &str) -> Result<Ast, ParseFailure> {
                     ..Element::default()
                 };
                 if let Some(t) = p.eat(Kind::String) {
-                    s.icon_text = Some(convert_string(t.text));
+                    s.icon_text = Some(if quoted_markdown(t.text).is_some() {
+                        t.text.to_owned()
+                    } else {
+                        convert_string(t.text)
+                    });
                 } else {
                     s.icon = p.eat(Kind::Icon).map(|t| icon(t.text));
                 }

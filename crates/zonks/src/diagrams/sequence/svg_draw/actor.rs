@@ -1,8 +1,9 @@
 //! `drawActor` and the parts its participant shapes share: the bands,
 //! lifeline, popup toggle, classes and palette.
+use super::paint::{El, Tag, class};
 use super::{Bands, Draw, GLYPH_BAND_HEIGHT, GLYPH_LABEL_GAP, LABEL_LIFELINE_GAP, RActor, palette_color};
 use crate::output::dom::NodeId;
-use anyhow::{Result, bail, ensure};
+use anyhow::Result;
 use serde_json::Value;
 
 impl Draw<'_> {
@@ -33,9 +34,9 @@ impl Draw<'_> {
     pub(super) fn lifeline(&mut self, parent: NodeId, a: &RActor, center: f64, y1: f64) {
         let d = &mut self.dom;
         let line = d.append(parent, "line");
-        let id = self.actor_id("actor", self.actor_cnt);
+        // Its id only finds it again: nothing refers to it.
+        self.lifelines.insert(self.actor_cnt, line);
         let d = &mut self.dom;
-        d.attr(line, "id", id);
         d.attr_num(line, "x1", center);
         d.attr_num(line, "y1", y1);
         d.attr_num(line, "x2", center);
@@ -46,10 +47,19 @@ impl Draw<'_> {
         d.attr(line, "name", a.name.as_str());
         d.attr(line, "data-et", "life-line");
         d.attr(line, "data-id", a.name.as_str());
+        self.paint(line, El::new(Tag::Line, class::ACTOR_LINE));
     }
 
+    /// `properties.icon`: Mermaid 12.4.1 drew it as an image it loaded
+    /// from the URL; Mermaid 13 draws nothing, and nor does zonks (no
+    /// network), with a warning.
     pub(super) fn check_icon(a: &RActor) -> Result<()> {
-        ensure!(!a.properties.contains_key("icon"), "sequence actor icons are not implemented");
+        if a.properties.get("icon").is_some_and(crate::config::js::truthy) {
+            crate::engine::warn(
+                crate::engine::WarningKind::UnsupportedSetting,
+                format!("the icon property of the sequence participant {} is not drawn", a.name),
+            );
+        }
         Ok(())
     }
 
@@ -59,7 +69,17 @@ impl Draw<'_> {
             None | Some(Value::Null) => Ok(None),
             Some(Value::String(s)) if s.is_empty() => Ok(None),
             Some(Value::String(s)) => Ok(Some(s.clone())),
-            Some(other) => bail!("actor class property {other} is not implemented"),
+            // Not text: ignored (Mermaid 13 reads no class property).
+            Some(other) => {
+                crate::engine::warn(
+                    crate::engine::WarningKind::NonTextValue,
+                    format!(
+                        "the class property {other} of the sequence participant {} is not text; it is ignored",
+                        a.name
+                    ),
+                );
+                Ok(None)
+            }
         }
     }
 
@@ -87,9 +107,8 @@ impl Draw<'_> {
             self.lifeline(boxplus, a, center, center_y);
             g = self.dom.append(boxplus, "g");
             a.actor_cnt = Some(self.actor_cnt);
-            // `actor.links != null`: always (an object).
-            let id = self.actor_id("root-", self.actor_cnt);
-            self.dom.attr(g, "id", id);
+            // `actor.links != null`: always (an object). Its id
+            // (`<id>-root-<n>`) gives way to the participant's `data-id`.
             self.dom.attr(g, "data-look", "default");
         }
         g

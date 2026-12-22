@@ -3,9 +3,11 @@
 //! restyled as `vennRenderer.ts` does.
 mod cssom;
 mod draw;
+mod paint;
 mod parser;
 pub(crate) mod vennjs;
 
+use crate::diagrams::label::{self, LabelText, Reader};
 use crate::output::dom::{Dom, num};
 use crate::parse::js_sort;
 use anyhow::{Context, Result, bail};
@@ -29,7 +31,7 @@ struct Subset {
 #[derive(Debug)]
 pub(super) struct Db<'c> {
     config: &'c Value,
-    title: String,
+    title: LabelText,
     subsets: Vec<Subset>,
     texts: Vec<TextNode>,
     styles: Vec<StyleEntry>,
@@ -48,10 +50,9 @@ fn normalize_text(t: &str) -> String {
 }
 
 impl Db<'_> {
-    fn sanitize(&self, t: &str) -> Result<String, String> {
-        crate::text::sanitize::sanitize_text(t, self.config)
-            .map(|t| crate::text::sanitize::text_value(&t))
-            .map_err(String::from)
+    fn set_title(&mut self, t: &str) -> Result<(), String> {
+        self.title = Reader::new(self.config, "venn").label(t).map_err(|e| format!("{e:#}"))?;
+        Ok(())
     }
 
     /// `normalizeIdentifierList`.
@@ -74,9 +75,7 @@ impl Db<'_> {
         self.subsets.push(Subset {
             sets,
             size,
-            label: label
-                .filter(|l| !l.is_empty())
-                .map(|l| crate::text::sanitize::text_value(&normalize_text(&l))),
+            label: label.filter(|l| !l.is_empty()).map(|l| normalize_text(&l)),
         });
         Ok(())
     }
@@ -189,7 +188,7 @@ fn theme(tv: &Value, key: &str) -> Option<String> {
 pub(super) fn parse_db_with<'c>(code: &crate::config::Preprocessed, cfg: &'c Value) -> Result<Db<'c>> {
     let mut db = Db {
         config: cfg,
-        title: String::new(),
+        title: LabelText::default(),
         subsets: vec![],
         texts: vec![],
         styles: vec![],
@@ -197,7 +196,7 @@ pub(super) fn parse_db_with<'c>(code: &crate::config::Preprocessed, cfg: &'c Val
         current_sets: None,
     };
     if let Some(t) = &code.title {
-        db.title = db.sanitize(t).map_err(anyhow::Error::msg)?;
+        db.set_title(t).map_err(anyhow::Error::msg)?;
     }
     crate::parse::langium_input_with(code, cfg, |input| parser::parse(input, &mut db))?;
     Ok(db)
@@ -208,6 +207,7 @@ pub(crate) fn render(
     id: &str,
     config: &crate::config::RenderConfig,
     fonts: &crate::fonts::RenderFonts,
+    icons: &crate::engine::IconPacks,
 ) -> Result<crate::output::Rendered> {
     let cfg = &config.resolved.config;
     let db = parse_db_with(&*config.code_for(source)?, cfg)?;
@@ -262,10 +262,27 @@ pub(crate) fn render(
         let mut random_fn = &mut next_random;
         vennjs::solve(&areas, svg_width, height, 15.0, &mut random_fn)?
     };
-    let mut dom = crate::diagrams::document::svg_root(id, &config.stylesheet(id)?)?;
+    let paints = paint::Paints::new(cfg)?;
+    let mut dom = crate::diagrams::document::painted_root(id)?;
     let svg = Dom::ROOT;
     dom.attr(svg, "viewBox", format!("0 0 {} {}", num(svg_width), num(svg_height)));
-    if !title.is_empty() {
+    let family = tv["fontFamily"].as_str().context("themeVariables.fontFamily")?;
+    let inline_font = |size: f64| crate::text::inline::LabelFont::new(family, size);
+    let title_label = label::label(fonts.book()?, icons, inline_font(32.0 * scale), &title, Default::default())?;
+    if let Some(laid) = &title_label {
+        let fill = theme(tv, "vennTitleTextColor").or_else(|| theme(tv, "titleColor"));
+        let at = crate::text::inline::Placed {
+            x: svg_width / 2.0,
+            y: 32.0 * scale,
+            anchor: crate::text::inline::Anchor::Middle,
+            baseline: crate::text::inline::Baseline::Middle,
+            class: "venn-title",
+            color: fill.as_deref(),
+            ..Default::default()
+        };
+        let g = crate::text::inline::append(&mut dom, svg, laid, &at)?;
+        paints.title(&mut dom, g);
+    } else if !title.is_empty() {
         let t = dom.append(svg, "text");
         dom.text(t, &title);
         dom.attr(t, "class", "venn-title");
@@ -276,12 +293,15 @@ pub(crate) fn render(
         dom.attr_num(t, "y", 32.0 * scale);
         let fill = theme(tv, "vennTitleTextColor").or_else(|| theme(tv, "titleColor"));
         dom.style(t, "fill", fill.as_deref())?;
+        paints.title(&mut dom, t);
     }
     let group = dom.append(svg, "g");
     dom.attr(group, "transform", format!("translate(0, {})", num(title_height)));
 
     // The chart's areas.
-    let groups = draw_areas(&mut dom, group, &data, &circles, &centres)?;
+    let labels = Reader::new(cfg, "venn");
+    let mut boxed = vec![];
+    let groups = draw_areas(&mut dom, group, &data, &circles, &centres, labels, &mut boxed)?;
     // `venn.layout(renderSets, {width, height, padding})` for the text
     // nodes (the full data, laid out again), after the chart as in Mermaid:
     // the chart's label errors come first.
@@ -295,17 +315,69 @@ pub(crate) fn render(
 
     // `renderTextNodes`.
     if let Some((lc, lt)) = layout.as_ref().filter(|_| !db.texts.is_empty()) {
-        let family = tv["fontFamily"].as_str().context("themeVariables.fontFamily")?;
         let debug = vc.get("useDebugLayout").is_some_and(crate::config::js::truthy);
-        render_text_nodes(&mut dom, group, &db, &render_sets, lc, lt, scale, &style_of, fonts.book()?, family, debug)?;
+        let text_group = render_text_nodes(
+            &mut dom,
+            group,
+            &db,
+            &render_sets,
+            lc,
+            lt,
+            scale,
+            &style_of,
+            fonts.book()?,
+            icons,
+            labels,
+            family,
+            debug,
+        )?;
+        paints.text_node(&mut dom, text_group);
     }
     // Restyle the circles and the intersections.
-    restyle(&mut dom, &data, &groups, tv, &palette, &style_of, scale, default_text.as_ref())?;
+    let colours = restyle(&mut dom, &data, &groups, tv, &palette, &style_of, scale, default_text.as_ref())?;
+    for ((boxed, &(_, _, t)), colour) in boxed.iter().zip(&groups).zip(&colours) {
+        let Some((line, x, y)) = boxed else { continue };
+        if let Some(laid) = label::label(fonts.book()?, icons, inline_font(48.0 * scale), line, Default::default())? {
+            let at = crate::text::inline::Placed {
+                x: *x,
+                y: *y,
+                anchor: crate::text::inline::Anchor::Middle,
+                baseline: crate::text::inline::Baseline::Middle,
+                color: colour.as_deref(),
+                ..Default::default()
+            };
+            crate::text::inline::append(&mut dom, t, &laid, &at)?;
+        } else {
+            // Nothing drew as a box (a formula that does not typeset, a
+            // missing icon): the label's text as Mermaid writes it.
+            dom.set_tag(t, "text");
+            dom.attr(t, "text-anchor", "middle");
+            dom.attr(t, "dy", ".35em");
+            dom.attr_num(t, "x", *x);
+            dom.attr_num(t, "y", *y);
+            let ts = dom.append(t, "tspan");
+            dom.text(ts, line);
+            dom.attr_num(ts, "x", *x);
+            dom.attr_num(ts, "y", *y);
+            dom.attr(ts, "dy", "0.35em");
+        }
+    }
+    for (d, &(_, p, t)) in data.iter().zip(&groups) {
+        paints.area(&mut dom, (p, t), d.sets.len() == 1);
+    }
     crate::diagrams::document::configure_size(&mut dom, svg, use_max_width, svg_width, svg_height);
-
-    dom.attr(svg, "role", "graphics-document document");
-    dom.attr(svg, "aria-roledescription", "venn");
-    Ok(crate::diagrams::document::finish(&dom, svg))
+    crate::diagrams::document::mermaid13_root(
+        &mut dom,
+        svg,
+        cfg,
+        (id, "mermaid mermaid-venn", "venn"),
+        // The grammar has no accessibility statements: the title names the
+        // drawing (Mermaid 13).
+        &title.one_line(),
+        "",
+        Some(&crate::output::paint::Paint::default()),
+    )?;
+    Ok(dom.document(svg, true))
 }
 
 /// A subset as venn.js's area.

@@ -201,6 +201,9 @@ pub(crate) struct Renderer<'a> {
     /// `conf.height`: the configured actor height, then the tallest actor's
     /// (`conf.height = calculateActorMargins(...)`).
     actor_height: f64,
+    /// The width of blocks in a diagram without participants
+    /// ([`Self::bare_block_width`]; 0 with participants).
+    bare_width: f64,
 }
 
 impl<'a> Renderer<'a> {
@@ -289,6 +292,7 @@ impl<'a> Renderer<'a> {
             model_boxes: vec![],
             sequence_numbers: false,
             title: db.diagram_title,
+            bare_width: 0.0,
         }
     }
 

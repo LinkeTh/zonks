@@ -517,6 +517,10 @@
     "paddingX": 5,
     "paddingY": 5
   },
+  "json": {
+    "useMaxWidth": true,
+    "maxValueWidth": 300
+  },
   "treeView": {
     "useMaxWidth": true,
     "rowIndent": 10,
@@ -597,7 +601,7 @@
   "handDrawnSeed": 0,
   "layout": "elk",
   "maxTextSize": 50000,
-  "maxEdges": 500,
+  "maxEdges": 5000,
   "grid": {
     "lineHops": "arc",
     "placements": {},
@@ -624,13 +628,16 @@
     "startOnLoad",
     "maxTextSize",
     "suppressErrorRendering",
-    "maxEdges"
+    "maxEdges",
+    "imageLabels",
+    "linkSchemes"
   ],
   "legacyMathML": false,
   "forceLegacyMathML": false,
   "deterministicIds": false,
   "fontSize": 16,
   "markdownAutoWrap": true,
+  "imageLabels": false,
   "suppressErrorRendering": false,
   "elk": {
     "mergeEdges": false,
@@ -859,7 +866,7 @@
     "quadrant2TextFill": "#0e0e00",
     "quadrant3TextFill": "#090900",
     "quadrant4TextFill": "#040400",
-    "quadrantPointFill": "hsl(240, 100%, NaN%)",
+    "quadrantPointFill": "#333",
     "quadrantPointTextFill": "#131300",
     "quadrantXAxisTextFill": "#131300",
     "quadrantYAxisTextFill": "#131300",

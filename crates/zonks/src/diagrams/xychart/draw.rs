@@ -3,9 +3,35 @@
 use super::config::{ChartConfig, Theme};
 use super::{Drawable, RectElem, Shapes};
 use crate::output::dom::{Dom, NodeId, num};
+use crate::svg::Bounds;
 use anyhow::Result;
+use zonks_num::math;
+
+/// The box all text of a chart is drawn in, with the chart's own.
+struct Extent(Bounds);
+
+impl Extent {
+    /// Adds a text box of `width` × `height` whose top is at `top`, placed
+    /// by its `text-anchor`, turned by `rotation` degrees and moved to `at`.
+    fn add(&mut self, (width, height): (f64, f64), top: f64, anchor: &str, rotation: f64, at: (f64, f64)) {
+        let left = match anchor {
+            "middle" => -width / 2.0,
+            "end" => -width,
+            _ => 0.0,
+        };
+        let angle = rotation.to_radians();
+        let (sin, cos) = (math::sin(angle), math::cos(angle));
+        for (x, y) in [(left, top), (left + width, top), (left, top + height), (left + width, top + height)] {
+            let (x, y) = (at.0 + x * cos - y * sin, at.1 + x * sin + y * cos);
+            if x.is_finite() && y.is_finite() {
+                self.0.union(Bounds { x, y, w: 0.0, h: 0.0 });
+            }
+        }
+    }
+}
 
 /// The bar data labels (`showDataLabel`).
+#[expect(clippy::too_many_arguments)]
 fn data_labels(
     dom: &mut Dom,
     group: NodeId,
@@ -14,12 +40,13 @@ fn data_labels(
     chart: &ChartConfig,
     theme: &Theme,
     horizontal: bool,
+    m: &super::Measure,
+    extent: &mut Extent,
 ) -> Result<()> {
     let outside = chart.show_data_label_outside_bar;
     let mut items = vec![];
     for (i, r) in rects.iter().enumerate() {
-        // `labelData[i].toString()`: the first plot's values. Mermaid throws when the first plot has no value at `i`;
-        // such a bar is drawn without a label.
+        // The plot's own value at `i` (Mermaid 13, D382).
         if let Some(&value) = label_data.get(i)
             && r.width > 0.0
             && r.height > 0.0
@@ -55,16 +82,18 @@ fn data_labels(
     let uniform = zonks_num::math::min_of(sizes.iter().copied()).floor();
     for (r, label) in &items {
         let e = dom.append(group, "text");
-        if horizontal {
-            dom.attr_num(e, "x", if outside { r.x + r.width + 10.0 } else { r.x + r.width - 10.0 });
-            dom.attr_num(e, "y", r.y + r.height / 2.0);
-            dom.attr(e, "text-anchor", if outside { "start" } else { "end" });
-            dom.attr(e, "dominant-baseline", "middle");
-        } else {
-            dom.attr_num(e, "x", r.x + r.width / 2.0);
-            dom.attr_num(e, "y", if outside { r.y - 10.0 } else { r.y + 10.0 });
-            dom.attr(e, "text-anchor", "middle");
-            dom.attr(e, "dominant-baseline", if outside { "auto" } else { "hanging" });
+        let (x, y, anchor, baseline) = match (horizontal, outside) {
+            (true, true) => (r.x + r.width + 10.0, r.y + r.height / 2.0, "start", "middle"),
+            (true, false) => (r.x + r.width - 10.0, r.y + r.height / 2.0, "end", "middle"),
+            (false, true) => (r.x + r.width / 2.0, r.y - 10.0, "middle", "auto"),
+            (false, false) => (r.x + r.width / 2.0, r.y + 10.0, "middle", "hanging"),
+        };
+        dom.attr_num(e, "x", x);
+        dom.attr_num(e, "y", y);
+        dom.attr(e, "text-anchor", anchor);
+        dom.attr(e, "dominant-baseline", baseline);
+        if let Some((size, top)) = m.line(label, uniform, baseline)? {
+            extent.add(size, top, anchor, 0.0, (x, y));
         }
         dom.attr(e, "fill", theme.data_label_color.clone());
         dom.attr(e, "font-size", format!("{}px", num(uniform)));
@@ -73,16 +102,23 @@ fn data_labels(
     Ok(())
 }
 
-/// `xychartRenderer.draw`: each non-empty drawable in its group.
+/// `xychartRenderer.draw`: each non-empty drawable in its group. Returns
+/// the chart's box, grown to its text.
 pub(super) fn draw_elements(
     dom: &mut Dom,
     main: NodeId,
     drawables: &[Drawable],
-    label_data: &[f64],
     chart: &ChartConfig,
     theme: &Theme,
     horizontal: bool,
-) -> Result<()> {
+    m: &super::Measure,
+) -> Result<Bounds> {
+    let mut extent = Extent(Bounds {
+        x: 0.0,
+        y: 0.0,
+        w: chart.width,
+        h: chart.height,
+    });
     let mut groups: Vec<(String, NodeId)> = vec![];
     for shape in drawables {
         let empty = match &shape.shapes {
@@ -106,25 +142,47 @@ pub(super) fn draw_elements(
                     dom.attr(e, "stroke", r.stroke_fill.clone());
                     dom.attr_num(e, "stroke-width", r.stroke_width);
                 }
-                if chart.show_data_label {
-                    data_labels(dom, elem, rects, label_data, chart, theme, horizontal)?;
+                if chart.show_data_label
+                    && let Some(labels) = &shape.labels
+                {
+                    data_labels(dom, elem, rects, labels, chart, theme, horizontal, m, &mut extent)?;
                 }
             }
             Shapes::Text(texts) => {
                 for t in texts {
+                    if let Some(label) = m.boxed(&t.text, t.font_size)? {
+                        use crate::text::inline;
+                        let transform = format!("translate({}, {}) rotate({})", num(t.x), num(t.y), num(t.rotation));
+                        let at = inline::Placed {
+                            anchor: inline::Anchor::of(t.anchor),
+                            baseline: if t.top { inline::Baseline::Top } else { inline::Baseline::Middle },
+                            color: Some(&t.fill),
+                            transform: Some(&transform),
+                            ..Default::default()
+                        };
+                        let g = inline::append(dom, elem, &label, &at)?;
+                        let top = if t.top { 0.0 } else { -label.height / 2.0 };
+                        extent.add((label.width, label.height), top, t.anchor, t.rotation, (t.x, t.y));
+                        crate::output::paint::label(dom, g, &theme.svg);
+                        continue;
+                    }
+                    let baseline = if t.top { "text-before-edge" } else { "middle" };
+                    if let Some((size, top)) = m.line(&super::characters(&t.text), t.font_size, baseline)? {
+                        extent.add(size, top, t.anchor, t.rotation, (t.x, t.y));
+                    }
                     let e = dom.append(elem, "text");
                     dom.attr(e, "x", "0");
                     dom.attr(e, "y", "0");
                     dom.attr(e, "fill", t.fill.clone());
                     dom.attr_num(e, "font-size", t.font_size);
-                    dom.attr(e, "dominant-baseline", if t.top { "text-before-edge" } else { "middle" });
+                    dom.attr(e, "dominant-baseline", baseline);
                     dom.attr(e, "text-anchor", t.anchor);
                     dom.attr(
                         e,
                         "transform",
                         format!("translate({}, {}) rotate({})", num(t.x), num(t.y), num(t.rotation)),
                     );
-                    dom.text(e, &crate::text::sanitize::text_value(&t.text));
+                    dom.text(e, &super::characters(&t.text));
                 }
             }
             Shapes::Path(paths) => {
@@ -138,7 +196,7 @@ pub(super) fn draw_elements(
             }
         }
     }
-    Ok(())
+    Ok(extent.0)
 }
 
 /// `getGroup(gList)`: the nested `<g>` of the group names, each created once.

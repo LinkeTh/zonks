@@ -27,7 +27,7 @@ const FAMILIES: [RegExp, Blocks][] = [
   [/^stateDiagram(-v2)?\b/, { kind: "braces", middle: /^--$/, notes: true }],
   [/^zenuml\b/, { kind: "braces", middle: null, slashComments: true }],
   [/^(classDiagram(-v2)?|erDiagram|requirementDiagram|C4(Context|Container|Component|Dynamic|Deployment))\b/, { kind: "braces", middle: null }],
-  [/^(gantt|pie|journey|quadrantChart|xychart(-beta)?|gitGraph|packet(-beta)?|architecture-beta|radar-beta)\b/, { kind: "flat" }],
+  [/^(gantt|pie|journey|quadrantChart|xychart(-beta)?|gitGraph|packet(-beta)?|architecture(-beta)?|radar(-beta)?)\b/, { kind: "flat" }],
 ];
 
 /** `end` as the whole statement (comments are already blanked). */

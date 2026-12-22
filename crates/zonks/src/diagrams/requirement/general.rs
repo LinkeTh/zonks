@@ -19,6 +19,14 @@ pub(crate) fn render(
     let db = super::db::RequirementDb::from_input(&input, code.title.as_deref(), std::borrow::Cow::Borrowed(cfg))
         .map_err(|e| crate::parse::located(e, &map))?;
     let site = |kind: crate::diagnostics::Element, id: &str| map.site(db.declared_at(kind, id)?);
+    for (kind, src, dst, at) in db.unknown_end_relations() {
+        let location = map.position(at).map(|(line, column)| crate::engine::Location { line, column });
+        crate::engine::warn_at(
+            crate::engine::WarningKind::IgnoredStatement,
+            format!("the relationship `{src} - {kind} -> {dst}` names no requirement or element at one end and is not drawn"),
+            location,
+        );
+    }
     let data = db.data();
     render_front(
         Front {

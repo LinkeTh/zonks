@@ -1,6 +1,7 @@
 use super::*;
 use crate::config::ConfigState;
 use crate::parse::capture::{decode, fixture};
+use serde_json::json;
 
 #[test]
 fn layout_data_matches_mermaid() {
@@ -62,4 +63,42 @@ fn layout_data_matches_mermaid() {
         failures.len(),
         failures[..failures.len().min(2)].join("\n")
     );
+}
+
+/// `stripLineTrailingCommas` (D464): the commas ending a multi-line body's
+/// lines go; those in quotes, flow collections and block scalars stay.
+#[test]
+fn trailing_comma_retry_strips_only_line_ending_commas() {
+    assert_eq!(strip_line_trailing_commas("  a: \"x\",\n  b: 1,\n"), "  a: \"x\"\n  b: 1\n");
+    assert_eq!(strip_line_trailing_commas("  a: \"mcp\", # c\n"), "  a: \"mcp\" # c\n");
+    assert_eq!(strip_line_trailing_commas("  t: [\"a\",\n    \"b\"],\n"), "  t: [\"a\",\n    \"b\"]\n");
+    assert_eq!(strip_line_trailing_commas("  n: 'first,\n    second',\n"), "  n: 'first,\n    second'\n");
+    assert_eq!(
+        strip_line_trailing_commas("  i: |\n    Do a thing,\n    then stop\n  p: 1,\n"),
+        "  i: |\n    Do a thing,\n    then stop\n  p: 1\n"
+    );
+    let config = json!({});
+    for source in [
+        "agentflow-beta TB\n  connector github[\"GitHub\"]@{\n    protocol: \"mcp\",\n    transport: \"stdio\",\n  }\n",
+        "agentflow-beta TB\n  a[\"Alpha\"]\n  a@{\n    instruction: |\n      Do a thing,\n      then stop\n    protocol: \"mcp\",\n  }\n",
+        "agentflow-beta\n a@{\n  shape: \"tool\",\n  x: 1,\n }\n",
+    ] {
+        let db = AgentflowDb::from_input(source, None, std::borrow::Cow::Borrowed(&config));
+        assert!(db.is_ok(), "{source}: {:?}", db.err().map(|e| e.message));
+    }
+}
+
+/// The reserved `connectors` id makes no node; its edges are left out with
+/// a warning instead of failing the layout (Mermaid 13,
+/// `AGENTFLOW_RESERVED_ID`).
+#[test]
+fn reserved_connectors_id_draws_no_node_and_no_edges() {
+    let mut s = crate::EngineSession::new(crate::fonts::default());
+    s.render_svg("agentflow-beta\n connectors --> b\n a --> connectors\n", "a").unwrap();
+    let kinds: Vec<_> = s.warnings().iter().map(|w| w.kind).collect();
+    assert_eq!(kinds, [crate::engine::WarningKind::IgnoredStatement]);
+    // A flow that takes the id keeps it, without a warning.
+    s.render_svg("agentflow-beta TB\n  flow connectors[\"G\"]\n  a\n  end\n  connectors --> b\n", "a")
+        .unwrap();
+    assert!(s.warnings().is_empty(), "{:?}", s.warnings());
 }

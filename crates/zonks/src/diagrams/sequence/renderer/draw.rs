@@ -1,5 +1,6 @@
 //! Drawing notes, messages and actors into the bounds model.
 use super::{CENTRAL, Font, L, LoopWidth, Msg, MsgModel, NoteModel, REVERSE, Renderer, get_max, round};
+use crate::diagrams::sequence::svg_draw::paint::{El, MarkerKind, Placement, Tag, class, line_ends};
 use crate::diagrams::sequence::svg_draw::{ACTOR_TYPE_WIDTH, RActor, Rect, TextData};
 use crate::output::dom::{Dom, NodeId, num};
 use crate::text::measure::split_line_breaks;
@@ -23,6 +24,7 @@ impl Renderer<'_> {
         self.draw.dom.attr(g, "data-et", "note");
         self.draw.dom.attr(g, "data-id", format!("i{id}"));
         let rect_elem = self.draw.draw_rect(g, &rect);
+        self.draw.paint(rect_elem, El::new(Tag::Rect, class::NOTE).looked().in_g(true));
         let mut t = TextData {
             x: m.startx,
             y: m.starty,
@@ -211,11 +213,47 @@ impl Renderer<'_> {
         if central {
             self.draw_central_connection(m, line_start_y)?;
         }
-        self.style_message_line(line, m)?;
-        if m.sequence_visible || c.show_sequence_numbers {
-            self.draw_sequence_number(line, m, line_start_y);
+        let el = self.style_message_line(line, m)?;
+        let number = (m.sequence_visible || c.show_sequence_numbers).then(|| self.draw_sequence_number(line, m, line_start_y));
+        self.message_arrowheads(line, m);
+        self.draw.paint(line, el);
+        if let Some(number) = number {
+            self.place_marker(number, MarkerKind::SequenceNumber, true, 0);
+            self.draw.paint(number, El::new(Tag::Line, 0));
         }
         Ok(())
+    }
+
+    /// The message line's arrow heads, drawn in place after it in
+    /// `drawMessage`'s order (its `marker-start`, then its `marker-end`).
+    fn message_arrowheads(&mut self, line: NodeId, m: &MsgModel) {
+        let mut placed: Vec<(bool, &str)> = vec![];
+        for (attr, types, name) in MARKERS {
+            if types.contains(&m.kind) {
+                let start = attr == "marker-start";
+                match placed.iter_mut().find(|(s, _)| *s == start) {
+                    Some(at) => at.1 = name,
+                    None => placed.push((start, name)),
+                }
+            }
+        }
+        for (nth, (start, name)) in placed.into_iter().enumerate() {
+            let kind = MarkerKind::of(name).expect("a sequence marker");
+            self.place_marker(line, kind, start, nth);
+        }
+    }
+
+    /// The marker `kind` drawn at the start or end of the element `node`
+    /// (a line or path of the root), as the `nth` copy after it.
+    fn place_marker(&mut self, node: NodeId, kind: MarkerKind, start: bool, nth: usize) {
+        let d = &mut self.draw.dom;
+        let ends = match d.tag(node) {
+            Some("path") => crate::output::paint::path_ends(d.get_attr(node, "d").unwrap_or_default()),
+            _ => line_ends(d, node),
+        };
+        let Some([first, last]) = ends else { return };
+        let end = if start { first } else { last };
+        self.draw.theme.arrowhead(d, node, nth, kind, end, &Placement::default());
     }
 
     /// The path of a message to the sender itself: right angles or a curve.
@@ -250,15 +288,19 @@ impl Renderer<'_> {
         line
     }
 
-    /// The message line's class, data attributes, stroke and markers.
-    fn style_message_line(&mut self, line: NodeId, m: &MsgModel) -> Result<()> {
+    /// The message line's class, data attributes and stroke; its kind
+    /// (painted once its arrowheads are drawn).
+    fn style_message_line(&mut self, line: NodeId, m: &MsgModel) -> Result<El> {
         let d = &mut self.draw.dom;
-        if DOTTED.contains(&m.kind) {
+        let tag = if d.tag(line) == Some("line") { Tag::Line } else { Tag::Other };
+        let classes = if DOTTED.contains(&m.kind) {
             d.style(line, "stroke-dasharray", Some("3, 3"))?;
             d.attr(line, "class", "messageLine1");
+            class::MESSAGE_LINE1
         } else {
             d.attr(line, "class", "messageLine0");
-        }
+            class::MESSAGE_LINE0
+        };
         d.attr(line, "data-et", "message");
         d.attr(line, "data-id", format!("i{}", m.id));
         d.attr(line, "data-from", m.from.as_str());
@@ -266,16 +308,12 @@ impl Renderer<'_> {
         d.attr(line, "stroke-width", "2");
         d.attr(line, "stroke", "none");
         d.style(line, "fill", Some("none"))?;
-        for (attr, types, name) in MARKERS {
-            if types.contains(&m.kind) {
-                d.attr(line, attr, format!("url(#{}-{name})", self.draw.id));
-            }
-        }
-        Ok(())
+        Ok(El::new(tag, classes))
     }
 
-    /// The autonumber circle and text of a message, shortening its line.
-    fn draw_sequence_number(&mut self, line: NodeId, m: &MsgModel, line_start_y: f64) {
+    /// The autonumber circle and text of a message, shortening its line;
+    /// the circle's line (its marker is drawn by the caller).
+    fn draw_sequence_number(&mut self, line: NodeId, m: &MsgModel, line_start_y: f64) -> NodeId {
         const R: f64 = 6.0;
         let reverse = REVERSE.contains(&m.kind);
         let bidirectional = m.kind.is_bidirectional();
@@ -333,7 +371,6 @@ impl Renderer<'_> {
         d.attr_num(n1, "x2", x);
         d.attr_num(n1, "y2", line_start_y);
         d.attr(n1, "stroke-width", "0");
-        d.attr(n1, "marker-start", format!("url(#{}-sequencenumber)", self.draw.id));
         let n2 = d.append(root, "text");
         d.attr_num(n2, "x", x);
         d.attr_num(n2, "y", line_start_y + 4.0);
@@ -341,7 +378,9 @@ impl Renderer<'_> {
         d.attr(n2, "font-size", size);
         d.attr(n2, "text-anchor", "middle");
         d.attr(n2, "class", "sequenceNumber");
+        self.draw.theme.write(d, n2, El::new(Tag::Text, class::SEQUENCE_NUMBER));
         d.text(n2, &index);
+        n1
     }
 
     /// `drawCentralConnection(elem, msg, msgModel, …, lineStartY)`.
@@ -376,7 +415,7 @@ impl Renderer<'_> {
                 }
             }
         }
-        let d = &mut self.draw.dom;
+        let (d, theme) = (&mut self.draw.dom, &self.draw.theme);
         let circle = |d: &mut Dom, cx: f64| {
             let c = d.append(g, "circle");
             d.attr_num(c, "cx", cx);
@@ -384,6 +423,7 @@ impl Renderer<'_> {
             d.attr(c, "r", "5");
             d.attr(c, "width", "10");
             d.attr(c, "height", "10");
+            theme.write(d, c, El::new(Tag::Circle, 0));
         };
         if m.central == L::CentralConnection as i64 {
             circle(d, to_center);

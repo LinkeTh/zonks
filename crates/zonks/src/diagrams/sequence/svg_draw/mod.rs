@@ -3,12 +3,14 @@
 //! boxes, popups and the static definitions, drawn into [`Dom`].
 use super::conf::{Conf, FontConf};
 use crate::output::dom::{Dom, NodeId, num};
-use crate::output::svg_text::{Paint, TextLabel};
+use crate::output::svg_text::{Align, Paint, TextLabel};
 use crate::text::fonts::FontBook;
 use crate::text::measure::{
     HtmlBlock, HtmlLine, LineHeight, TextStyle, WhiteSpace, html_blocks_text, html_text_label, normal_line_spacing, split_line_breaks,
 };
+use crate::text::sanitize::text_value;
 use anyhow::{Context, Result, ensure};
+use paint::{El, Tag, class};
 use rustc_hash::FxHashMap;
 use serde_json::{Map, Value};
 use std::borrow::Cow;
@@ -20,7 +22,9 @@ mod blocks;
 mod boxed_actors;
 mod defs;
 mod figure_actors;
+pub(crate) mod paint;
 mod popup;
+mod rich;
 #[cfg(test)]
 mod tests;
 
@@ -158,6 +162,26 @@ pub(crate) struct Draw<'a> {
     pub(crate) id: String,
     /// The lifelines drawn so far, less one (Mermaid's `actorCnt`).
     pub(crate) actor_cnt: i64,
+    /// What the label path reads (`rich`).
+    pub(crate) labels: Labels<'a>,
+    /// The theme's paint (Mermaid 13's SVG: written by the painter).
+    pub(crate) theme: paint::Theme,
+    /// The drop shadow's definition, once inserted.
+    pub(crate) shadow: Option<NodeId>,
+    /// Each lifeline drawn, by its number (`actorCnt`).
+    pub(crate) lifelines: FxHashMap<i64, NodeId>,
+}
+
+/// What Mermaid 13's label path reads for sequence labels (`rich`).
+pub(crate) struct Labels<'a> {
+    /// The effective configuration (`imageLabels`, the link policy).
+    pub(crate) config: &'a Value,
+    /// The registered icon packs, for Font Awesome references.
+    pub(crate) icons: &'a crate::engine::IconPacks,
+    /// `markdownAlwaysOn`: every label is Markdown.
+    pub(crate) markdown: bool,
+    /// This render's labels, by text, Markdown and font.
+    pub(crate) memo: RefCell<HashMap<(String, bool, usize), TextLabel>>,
 }
 
 const COLOR_THEMES: [&str; 2] = ["redux-color", "redux-dark-color"];
@@ -169,17 +193,12 @@ fn palette_color(palette: &Value, index: usize) -> Option<String> {
 }
 
 impl Draw<'_> {
-    /// The id of the element `name` of lifeline `cnt`: the diagram's id
-    /// first, so ids stay unique on a page with several diagrams.
-    pub(crate) fn actor_id(&self, name: &str, cnt: i64) -> String {
-        format!("{}-{name}{cnt}", self.id)
-    }
-
-    /// The id of a shape part of actor `a`, `-bottom` on its footer copy.
-    fn actor_part_id(&self, name: &str, a: &RActor, footer: bool) -> Result<String> {
+    /// The `data-id` of a shape part of actor `a`, `-bottom` on its footer
+    /// copy (Mermaid's id without the diagram's: nothing refers to it).
+    fn part_data_id(name: &str, a: &RActor, footer: bool) -> Result<String> {
         let cnt = a.actor_cnt.context("an actor part before its lifeline")?;
         let bottom = if footer { "-bottom" } else { "" };
-        Ok(format!("{}{bottom}", self.actor_id(name, cnt)))
+        Ok(format!("{name}{cnt}{bottom}"))
     }
 
     pub(crate) fn root(&self) -> NodeId {
@@ -271,10 +290,10 @@ impl Draw<'_> {
             .and_then(Value::as_str)
             .context("sequence text without a family")?;
         let family = root.split(';').next().unwrap_or(root);
-        let fonts = |style: TextStyle| self.book.font(family, style.weight, style.italic, size);
+        let fonts = |style: TextStyle| self.book.font_or_standard(family, style.weight, style.italic, size);
         let line = LineHeight::Px(normal_line_spacing(self.book, fonts(TextStyle::default())?)?);
         let text_label = |row: &str, max_width: f64| -> Result<TextLabel> {
-            let row = row.split_ascii_whitespace().collect::<Vec<_>>().join(" ");
+            let row = text_value(row).split_ascii_whitespace().collect::<Vec<_>>().join(" ");
             let runs: Vec<_> = (!row.is_empty()).then(|| (row, TextStyle::default())).into_iter().collect();
             let block = HtmlBlock {
                 lines: vec![HtmlLine {
@@ -294,11 +313,15 @@ impl Draw<'_> {
         let rows = split_line_breaks(text);
         let mut parts = vec![];
         for row in &rows {
-            parts.push(if row.contains("$$") {
-                let label = crate::math::row::label(self.book, &fonts, family, row, TextStyle::default(), line, 0.0)?;
-                Some(label.context("a math label")?.1)
-            } else {
-                None
+            parts.push(match crate::math::row::split(row) {
+                Some((prose, formulas)) => {
+                    // The characters their entity codes (`#35;`) stand for.
+                    let plain = |parts: Vec<&str>| parts.into_iter().map(text_value).collect::<Vec<_>>();
+                    let (prose, formulas) = (plain(prose), plain(formulas));
+                    let label = crate::math::row::label(self.book, &fonts, family, (&prose, &formulas), TextStyle::default(), line, 0.0)?;
+                    Some(label.1)
+                }
+                None => None,
             });
         }
         // The widest formula row or word.
@@ -339,7 +362,7 @@ impl Draw<'_> {
                 l
             }));
             let dx = (width - part.width) / 2.0;
-            label.marks.extend(part.marks.iter().map(|m| m.translated(dx, y)));
+            label.marks.extend(part.marks.iter().map(|f| f.translated(dx, y)));
             label.height += part.height;
         }
         self.math_memo.borrow_mut().insert(key, label.clone());
@@ -352,6 +375,16 @@ impl Draw<'_> {
     pub(crate) fn label_dims(&self, text: &str, font: &FontConf) -> Result<(f64, f64, f64)> {
         Ok(match self.math_at(text, BODY_FONT_SIZE, false)? {
             Some(label) => (label.width.round(), label.height.round(), label.height.round()),
+            None => self.text_dims(text, font)?,
+        })
+    }
+
+    /// The size of `text` as drawn without formulas: by the label path
+    /// ([`Self::rich`]: `(width, height, height / lines)`), else
+    /// [`Self::dims`].
+    pub(crate) fn text_dims(&self, text: &str, font: &FontConf) -> Result<(f64, f64, f64)> {
+        Ok(match self.rich(text, font)? {
+            Some(label) => (label.width, label.height, label.height / label.lines.len().max(1) as f64),
             None => self.dims(text, font)?,
         })
     }
@@ -361,7 +394,15 @@ impl Draw<'_> {
     pub(crate) fn draw_math(&mut self, parent: NodeId, label: &TextLabel, x: f64, y: f64) -> Result<()> {
         let g = self.dom.append(parent, "g");
         self.dom.attr(g, "transform", format!("translate({}, {})", num(x), num(y)));
-        crate::output::svg_text::append_label(&mut self.dom, g, label, &crate::output::svg_text::Look::default())
+        crate::output::svg_text::append_label(&mut self.dom, g, label, &crate::output::svg_text::Look::default())?;
+        self.theme.write_label(&mut self.dom, g, 0);
+        Ok(())
+    }
+
+    /// Writes the paint of the element `node` of the kind `el`, its
+    /// attributes set ([`paint::Theme::write`]).
+    pub(crate) fn paint(&mut self, node: NodeId, el: El) {
+        self.theme.write(&mut self.dom, node, el);
     }
 
     /// The family `font`'s text is drawn in: a dropped declaration inherits
@@ -382,6 +423,9 @@ impl Draw<'_> {
 
     /// `utils.wrapLabel(label, maxWidth, font)`.
     pub(crate) fn wrap_label(&self, label: &str, max_width: f64, font: &FontConf) -> Result<String> {
+        if self.is_rich(label) {
+            return self.wrap_rich(label, max_width, font);
+        }
         crate::text::measure::wrap_label(label, max_width, &|t: &str| Ok(self.dims(t, font)?.0))
     }
 
@@ -394,7 +438,7 @@ impl Draw<'_> {
             if let Some(height) = m.bbox.get(text) {
                 return Ok(*height);
             }
-            let f = self.book.font(&m.family, m.weight, false, m.size)?;
+            let f = self.book.font_or_standard(&m.family, m.weight, false, m.size)?;
             crate::text::measure::svg_text_box_at(self.book, &[(f, text.to_owned())], 0.0)?.height
         };
         self.font_memo.borrow_mut()[at].bbox.insert(text.to_owned(), height);
@@ -466,6 +510,7 @@ impl Draw<'_> {
         };
         // `svgDrawCommon.drawRect`: without the `data-look`.
         let rect = self.draw_rect_look(elem, &r, false);
+        self.paint(rect, El::new(Tag::Rect, class::RECT).in_g(elem != Dom::ROOT));
         self.dom.lower(rect);
     }
 
@@ -473,6 +518,11 @@ impl Draw<'_> {
     pub(crate) fn draw_text(&mut self, elem: NodeId, t: &mut TextData<'_>) -> Result<Vec<(NodeId, f64)>> {
         align_anchor(t);
         let t = &*t;
+        if let Some(font) = t.font
+            && let Some(label) = self.rich(&t.text, font)?
+        {
+            return self.draw_rich_text(elem, t, font, &label);
+        }
         let lines = split_line_breaks(&t.text);
         let (font_size, font_px) = match t.font {
             Some(f) => {
@@ -496,6 +546,7 @@ impl Draw<'_> {
                 _ => y0,
             }
         };
+        let classes = t.class.as_deref().map_or(0, class::bits);
         let mut out = vec![];
         for (i, line) in lines.iter().enumerate() {
             let mut dy = 0.0;
@@ -509,7 +560,8 @@ impl Draw<'_> {
             d.attr_num(text, "x", t.x);
             d.attr_num(text, "y", yfunc(prev_text_height, text_height));
             text_line_attrs(d, text, t, font_px, dy)?;
-            let line = crate::text::sanitize::text_value(line);
+            self.theme.write(d, text, El::new(Tag::Text, classes));
+            let line = text_value(line);
             let content = if line.is_empty() { ZERO_WIDTH_SPACE } else { line.as_str() };
             // d3's `text()`: markup stays text (escaped on output).
             if t.tspan {
@@ -518,6 +570,7 @@ impl Draw<'_> {
                 if let Some(fill) = &t.fill {
                     d.attr(span, "fill", fill.as_str());
                 }
+                self.theme.write(d, span, El::tspan_in_text(classes));
                 d.text(span, content);
             } else {
                 d.text(text, content);
@@ -534,6 +587,33 @@ impl Draw<'_> {
             out.push((text, height));
         }
         Ok(out)
+    }
+
+    /// [`Self::draw_text`] for a label the label path draws: its first line
+    /// where `drawText` puts the middle of the first line, its lines aligned
+    /// to the anchor.
+    fn draw_rich_text(&mut self, elem: NodeId, t: &TextData<'_>, font: &FontConf, label: &TextLabel) -> Result<Vec<(NodeId, f64)>> {
+        let (size, _) = font.size()?;
+        let valigned = t.valign.is_some() && t.text_margin > 0.0;
+        let y = if valigned {
+            first_line_y(t.y, t.text_margin, t.valign.as_deref())
+        } else {
+            t.y
+        };
+        // `dy`: `1em` where set, else the first line's 0.
+        let dy = if t.dy.as_deref() == Some("1em") { size } else { 0.0 };
+        // An alphabetic baseline sits about a third of the size below the
+        // line's middle.
+        let shift = if t.dominant_baseline.is_some() { 0.0 } else { size / 3.0 };
+        let middle = y + dy - shift;
+        let (left, align) = match t.anchor.as_deref() {
+            Some("middle" | "center") => (t.x - label.width / 2.0, Align::Center),
+            Some("end" | "right") => (t.x - label.width, Align::End),
+            _ => (t.x, Align::Start),
+        };
+        let class = t.class.as_deref().unwrap_or_default();
+        let g = self.draw_rich(elem, label, left, middle - rich::first_line_middle(label), align, class)?;
+        Ok(vec![(g, label.height)])
     }
 
     /// `drawLabel(elem, txtObject)`: the label box polygon and its text.
@@ -554,6 +634,7 @@ impl Draw<'_> {
         let polygon = self.dom.append(elem, "polygon");
         self.dom.attr(polygon, "points", points);
         self.dom.attr(polygon, "class", "labelBox");
+        self.paint(polygon, El::new(Tag::Other, class::LABEL_BOX));
         t.y += h / 2.0;
         self.draw_text(elem, t)?;
         Ok(polygon)
@@ -569,6 +650,11 @@ impl Draw<'_> {
             let (_, h, _) = self.label_dims(content, &self.conf.actor_font)?;
             return self.draw_math(g, &label, x + width / 2.0 - label.width / 2.0, y + height / 2.0 - h / 2.0);
         }
+        if let Some(label) = self.rich(content, &self.conf.actor_font)? {
+            let (left, top) = (x + width / 2.0 - label.width / 2.0, y + height / 2.0 - label.height / 2.0);
+            self.draw_rich(g, &label, left, top, Align::Center, class)?;
+            return Ok(());
+        }
         self.by_tspan(content, g, x, y, width, height, class)
     }
 
@@ -580,6 +666,7 @@ impl Draw<'_> {
         let family = self.conf.actor_font.family.as_str();
         let lines = split_line_breaks(content);
         let count = lines.len() as f64;
+        let classes = class::bits(class);
         for (i, line) in lines.iter().enumerate() {
             let dy = i as f64 * size - (size * (count - 1.0)) / 2.0;
             let d = &mut self.dom;
@@ -595,10 +682,12 @@ impl Draw<'_> {
             let span = d.append(text, "tspan");
             d.attr_num(span, "x", x + width / 2.0);
             d.attr_num(span, "dy", dy);
-            d.text(span, &crate::text::sanitize::text_value(line));
+            self.theme.write(d, span, El::tspan_in_text(classes));
+            d.text(span, &text_value(line));
             d.attr(text, "dominant-baseline", "central");
             d.attr(text, "alignment-baseline", "central");
             d.attr(text, "class", class);
+            self.theme.write(d, text, El::new(Tag::Text, classes));
         }
         Ok(())
     }
@@ -610,6 +699,17 @@ fn push_num(out: &mut String, value: f64) {
         zonks_num::number::push_finite(out, value);
     } else {
         out.push_str(&num(value));
+    }
+}
+
+/// `drawText`'s `yfunc` for the first line: the `y` of a text aligned by
+/// `valign` with `margin`.
+fn first_line_y(y0: f64, margin: f64, valign: Option<&str>) -> f64 {
+    match valign {
+        Some("top" | "start") => (y0 + margin + 0.5).floor(),
+        Some("middle" | "center") => (y0 + margin / 2.0 + 0.5).floor(),
+        Some("bottom" | "end") => (y0 + margin + 0.5).floor(),
+        _ => y0,
     }
 }
 

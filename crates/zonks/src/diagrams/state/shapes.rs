@@ -105,6 +105,7 @@ impl Measure<'_> {
             labelled: false,
             label_styles,
             node_styles,
+            ornament: None,
         })
     }
 }

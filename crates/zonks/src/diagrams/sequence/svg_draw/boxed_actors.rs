@@ -1,5 +1,6 @@
 //! The box-like participant shapes: participant, collections, queue and
 //! database.
+use super::paint::{El, Tag, class};
 use super::{Draw, GLYPH_BAND_HEIGHT, RActor, Rect};
 use crate::output::dom::num;
 use anyhow::Result;
@@ -16,6 +17,7 @@ impl Draw<'_> {
             None => rect.fill = Some("#eaeaea".into()),
         }
         class.push_str(if footer { " actor-bottom" } else { " actor-top" });
+        let classes = class::bits(&class);
         rect.x = a.x;
         rect.y = actor_y;
         rect.width = a.width;
@@ -30,6 +32,7 @@ impl Draw<'_> {
         }
         let shadow = self.drop_shadow();
         self.dom.attr(rect_elem, "filter", shadow);
+        self.paint(rect_elem, El::new(Tag::Rect, classes).looked().in_g(true));
         a.rect_data = Some(rect.clone());
         Self::check_icon(a)?;
         if !footer {
@@ -55,6 +58,7 @@ impl Draw<'_> {
             None => rect.fill = Some("#eaeaea".into()),
         }
         class.push_str(if footer { " actor-bottom" } else { " actor-top" });
+        let classes = class::bits(&class);
         rect.x = a.x;
         rect.y = actor_y;
         rect.width = a.width;
@@ -76,6 +80,9 @@ impl Draw<'_> {
             self.palette(rect_elem, index, true)?;
             self.palette(stacked, index, true)?;
         }
+        self.paint(rect_elem, El::new(Tag::Rect, classes).looked().in_g(true));
+        self.paint(stacked, El::new(Tag::Rect, class::ACTOR).looked().in_g(true));
+        self.paint(g, El::new(Tag::G, 0));
         Self::check_icon(a)?;
         let description = a.description.clone();
         self.text_candidate(
@@ -107,6 +114,7 @@ impl Draw<'_> {
             None => rect.fill = Some("#eaeaea".into()),
         }
         class.push_str(if footer { " actor-bottom" } else { " actor-top" });
+        let classes = class::bits(&class);
         self.dom.attr(g, "class", class);
         rect.x = a.x;
         rect.y = actor_y;
@@ -157,6 +165,8 @@ impl Draw<'_> {
             self.palette(cylinder, index, true)?;
             self.palette(arc, index, true)?;
         }
+        self.paint(cylinder, El::new(Tag::G, 0));
+        self.paint(arc, El::new(Tag::G, 0));
         Self::check_icon(a)?;
         let description = a.description.clone();
         self.text_candidate(&description, g, rect.x, rect.y, rect.width, rect.height, "actor actor-box")?;
@@ -166,6 +176,7 @@ impl Draw<'_> {
             self.dom.attr(g, "data-type", "queue");
             self.dom.attr(g, "data-id", a.name.as_str());
         }
+        self.paint(g, El::new(Tag::G, classes));
         Ok(height)
     }
 
@@ -185,6 +196,7 @@ impl Draw<'_> {
             None => rect.fill = Some("#eaeaea".into()),
         }
         class.push_str(if footer { " actor-bottom" } else { " actor-top" });
+        let classes = class::bits(&class);
         rect.x = a.x;
         rect.y = actor_y;
         rect.width = a.width;
@@ -228,6 +240,7 @@ impl Draw<'_> {
             self.dom.style(cylinder, "stroke", border.as_deref())?;
         }
         self.dom.attr(cylinder, "transform", format!("translate({}, {})", num(w), num(ry)));
+        self.paint(cylinder, El::new(Tag::G, classes));
         a.rect_data = Some(rect.clone());
         let description = a.description.clone();
         let label_y = match bands {

@@ -83,6 +83,10 @@ struct Box {
     /// Space-like (MathML Core): `mtext`, `mspace`, or a row-like element
     /// of space-like children only.
     space_like: bool,
+    /// Its content may overflow it on purpose (`mpadded`: `\rlap`, an
+    /// arrow's padded label), as in Chromium: the drawing does not widen
+    /// to the right for it.
+    overflows: bool,
     children: Vec<(f64, f64, Box)>,
     /// What draws the box itself (glyphs, rules), from its top left.
     marks: Vec<Mark>,
@@ -97,6 +101,7 @@ impl Box {
             descent,
             operator: None,
             space_like: false,
+            overflows: false,
             children: vec![],
             marks: vec![],
         }
@@ -365,9 +370,46 @@ fn mtoken(el: ElementRef<'_>, tag: &str, cx: &Env<'_, '_>) -> Result<Box> {
         return Ok(Box::new(tag, 0.0, 0.0, 0.0));
     }
     let token = fonts.token(tag, &text, el.attr("mathvariant") == Some("normal"), style.size)?;
+    if tag == "mtext"
+        && let Some(width) = negative_space(&text)
+    {
+        // Its TeX width, no ink; the line height stays the space glyphs'.
+        return Ok(Box::new(tag, width * style.size, token.ascent, token.descent));
+    }
     let mut out = Box::new(tag, token.width, token.ascent, token.descent);
     out.marks = glyphs(fonts, &token, style.size, token.ascent, 1.0)?;
     Ok(out)
+}
+
+/// The TeX width in em of one of KaTeX's negative spaces, `None` for any
+/// other text.
+///
+/// KaTeX writes a space of exactly -1mu, -3mu, -4mu or -5mu in text or
+/// display style (`\mkern-1mu`; `\!` and `\negthinspace`, `\negmedspace`,
+/// `\negthickspace` in math mode, `\kern-0.1667em`; in a script style the
+/// em width differs and it is an `mspace`) not as a negative `mspace` but as an `mtext` of
+/// MathML 2's negative space entities: a positive space character followed
+/// by U+2063 INVISIBLE SEPARATOR (`mathml_tree::get_space_character` in
+/// zonks-katex). Chromium shapes that text, so `\!` widens the formula by a
+/// thin space. Deliberate deviation (jdi #597, maintainer 2026-12-21, as
+/// for the negative `mspace` of jdi #586): zonks gives the `mtext` its TeX
+/// width, so what follows moves left; see [`draw`] for the label's extent.
+///
+/// Only an `mtext` whose whole text is one of these pairs counts, since
+/// KaTeX gives every space its own `mtext`. A positive space (`\,`, `\:`,
+/// `\;`, `\ `) has no U+2063 and keeps its glyph's width; so does a user's
+/// U+2009 among other text (`\text{a\u{2009}\u{2063}b}` is one `mtext`).
+/// A user's U+2009 U+2063 that KaTeX sets as an `mtext` of its own (the two
+/// characters in math mode, or `\text{\u{2009}\u{2063}}`) gives KaTeX's
+/// MathML byte for byte and reads as the negative space too.
+fn negative_space(text: &str) -> Option<f64> {
+    match text {
+        "\u{200A}\u{2063}" => Some(-1.0 / 18.0),
+        "\u{2009}\u{2063}" => Some(-3.0 / 18.0),
+        "\u{205F}\u{2063}" => Some(-4.0 / 18.0),
+        "\u{2005}\u{2063}" => Some(-5.0 / 18.0),
+        _ => None,
+    }
 }
 
 /// The glyph marks of `token` at `size` with their baseline `y` below the
@@ -483,7 +525,9 @@ fn mo(el: ElementRef<'_>, tag: &str, cx: &Env<'_, '_>) -> Result<Box> {
     Ok(out)
 }
 
-/// An `mspace` of an `em` width.
+/// An `mspace` of an `em` width. A negative width stays negative and moves
+/// what follows left, as TeX's `\kern-1em` means (deliberate deviation,
+/// jdi #586: Chromium clamps it to 0); see [`draw`] for the label's extent.
 fn mspace(el: ElementRef<'_>, tag: &str, cx: &Env<'_, '_>) -> Result<Box> {
     let Env { style, .. } = *cx;
     let width = el.attr("width").unwrap_or("0em");
@@ -586,6 +630,7 @@ fn mpadded(el: ElementRef<'_>, tag: &str, cx: &Env<'_, '_>) -> Result<Box> {
     let mut out = Box::new(tag, width, ascent, descent);
     out.operator = inner.operator.map(|op| op.shifted(lspace));
     out.space_like = inner.space_like;
+    out.overflows = true;
     for (x, y, child) in inner.children {
         out.children.push((x + lspace, y + ascent - voffset - inner.ascent, child));
     }
@@ -938,32 +983,57 @@ pub(crate) struct Drawing {
 ///
 /// A box left of the formula's own (a leading `\llap`, `\clap` or a `CD`
 /// left label, whose negative `lspace` in pseudo-units is a deliberate
-/// deviation, jdi #557; a leading negative `mspace`) widens the drawing to
-/// the left and moves its origin there, so the label that measures it holds
-/// that content (jdi #584). Content past the right, top or bottom edge
-/// (`\rlap`, `\smash`) overflows, as in Chromium.
+/// deviation, jdi #557; content a negative `mspace` moves left) widens the
+/// drawing to the left and moves its origin there, so the label that
+/// measures it holds that content (jdi #584). Content past the right, top
+/// or bottom edge of an `mpadded` (`\rlap`, `\smash`) overflows, as in
+/// Chromium.
+///
+/// Deliberate deviation (jdi #586): a negative `mspace` width (`\kern-1em`,
+/// `\hspace{-1em}`, `\mkern-18mu`; KaTeX writes them all in `em`) keeps
+/// TeX's meaning and moves what follows left, where Chromium clamps it to
+/// 0; so does KaTeX's negative space `mtext` (`\!`, `\negmedspace`,
+/// `\negthickspace`, jdi #597, see [`negative_space`]), which Chromium
+/// draws as a positive space. A box of no or negative width spans nothing,
+/// so the drawing reaches from the leftmost to the rightmost edge of the
+/// boxes with a width (and at least from the formula's origin to its right
+/// edge): content a trailing negative space leaves past the formula's right
+/// edge (`a\kern-1em`) widens it too, and the drawing is never narrower
+/// than 0.
 pub(crate) fn draw(tex: &str, fonts: &MathFonts<'_>, size: f64) -> Result<Drawing> {
-    /// The marks of `node` at (`x`, `y`) into `out`; the leftmost box edge
-    /// of its subtree into `left`.
-    fn flatten(node: &Box, x: f64, y: f64, out: &mut Vec<Mark>, left: &mut f64) {
-        *left = left.min(x).min(x + node.width);
+    /// The marks of `node` at (`x`, `y`) into `out`; the leftmost and
+    /// rightmost edge of its subtree's boxes with a positive width into
+    /// `left` and `right` (`None` inside an `mpadded`, whose content
+    /// overflows on the right as in Chromium).
+    fn flatten(node: &Box, x: f64, y: f64, out: &mut Vec<Mark>, left: &mut f64, mut right: Option<&mut f64>) {
+        if node.width > 0.0 {
+            *left = left.min(x);
+            if let Some(right) = right.as_deref_mut() {
+                *right = right.max(x + node.width);
+            }
+        }
         for mark in &node.marks {
             out.push(mark.translated(x, y));
         }
+        let mut right = right.filter(|_| !node.overflows);
         for (cx, cy, child) in &node.children {
-            flatten(child, x + cx, y + cy, out, left);
+            flatten(child, x + cx, y + cy, out, left, right.as_deref_mut());
         }
     }
     let node = measure_at(tex, fonts, size)?;
     let mut marks = vec![];
     let mut left = 0.0_f64;
-    flatten(&node, 0.0, 0.0, &mut marks, &mut left);
+    let mut right = node.width;
+    flatten(&node, 0.0, 0.0, &mut marks, &mut left, Some(&mut right));
     let overhang = -left;
     if overhang > 0.0 {
         marks = marks.iter().map(|m| m.translated(overhang, 0.0)).collect();
     }
+    // A child's edge summed in another order can pass the formula's by a
+    // rounding error; only a real reach past it widens the drawing.
+    let right = if right - node.width > 1e-9 { right } else { node.width };
     Ok(Drawing {
-        width: node.width + overhang.max(0.0),
+        width: (right + overhang).max(0.0),
         height: node.height(),
         marks,
     })

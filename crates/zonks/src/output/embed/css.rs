@@ -19,23 +19,63 @@
 //! outside the subset fails.
 use anyhow::{Context, Result, bail, ensure};
 use roxmltree::Node;
-use std::collections::{BTreeMap, BTreeSet};
+
+/// An element as the cascade reads it: the parsed document's
+/// (`roxmltree`) and the renderers' tree's (`output::dom`).
+pub(in crate::output) trait Element: Copy {
+    fn is_element(&self) -> bool {
+        true
+    }
+    /// The local name.
+    fn tag(&self) -> &str;
+    fn attribute(&self, name: &str) -> Option<&str>;
+    fn parent_element(&self) -> Option<Self>;
+    fn prev_element(&self) -> Option<Self>;
+    fn next_element(&self) -> Option<Self>;
+    /// Whether this is the document's root element.
+    fn is_root(&self) -> bool;
+}
+
+impl Element for Node<'_, '_> {
+    fn is_element(&self) -> bool {
+        Node::is_element(self)
+    }
+    fn tag(&self) -> &str {
+        self.tag_name().name()
+    }
+    fn attribute(&self, name: &str) -> Option<&str> {
+        Node::attribute(self, name)
+    }
+    fn parent_element(&self) -> Option<Self> {
+        Node::parent_element(self)
+    }
+    fn prev_element(&self) -> Option<Self> {
+        self.prev_sibling_element()
+    }
+    fn next_element(&self) -> Option<Self> {
+        self.next_sibling_element()
+    }
+    fn is_root(&self) -> bool {
+        self.parent().is_some_and(|p| p.is_root())
+    }
+}
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 
 /// The font properties of an element after the cascade and inheritance.
 #[derive(Clone, Debug)]
-pub(super) struct Computed {
+pub(in crate::output) struct Computed {
     /// The `font-family` list; `None` for the viewer's default font.
-    pub(super) families: Option<String>,
-    pub(super) weight: u16,
-    pub(super) italic: bool,
+    pub(in crate::output) families: Option<String>,
+    pub(in crate::output) weight: u16,
+    pub(in crate::output) italic: bool,
     /// Custom properties in scope (raw values).
     vars: Rc<BTreeMap<String, String>>,
 }
 
 impl Computed {
     /// The initial values (the root's parent).
-    pub(super) fn initial() -> Self {
+    pub(in crate::output) fn initial() -> Self {
         Self {
             families: None,
             weight: 400,
@@ -46,8 +86,71 @@ impl Computed {
 }
 
 /// The parsed font-relevant rules of a document's stylesheets.
-pub(super) struct Sheet {
+pub(in crate::output) struct Sheet {
     rules: Vec<Rule>,
+    index: RuleIndex,
+    /// The candidate list [`Sheet::winners`] reuses from element to element.
+    scratch: std::cell::RefCell<Vec<usize>>,
+}
+
+/// The rules by what their selectors' subjects require (an id, else a
+/// class, else a type, else nothing), so an element is matched against the
+/// rules that can apply to it only.
+#[derive(Default)]
+struct RuleIndex {
+    ids: HashMap<String, Vec<usize>>,
+    classes: HashMap<String, Vec<usize>>,
+    tags: HashMap<String, Vec<usize>>,
+    any: Vec<usize>,
+}
+
+impl RuleIndex {
+    fn new(rules: &[Rule]) -> Self {
+        let mut index = Self::default();
+        for (i, rule) in rules.iter().enumerate() {
+            for selector in &rule.selectors {
+                let Some((_, subject)) = selector.compounds.last() else {
+                    index.any.push(i);
+                    continue;
+                };
+                if subject.never {
+                    continue;
+                }
+                let bucket = if let Some(id) = subject.ids.first() {
+                    index.ids.entry(id.clone()).or_default()
+                } else if let Some(class) = subject.classes.first() {
+                    index.classes.entry(class.clone()).or_default()
+                } else if let Some(tag) = &subject.tag {
+                    index.tags.entry(tag.clone()).or_default()
+                } else {
+                    &mut index.any
+                };
+                if bucket.last() != Some(&i) {
+                    bucket.push(i);
+                }
+            }
+        }
+        index
+    }
+
+    /// The indices of the rules that may match `node`, ascending.
+    fn candidates<E: Element>(&self, node: E, out: &mut Vec<usize>) {
+        out.clear();
+        out.extend(&self.any);
+        if let Some(rules) = node.attribute("id").and_then(|id| self.ids.get(id)) {
+            out.extend(rules);
+        }
+        for class in node.attribute("class").unwrap_or_default().split_ascii_whitespace() {
+            if let Some(rules) = self.classes.get(class) {
+                out.extend(rules);
+            }
+        }
+        if let Some(rules) = self.tags.get(node.tag()) {
+            out.extend(rules);
+        }
+        out.sort_unstable();
+        out.dedup();
+    }
 }
 
 struct Rule {
@@ -56,10 +159,10 @@ struct Rule {
 }
 
 #[derive(Clone)]
-pub(super) struct Declaration {
-    pub(super) name: String,
-    pub(super) value: String,
-    pub(super) important: bool,
+pub(in crate::output) struct Declaration {
+    pub(in crate::output) name: String,
+    pub(in crate::output) value: String,
+    pub(in crate::output) important: bool,
 }
 
 /// A complex selector: compounds left to right, each with the combinator
@@ -67,6 +170,37 @@ pub(super) struct Declaration {
 struct Selector {
     compounds: Vec<(Combinator, Compound)>,
     specificity: (u32, u32, u32),
+    /// A key (id, class or type) of each compound that must be an ancestor
+    /// of the subject.
+    ancestors: Bloom,
+}
+
+/// A Bloom filter of element keys (ids, classes, types): a set that may
+/// claim a key it does not hold, never the reverse. An element's ancestors'
+/// keys let a selector whose ancestor compounds cannot all be there be
+/// skipped without walking the tree.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(in crate::output) struct Bloom([u64; 4]);
+
+impl Bloom {
+    /// Holds every key: filters nothing.
+    pub(in crate::output) const ALL: Self = Self([u64::MAX; 4]);
+
+    fn add(&mut self, kind: u8, key: &str) {
+        // FNV-1a, two bits per key.
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        for b in std::iter::once(kind).chain(key.bytes()) {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x0100_0000_01b3);
+        }
+        for bit in [h & 255, (h >> 8) & 255] {
+            self.0[(bit / 64) as usize] |= 1 << (bit % 64);
+        }
+    }
+
+    fn holds(&self, other: &Self) -> bool {
+        self.0.iter().zip(&other.0).all(|(a, b)| a & b == *b)
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -106,9 +240,73 @@ fn relevant(name: &str, referenced: &BTreeSet<String>) -> bool {
     matches!(name, "font-family" | "font-weight" | "font-style" | "font") || (name.starts_with("--") && referenced.contains(name))
 }
 
+/// The paint and colour properties.
+pub(in crate::output) const COLOURS: &[&str] = &["fill", "stroke", "color", "stop-color", "flood-color", "lighting-color"];
+
+/// Whether CSS keeps the declaration `name: value` (its `!important`
+/// read): not empty, no `!` left (a second `!important`), and a colour
+/// property's value a colour, a keyword, a `url()` or a `var()`. CSS
+/// drops the others when it parses them, so they take no part in the
+/// cascade.
+pub(crate) fn readable(name: &str, value: &str) -> bool {
+    let value = value.trim();
+    if value.is_empty() || value.contains('!') {
+        return false;
+    }
+    if !COLOURS.contains(&name) {
+        return true;
+    }
+    const KEYWORDS: [&str; 10] = [
+        "none",
+        "currentcolor",
+        "transparent",
+        "inherit",
+        "initial",
+        "unset",
+        "revert",
+        "revert-layer",
+        "context-fill",
+        "context-stroke",
+    ];
+    KEYWORDS.iter().any(|k| value.eq_ignore_ascii_case(k))
+        || value.get(..4).is_some_and(|start| start.eq_ignore_ascii_case("url("))
+        || value.as_bytes().windows(4).any(|w| w.eq_ignore_ascii_case(b"var("))
+        || is_colour(value)
+}
+
+/// [`zonks_html::style_attribute::is_colour`], remembered by value on this
+/// thread: the painters check the same few theme colours in every render.
+/// A memo of a function of the text alone, bounded by [`COLOURS_KEPT`].
+fn is_colour(value: &str) -> bool {
+    std::thread_local! {
+        static SEEN: std::cell::RefCell<rustc_hash::FxHashMap<Box<str>, bool>> = Default::default();
+    }
+    if value.len() > COLOUR_KEY_BYTES {
+        return zonks_html::style_attribute::is_colour(value);
+    }
+    if let Some(known) = SEEN.with(|seen| seen.borrow().get(value).copied()) {
+        return known;
+    }
+    let colour = zonks_html::style_attribute::is_colour(value);
+    SEEN.with(|seen| {
+        let mut seen = seen.borrow_mut();
+        if seen.len() >= COLOURS_KEPT {
+            seen.clear();
+        }
+        seen.insert(value.into(), colour);
+    });
+    colour
+}
+
+/// How many values [`is_colour`] remembers.
+const COLOURS_KEPT: usize = 4096;
+
+/// The longest value [`is_colour`] remembers.
+const COLOUR_KEY_BYTES: usize = 128;
+
 /// Which rules a [`Sheet`] keeps.
 #[derive(Clone, Copy)]
-pub(super) enum Keep<'a> {
+pub(in crate::output) enum Keep<'a> {
     /// Font properties and the custom properties `var()`s read (these
     /// names: those some `var()` of the document reads); a selector
     /// outside the subset fails.
@@ -118,16 +316,16 @@ pub(super) enum Keep<'a> {
 }
 
 /// Custom properties in scope (raw values), shared down the tree.
-pub(super) type Vars = Rc<BTreeMap<String, String>>;
+pub(in crate::output) type Vars = Rc<BTreeMap<String, String>>;
 
 /// An element's specified declarations (`Sheet::specified`).
-pub(super) struct Specified {
+pub(in crate::output) struct Specified {
     /// Name and value, `var()`s substituted, custom properties left out.
-    pub(super) declarations: Vec<(String, String)>,
+    pub(in crate::output) declarations: Vec<(String, String)>,
     /// The custom properties in scope for its children.
-    pub(super) vars: Vars,
+    pub(in crate::output) vars: Vars,
     /// Whether a rule (not only the inline `style`) won some property.
-    pub(super) from_rule: bool,
+    pub(in crate::output) from_rule: bool,
 }
 
 /// The precedence of a candidate declaration: (tier, specificity, order),
@@ -137,34 +335,46 @@ type Rank = (u8, (u32, u32, u32), usize);
 
 impl Sheet {
     /// The rules of the `<style>` elements of `doc` that `keep` keeps.
-    pub(super) fn parse(doc: &roxmltree::Document, keep: Keep<'_>) -> Result<Self> {
+    pub(in crate::output) fn parse(doc: &roxmltree::Document, keep: Keep<'_>) -> Result<Self> {
         let mut rules = vec![];
         for style in doc.descendants().filter(|n| n.is_element() && n.tag_name().name() == "style") {
             let text: String = style.children().filter_map(|c| c.text()).collect();
             parse_rules(&strip_comments(&text), keep, &mut rules)?;
         }
-        Ok(Self { rules })
+        let index = RuleIndex::new(&rules);
+        Ok(Self {
+            rules,
+            index,
+            scratch: Default::default(),
+        })
     }
 
     /// The winning declaration of each property of `node` among the
     /// presentation attributes `presentation`, the rules and the inline
     /// `style`, with its rank.
-    fn winners(&self, node: Node, presentation: &[&str]) -> BTreeMap<String, (Rank, String)> {
+    fn winners<E: Element>(&self, node: E, presentation: &[&str], ancestors: &Bloom) -> BTreeMap<String, (Rank, String)> {
         let mut winners: BTreeMap<String, (Rank, String)> = BTreeMap::new();
         // An empty value is an invalid declaration, which CSS drops.
         let mut offer = |name: &str, rank: Rank, value: &str| {
-            if !value.trim().is_empty() && winners.get(name).is_none_or(|(r, _)| rank >= *r) {
+            if readable(name, value) && winners.get(name).is_none_or(|(r, _)| rank >= *r) {
                 winners.insert(name.to_owned(), (rank, value.to_owned()));
             }
         };
         for name in presentation {
-            if let Some(value) = node.attribute(*name) {
+            if let Some(value) = node.attribute(name) {
                 offer(name, (0, (0, 0, 0), 0), value);
             }
         }
         let mut order = 0;
-        for rule in &self.rules {
-            let specificity = rule.selectors.iter().filter(|s| s.matches(node)).map(|s| s.specificity).max();
+        let mut candidates = self.scratch.take();
+        self.index.candidates(node, &mut candidates);
+        for rule in candidates.iter().map(|&i| &self.rules[i]) {
+            let specificity = rule
+                .selectors
+                .iter()
+                .filter(|s| ancestors.holds(&s.ancestors) && s.matches(node))
+                .map(|s| s.specificity)
+                .max();
             if let Some(specificity) = specificity {
                 for d in &rule.declarations {
                     order += 1;
@@ -172,6 +382,7 @@ impl Sheet {
                 }
             }
         }
+        self.scratch.replace(candidates);
         if let Some(style) = node.attribute("style") {
             for d in declarations(style) {
                 order += 1;
@@ -186,8 +397,14 @@ impl Sheet {
     /// in scope (`parent` holds its parent's). A declaration whose `var()`
     /// resolves to nothing is invalid and dropped, as CSS does at
     /// computed-value time.
-    pub(super) fn specified(&self, node: Node, parent: &Vars) -> Specified {
-        let winners = self.winners(node, &[]);
+    pub(in crate::output) fn specified<E: Element>(&self, node: E, parent: &Vars) -> Specified {
+        self.specified_within(node, parent, &Bloom::ALL)
+    }
+
+    /// [`Self::specified`] where `ancestors` holds the keys of `node`'s
+    /// ancestors ([`Bloom::with`] from the root down).
+    pub(in crate::output) fn specified_within<E: Element>(&self, node: E, parent: &Vars, ancestors: &Bloom) -> Specified {
+        let winners = self.winners(node, &[], ancestors);
         let mut vars = parent.clone();
         for (name, (_, value)) in winners.iter().filter(|(name, _)| name.starts_with("--")) {
             Rc::make_mut(&mut vars).insert(name.clone(), value.clone());
@@ -208,8 +425,8 @@ impl Sheet {
     }
 
     /// The computed font properties of `node` given its parent's.
-    pub(super) fn compute(&self, node: Node, parent: &Computed) -> Result<Computed> {
-        let winners = self.winners(node, &["font-family", "font-weight", "font-style"]);
+    pub(in crate::output) fn compute<E: Element>(&self, node: E, parent: &Computed) -> Result<Computed> {
+        let winners = self.winners(node, &["font-family", "font-weight", "font-style"], &Bloom::ALL);
         let font = winners.get("font").map(|(rank, _)| *rank);
         let mut vars = parent.vars.clone();
         for (name, (_, value)) in winners.iter().filter(|(name, _)| name.starts_with("--")) {
@@ -260,7 +477,7 @@ const SUBSTITUTIONS: usize = 10_000;
 const SUBSTITUTED_BYTES: usize = 1 << 20;
 
 /// `value` with its `var(--name[, fallback])` references replaced.
-fn substitute(value: &str, vars: &BTreeMap<String, String>) -> Result<String> {
+pub(in crate::output) fn substitute(value: &str, vars: &BTreeMap<String, String>) -> Result<String> {
     let mut budget = SUBSTITUTIONS;
     substitute_in(value, vars, 0, &mut budget)
 }
@@ -314,7 +531,7 @@ fn substitute_in(value: &str, vars: &BTreeMap<String, String>, depth: usize, bud
 }
 
 /// The custom property names `var()` reads in `text`.
-pub(super) fn var_references(text: &str) -> BTreeSet<String> {
+pub(in crate::output) fn var_references(text: &str) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     let mut rest = text;
     while let Some(at) = rest.find("var(") {
@@ -335,7 +552,7 @@ pub(super) fn var_references(text: &str) -> BTreeSet<String> {
 /// blocks, nested rules and under any selector, in order. Selectors and
 /// statement at-rules are read as declarations of unknown names, which
 /// no caller looks for.
-pub(super) fn all_declarations(css: &str) -> Vec<Declaration> {
+pub(in crate::output) fn all_declarations(css: &str) -> Vec<Declaration> {
     fn walk(css: &str, out: &mut Vec<Declaration>) {
         let mut start = 0;
         let mut quote = None;
@@ -370,33 +587,42 @@ pub(super) fn all_declarations(css: &str) -> Vec<Declaration> {
 }
 
 /// The declarations of a `style` attribute or rule body.
-pub(super) fn declarations(body: &str) -> Vec<Declaration> {
-    split_top(body, ';')
-        .into_iter()
-        .filter_map(|d| {
-            let (name, value) = d.split_once(':')?;
-            let name = name.trim();
-            let name = if name.starts_with("--") {
-                name.to_owned()
-            } else {
-                name.to_ascii_lowercase()
-            };
-            let value = value.trim();
-            let (value, important) = match value.rsplit_once('!') {
-                Some((v, flag)) if flag.trim().eq_ignore_ascii_case("important") => (v.trim(), true),
-                _ => (value, false),
-            };
-            Some(Declaration {
-                name,
-                value: value.to_owned(),
-                important,
-            })
+pub(in crate::output) fn declarations(body: &str) -> Vec<Declaration> {
+    declarations_in(body)
+        .map(|(name, value, important)| Declaration {
+            name: name.into_owned(),
+            value: value.to_owned(),
+            important,
         })
         .collect()
 }
 
+/// [`declarations`] borrowed from `body` (a name is copied only when it
+/// has upper-case letters): name, value and whether it is `!important`.
+pub(in crate::output) fn declarations_in(body: &str) -> impl Iterator<Item = (std::borrow::Cow<'_, str>, &str, bool)> {
+    split_top(body, ';').into_iter().filter_map(|d| {
+        let (name, value) = d.split_once(':')?;
+        let name = name.trim();
+        let name = if name.starts_with("--") || !name.bytes().any(|b| b.is_ascii_uppercase()) {
+            std::borrow::Cow::Borrowed(name)
+        } else {
+            std::borrow::Cow::Owned(name.to_ascii_lowercase())
+        };
+        let value = value.trim();
+        let (value, important) = match value.rsplit_once('!') {
+            Some((v, flag)) if flag.trim().eq_ignore_ascii_case("important") => (v.trim(), true),
+            _ => (value, false),
+        };
+        Some((name, value, important))
+    })
+}
+
 /// `text` split at top-level `separator`s (outside strings and brackets).
 fn split_top(text: &str, separator: char) -> Vec<&str> {
+    // Without strings and brackets every separator is at the top level.
+    if !text.bytes().any(|b| matches!(b, b'"' | b'\'' | b'(' | b')' | b'[' | b']')) {
+        return text.split(separator).collect();
+    }
     let mut out = vec![];
     let mut depth = 0i32;
     let mut quote = None;
@@ -551,7 +777,25 @@ fn parse_selector(s: &str) -> Result<Selector> {
         let s = c.specificity();
         specificity = (specificity.0 + s.0, specificity.1 + s.1, specificity.2 + s.2);
     }
-    Ok(Selector { compounds, specificity })
+    let mut ancestors = Bloom::default();
+    for i in (0..compounds.len().saturating_sub(1)).rev() {
+        if !matches!(compounds[i + 1].0, Combinator::Descendant | Combinator::Child) {
+            break;
+        }
+        let c = &compounds[i].1;
+        if let Some(id) = c.ids.first() {
+            ancestors.add(b'#', id);
+        } else if let Some(class) = c.classes.first() {
+            ancestors.add(b'.', class);
+        } else if let Some(tag) = &c.tag {
+            ancestors.add(b't', tag);
+        }
+    }
+    Ok(Selector {
+        compounds,
+        specificity,
+        ancestors,
+    })
 }
 
 fn parse_compound(s: &str) -> Result<(Compound, &str)> {
@@ -727,11 +971,11 @@ impl Compound {
         s
     }
 
-    fn matches(&self, node: Node) -> bool {
+    fn matches<E: Element>(&self, node: E) -> bool {
         if self.never || !node.is_element() {
             return false;
         }
-        if self.tag.as_ref().is_some_and(|t| t != node.tag_name().name()) {
+        if self.tag.as_ref().is_some_and(|t| t != node.tag()) {
             return false;
         }
         if !self.ids.iter().all(|id| node.attribute("id") == Some(id.as_str())) {
@@ -746,7 +990,7 @@ impl Compound {
 }
 
 impl Attribute {
-    fn matches(&self, node: Node) -> bool {
+    fn matches<E: Element>(&self, node: E) -> bool {
         let Some(actual) = node.attribute(self.name.as_str()) else {
             return false;
         };
@@ -770,25 +1014,44 @@ impl Attribute {
 }
 
 impl Pseudo {
-    fn matches(&self, node: Node) -> bool {
-        let same = |n: &Node| !matches!(self, Pseudo::Nth { of_type: true, .. } | Pseudo::Only { of_type: true }) || n.tag_name() == node.tag_name();
-        let count = |siblings: &mut dyn Iterator<Item = Node>| siblings.filter(|n| n.is_element() && same(n)).count() as i64;
-        match self {
-            Pseudo::Root => node.parent().is_some_and(|p| p.is_root()),
-            Pseudo::Only { .. } => count(&mut node.prev_siblings().skip(1)) == 0 && count(&mut node.next_siblings().skip(1)) == 0,
-            Pseudo::Nth { a, b, from_end, .. } => {
-                let index = 1 + if *from_end {
-                    count(&mut node.next_siblings().skip(1))
-                } else {
-                    count(&mut node.prev_siblings().skip(1))
-                };
-                if *a == 0 {
-                    index == *b
-                } else {
-                    // i128: `index - b` and `n / a` overflow i64 at its extremes.
-                    let (n, a) = (i128::from(index) - i128::from(*b), i128::from(*a));
-                    n % a == 0 && n / a >= 0
+    fn matches<E: Element>(&self, node: E) -> bool {
+        let of_type = matches!(self, Pseudo::Nth { of_type: true, .. } | Pseudo::Only { of_type: true });
+        let same = |n: &E| !of_type || n.tag() == node.tag();
+        // The siblings before (or after) `node` that count, at most `limit`.
+        let count = |from_end: bool, limit: usize| {
+            let step = |n: &E| if from_end { n.next_element() } else { n.prev_element() };
+            let mut k = 0;
+            let mut at = step(&node);
+            while let Some(n) = at {
+                if k == limit {
+                    break;
                 }
+                if same(&n) {
+                    k += 1;
+                }
+                at = step(&n);
+            }
+            k
+        };
+        match self {
+            Pseudo::Root => node.is_root(),
+            Pseudo::Only { .. } => count(false, 1) == 0 && count(true, 1) == 0,
+            Pseudo::Nth { a, b, from_end, .. } => {
+                if *a == 0 {
+                    // Only the first `b` siblings decide (no quadratic count
+                    // over long sibling lists).
+                    let Ok(limit) = usize::try_from(*b) else {
+                        return false;
+                    };
+                    if limit == 0 {
+                        return false;
+                    }
+                    return count(*from_end, limit) == limit - 1;
+                }
+                let index = 1 + count(*from_end, usize::MAX) as i64;
+                // i128: `index - b` and `n / a` overflow i64 at its extremes.
+                let (n, a) = (i128::from(index) - i128::from(*b), i128::from(*a));
+                n % a == 0 && n / a >= 0
             }
             Pseudo::Not(list) => !list.iter().any(|c| c.matches(node)),
         }
@@ -796,13 +1059,13 @@ impl Pseudo {
 }
 
 impl Selector {
-    fn matches(&self, node: Node) -> bool {
+    fn matches<E: Element>(&self, node: E) -> bool {
         matches_from(&self.compounds, node)
     }
 }
 
 /// Whether `compounds` (their last one at `node`) match.
-fn matches_from(compounds: &[(Combinator, Compound)], node: Node) -> bool {
+fn matches_from<E: Element>(compounds: &[(Combinator, Compound)], node: E) -> bool {
     let Some(((combinator, last), before)) = compounds.split_last() else {
         return true;
     };
@@ -812,12 +1075,29 @@ fn matches_from(compounds: &[(Combinator, Compound)], node: Node) -> bool {
     if before.is_empty() {
         return true;
     }
-    let element = |n: &Node| n.is_element();
     match combinator {
         Combinator::Child => node.parent_element().is_some_and(|p| matches_from(before, p)),
-        Combinator::Descendant => node.ancestors().skip(1).filter(element).any(|p| matches_from(before, p)),
-        Combinator::Next => node.prev_siblings().skip(1).find(element).is_some_and(|p| matches_from(before, p)),
-        Combinator::Subsequent => node.prev_siblings().skip(1).filter(element).any(|p| matches_from(before, p)),
+        Combinator::Descendant => {
+            let mut at = node.parent_element();
+            while let Some(p) = at {
+                if matches_from(before, p) {
+                    return true;
+                }
+                at = p.parent_element();
+            }
+            false
+        }
+        Combinator::Next => node.prev_element().is_some_and(|p| matches_from(before, p)),
+        Combinator::Subsequent => {
+            let mut at = node.prev_element();
+            while let Some(p) = at {
+                if matches_from(before, p) {
+                    return true;
+                }
+                at = p.prev_element();
+            }
+            false
+        }
     }
 }
 

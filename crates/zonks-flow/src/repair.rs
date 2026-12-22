@@ -5,6 +5,11 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(crate) struct Repairs {
     /// A previous grid candidate routed one edge over another's stub.
     pub protect_stubs: bool,
+    /// The last round of a pass, once more after its stubs met their
+    /// neighbours (`routing::stub_met`): a grid end whose stub meets one
+    /// no longer asks for room, so a drawing the repairs could not part
+    /// routes as before instead of failing.
+    pub loose_stubs: bool,
     /// A grid round after a failed route search (every other one, from the
     /// second space repair on): label carriers on a connector's first or last
     /// leg keep room for a jog off its stub.
@@ -19,13 +24,17 @@ pub(crate) struct Repairs {
     /// Every loop on its documented side (`spacing::end_sides` without
     /// spilling): the engine's last repair when no candidate succeeds.
     /// This pass also turns the grid borders that topology repairs name
-    /// (`apply`).
+    /// (`apply`), but none on a face the input requests.
     pub documented_loops: bool,
     /// Authored cells without `Carriers::room` (jdi #358): the pass after
     /// every round failed with a gap widened for several label carriers.
     /// Its gaps are sized as before that widening, so a layout that routed
     /// without it does not fail because of it.
     pub lone_carriers: bool,
+    /// Grid label carriers predict every item end on its flow side, not
+    /// on its planned one (`scope::grid::labels::place`): the passes once
+    /// more after every pass with the planned sides failed (jdi #599).
+    pub flow_carriers: bool,
     /// The layout's outline searches (no repair state): the repairs reach
     /// every question of a node side's room (`spacing::end_sides`).
     pub diagonals: crate::docks::Diagonals,
@@ -39,6 +48,16 @@ impl Repairs {
     }
     pub fn placement(&self) -> Placement {
         self.placement
+    }
+    /// A carrier-room round (`carrier_room`) of a pass after the first
+    /// (`lone_carriers`, `documented_loops`): label carriers of a grid
+    /// also keep turning room beyond the stub tips
+    /// (`scope::grid::labels::place`). Only there: a layout the first
+    /// pass routes stays as it was (measured: from the first pass's
+    /// carrier-room rounds on, forced-grid layouts that routed in later
+    /// rounds routed earlier, with more crossings).
+    pub fn turning_room(&self) -> bool {
+        self.carrier_room && (self.lone_carriers || self.documented_loops)
     }
     fn invalidate(&mut self, h: &Hierarchy, mut scope: ScopeId) {
         loop {
@@ -73,8 +92,13 @@ impl Repairs {
                         // except in the last pass (`documented_loops`), where
                         // the border turns too: a failure there reports the
                         // spilled layout's error, so turning cannot cost a layout
-                        // (measured: authored cells fail without it).
-                        if self.placement == Placement::Layered || self.documented_loops {
+                        // (measured: authored cells fail without it). Not one
+                        // on a face the input requests: that end fails
+                        // `requested-side` on any other face, so the pass's
+                        // candidate failed whatever else it repaired (jdi
+                        // #553). A face authored cells derive (FUZZ_CELLS seed
+                        // 9697 routes only with it turned) still turns.
+                        if self.placement == Placement::Layered || (self.documented_loops && p.requested.is_none()) {
                             *self.portals.entry(p.id).or_default() += 1;
                         }
                         self.invalidate(h, h.scope(Some(p.group)));
@@ -167,5 +191,46 @@ mod tests {
         assert!(turned(Placement::Cells, true));
         assert!(!turned(Placement::Grid, false));
         assert!(turned(Placement::Grid, true));
+    }
+
+    /// The documented-loops pass turns no group endpoint's border on a face
+    /// the input requests, which would fail `requested-side` (jdi #553), but
+    /// one on a face authored cells derive (`scope::grid::sided`): the input
+    /// does not request it (FUZZ_CELLS seed 9697 routes only with it turned).
+    #[test]
+    fn the_documented_loops_pass_turns_only_unrequested_group_ends() {
+        let options = LayoutOptions {
+            placement: Placement::Cells,
+            ..LayoutOptions::default()
+        };
+        let demand = LayoutFeedback::NeedTopologyRevision(TopologyDemand {
+            scope: ScopeId(0),
+            edge: Some(EdgeId(0)),
+            reason: String::new(),
+        });
+        for requested in [None, Some(Side::Left)] {
+            let mut g = MeasuredGraph::default();
+            g.add_group(Group::new(100), GroupMeasurement::new(100));
+            let mut inner = Node::new(1);
+            inner.parent = Some(GroupId(100));
+            g.add_node(inner, NodeMeasurement::new(1, 60.0, 30.0));
+            g.add_node(Node::new(0), NodeMeasurement::new(0, 60.0, 30.0));
+            let mut edge = Edge::new(0, Endpoint::Node(NodeId(0)), Endpoint::Group(GroupId(100)));
+            edge.target_side = requested;
+            g.add_edge(edge, EdgeMeasurement::new(0));
+            for item in [Endpoint::Node(NodeId(0)), Endpoint::Group(GroupId(100)), Endpoint::Node(NodeId(1))] {
+                g.semantic.cells.push(CellPlacement::new(item));
+            }
+            let h = Hierarchy::build(&g, &options).unwrap();
+            // The cells give the group end a side the input leaves open.
+            let sided = crate::scope::grid::sided(&g, &options, &h).unwrap().expect("a derived side");
+            assert_eq!(sided.semantic.edges[0].target_side, Some(Side::Left));
+            let portal = h.portals.iter().find(|p| p.edge == EdgeId(0)).unwrap();
+            assert_eq!(portal.requested, requested);
+            let mut repairs = Repairs::new(Placement::Cells);
+            repairs.documented_loops = true;
+            repairs.apply(&h, &demand);
+            assert_eq!(repairs.turned(portal.id), requested.is_none(), "{requested:?}");
+        }
     }
 }

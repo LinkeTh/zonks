@@ -140,13 +140,12 @@ pub(crate) fn render(
         fonts: book,
         icons,
         merged_svg: false,
-        stylesheet: None,
+        mentions: None,
         overrides: Default::default(),
     };
-    // `block.padding` (`getConfig()?.block?.padding`).
-    let padding = crate::config::number_or(cfg.pointer("/block/padding"), 8.0);
-    // `getNodeFromBlock`'s `padding ?? getConfig()?.block?.padding ?? 0`.
-    let node_padding = crate::config::number_or(cfg.pointer("/block/padding"), 0.0);
+    // `block.padding` (`getConfig()?.block?.padding`), also the nodes'
+    // (`getNodeFromBlock`'s `padding ?? getConfig()?.block?.padding ?? 0`).
+    let (padding, node_padding) = block_padding(cfg.pointer("/block/padding"));
     let look = cfg.get("look").cloned().unwrap_or(Value::Null);
     let mut tree = vec![];
     walk(&db, ROOT, &mut tree);
@@ -196,13 +195,12 @@ pub(crate) fn render(
             comma_split: true,
         })
         .collect();
-    let stylesheet = config.resolved.stylesheet_with(id, &class_defs)?;
     let order: Vec<usize> = (0..data.nodes.len()).collect();
     let group_labels = vec![None; data.nodes.len()];
     crate::diagrams::graph::paint::paint(&crate::diagrams::graph::paint::Painting {
         id,
         config: cfg,
-        stylesheet: &stylesheet,
+        style: &crate::diagrams::graph::paint::style::Style::in_render(config, &settings.diagram_type, id, &class_defs)?,
         data: &data,
         settings: &settings,
         measured: &blocks.measured,
@@ -213,14 +211,39 @@ pub(crate) fn render(
         order: &order,
         edges: &edges.placed,
         measure: &measure,
-        title: "",
+        title: None,
         acc_title: "",
-        title_box: None,
         acc_description: "",
         swimlane: None,
     })
-    .map(crate::diagrams::graph::paint::document)
+    .map(|dom| crate::diagrams::graph::general::finish(dom, id))
     .at(Site::Stage("block painting"))
+}
+
+/// `block.padding` for the layout and for the nodes as Mermaid 13 reads it
+/// (D226, D445): a value that is no finite number of 0 or more lays out at
+/// the default 8, one over 1,000 at 1,000, each with a warning. Unset, the
+/// layout takes 8 and the nodes 0.
+fn block_padding(value: Option<&Value>) -> (f64, f64) {
+    const DEFAULT: f64 = 8.0;
+    const MAX: f64 = 1_000.0;
+    let Some(v) = value.filter(|v| !v.is_null()) else {
+        return (DEFAULT, 0.0);
+    };
+    let p = crate::config::number_at(Some(v), DEFAULT, Some("block.padding"));
+    let p = if p < 0.0 {
+        crate::config::warn_negative(p, "block.padding", "8 is used");
+        DEFAULT
+    } else if p > MAX {
+        crate::engine::warn(
+            crate::engine::WarningKind::OutOfRangeSetting,
+            format!("`block.padding` is {p}, over {MAX}; {MAX} is used"),
+        );
+        MAX
+    } else {
+        p
+    };
+    (p, p)
 }
 
 /// The database of a block source.
@@ -307,13 +330,16 @@ struct InsertedEdges {
 }
 
 /// `insertEdges`: three points between the centres, clipped by the
-/// inserted nodes (`intersect`); spaces have none.
+/// inserted nodes (`intersect`); spaces have none. The edges draw with
+/// `flowchart.curve` as `insertEdge` does (jdi #693): one of the shared
+/// renderer's named curves, any other value `basis`; `rounded` skips
+/// `fixCorners` and rounds the corners with the default radius.
 fn insert_edges(db: &BlockDb, blocks: &InsertedBlocks, measure: &Measure<'_>, cfg: &Value, id: &str) -> Result<InsertedEdges> {
-    let curve = match cfg.pointer("/flowchart/curve") {
-        None | Some(Value::Null) => "basis",
-        Some(Value::String(c)) if c == "basis" => "basis",
-        Some(other) => bail!("block edges with the {other} curve are not implemented"),
-    };
+    let curve = cfg
+        .pointer("/flowchart/curve")
+        .and_then(Value::as_str)
+        .and_then(|c| crate::diagrams::graph::layout::CURVES.iter().find(|&&k| k == c).copied())
+        .unwrap_or("basis");
     let mut out = InsertedEdges {
         edges: vec![],
         placed: vec![],
@@ -357,7 +383,7 @@ fn insert_edges(db: &BlockDb, blocks: &InsertedBlocks, measure: &Measure<'_>, cf
             (Some(a), Some(b)) => vec![a, mid, b],
             _ => original.to_vec(),
         };
-        let line = fix_corners(&points);
+        let line = if curve == "rounded" { points.clone() } else { fix_corners(&points) };
         let classes = format!(
             "{} {} flowchart-link LS-a1 LE-b1",
             if edge.thickness == "thick" {

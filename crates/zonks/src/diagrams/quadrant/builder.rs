@@ -144,7 +144,9 @@ impl Layout<'_> {
 }
 
 /// A data point: centre, fill, radius, label, stroke and stroke width.
-pub(super) type PointShape = (f64, f64, String, f64, Label, String, String);
+/// A point: x, y, fill, radius, label, stroke (only where a style sets
+/// one, Mermaid 13 D231), stroke width.
+pub(super) type PointShape = (f64, f64, String, f64, Label, Option<String>, String);
 
 /// `getQuadrantPoints`: `scaleLinear().domain([0, 1]).range([a, b])`,
 /// d3-interpolate's `a * (1 - t) + b * t`.
@@ -154,7 +156,8 @@ pub(super) fn points(db: &Db, c: &Config, tv: &Value, l: &Layout) -> Result<Vec<
     let sy = |v: f64| lerp(l.q_height + l.q_top, l.q_top, v);
     let point_fill = theme(tv, "quadrantPointFill");
     let mut points = vec![];
-    for p in &db.points {
+    // A point with invalid coordinates (NaN) is left out (Mermaid 13).
+    for p in db.points.iter().filter(|p| p.x.is_finite()) {
         // `{...classStyles, ...point}`.
         let mut st = db
             .classes
@@ -192,8 +195,9 @@ pub(super) fn points(db: &Db, c: &Config, tv: &Value, l: &Layout) -> Result<Vec<
                 rotation: 0.0,
                 lines: vec![],
                 stack_up: false,
+                boxed: None,
             },
-            st.stroke_color.clone().unwrap_or_else(|| point_fill.clone()),
+            st.stroke_color.clone(),
             st.stroke_width.clone().unwrap_or_else(|| "0px".into()),
         ));
     }
@@ -232,6 +236,7 @@ pub(super) fn quadrants(db: &Db, c: &Config, tv: &Value, l: &Layout) -> Result<V
                 rotation: 0.0,
                 lines: vec![],
                 stack_up: false,
+                boxed: None,
             },
         ));
     }
@@ -263,6 +268,7 @@ pub(super) fn axis_labels(db: &Db, c: &Config, tv: &Value, l: &Layout) -> Result
             rotation: 0.0,
             lines: vec![],
             stack_up: l.x_pos == "top",
+            boxed: None,
         });
     }
     if !db.x_right.is_empty() && l.show_x {
@@ -277,6 +283,7 @@ pub(super) fn axis_labels(db: &Db, c: &Config, tv: &Value, l: &Layout) -> Result
             rotation: 0.0,
             lines: vec![],
             stack_up: l.x_pos == "top",
+            boxed: None,
         });
     }
     let y_label_x = if l.y_left_side {
@@ -296,6 +303,7 @@ pub(super) fn axis_labels(db: &Db, c: &Config, tv: &Value, l: &Layout) -> Result
             rotation: -90.0,
             lines: vec![],
             stack_up: l.y_left_side,
+            boxed: None,
         });
     }
     if !db.y_top.is_empty() && l.show_y {
@@ -310,6 +318,7 @@ pub(super) fn axis_labels(db: &Db, c: &Config, tv: &Value, l: &Layout) -> Result
             rotation: -90.0,
             lines: vec![],
             stack_up: l.y_left_side,
+            boxed: None,
         });
     }
     Ok(axis)

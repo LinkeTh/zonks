@@ -144,8 +144,8 @@ impl Renderer<'_> {
             }
             let name = self.boxes[b].name.clone();
             let (w, h, _) = match &name {
-                // Box names draw as their raw text.
-                Some(n) => self.draw.dims(n, self.font(Font::Message))?,
+                // Box names draw as their raw text or by the label path.
+                Some(n) => self.draw.text_dims(n, self.font(Font::Message))?,
                 None => (0.0, 0.0, 0.0),
             };
             max_box_height = get_max(&[h, max_box_height]);
@@ -385,9 +385,40 @@ impl Renderer<'_> {
         }))
     }
 
+    /// The width of the blocks of a diagram without participants: a block's
+    /// label tab and the widest word of its titles beside it, so a title
+    /// breaks between its words, as in Mermaid 13.
+    fn bare_block_width(&self, messages: &[Msg]) -> Result<f64> {
+        let c = self.draw.conf;
+        let mut width = c.label_box_width;
+        // The open blocks' label tabs (a `rect` has none).
+        let mut tabs: Vec<f64> = vec![];
+        for msg in messages {
+            if let Some(label) = msg.kind.start_label() {
+                tabs.push(self.draw.label_box_width(label)?);
+            } else if msg.kind.end_label().is_some() {
+                tabs.pop();
+            }
+            if !(msg.kind.starts_titled_loop() || msg.kind.starts_section()) || msg.message.is_empty() {
+                continue;
+            }
+            let title = format!("[{}]", msg.message);
+            let mut widest = 0.0;
+            for word in title.split(crate::parse::js_space) {
+                widest = get_max(&[widest, self.font_dims(word, Font::Message)?.0]);
+            }
+            let tab = tabs.last().copied().unwrap_or(c.label_box_width);
+            width = get_max(&[width, tab + 2.0 * c.wrap_padding + widest]);
+        }
+        Ok(width)
+    }
+
     /// `calculateLoopBounds(messages, actors)`.
     pub(super) fn calculate_loop_bounds(&mut self, messages: &mut [Msg]) -> Result<HashMap<String, LoopWidth>> {
         let c = self.draw.conf;
+        if self.actors.is_empty() {
+            self.bare_width = self.bare_block_width(messages)?;
+        }
         let mut entries: Vec<LoopWidth> = vec![];
         let mut loops: HashMap<String, usize> = HashMap::new();
         let mut stack: Vec<(String, usize)> = vec![];
@@ -410,13 +441,10 @@ impl Renderer<'_> {
                     loops.insert(id.clone(), current.1);
                 }
             } else if kind.end_label().is_some() {
-                // An empty ZenUML fragment spans its anchor's participant
-                // box (see `layout_messages`), as a note there would.
-                if let Some(anchor) = msg.from.as_deref()
-                    && stack.last().is_some_and(|(_, e)| entries[*e].from > entries[*e].to)
-                {
-                    let a = self.actor_req(Some(anchor))?;
-                    let (from, to) = (a.x, a.x + a.width);
+                // An empty block spans its anchor's participant box or the
+                // participants (see `layout_messages`).
+                if stack.last().is_some_and(|(_, e)| entries[*e].from > entries[*e].to) {
+                    let (from, to) = self.empty_block_span(msg.from.as_deref())?;
                     for (_, e) in &stack {
                         let cur = &mut entries[*e];
                         cur.from = get_min(&[cur.from, from]);

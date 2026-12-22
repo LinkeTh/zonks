@@ -14,14 +14,18 @@ mod style;
 pub(crate) mod tests;
 mod text;
 
+pub(crate) use markdown::replace_icons;
+
 use crate::output::dom::Fragment;
 use crate::text::fonts::FontBook;
+use crate::theme::stylesheet::Mentions;
 use serde_json::Value;
 
 pub(crate) use geometry::{label_origin, resolve_node_dir};
-pub(crate) use label::{LabelWork, MeasuredTerminals, TerminalLabel, icon_paragraphs, icon_shape, icon_size};
-pub(crate) use markdown::{SvgWord, svg_markdown_lines};
-pub(crate) use markdown::{decode_entities, decode_html_entities};
+pub(crate) use html::{label_markup, label_text, markup_text, sanitized_lines};
+pub(crate) use label::{LabelWork, MeasuredTerminals, TerminalLabel, Title, icon_paragraphs, icon_shape, icon_size, image_size};
+pub(crate) use markdown::SvgWord;
+pub(crate) use markdown::decode_entities;
 pub(crate) use rough::{GroupAttrs, RoughKind, RoughPath, SketchPath, line_path, polyline, rough_paint, rough_path_data};
 pub(crate) use shape::{append_icon_svg, relaid, shape_handler};
 pub(crate) use style::{border_and_background_styles, edge_styles_to_strings, is_label_style, style_map, styles_to_strings};
@@ -36,9 +40,9 @@ pub(crate) struct Measure<'a> {
     /// SVG label words (sibling tspans of one style) shaped as one text, as
     /// verified for C4 labels (`text::measure::svg_text_box_merged`).
     pub(crate) merged_svg: bool,
-    /// The diagram's stylesheet, when label `class` and `id` attributes may
-    /// be checked against it (`None` rejects them).
-    pub(crate) stylesheet: Option<&'a str>,
+    /// What the diagram's rules name, when label `class` and `id`
+    /// attributes may be checked against it (`None` rejects them).
+    pub(crate) mentions: Option<&'a Mentions<'a>>,
     /// Values read in place of the configuration's: a node's own label font.
     pub(crate) overrides: Overrides<'a>,
 }
@@ -150,6 +154,9 @@ pub(crate) struct MeasuredNode {
     /// `styles2String(node)`: the label and node style strings.
     pub(crate) label_styles: String,
     pub(crate) node_styles: String,
+    /// Elements appended after the label group, in the node's coordinates
+    /// (a mindmap node's `::icon(…)`).
+    pub(crate) ornament: Option<Fragment>,
 }
 
 /// In a [`Painted::Split`]'s attribute values: the node group's id
@@ -160,6 +167,9 @@ pub(crate) const DOM_ID: &str = "\u{e000}DOMID\u{e000}";
 /// coordinates), with the values its attributes are written from.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Painted {
+    /// An embedded diagram block ([`super::embed`]): its frame, panel and
+    /// diagram, or a folded block's divider and type.
+    Embed(Box<EmbedPaint>),
     /// A `<g>` of zero-roughness roughjs paths: the circles of
     /// `filledCircle`, `crossedCircle` and the anchor (`rough::circle`),
     /// and `windowPane`'s frame.
@@ -247,6 +257,28 @@ pub(crate) enum Painted {
         /// (`forkJoin`, `note`), overriding the node's styles.
         colors: Option<(String, String)>,
     },
+}
+
+/// The geometry of a [`Painted::Embed`], about the node's centre.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct EmbedPaint {
+    /// The frame's size.
+    pub(crate) w: f64,
+    pub(crate) h: f64,
+    /// The measured height: the title and the content keep their places
+    /// about it when the layout grows the frame.
+    pub(crate) base_h: f64,
+    /// The title band's height (0 untitled).
+    pub(crate) strip: f64,
+    /// The frame's corner radius (the host node's).
+    pub(crate) rx: f64,
+    /// The panel behind the diagram (`themeVariables.embedBkg`, else the
+    /// theme's background).
+    pub(crate) panel: String,
+    /// An open block's diagram.
+    pub(crate) inner: Option<super::embed::Inner>,
+    /// A folded block's type, as a label.
+    pub(crate) kind: Option<LabelBox>,
 }
 
 /// A label's measured box (`labelHelper`'s `bbox`).

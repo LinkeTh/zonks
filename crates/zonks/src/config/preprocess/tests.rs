@@ -2,15 +2,57 @@ use super::*;
 use serde_json::json;
 
 #[test]
-fn front_matter_matches_the_upstream_regex() {
+fn front_matter_is_read_as_mermaid_13_reads_it() {
     let text = "---\ntitle: T\nconfig:\n  theme: dark\n---\ngraph TD\n";
     let front = match_front_matter(text).unwrap();
-    assert_eq!(front.body, "title: T\nconfig:\n  theme: dark");
-    assert_eq!(&text[front.length..], "graph TD\n");
+    assert_eq!(front.body, Some("title: T\nconfig:\n  theme: dark"));
+    assert_eq!(&text[front.end..], "graph TD\n");
     assert!(match_front_matter("---graph").is_none());
     assert!(match_front_matter("---\na: 1\n----\nx").is_none());
-    let duplicate = extract_front_matter("---\ntitle: A\ntitle: B\n---\ngraph TD\n").err().unwrap();
+    let duplicate = preprocess("---\ntitle: A\ntitle: B\n---\ngraph TD\n", &|_| true).err().unwrap();
     assert_eq!(duplicate, "invalid YAML frontmatter: duplicate key `title` at line 3, column 1");
+
+    // The title, the theme, whether a block is skipped, and the text left.
+    let read = |source: &str| {
+        let code = preprocess(source, &|_| true).unwrap();
+        assert_eq!(code.detected, Some("pie"), "{source:?}");
+        assert_eq!(code.cleaned, "pie\n", "{source:?}");
+        let theme = code.config.get("theme").and_then(|t| t.as_str()).map(str::to_owned);
+        (code.title, theme, code.unread_front_matter)
+    };
+    let title = Some("T".to_owned());
+    let dark = Some("dark".to_owned());
+    for (source, want) in [
+        // After blank lines, comments and whole directives, which apply; one
+        // in a comment line does not.
+        ("\n---\ntitle: T\n---\npie\n", (title.clone(), None, None)),
+        ("\n    ---\n    title: T\n    ---  \n    pie\n", (title.clone(), None, None)),
+        (
+            "%% c\n%%{init: {\"theme\": \"dark\"}}%%\n---\ntitle: T\n---\npie\n",
+            (title.clone(), dark.clone(), None),
+        ),
+        (
+            "%% %%{init: {\"theme\": \"dark\"}}%%\n---\ntitle: T\n---\npie\n",
+            (title.clone(), None, None),
+        ),
+        // Empty, and with the document start marker of its YAML.
+        ("---\n---\npie\n", (None, None, None)),
+        ("---\n\n---\npie\n", (None, None, None)),
+        ("---\n\n---\ntitle: T\n---\npie\n", (title.clone(), None, None)),
+        // Closed at another indentation, and a second block: skipped.
+        ("  ---\n  title: T\n---\npie\n", (None, None, Some(0))),
+        ("---\ntitle: T\n---\n---\ntitle: U\n---\npie\n", (title.clone(), None, Some(17))),
+        (
+            "%%{init: {\"theme\":\n\"dark\"}}%%\n---\ntitle: T\n---\npie\n",
+            (None, dark.clone(), Some(30)),
+        ),
+    ] {
+        assert_eq!(read(source), want, "{source:?}");
+    }
+    // Never closed.
+    for source in ["---\ntitle: T\npie\n", "\n  ---\n  title: T\npie\n", "---\n", "\n\n"] {
+        assert!(match_front_matter(source).is_none(), "{source:?}");
+    }
 }
 
 #[test]
@@ -73,4 +115,65 @@ fn strips_comments_and_encodes_entities_like_mermaid() {
     assert_eq!(parser_input("#;#_;#\u{e9};"), "#;\u{fb02}\u{b0}_\u{b6}\u{df}#\u{e9};\n");
     assert_eq!(parser_input("style:#a;\u{2028}x;"), "style:#a\u{2028}x;\n");
     assert_eq!(parser_input("x style a:b #c; d:#e;f"), "x style a:b \u{fb02}\u{b0}c\u{b6}\u{df} d:#ef\n");
+}
+
+#[test]
+fn detects_mermaid_13_headers() {
+    for (text, want) in [
+        ("venn", Some("venn")),
+        ("venn-betax", Some("venn")),
+        ("vennx", None),
+        ("venn-x", None),
+        ("treeView\n", Some("treeView")),
+        ("radar: x", Some("radar")),
+        ("radarx", None),
+        ("wardley", Some("wardley")),
+        ("swimlane LR", Some("swimlane")),
+        ("swimlane-beta TD", Some("swimlane")),
+        ("swimlanes", None),
+        ("cynefin:", Some("cynefin")),
+        ("cynefin\n", Some("cynefin")),
+        ("cynefinx", None),
+        ("usecase\n", Some("usecase")),
+        ("usecase-x", None),
+        ("railroad\n", Some("railroad")),
+        ("railroad-ebnf", Some("railroadEbnf")),
+        ("railroad-abnf-beta", Some("railroadAbnf")),
+        ("railroad-peg\n", Some("railroadPeg")),
+        ("railroad-x", None),
+        ("architecture", Some("architecture")),
+        ("zenuml", Some("zenuml")),
+        ("zenumlx", None),
+        // D451: C4 headers anchored and word-bounded.
+        ("C4Container\n", Some("c4")),
+        ("C4Contextx", None),
+        ("graph TD\nC4Container --> B", Some("flowchart-v2")),
+        ("sequenceDiagram\nC4Dynamic->>B: x", Some("sequence")),
+    ] {
+        assert_eq!(detect_type(text), want, "{text:?}");
+    }
+}
+
+#[test]
+fn a_byte_order_mark_is_no_text() {
+    const BOM: char = '\u{feff}';
+    let read = |source: &str| {
+        let code = crate::config::preprocess_diagram(source).unwrap();
+        (code.detected, code.title, code.cleaned, code.config)
+    };
+    let source = "---\ntitle: T\nconfig:\n  theme: forest\n---\npie\n  \"a\": 1\n";
+    assert_eq!(read(&format!("{BOM}{source}")), read(source));
+    assert_eq!(detect_type(&format!("{BOM}{source}")), Some("pie"));
+    let source = "%%{init: {\"theme\": \"dark\"}}%%\nflowchart LR\n  A\n";
+    assert_eq!(read(&format!("{BOM}{source}")), read(source));
+    // White space to the detectors elsewhere before the header.
+    for source in [
+        "\u{feff}sequenceDiagram\n",
+        "\u{feff}\u{feff}sequenceDiagram\n",
+        "\n \u{feff}sequenceDiagram\n",
+        "---\ntitle: T\n---\n\u{feff}sequenceDiagram\n",
+    ] {
+        assert_eq!(detect_type(source), Some("sequence"), "{source:?}");
+        assert_eq!(read(source).2, "sequenceDiagram\n", "{source:?}");
+    }
 }

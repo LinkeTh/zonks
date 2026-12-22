@@ -5,15 +5,18 @@
 //! the SVG document. Shapes, label kinds and
 //! edge features outside the ported subset fail explicitly.
 
+mod arrowheads;
 mod clusters;
 mod edges;
 mod elements;
+mod embed;
 mod labels;
 mod lanes;
 mod look;
 pub(super) mod marker_shapes;
 mod markers;
 mod nodes;
+pub(crate) mod style;
 #[cfg(test)]
 mod tests;
 
@@ -23,11 +26,11 @@ use super::placed::{PlacedEdge, PlacedNode};
 use crate::diagnostics::{At, Site};
 use crate::output::dom::bbox::grow;
 use crate::output::dom::{Dom, NodeId};
-use crate::svg::Bounds as Rect;
+use crate::output::paint::Paint;
 use crate::svg::common::number as n;
-use anyhow::{Context, Result, anyhow, bail, ensure};
+use anyhow::{Result, anyhow, bail, ensure};
+use arrowheads::arrowheads;
 use elements::root_content;
-use markers::{clone_marker, marker_assets};
 use nodes::{gradient_defs, paint_block};
 use serde_json::Value;
 
@@ -50,8 +53,8 @@ pub(crate) struct Painting<'a> {
     pub(crate) id: &'a str,
     /// `getConfig()`.
     pub(crate) config: &'a Value,
-    /// The generated `<style>` text.
-    pub(crate) stylesheet: &'a str,
+    /// The paint the painter writes itself.
+    pub(crate) style: &'a style::Style,
     /// Rendering into a DOM container (adds `xmlns:xlink`).
     pub(crate) data: &'a LayoutData,
     pub(crate) settings: &'a LayoutSettings,
@@ -70,10 +73,8 @@ pub(crate) struct Painting<'a> {
     /// cluster's width).
     pub(crate) measure: &'a super::measure::Measure<'a>,
     /// `db.getDiagramTitle()`, `getAccTitle()`, `getAccDescription()`.
-    pub(crate) title: &'a str,
+    pub(crate) title: Option<&'a super::measure::Title>,
     pub(crate) acc_title: &'a str,
-    /// The title's `getBBox()` at `x = 0` (`Measure::title_box`).
-    pub(crate) title_box: Option<Rect>,
     pub(crate) acc_description: &'a str,
     /// The swimlane layout's lanes and layout points.
     pub(crate) swimlane: Option<&'a super::lanes::Extras>,
@@ -218,31 +219,35 @@ pub(crate) fn paint(p: &Painting) -> Result<Dom> {
     }
     let diagram_type = p.settings.diagram_type.as_str();
     let mut dom = Dom::new("svg");
-    let (content, mut bbox, clones) = root_content(p, &mut dom)?;
+    let groups = p.style.groups(p);
+    let (content, mut bbox) = root_content(p, &mut dom, &groups)?;
     if p.settings.layout_algorithm == "block" {
-        paint_block(p, &mut dom, &content, bbox, &clones)?;
+        paint_block(p, &mut dom, &content, bbox)?;
         return Ok(dom);
     }
     // `insertTitle(svg, 'flowchartTitleText', titleTopMargin || 0, title)`:
     // centred on the drawing's box, before the viewport is computed.
     let mut title = None;
-    if !p.title.is_empty() {
+    if let Some(measured) = p.title {
         let b = bbox.unwrap_or_default();
         let x = b.x + b.w / 2.0;
-        let y = -title_top_margin(diagram_type, p.config)?;
-        let text = dom.detached_with(
-            "text",
-            &[
-                ("text-anchor", "middle"),
-                ("x", &n(x)),
-                ("y", &n(y)),
-                ("class", chrome(diagram_type)?.title_class),
-            ],
-        );
-        dom.text(text, p.title);
-        title = Some(text);
-        let text = p.title_box.context("flowchart title box")?;
-        grow(&mut bbox, text.translated(x, 0.0));
+        let y = measured.baseline;
+        let class = chrome(diagram_type)?.title_class;
+        let node = if let Some(laid) = &measured.laid {
+            let node = dom.detached_with("g", &[("class", class)]);
+            let at = crate::text::inline::Placed {
+                color: p.config["themeVariables"]["textColor"].as_str(),
+                ..super::measure::Title::place(x, y)
+            };
+            crate::text::inline::append(&mut dom, node, laid, &at)?;
+            node
+        } else {
+            let node = dom.detached_with("text", &[("text-anchor", "middle"), ("x", &n(x)), ("y", &n(y)), ("class", class)]);
+            dom.text(node, &measured.text);
+            node
+        };
+        title = Some((node, measured.laid.is_some()));
+        grow(&mut bbox, measured.bounds.translated(x, 0.0));
     }
 
     // `setupViewPortForSVG(svg, padding, svgClass, useMaxWidth)`.
@@ -269,9 +274,6 @@ pub(crate) fn paint(p: &Painting) -> Result<Dom> {
         None | Some(Value::Null) => !matches!(diagram_type, "flowchart-v2" | "swimlane"),
         Some(v) => crate::config::js::truthy(v),
     };
-    let markers = marker_assets(chrome.markers, p.config, id, (diagram_type == "swimlane").then_some(diagram_type))?;
-    // `addEdgeMarker` appends coloured clones to the markers' parent.
-    let colored = clones.iter().map(|c| clone_marker(&markers, c)).collect::<Result<Vec<_>>>()?;
 
     let root = Dom::ROOT;
     root_id(&mut dom, id)?;
@@ -308,43 +310,52 @@ pub(crate) fn paint(p: &Painting) -> Result<Dom> {
             ("aria-roledescription", diagram_type),
         ],
     );
-    // `addSVGa11yTitleDescription`: `<title>` before `<desc>`, both ahead
-    // of the stylesheet.
-    if !p.acc_description.is_empty() {
-        dom.attr(root, "aria-describedby", format!("chart-desc-{id}"));
+    // The accessible title and description are written with the root
+    // (`mermaid13_root`); only the keyframes an animated edge names stay in
+    // a stylesheet.
+    let keyframes = p.style.keyframes();
+    if !keyframes.is_empty() {
+        let style = dom.append(root, "style");
+        dom.text(style, &keyframes);
     }
-    if !p.acc_title.is_empty() {
-        dom.attr(root, "aria-labelledby", format!("chart-title-{id}"));
-        let t = dom.append_with(root, "title", &[("id", &format!("chart-title-{id}"))]);
-        dom.text(t, &crate::text::sanitize::text_value(p.acc_title));
-    }
-    if !p.acc_description.is_empty() {
-        let d = dom.append_with(root, "desc", &[("id", &format!("chart-desc-{id}"))]);
-        dom.text(d, &crate::text::sanitize::text_value(p.acc_description));
-    }
-    let style = dom.append(root, "style");
-    dom.text(style, p.stylesheet);
     let g = dom.append(root, "g");
-    dom.append_fragment(g, &markers);
     // The tidy-tree renderer draws straight into the `<g>`.
     let parent = if p.settings.layout_algorithm == "tidy-tree" {
         g
     } else {
         dom.append_with(g, "g", &[("class", "root")])
     };
+    groups.root.settled.write(&mut dom, parent);
     for c in content {
         dom.adopt(parent, c);
     }
-    for clone in &colored {
-        dom.append_fragment(g, clone);
-    }
-    drop_shadows(&mut dom, root, id, p.config);
+    drop_shadows(&mut dom, root, id, p.config, p.style);
     gradient_defs(&mut dom, root, p.config, id)?;
     // `mindmapRenderer.draw` appends a second copy of the gradient (same
     // id); the one above serves.
-    if let Some(title) = title {
+    if let Some((title, laid)) = title {
+        if laid {
+            let svg = crate::theme::stylesheet::nested_svg_paint(p.config).map_err(anyhow::Error::msg)?;
+            crate::output::paint::label(&mut dom, title, &svg);
+        } else {
+            p.style.paint_title(&mut dom, title);
+        }
         dom.adopt(root, title);
     }
+    let (name, kind) = crate::diagrams::document::v13_names(diagram_type);
+    let class = format!("mermaid mermaid-{name}");
+    let scoped = crate::diagrams::document::scoped_without_default_id(id, p.config);
+    // The ids follow once the renderer's own annotations are in
+    // ([`crate::diagrams::graph::general::finish`]).
+    crate::diagrams::document::mermaid13_root(
+        &mut dom,
+        root,
+        p.config,
+        (id, &class, &kind),
+        p.acc_title,
+        p.acc_description,
+        scoped.then(Paint::default).as_ref(),
+    )?;
     Ok(dom)
 }
 
@@ -377,7 +388,7 @@ fn root_id(dom: &mut Dom, id: &str) -> Result<()> {
 }
 
 /// `insertLookDefs`' drop shadows (a dark theme floods them white).
-fn drop_shadows(dom: &mut Dom, parent: NodeId, id: &str, config: &Value) {
+fn drop_shadows(dom: &mut Dom, parent: NodeId, id: &str, config: &Value, style: &style::Style) {
     let flood = if config.get("theme").and_then(Value::as_str).is_some_and(|t| t.contains("dark")) {
         "#FFFFFF"
     } else {
@@ -405,7 +416,8 @@ fn drop_shadows(dom: &mut Dom, parent: NodeId, id: &str, config: &Value) {
     theme_shadow(dom, parent, id, config);
     // The look's shadow (its flood colour comes from the look's CSS).
     if let Some(s) = crate::looks::of(config).shadow {
-        shadow_filter(dom, parent, &format!("{id}-look-shadow"), s.dx, s.dy, s.deviation);
+        let flood = shadow_filter(dom, parent, &format!("{id}-look-shadow"), s.dx, s.dy, s.deviation);
+        style.paint_look_shadow(dom, flood);
     }
 }
 
@@ -427,9 +439,4 @@ fn shadow_filter(dom: &mut Dom, parent: NodeId, id: &str, dx: f64, dy: f64, devi
         &[("id", id), ("x", "-50%"), ("y", "-50%"), ("width", "200%"), ("height", "200%")],
     );
     dom.append_with(filter, "feDropShadow", &[("dx", &n(dx)), ("dy", &n(dy)), ("stdDeviation", &n(deviation))])
-}
-
-/// The finished document ([`Dom::document`], values as written).
-pub(crate) fn document(dom: Dom) -> crate::output::Rendered {
-    dom.document(Dom::ROOT, false)
 }

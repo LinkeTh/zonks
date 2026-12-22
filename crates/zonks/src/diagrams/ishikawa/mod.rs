@@ -1,8 +1,10 @@
 //! Mermaid's Ishikawa (fishbone) diagram: its grammar (`parser.rs`),
 //! `ishikawaDb.ts` and `ishikawaRenderer.ts`.
+mod paint;
 mod parser;
 
 use crate::output::dom::{Dom, NodeId, num};
+use crate::output::paint::Paint;
 use crate::svg::Bounds as Rect;
 use crate::svg::path::union;
 use crate::text::fonts::FontBook;
@@ -26,11 +28,9 @@ pub(crate) struct Node {
 }
 
 /// `IshikawaDB`.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 #[cfg_attr(test, derive(Serialize))]
-pub(crate) struct Db<'a> {
-    #[cfg_attr(test, serde(skip))]
-    config: &'a Value,
+pub(crate) struct Db {
     /// The effect's label is the diagram title (not drawn).
     #[cfg_attr(test, serde(flatten))]
     common: crate::parse::common::CommonDb,
@@ -42,17 +42,7 @@ pub(crate) struct Db<'a> {
     base_level: Option<f64>,
 }
 
-impl<'a> Db<'a> {
-    pub(crate) fn new(config: &'a Value) -> Self {
-        Self {
-            config,
-            common: Default::default(),
-            root: None,
-            stack: vec![],
-            base_level: None,
-        }
-    }
-
+impl Db {
     fn node_mut(&mut self, path: &[usize]) -> &mut Node {
         let mut n = self.root.as_mut().expect("root");
         for &i in path {
@@ -62,17 +52,19 @@ impl<'a> Db<'a> {
     }
 
     /// `addNode(rawLevel, text)`.
-    pub(super) fn add_node(&mut self, raw_level: f64, text: &str) -> Result<(), String> {
-        let label = crate::text::sanitize::sanitize_text(text, self.config)?;
+    pub(super) fn add_node(&mut self, raw_level: f64, text: &str) {
+        // As written: the label reader ([`Texts::labels`]) decides what is
+        // markup in it.
+        let label = text.to_owned();
         if self.root.is_none() {
             self.root = Some(Node {
                 text: label.clone(),
                 children: vec![],
             });
             // `setDiagramTitle(label)`: not drawn.
-            self.common.title = crate::text::sanitize::sanitize_text(&label, self.config)?;
+            self.common.title = label.into();
             self.stack = vec![(0.0, vec![])];
-            return Ok(());
+            return;
         }
         let base = *self.base_level.get_or_insert(raw_level);
         let mut level = raw_level - base + 1.0;
@@ -91,7 +83,6 @@ impl<'a> Db<'a> {
         let mut path = parent;
         path.push(p.children.len() - 1);
         self.stack.push((level, path));
-        Ok(())
     }
 }
 
@@ -100,15 +91,21 @@ mod tests;
 
 /// Text measurement: `getBBox()` of a `<text>` whose lines are `<tspan>`s.
 struct Texts<'a> {
+    /// How the labels are read.
+    labels: crate::diagrams::label::Reader<'a>,
     book: &'a FontBook<'a>,
     family: String,
+    /// The render's icon packs, for labels' Font Awesome icons.
+    icons: &'a crate::engine::IconPacks,
+    /// The labels' colour (`.ishikawa text`'s fill).
+    color: Option<String>,
 }
 
 /// How a label is set: its class, the `text-anchor` attribute it carries,
 /// the class's CSS `text-anchor` and `dominant-baseline` (which win in the
 /// stylesheet and place the box), and its font.
 struct TextStyle<'a> {
-    class: &'a str,
+    class: paint::Label,
     anchor: &'a str,
     css_anchor: &'a str,
     baseline: &'a str,
@@ -138,8 +135,11 @@ impl Texts<'_> {
 /// `splitLines(text)`, each line's entities decoded.
 fn split_lines(text: &str) -> Vec<String> {
     static LINES: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"<br\s*/?>|\n").expect("line regex"));
-    LINES.split(text).map(crate::text::sanitize::text_value).collect()
+    LINES.split(text).map(crate::diagrams::label::characters).collect()
 }
+
+/// The characters a cause's line holds.
+const BONE_CHARS: usize = 15;
 
 /// `wrapText(text, maxChars)`.
 fn wrap_text(text: &str, max_chars: usize) -> String {
@@ -196,6 +196,9 @@ struct Drawer<'a> {
     labels: Vec<Rect>,
     cos_a: f64,
     sin_a: f64,
+    paints: paint::Paints,
+    /// The shared rule on nested `<svg>`s (label icons).
+    svg_paint: Paint,
 }
 
 /// A drawn text: its node and box.
@@ -212,19 +215,62 @@ impl Drawer<'_> {
         self.dom.attr_num(l, "y1", y1);
         self.dom.attr_num(l, "x2", x2);
         self.dom.attr_num(l, "y2", y2);
+        let paint = if class == "ishikawa-sub-branch" {
+            &self.paints.sub_branch
+        } else {
+            &self.paints.bone
+        };
+        paint.write(&mut self.dom, l, None);
         l
     }
 
-    /// `drawMultilineText(g, text, x, y, cls, anchor, fontSize)`.
-    fn text(&mut self, g: NodeId, text: &str, (x, y): (f64, f64), style: &TextStyle) -> Result<Drawn> {
-        let lines = split_lines(text);
+    /// `drawMultilineText(g, wrapText(text, max), x, y, cls, anchor, fontSize)`.
+    ///
+    /// A label with markup, formulas or icons is laid out with them, its box
+    /// where the text's would be.
+    fn text(&mut self, g: NodeId, text: &str, max_chars: Option<usize>, (x, y): (f64, f64), style: &TextStyle) -> Result<Drawn> {
+        let wrapped = max_chars.map(|max| wrap_text(text, max));
+        let lines = split_lines(wrapped.as_deref().unwrap_or(text));
         let lh = self.font_size * 1.05;
         let top = y - ((lines.len() - 1) as f64 * lh) / 2.0;
+        let font = crate::text::inline::LabelFont {
+            weight: style.weight,
+            ..crate::text::inline::LabelFont::new(&self.texts.family, style.size)
+        };
+        // `wrapText`'s characters as a width: about 0.6em each, as the
+        // head's own `maxChars`.
+        let how = crate::text::inline::Lines {
+            height: Some(lh),
+            wrap: max_chars.map_or(f64::INFINITY, |max| max as f64 * 0.6 * style.size),
+        };
+        if let Some(laid) = self.texts.labels.lines(self.texts.book, self.texts.icons, font, text, how)? {
+            let top = y - ((laid.lines.len() - 1) as f64 * lh) / 2.0;
+            let baseline = crate::text::inline::Baseline::of(style.baseline);
+            let at = crate::text::inline::Placed {
+                x,
+                y: if baseline == crate::text::inline::Baseline::Middle { y } else { top },
+                anchor: crate::text::inline::Anchor::of(style.css_anchor),
+                baseline,
+                class: style.class.class(),
+                color: self.texts.color.as_deref(),
+                ..Default::default()
+            };
+            // The group the caller may move.
+            let outer = self.dom.append(g, "g");
+            let label = crate::text::inline::append(&mut self.dom, outer, &laid, &at)?;
+            self.paints.label(style.class).write(&mut self.dom, label, None);
+            self.paints.label_markup(&mut self.dom, label, &self.svg_paint);
+            return Ok(Drawn {
+                node: outer,
+                bbox: at.bounds(&laid),
+            });
+        }
         let el = self.dom.append(g, "text");
-        self.dom.attr(el, "class", style.class);
+        self.dom.attr(el, "class", style.class.class());
         self.dom.attr(el, "text-anchor", style.anchor);
         self.dom.attr_num(el, "x", x);
         self.dom.attr_num(el, "y", top);
+        self.paints.label_text(style.class).write(&mut self.dom, el, None);
         for (i, line) in lines.iter().enumerate() {
             let t = self.dom.append(el, "tspan");
             self.dom.attr_num(t, "x", x);
@@ -267,7 +313,7 @@ fn side_stats(nodes: &[&Node]) -> (f64, f64) {
     (total, max)
 }
 
-/// A flattened bone: wrapped text, depth, parent entry, child count.
+/// A flattened bone: its text, depth, parent entry, child count.
 type Entry = (String, usize, isize, usize);
 
 /// `flattenTree(children, direction)`: entries (text, depth, parent,
@@ -281,7 +327,7 @@ fn flatten(children: &[Node], direction: f64) -> (Vec<Entry>, Vec<usize>) {
         };
         for child in ordered {
             let idx = entries.len();
-            entries.push((wrap_text(&child.text, 15), depth, pid, child.children.len()));
+            entries.push((child.text.clone(), depth, pid, child.children.len()));
             if depth.is_multiple_of(2) {
                 order.push(idx);
                 if !child.children.is_empty() {
@@ -321,19 +367,20 @@ impl Drawer<'_> {
         self.dom.attr(lg, "class", "ishikawa-label-group");
         let size = self.text_size;
         let style = TextStyle {
-            class: "ishikawa-label cause",
+            class: paint::Label::Cause,
             anchor: "middle",
             css_anchor: "middle",
             baseline: "middle",
             size,
             weight: 400,
         };
-        let lt = self.text(lg, &node.text, (end_x, end_y + 11.0 * direction), &style)?;
+        let lt = self.text(lg, &node.text, None, (end_x, end_y + 11.0 * direction), &style)?;
         let tb = lt.bbox;
         let (bx, by, bw, bh) = (tb.x, tb.y, tb.w, tb.h);
         let r = {
             let rect = self.dom.insert_first(lg, "rect");
             self.dom.attr(rect, "class", "ishikawa-label-box");
+            self.paints.label_box.write(&mut self.dom, rect, None);
             self.dom.attr_num(rect, "x", bx - 20.0);
             self.dom.attr_num(rect, "y", by - 2.0);
             self.dom.attr_num(rect, "width", bw + 40.0);
@@ -366,9 +413,9 @@ impl Drawer<'_> {
         let diagonal_x = -self.cos_a;
         let diagonal_y = self.sin_a * direction;
         let (odd_class, odd_baseline) = if direction < 0.0 {
-            ("ishikawa-label up", "baseline")
+            (paint::Label::Up, "baseline")
         } else {
-            ("ishikawa-label down", "hanging")
+            (paint::Label::Down, "hanging")
         };
         for (i, (text, depth, parent, child_count)) in entries.iter().enumerate() {
             let y = ys[i];
@@ -393,14 +440,14 @@ impl Drawer<'_> {
                     line_box(bx0, y, bx1, y)
                 };
                 let style = TextStyle {
-                    class: "ishikawa-label align",
+                    class: paint::Label::Align,
                     anchor: "end",
                     css_anchor: "end",
                     baseline: "middle",
                     size,
                     weight: 400,
                 };
-                self.text(grp, text, (bx1, y), &style)?
+                self.text(grp, text, Some(BONE_CHARS), (bx1, y), &style)?
             } else {
                 let p = bones.get_mut(parent).context("Ishikawa bone")?;
                 let k = p.5;
@@ -421,7 +468,7 @@ impl Drawer<'_> {
                     size,
                     weight: 400,
                 };
-                self.text(grp, text, (bx1, y), &style)?
+                self.text(grp, text, Some(BONE_CHARS), (bx1, y), &style)?
             };
             self.boxes.push(union(sub_line, drawn.bbox));
             if drawn.bbox.w > 0.0 || drawn.bbox.h > 0.0 {
@@ -437,8 +484,8 @@ impl Drawer<'_> {
 }
 
 /// The database of an Ishikawa source.
-pub(crate) fn parse_db_with<'a>(code: &crate::config::Preprocessed, cfg: &'a Value) -> Result<Db<'a>> {
-    let mut db = Db::new(cfg);
+pub(crate) fn parse_db_with(code: &crate::config::Preprocessed, cfg: &Value) -> Result<Db> {
+    let mut db = Db::default();
     crate::parse::langium_input_with(code, cfg, |input| parser::parse(input, &mut db))?;
     Ok(db)
 }
@@ -449,8 +496,9 @@ pub(crate) fn render(
     id: &str,
     config: &crate::config::RenderConfig,
     fonts: &crate::fonts::RenderFonts,
+    icons: &crate::engine::IconPacks,
 ) -> Result<crate::output::Rendered> {
-    draw(source, id, config, fonts).map(|(svg, _)| svg)
+    draw(source, id, config, fonts, icons).map(|(svg, _)| svg)
 }
 
 /// The SVG for `source` rendered as `id`, and its labels' boxes.
@@ -459,9 +507,11 @@ fn draw(
     id: &str,
     config: &crate::config::RenderConfig,
     fonts: &crate::fonts::RenderFonts,
+    icons: &crate::engine::IconPacks,
 ) -> Result<(crate::output::Rendered, Vec<Rect>)> {
     let cfg = &config.resolved.config;
-    let db = parse_db_with(&*config.code_for(source)?, cfg)?;
+    let code = config.code_for(source)?;
+    let db = parse_db_with(&code, cfg)?;
     let root = db.root.clone().context("Ishikawa diagrams without an effect are not implemented")?;
     // `parseFontSize(drawConfig.fontSize)[0] ?? 14`.
     // `parseFontSize(drawConfig.fontSize)[0] ?? 14`.
@@ -475,11 +525,15 @@ fn draw(
     let padding = crate::config::number_or(cfg.pointer("/ishikawa/diagramPadding"), 20.0);
     let use_max_width = cfg.pointer("/ishikawa/useMaxWidth").is_some_and(crate::config::js::truthy);
     let angle = (82.0 * std::f64::consts::PI) / 180.0;
+    // Mermaid 13's structure: the painters write the rules' paint.
     let mut d = Drawer {
-        dom: crate::diagrams::document::svg_root(id, &config.stylesheet(id)?)?,
+        dom: crate::diagrams::document::painted_root(id)?,
         texts: Texts {
             book: fonts.book()?,
             family: theme["fontFamily"].as_str().context("themeVariables.fontFamily")?.to_owned(),
+            icons,
+            labels: crate::diagrams::label::Reader::new(cfg, "ishikawa"),
+            color: theme["textColor"].as_str().map(str::to_owned),
         },
         font_size,
         text_size,
@@ -488,12 +542,12 @@ fn draw(
         labels: vec![],
         cos_a: jsmath::cos(angle),
         sin_a: jsmath::sin(angle),
+        paints: paint::Paints::of(cfg)?,
+        svg_paint: crate::theme::stylesheet::nested_svg_paint(cfg).map_err(anyhow::Error::msg)?,
     };
     let svg = Dom::ROOT;
     let g = d.dom.append(svg, "g");
     d.dom.attr(g, "class", "ishikawa");
-    let marker_id = format!("ishikawa-arrow-{id}");
-    draw_marker(&mut d, g, &marker_id);
     let mut spine_x = 0.0;
     let mut spine_y = SPINE_BASE_LENGTH;
     let spine = d.line(g, spine_x, spine_y, spine_x, spine_y, "ishikawa-spine");
@@ -501,7 +555,7 @@ fn draw(
     let causes = &root.children;
     let mut pair_boxes: Vec<Rect> = vec![];
     if !causes.is_empty() {
-        (spine_x, spine_y, pair_boxes) = draw_causes(&mut d, g, spine, causes, font_size, &marker_id, spine_x)?;
+        (spine_x, spine_y, pair_boxes) = draw_causes(&mut d, g, spine, causes, font_size, spine_x)?;
     }
     d.dom.attr(head, "transform", format!("translate(0,{})", num(spine_y)));
     let head_group = head_local.translated(0.0, spine_y);
@@ -523,29 +577,65 @@ fn draw(
         "viewBox",
         format!("{} {} {} {}", num(bounds.x - padding), num(bounds.y - padding), num(bw), num(bh)),
     );
-    d.dom.attr(svg, "role", "graphics-document document");
-    d.dom.attr(svg, "aria-roledescription", "ishikawa");
-    Ok((crate::diagrams::document::finish(&d.dom, svg), d.labels))
+    // The grammar has no accessibility statements: the front matter title,
+    // which is not drawn, names the drawing, else the effect does
+    // (Mermaid 13).
+    let title = code.title.as_deref().filter(|t| !t.trim().is_empty()).unwrap_or(&root.text);
+    let title = d.texts.labels.label(title)?.one_line();
+    crate::diagrams::document::mermaid13_root(
+        &mut d.dom,
+        svg,
+        cfg,
+        (id, "mermaid mermaid-ishikawa", "ishikawa"),
+        &title,
+        "",
+        Some(&crate::output::paint::Paint::default()),
+    )?;
+    Ok((d.dom.document(svg, true), d.labels))
 }
 
-/// The arrow marker of the branches.
-fn draw_marker(d: &mut Drawer, g: NodeId, marker_id: &str) {
-    let defs = d.dom.append(g, "defs");
-    let marker = d.dom.append(defs, "marker");
-    for (k, v) in [
-        ("id", marker_id),
-        ("viewBox", "0 0 10 10"),
-        ("refX", "0"),
-        ("refY", "5"),
-        ("markerWidth", "6"),
-        ("markerHeight", "6"),
-        ("orient", "auto"),
-    ] {
-        d.dom.attr(marker, k, v);
-    }
-    let mp = d.dom.append(marker, "path");
-    d.dom.attr(mp, "d", "M 10 0 L 0 5 L 10 10 Z");
-    d.dom.attr(mp, "class", "ishikawa-arrow");
+/// The arrowhead Mermaid's `<marker>` drew at a branch's start (`d="M 10
+/// 0 L 0 5 L 10 10 Z"`, `viewBox="0 0 10 10"`, `refX` 0, `refY` 5, `6`×`6`
+/// in stroke widths, `orient="auto"`), drawn in place after the line.
+fn arrowhead(d: &mut Drawer, line: NodeId) {
+    use crate::output::paint::{EdgeEnd, MarkerSpec, Orient};
+    const SPEC: MarkerSpec = MarkerSpec {
+        view_box: Some((0.0, 0.0, 10.0, 10.0)),
+        reference: (0.0, 5.0),
+        size: (6.0, 6.0),
+        stroke_units: true,
+        orient: Orient::Auto,
+        aspect: None,
+        bounds: Some((0.0, 0.0, 10.0, 10.0)),
+    };
+    let at = |name: &str| d.dom.get_attr(line, name).map_or(0.0, crate::output::paint::length);
+    let (x1, y1, x2, y2) = (at("x1"), at("y1"), at("x2"), at("y2"));
+    let out = (x2 - x1, y2 - y1);
+    let angle = if out == (0.0, 0.0) {
+        0.0
+    } else {
+        jsmath::atan2(out.1, out.0).to_degrees()
+    };
+    let sub = d.dom.get_attr(line, "class") == Some("ishikawa-sub-branch");
+    let paint = if sub { &d.paints.sub_branch } else { &d.paints.bone };
+    let stroke_width = paint.get("stroke-width").map_or(1.0, crate::output::paint::length);
+    let content = crate::output::paint::arrowhead(
+        &mut d.dom,
+        line,
+        "marker",
+        &SPEC,
+        EdgeEnd {
+            x: x1,
+            y: y1,
+            angle,
+            start: true,
+        },
+        stroke_width,
+    );
+    let head = d.dom.append(content, "path");
+    d.dom.attr(head, "d", "M 10 0 L 0 5 L 10 10 Z");
+    d.dom.attr(head, "class", "ishikawa-arrow");
+    d.paints.arrow.write(&mut d.dom, head, None);
 }
 
 /// `drawHead(g, spineX, spineY, root.text, fontSize)`: the head group and
@@ -555,14 +645,14 @@ fn draw_head(d: &mut Drawer, g: NodeId, text: &str, font_size: f64) -> Result<(N
     let head = d.dom.append(g, "g");
     d.dom.attr(head, "class", "ishikawa-head-group");
     let style = TextStyle {
-        class: "ishikawa-head-label",
+        class: paint::Label::Head,
         anchor: "start",
         css_anchor: "middle",
         baseline: "middle",
         size: 14.0,
         weight: 600,
     };
-    let head_text = d.text(head, &wrap_text(text, max_chars), (0.0, 0.0), &style)?;
+    let head_text = d.text(head, text, Some(max_chars), (0.0, 0.0), &style)?;
     let tb = head_text.bbox;
     let (tx, ty, tw, th) = (tb.x, tb.y, tb.w, tb.h);
     let w = 60.0_f64.max(tw + 6.0);
@@ -573,6 +663,7 @@ fn draw_head(d: &mut Drawer, g: NodeId, text: &str, font_size: f64) -> Result<(N
     let head_box = {
         let hp = d.dom.insert_first(head, "path");
         d.dom.attr(hp, "class", "ishikawa-head");
+        d.paints.head.write(&mut d.dom, hp, None);
         d.dom.attr(hp, "d", head_path.clone());
         // `M 0 -h/2 L 0 h/2 Q 2.4w 0 0 -h/2 Z`: the quadratic's x extremum
         // (t = 0.5) is half its control point.
@@ -605,15 +696,7 @@ fn clearance(old: &[Rect], new: &[Rect]) -> f64 {
 
 /// The causes in upper and lower pairs along the spine; returns the spine's
 /// start and height and the pairs' boxes.
-fn draw_causes(
-    d: &mut Drawer,
-    g: NodeId,
-    spine: NodeId,
-    causes: &[Node],
-    font_size: f64,
-    marker_id: &str,
-    mut spine_x: f64,
-) -> Result<(f64, f64, Vec<Rect>)> {
+fn draw_causes(d: &mut Drawer, g: NodeId, spine: NodeId, causes: &[Node], font_size: f64, mut spine_x: f64) -> Result<(f64, f64, Vec<Rect>)> {
     let mut pair_boxes: Vec<Rect> = vec![];
     spine_x -= 20.0;
     let upper: Vec<&Node> = causes.iter().step_by(2).collect();
@@ -666,9 +749,8 @@ fn draw_causes(
         spine_x = texts.iter().map(|b| b.x).fold(f64::INFINITY, f64::min);
     }
     d.dom.attr_num(spine, "x1", spine_x);
-    let url = format!("url(#{marker_id})");
     for l in d.branch_lines.clone() {
-        d.dom.attr(l, "marker-start", url.clone());
+        arrowhead(d, l);
     }
     Ok((spine_x, spine_y, pair_boxes))
 }

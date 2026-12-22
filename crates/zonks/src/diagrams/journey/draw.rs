@@ -3,6 +3,7 @@
 
 use super::{Draw, Task};
 use crate::output::dom::{Dom, NodeId, num};
+use crate::text::inline::{LabelFont, Lines};
 use crate::text::measure::split_line_breaks;
 use anyhow::{Context, Result};
 use std::f64::consts::PI;
@@ -21,6 +22,19 @@ impl Draw<'_> {
         }
         let b = crate::text::measure::svg_text_box_at(self.book, &[(self.font, collapsed)], 0.0)?;
         Ok(b.width)
+    }
+
+    /// A task or section name laid out with its markup, formulas and icons,
+    /// `None` when it has none of these: its lines in the task font, wrapped
+    /// to `wrap` under the `fo` placement.
+    fn inline_label(&self, content: &str, wrap: f64) -> Result<Option<crate::output::svg_text::TextLabel>> {
+        let fo = self.conf.text_placement == "fo";
+        let how = Lines {
+            height: (!fo).then_some(self.conf.task_font_size),
+            wrap: if fo { wrap } else { f64::INFINITY },
+        };
+        let font = LabelFont::new(&self.family, self.font.size);
+        self.labels.lines(self.book, self.icons, font, content, how)
     }
 
     /// `svgDraw.drawCircle`.
@@ -51,19 +65,51 @@ impl Draw<'_> {
         self.dom.attr(r, "rx", "3");
         self.dom.attr(r, "ry", "3");
         self.dom.attr(r, "class", class);
+        if let Some(paint) = self.type_paint(class) {
+            paint.write(&mut self.dom, r, None);
+        }
+    }
+
+    /// `.task-type-N,.section-type-N{fill:${fillTypeN};}` for an element of
+    /// `class`.
+    fn type_paint(&self, class: &str) -> Option<crate::output::paint::Paint> {
+        class
+            .split_ascii_whitespace()
+            .filter_map(|c| c.strip_prefix("task-type-").or_else(|| c.strip_prefix("section-type-")))
+            .filter_map(|n| n.parse::<usize>().ok())
+            .filter_map(|n| self.theme.of_type(n))
+            .fold(None, |acc: Option<crate::output::paint::Paint>, p| Some(acc.unwrap_or_default().over(p)))
     }
 
     /// `_drawTextCandidateFunc(conf)(content, g, x, y, w, h, {class}, conf, colour)`.
     #[expect(clippy::too_many_arguments)]
     fn text(&mut self, g: NodeId, content: &str, x: f64, y: f64, w: f64, h: f64, class: &str, colour: &str) -> Result<()> {
+        // Task and section names with markup, formulas or icons are centred
+        // in the box.
+        if let Some(label) = self.inline_label(content, w)? {
+            use crate::text::inline::{Anchor, Baseline, Placed, append};
+            let at = Placed {
+                x: x + w / 2.0,
+                y: y + h / 2.0,
+                anchor: Anchor::Middle,
+                baseline: Baseline::Middle,
+                class: "label",
+                // The `fo` label takes `.label`'s `color`.
+                color: (self.conf.text_placement != "fo").then_some(colour),
+                ..Default::default()
+            };
+            let label = append(&mut self.dom, g, &label, &at)?;
+            let theme = &self.theme;
+            crate::output::paint::inline_styles(&mut self.dom, label, &|d, n| theme.label_rules(d, n));
+            return Ok(());
+        }
         match self.conf.text_placement.as_str() {
             // The `foreignObject` branch: the text in its box (a centred
             // `table-cell` in the page font, wrapped), as SVG text.
             "fo" => {
                 use crate::text::measure::{TextStyle, boxed_label};
                 let fonts = |s: TextStyle| self.book.font_or_standard(&self.family, s.weight, s.italic, self.font.size);
-                let text = crate::text::sanitize::text_value(content);
-                let lines = [vec![(text, TextStyle::default())]];
+                let lines = text_lines(content);
                 let label = boxed_label(self.book, &fonts, &self.family, &lines, (w, h))?;
                 let t = self.dom.append(g, "g");
                 self.dom.attr(t, "transform", format!("translate({}, {})", num(x), num(y)));
@@ -76,6 +122,8 @@ impl Draw<'_> {
                         ..Default::default()
                     },
                 )?;
+                let theme = &self.theme;
+                crate::output::paint::inline_styles(&mut self.dom, t, &|d, n| theme.label_rules(d, n));
             }
             _ => self.tspans(g, content, x, y, w, h, class, Some(colour))?,
         }
@@ -95,10 +143,13 @@ impl Draw<'_> {
             if let Some(c) = colour {
                 self.dom.attr(t, "fill", c);
             }
-            self.dom.style(t, "text-anchor", Some("middle"))?;
-            self.dom.style(t, "font-size", Some(&format!("{}px", num(size))))?;
-            let family = self.conf.task_font_family.clone();
-            self.dom.style(t, "font-family", Some(&family))?;
+            // The type rule (`.section-type-N`) under the inline style.
+            let inline = crate::output::paint::Paint::inline(&[
+                ("text-anchor", "middle"),
+                ("font-size", &format!("{}px", num(size))),
+                ("font-family", &self.conf.task_font_family),
+            ]);
+            self.type_paint(class).unwrap_or_default().over(&inline).write(&mut self.dom, t, None);
             let s = self.dom.append(t, "tspan");
             self.dom.attr_num(s, "x", x + w / 2.0);
             self.dom.attr_num(s, "dy", dy);
@@ -112,22 +163,35 @@ impl Draw<'_> {
     }
 }
 
-/// `initGraphics(diagram, id)`: the arrowhead marker.
-pub(super) fn init_graphics(d: &mut Draw, id: &str) {
-    let defs = d.dom.append(Dom::ROOT, "defs");
-    let marker = d.dom.append(defs, "marker");
-    for (k, v) in [
-        ("id", format!("{id}-arrowhead")),
-        ("refX", "5".into()),
-        ("refY", "2".into()),
-        ("markerWidth", "6".into()),
-        ("markerHeight", "4".into()),
-        ("orient", "auto".into()),
-    ] {
-        d.dom.attr(marker, k, v);
-    }
-    let mp = d.dom.append(marker, "path");
-    d.dom.attr(mp, "d", "M 0,0 V 4 L6,2 Z");
+/// `initGraphics(diagram, id)`'s arrowhead marker (`refX 5`, `refY 2`,
+/// `markerWidth 6`, `markerHeight 4`, `orient auto`, units of the stroke
+/// width; its path `M 0,0 V 4 L6,2 Z`, inside its viewport).
+pub(super) const ARROWHEAD: crate::output::paint::MarkerSpec = crate::output::paint::MarkerSpec {
+    view_box: None,
+    reference: (5.0, 2.0),
+    size: (6.0, 4.0),
+    stroke_units: true,
+    orient: crate::output::paint::Orient::Auto,
+    aspect: None,
+    bounds: Some((0.0, 0.0, 6.0, 4.0)),
+};
+
+/// How far the axis arrow's head reaches above and below the axis: half
+/// [`ARROWHEAD`]'s height of 4 in units of the stroke width 4.
+pub(super) const ARROWHEAD_HALF_HEIGHT: f64 = 8.0;
+
+/// The axis arrow's head, drawn in place after the axis `line` (stroke
+/// width 4) ending at `(x, y)`, pointing right.
+pub(super) fn arrowhead(dom: &mut Dom, line: NodeId, x: f64, y: f64) {
+    let end = crate::output::paint::EdgeEnd {
+        x,
+        y,
+        angle: 0.0,
+        start: false,
+    };
+    let into = crate::output::paint::arrowhead(dom, line, "marker", &ARROWHEAD, end, 4.0);
+    let path = dom.append(into, "path");
+    dom.attr(path, "d", "M 0,0 V 4 L6,2 Z");
 }
 
 /// An actor's legend lines: wrapped at spaces to `maxLabelWidth`, words
@@ -179,6 +243,14 @@ fn legend_lines(d: &Draw, person: &str) -> Result<Vec<String>> {
     Ok(lines)
 }
 
+/// A name's lines for the `fo` placement's box.
+fn text_lines(content: &str) -> Vec<Vec<(String, crate::text::measure::TextStyle)>> {
+    split_line_breaks(content)
+        .iter()
+        .map(|line| vec![(crate::text::sanitize::text_value(line), Default::default())])
+        .collect()
+}
+
 /// `drawActorLegend`: the actors' circles and names; returns the widest
 /// name that widens the left margin.
 pub(super) fn actor_legend(d: &mut Draw, names: &[String], legend: &[usize], colours: &[String]) -> Result<f64> {
@@ -187,6 +259,31 @@ pub(super) fn actor_legend(d: &mut Draw, names: &[String], legend: &[usize], col
     for &pos in legend {
         let person = &names[pos];
         d.circle(Dom::ROOT, 20.0, y_pos, &colours[pos], pos, None);
+        // A name with markup, formulas or icons is laid out, wrapped to
+        // `maxLabelWidth`.
+        let font = LabelFont::new(&d.family, d.font.size);
+        let how = Lines {
+            height: Some(20.0),
+            wrap: d.conf.max_label_width,
+        };
+        if let Some(label) = d.labels.lines(d.book, d.icons, font, person, how)? {
+            let at = crate::text::inline::Placed {
+                x: 40.0 + d.conf.box_text_margin * 2.0,
+                y: y_pos + 7.0,
+                class: "legend",
+                color: d.theme.text_color.as_deref(),
+                ..Default::default()
+            };
+            let g = crate::text::inline::append(&mut d.dom, Dom::ROOT, &label, &at)?;
+            let theme = &d.theme;
+            crate::output::paint::inline_styles(&mut d.dom, g, &|dom, n| theme.label_rules(dom, n));
+            let w = label.width;
+            if w > max_width && w > d.conf.left_margin - w {
+                max_width = w;
+            }
+            y_pos += label.height.max(20.0);
+            continue;
+        }
         let lines = legend_lines(d, person)?;
         for (index, line) in lines.iter().enumerate() {
             // `svgDrawCommon.drawText`.
@@ -195,6 +292,7 @@ pub(super) fn actor_legend(d: &mut Draw, names: &[String], legend: &[usize], col
             d.dom.attr_num(t, "x", x);
             d.dom.attr_num(t, "y", y_pos + 7.0 + index as f64 * 20.0);
             d.dom.attr(t, "class", "legend");
+            d.theme.legend().write(&mut d.dom, t, None);
             let text = crate::text::sanitize::text_value(&split_line_breaks(line).join(" "));
             let s = d.dom.append(t, "tspan");
             let tx = x + d.conf.box_text_margin * 2.0;
@@ -231,6 +329,9 @@ impl Bounds {
 pub(super) fn content_width(d: &Draw, tasks: &[Task]) -> Result<f64> {
     const INSET: f64 = 2.0 * 10.0;
     let widest = |text: &str| -> Result<f64> {
+        if let Some(label) = d.inline_label(text, f64::INFINITY)? {
+            return Ok(label.width);
+        }
         split_line_breaks(text)
             .iter()
             .try_fold(0.0_f64, |w, line| Ok(w.max(d.client_width(line)?)))
@@ -269,20 +370,19 @@ pub(super) fn content_height(d: &Draw, tasks: &[Task]) -> Result<f64> {
     } else {
         c.task_font_size
     };
-    let lines = |text: &str, w: f64| -> Result<usize> {
+    // The height of `text`'s lines at width `w`.
+    let lines = |text: &str, w: f64| -> Result<f64> {
+        if let Some(label) = d.inline_label(text, w)? {
+            return Ok(label.height);
+        }
         if !fo {
-            return Ok(split_line_breaks(text).len());
+            return Ok(split_line_breaks(text).len() as f64 * line);
         }
         use crate::text::measure::{TextStyle, boxed_label};
         let fonts = |s: TextStyle| d.book.font_or_standard(&d.family, s.weight, s.italic, d.font.size);
-        let text = crate::text::sanitize::text_value(text);
-        Ok(
-            boxed_label(d.book, &fonts, &d.family, &[vec![(text, TextStyle::default())]], (w, c.height))?
-                .lines
-                .len(),
-        )
+        Ok(boxed_label(d.book, &fonts, &d.family, &text_lines(text), (w, c.height))?.lines.len() as f64 * line)
     };
-    let mut most = 0usize;
+    let mut most = 0.0_f64;
     let mut i = 0;
     while i < tasks.len() {
         let section = &tasks[i].section;
@@ -296,20 +396,12 @@ pub(super) fn content_height(d: &Draw, tasks: &[Task]) -> Result<f64> {
         }
         i += count;
     }
-    Ok(most as f64 * line + 2.0 * crate::config::zonks_defaults::JOURNEY_TEXT_PAD)
+    Ok(most + 2.0 * crate::config::zonks_defaults::JOURNEY_TEXT_PAD)
 }
 
 /// `drawTasks`: the section headers and each task's line, face, box,
 /// actors and text.
-pub(super) fn draw_tasks(
-    d: &mut Draw,
-    tasks: &[Task],
-    names: &[String],
-    colours: &[String],
-    left_margin: f64,
-    id: &str,
-    bounds: &mut Bounds,
-) -> Result<()> {
+pub(super) fn draw_tasks(d: &mut Draw, tasks: &[Task], names: &[String], colours: &[String], left_margin: f64, bounds: &mut Bounds) -> Result<()> {
     let c = &d.conf;
     let (cw, ch, mx, my, tm) = (c.width, c.height, c.diagram_margin_x, c.diagram_margin_y, c.task_margin);
     // The boxes are `bh` high; what they grew by beyond `height` moves the
@@ -342,7 +434,7 @@ pub(super) fn draw_tasks(
         let center = x + cw / 2.0;
         let g = d.dom.append(Dom::ROOT, "g");
         let l = d.dom.append(g, "line");
-        d.dom.attr(l, "id", format!("{id}-task{i}"));
+        crate::output::paint::data_id(&mut d.dom, l, &format!("task{i}"));
         d.dom.attr_num(l, "x1", center);
         d.dom.attr_num(l, "y1", task_pos);
         d.dom.attr_num(l, "x2", center);
@@ -351,11 +443,12 @@ pub(super) fn draw_tasks(
         d.dom.attr(l, "stroke-width", "1px");
         d.dom.attr(l, "stroke-dasharray", "4 2");
         d.dom.attr(l, "stroke", "#666");
+        d.theme.line().write(&mut d.dom, l, None);
         // A score that is not a finite number (`Number("0x")`) has no
         // face: Mermaid would draw it at y = NaN.
         if task.score.is_finite() {
             let cy = faces + (5.0 - task.score) * 30.0;
-            face(&mut d.dom, g, center, cy, task.score);
+            face(&mut d.dom, &d.theme, g, center, cy, task.score);
             // The face with its stroke (radius 15, width 2) stays inside
             // the viewBox; Mermaid's bounds stop at the score-0 centre.
             bounds.insert(center - 16.0, cy - 16.0, center + 16.0, cy + 16.0);
@@ -375,7 +468,7 @@ pub(super) fn draw_tasks(
 }
 
 /// `drawFace(g, {cx, cy, score})`.
-fn face(dom: &mut Dom, g: NodeId, cx: f64, cy: f64, score: f64) {
+fn face(dom: &mut Dom, theme: &super::paint::Theme, g: NodeId, cx: f64, cy: f64, score: f64) {
     let radius = 15.0;
     let c = dom.append(g, "circle");
     dom.attr_num(c, "cx", cx);
@@ -384,6 +477,7 @@ fn face(dom: &mut Dom, g: NodeId, cx: f64, cy: f64, score: f64) {
     dom.attr_num(c, "r", radius);
     dom.attr(c, "stroke-width", "2");
     dom.attr(c, "overflow", "visible");
+    theme.face().write(dom, c, None);
     let f = dom.append(g, "g");
     for dx in [-radius / 3.0, radius / 3.0] {
         let e = dom.append(f, "circle");
@@ -403,6 +497,7 @@ fn face(dom: &mut Dom, g: NodeId, cx: f64, cy: f64, score: f64) {
             crate::svg::d3_arc::arc_path(radius / 2.0, radius / 2.2, PI / 2.0, 3.0 * (PI / 2.0)),
         );
         dom.attr(p, "transform", format!("translate({},{})", num(cx), num(cy + 2.0)));
+        theme.mouth().write(dom, p, None);
     } else if score < 3.0 {
         let p = dom.append(f, "path");
         dom.attr(p, "class", "mouth");
@@ -412,6 +507,7 @@ fn face(dom: &mut Dom, g: NodeId, cx: f64, cy: f64, score: f64) {
             crate::svg::d3_arc::arc_path(radius / 2.0, radius / 2.2, (3.0 * PI) / 2.0, 5.0 * (PI / 2.0)),
         );
         dom.attr(p, "transform", format!("translate({},{})", num(cx), num(cy + 7.0)));
+        theme.mouth().write(dom, p, None);
     } else {
         let l = dom.append(f, "line");
         dom.attr(l, "class", "mouth");
@@ -421,5 +517,6 @@ fn face(dom: &mut Dom, g: NodeId, cx: f64, cy: f64, score: f64) {
         dom.attr_num(l, "x2", cx + 5.0);
         dom.attr_num(l, "y2", cy + 7.0);
         dom.attr(l, "stroke-width", "1px");
+        theme.mouth().write(dom, l, None);
     }
 }

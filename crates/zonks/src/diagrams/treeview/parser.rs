@@ -2,15 +2,18 @@
 //! `db.addNode`:
 //!
 //! ```text
-//! TreeView: "treeView-beta" (ACC_DESCR | ACC_TITLE | TITLE)* TreeNode*
+//! TreeView: ("treeView-beta" | "treeView") (ACC_DESCR | ACC_TITLE | TITLE)* TreeNode*
 //! TreeNode: INDENTATION? (QUOTED_NAME | BARE_NAME)
 //!           (CLASS_ANNOTATION | ICON_ANNOTATION | DESC_ANNOTATION)*
 //! ```
 //!
 //! Line breaks are hidden, so a node is only a token sequence: blanks after
 //! a quoted name start the next node, and the common statements' leading
-//! blanks take precedence over `INDENTATION`, as in Mermaid.
+//! blanks take precedence over `INDENTATION`, as in Mermaid. Mermaid 13
+//! also takes a bare `treeView` as the header before any other token
+//! (D946); later it is a node name.
 use crate::diagnostics::ParseFailure;
+use crate::diagrams::label::{LabelText, Reader};
 use crate::parse::common::{self, CommonDb, Statements};
 use crate::parse::keyword_end;
 use crate::parse::tokens::{Token, Tokens, unexpected};
@@ -124,6 +127,8 @@ fn lex(input: &str) -> Result<Vec<Token<'_, Kind>>, ParseFailure> {
         let rest = &input[at..];
         let (kind, len) = if rest.starts_with("treeView-beta") && keyword_end(&rest[13..]) && bare_len(rest).is_none_or(|n| n <= 13) {
             (Kind::Header, 13)
+        } else if out.is_empty() && rest.starts_with("treeView") && keyword_end(&rest[8..]) && bare_len(rest).is_none_or(|n| n <= 8) {
+            (Kind::Header, 8)
         } else if let Some((k, len)) = common::token(rest) {
             (Kind::Common(k), len)
         } else if let Some(len) = class_len(rest) {
@@ -183,7 +188,7 @@ fn units(s: &str) -> usize {
 pub(crate) fn parse(input: &str) -> Result<Ast, ParseFailure> {
     let mut p = Tokens::new(lex(input)?, input);
     let mut ast = Ast::default();
-    p.expect(Kind::Header, "`treeView-beta`")?;
+    p.expect(Kind::Header, "`treeView` or `treeView-beta`")?;
     while let Some(Kind::Common(k)) = p.peek() {
         let text = p.bump().text;
         ast.common.set(k, common::value(k, text));
@@ -234,7 +239,7 @@ pub(crate) enum NodeType {
 #[cfg_attr(test, serde(rename_all = "camelCase"))]
 pub(crate) struct Node {
     pub(crate) level: f64,
-    pub(crate) name: String,
+    pub(crate) name: LabelText,
     pub(crate) node_type: NodeType,
     #[cfg_attr(test, serde(skip_serializing_if = "Option::is_none"))]
     pub(crate) css_class: Option<String>,
@@ -257,7 +262,8 @@ pub(crate) struct Db {
 /// `populate`: each node through `db.addNode` (a stack of open nodes; a
 /// node closes the open ones of its level or deeper).
 pub(crate) fn db(ast: Ast, frontmatter_title: Option<&str>, config: &Value) -> Result<Db> {
-    let common = common::populate(&ast.common, frontmatter_title, config)?;
+    let labels = Reader::new(config, "treeView");
+    let common = common::populate(&ast.common, frontmatter_title, Some(labels))?;
     // The open nodes, root first; each is moved into its parent on close.
     let mut stack = vec![Node {
         level: -1.0,
@@ -278,15 +284,12 @@ pub(crate) fn db(ast: Ast, frontmatter_title: Option<&str>, config: &Value) -> R
             close(&mut stack);
         }
         let (name, node_type) = match n.name.strip_suffix('/') {
-            Some(name) => (crate::text::sanitize::text_value(name), NodeType::Directory),
-            None => (crate::text::sanitize::text_value(&n.name), NodeType::File),
+            Some(name) => (name, NodeType::Directory),
+            None => (n.name.as_str(), NodeType::File),
         };
-        let description = match n.description.filter(|d| !d.is_empty()) {
-            Some(d) => Some(crate::text::sanitize::text_value(
-                &crate::text::sanitize::sanitize_text(&d, config).map_err(anyhow::Error::new)?,
-            )),
-            None => None,
-        };
+        let name = labels.quoted(name)?;
+        // Mermaid 13 draws a description as written, also tags and Markdown.
+        let description = n.description.filter(|d| !d.is_empty()).map(|d| crate::diagrams::label::characters(&d));
         stack.push(Node {
             level,
             name,
@@ -316,7 +319,7 @@ pub(crate) fn parse_db_with(code: &crate::config::Preprocessed, config: &Value) 
 fn preprocess(input: &str) -> Result<String> {
     let lines: Vec<&str> = input.split('\n').collect();
     let js_trim = |l: &str| l.trim_matches(js_space).to_owned();
-    let Some(keyword) = lines.iter().position(|l| js_trim(l) == "treeView-beta") else {
+    let Some(keyword) = lines.iter().position(|l| matches!(js_trim(l).as_str(), "treeView-beta" | "treeView")) else {
         return Ok(input.to_owned());
     };
     let is_box = |c: char| "─━│┃└┗├┣".contains(c);

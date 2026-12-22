@@ -1,7 +1,8 @@
 //! The components: pipelines, links, trends and the nodes with their
 //! symbols and labels.
 
-use super::{Ctx, WLink, attrs};
+use super::paint::{LINK_END, LINK_START, TREND_ARROW, draw_arrow};
+use super::{Ctx, Kind, WLink, attrs, text};
 use crate::output::dom::{Dom, NodeId, num};
 use anyhow::{Result, ensure};
 use std::f64::consts::PI;
@@ -83,6 +84,7 @@ pub(super) fn draw_pipelines(dom: &mut Dom, root: NodeId, ctx: &Ctx) -> Vec<(f64
                         ("ry", "4".into()),
                     ],
                 );
+                ctx.paints.paint(dom, r, Kind::PipelineBox);
             }
         }
     }
@@ -98,7 +100,6 @@ pub(super) fn draw_links(dom: &mut Dom, root: NodeId, ctx: &Ctx, pos: &[(f64, f6
     let axis_text = &ctx.theme.axis_text;
     let link_stroke = &ctx.theme.link_stroke;
     let data = ctx.data;
-    let id = ctx.id;
     let links_g = dom.append(root, "g");
     dom.attr(links_g, "class", "wardley-links");
     let valid: Vec<&WLink> = data
@@ -139,15 +140,21 @@ pub(super) fn draw_links(dom: &mut Dom, root: NodeId, ctx: &Ctx, pos: &[(f64, f6
         );
         let line = dom.append(links_g, "line");
         let class = if l.dashed { "wardley-link wardley-link--dashed" } else { "wardley-link" };
+        let ends = (
+            sp.0 + (dx / dist) * rs,
+            sp.1 + (dy / dist) * rs,
+            tp.0 + (bx / back) * rt,
+            tp.1 + (by / back) * rt,
+        );
         attrs(
             dom,
             line,
             &[
                 ("class", class.into()),
-                ("x1", num(sp.0 + (dx / dist) * rs)),
-                ("y1", num(sp.1 + (dy / dist) * rs)),
-                ("x2", num(tp.0 + (bx / back) * rt)),
-                ("y2", num(tp.1 + (by / back) * rt)),
+                ("x1", num(ends.0)),
+                ("y1", num(ends.1)),
+                ("x2", num(ends.2)),
+                ("y2", num(ends.3)),
                 ("stroke", link_stroke.clone()),
                 ("stroke-width", "1".into()),
             ],
@@ -155,14 +162,20 @@ pub(super) fn draw_links(dom: &mut Dom, root: NodeId, ctx: &Ctx, pos: &[(f64, f6
         if l.dashed {
             dom.attr(line, "stroke-dasharray", "6 6");
         }
-        if matches!(l.flow, Some("forward" | "bidirectional")) {
-            dom.attr(line, "marker-end", format!("url(#link-arrow-end-{id})"));
-        }
+        ctx.paints.paint(dom, line, if l.dashed { Kind::DashedLink } else { Kind::Link });
+        // The arrowheads follow the line, the end's first (the order of
+        // its `marker-end` and `marker-start`).
         if matches!(l.flow, Some("backward" | "bidirectional")) {
-            dom.attr(line, "marker-start", format!("url(#link-arrow-start-{id})"));
+            draw_arrow(dom, line, &LINK_START, link_stroke, ends, true);
+        }
+        if matches!(l.flow, Some("forward" | "bidirectional")) {
+            draw_arrow(dom, line, &LINK_END, link_stroke, ends, false);
         }
     }
-    for l in valid.iter().filter(|l| l.label.as_deref().is_some_and(|s| !s.is_empty())) {
+    for l in &valid {
+        let Some(label) = l.label.as_ref().filter(|label| !label.is_empty()) else {
+            continue;
+        };
         let (sp, tp) = (pos[ctx.index(&l.source).unwrap()], pos[ctx.index(&l.target).unwrap()]);
         let (mx, my) = ((sp.0 + tp.0) / 2.0, (sp.1 + tp.1) / 2.0);
         let (dx, dy) = (tp.0 - sp.0, tp.1 - sp.1);
@@ -173,10 +186,10 @@ pub(super) fn draw_links(dom: &mut Dom, root: NodeId, ctx: &Ctx, pos: &[(f64, f6
         if !(-90.0..=90.0).contains(&angle) {
             angle += 180.0;
         }
-        let t = dom.append(links_g, "text");
-        attrs(
+        text(
             dom,
-            t,
+            links_g,
+            ctx,
             &[
                 ("class", "wardley-link-label".into()),
                 ("x", num(lx)),
@@ -187,8 +200,8 @@ pub(super) fn draw_links(dom: &mut Dom, root: NodeId, ctx: &Ctx, pos: &[(f64, f6
                 ("dominant-baseline", "middle".into()),
                 ("transform", format!("rotate({} {} {})", num(angle), num(lx), num(ly))),
             ],
-        );
-        dom.text(t, l.label.as_deref().unwrap_or(""));
+            label,
+        )?;
     }
     Ok(())
 }
@@ -199,7 +212,6 @@ pub(super) fn draw_trends(dom: &mut Dom, root: NodeId, ctx: &Ctx, pos: &[(f64, f
     let node_radius = conf.node_radius;
     let evolution_stroke = &ctx.theme.evolution_stroke;
     let data = ctx.data;
-    let id = ctx.id;
     let trends_g = dom.append(root, "g");
     dom.attr(trends_g, "class", "wardley-trends");
     for (node_id, tx, ty) in &data.trends {
@@ -229,15 +241,15 @@ pub(super) fn draw_trends(dom: &mut Dom, root: NodeId, ctx: &Ctx, pos: &[(f64, f
                 ("stroke", evolution_stroke.clone()),
                 ("stroke-width", "1".into()),
                 ("stroke-dasharray", "4 4".into()),
-                ("marker-end", format!("url(#arrow-{id})")),
             ],
         );
+        draw_arrow(dom, l, &TREND_ARROW, evolution_stroke, (o.0, o.1, x2, y2), false);
     }
 }
 
 /// The component groups with their sourcing overlays, circles, market
 /// symbols, pipeline squares, inertia bars and labels.
-pub(super) fn draw_nodes(dom: &mut Dom, root: NodeId, ctx: &Ctx, pos: &[(f64, f64)]) {
+pub(super) fn draw_nodes(dom: &mut Dom, root: NodeId, ctx: &Ctx, pos: &[(f64, f64)]) -> Result<()> {
     let conf = ctx.conf;
     let node_radius = conf.node_radius;
     let component_fill = &ctx.theme.component_fill;
@@ -283,6 +295,7 @@ pub(super) fn draw_nodes(dom: &mut Dom, root: NodeId, ctx: &Ctx, pos: &[(f64, f6
                     ("stroke-width", "1".into()),
                 ],
             );
+            ctx.paints.paint(dom, c, Kind::NodeCircle);
         }
     }
     for (i, &g) in groups.iter().enumerate() {
@@ -303,10 +316,11 @@ pub(super) fn draw_nodes(dom: &mut Dom, root: NodeId, ctx: &Ctx, pos: &[(f64, f6
                 ("stroke-width", "1".into()),
             ],
         );
+        ctx.paints.paint(dom, c, Kind::NodeCircle);
     }
     draw_market_symbols(dom, &groups, ctx, pos);
     draw_pipeline_parents(dom, &groups, ctx, pos);
-    draw_node_labels(dom, &groups, ctx, pos);
+    draw_node_labels(dom, &groups, ctx, pos)
 }
 
 /// The market components' triangles: their sides, then their corner dots.
@@ -368,6 +382,7 @@ fn draw_market_symbols(dom: &mut Dom, groups: &[NodeId], ctx: &Ctx, pos: &[(f64,
                     ("stroke-width", "2".into()),
                 ],
             );
+            ctx.paints.paint(dom, dot, Kind::NodeCircle);
         }
     }
 }
@@ -427,7 +442,7 @@ fn draw_pipeline_parents(dom: &mut Dom, groups: &[NodeId], ctx: &Ctx, pos: &[(f6
 }
 
 /// The component labels.
-fn draw_node_labels(dom: &mut Dom, groups: &[NodeId], ctx: &Ctx, pos: &[(f64, f64)]) {
+fn draw_node_labels(dom: &mut Dom, groups: &[NodeId], ctx: &Ctx, pos: &[(f64, f64)]) -> Result<()> {
     let conf = ctx.conf;
     let node_label_offset = conf.node_label_offset;
     let label_font_size = conf.label_font_size;
@@ -459,27 +474,26 @@ fn draw_node_labels(dom: &mut Dom, groups: &[NodeId], ctx: &Ctx, pos: &[(f64, f6
             Some("anchor") if ctx.native_canvas.is_none() => "#000".into(),
             _ => component_label.clone(),
         };
-        let t = dom.append(g, "text");
+        let mut list: Vec<(&str, String)> = vec![];
         if anchor && let Some(canvas) = ctx.native_canvas {
-            dom.attr(t, "paint-order", "stroke");
-            dom.attr(t, "stroke", canvas);
-            dom.attr(t, "stroke-width", "3");
-            dom.attr(t, "stroke-linejoin", "round");
+            list.extend([
+                ("paint-order", "stroke".into()),
+                ("stroke", canvas.into()),
+                ("stroke-width", "3".into()),
+                ("stroke-linejoin", "round".into()),
+            ]);
         }
-        attrs(
-            dom,
-            t,
-            &[
-                ("x", num(x)),
-                ("y", num(y)),
-                ("class", "wardley-node-label".into()),
-                ("fill", fill),
-                ("font-size", num(label_font_size)),
-                ("font-weight", if anchor { "bold" } else { "normal" }.into()),
-                ("text-anchor", if anchor { "middle" } else { "start" }.into()),
-                ("dominant-baseline", if anchor { "middle" } else { "auto" }.into()),
-            ],
-        );
-        dom.text(t, &n.label);
+        list.extend([
+            ("x", num(x)),
+            ("y", num(y)),
+            ("class", "wardley-node-label".into()),
+            ("fill", fill),
+            ("font-size", num(label_font_size)),
+            ("font-weight", if anchor { "bold" } else { "normal" }.into()),
+            ("text-anchor", if anchor { "middle" } else { "start" }.into()),
+            ("dominant-baseline", if anchor { "middle" } else { "auto" }.into()),
+        ]);
+        text(dom, g, ctx, &list, &n.label)?;
     }
+    Ok(())
 }

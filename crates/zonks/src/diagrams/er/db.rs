@@ -2,7 +2,6 @@
 //! subgraphs, classes and styles, and `getData()`, the layout data the
 //! shared renderer draws (`erRenderer-unified`).
 use crate::diagrams::graph::data::{ErAttribute, ErBox, LayoutData, LayoutEdge, LayoutNode, would_create_containment_cycle};
-use crate::parse::common::collapse_newline_space;
 use crate::parse::js_space;
 use crate::text::sanitize::sanitize_text;
 use serde_json::Value;
@@ -131,14 +130,12 @@ impl<'c> ErDb<'c> {
     }
 
     pub(super) fn set_acc_title(&mut self, text: &str) -> Res<()> {
-        let text = self.sanitize(text)?;
-        self.acc_title = text.trim_start_matches(js_space).to_owned();
+        self.acc_title = crate::parse::common::acc_title(text);
         Ok(())
     }
 
     pub(super) fn set_acc_description(&mut self, text: &str) -> Res<()> {
-        let text = self.sanitize(text)?;
-        self.acc_description = collapse_newline_space(&text);
+        self.acc_description = crate::parse::common::acc_description(text);
         Ok(())
     }
 
@@ -291,7 +288,7 @@ impl<'c> ErDb<'c> {
             classes: vec![],
             css_styles: vec![],
             dir,
-            label_type: "markdown".into(),
+            label_type: crate::config::label_type(crate::config::markdown_always_on(&self.config, "er")),
             at: self.offset,
         });
         Ok(id)
@@ -367,7 +364,7 @@ impl<'c> ErDb<'c> {
             nodes.push(LayoutNode {
                 id: entity.id.clone(),
                 label: entity.label.clone(),
-                label_type: "markdown".into(),
+                label_type: crate::config::label_type(crate::config::markdown_always_on(&self.config, "er")),
                 css_classes: entity.css_classes.clone(),
                 css_styles: Some(entity.css_styles.clone()),
                 css_compiled_styles: self.compiled_styles(&classes),
@@ -409,7 +406,7 @@ impl<'c> ErDb<'c> {
                 arrow_type_end: r.spec.card_a.to_lowercase(),
                 pattern: Some(if r.spec.rel_type == "IDENTIFYING" { "solid" } else { "dashed" }.into()),
                 look: look.clone(),
-                label_type: "markdown".into(),
+                label_type: crate::config::label_type(crate::config::markdown_always_on(&self.config, "er")),
                 style_undefined: true,
                 ..LayoutEdge::default()
             });

@@ -12,6 +12,41 @@ const NUMERIC: &str = "\u{fb02}\u{b0}\u{b0}";
 const AMPERSAND: &str = "\u{fb02}\u{b0}";
 const SEMICOLON: &str = "\u{b6}\u{df}";
 
+/// A placeholder at the start of `rest` whose name Mermaid 13 does not
+/// decode (`#bogus;`): the name, which is drawn as `#name;`, as written
+/// (`decodePlaceholders`), and the text after it.
+fn unknown_name(rest: &str) -> Option<(&str, &str)> {
+    let after = rest.strip_prefix(AMPERSAND)?;
+    let len = after.bytes().take_while(|b| b.is_ascii_alphanumeric() || *b == b'_').count();
+    let (name, end) = after.split_at(len);
+    let end = end.strip_prefix(SEMICOLON)?;
+    (len > 0 && !crate::literal::decodes(name)).then_some((name, end))
+}
+
+/// `text` with its placeholders as the character references they stand for
+/// (`&name;`, `&#123;`), for text read as label markup afterwards; an
+/// unknown name is `#name;` again, as written.
+pub fn placeholder_references(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(AMPERSAND) {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        if let Some((name, after)) = unknown_name(rest) {
+            out.extend(["#", name, ";"]);
+            rest = after;
+        } else if let Some(after) = rest.strip_prefix(NUMERIC) {
+            out.push_str("&#");
+            rest = after;
+        } else {
+            out.push('&');
+            rest = &rest[AMPERSAND.len()..];
+        }
+    }
+    out.push_str(rest);
+    out.replace(SEMICOLON, ";")
+}
+
 /// Where a value is read: character data or an attribute value (HTML
 /// decodes a legacy named reference without `;` differently there).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -20,7 +55,8 @@ pub enum Context {
     Attribute,
 }
 
-/// The plain characters raw text `raw` stands for: `¶ß` is `;`; a `ﬂ°` or
+/// The plain characters raw text `raw` stands for: `¶ß` is `;`; a name
+/// Mermaid 13 does not decode is `#name;`, as written; a `ﬂ°` or
 /// `ﬂ°°` that starts a character reference (HTML's tokenizer rules for
 /// `context`, the WHATWG named table) is replaced by the characters it
 /// stands for, any other is a literal `&`. Only placeholder `&`s start a
@@ -36,7 +72,10 @@ pub fn decode_value(raw: &str, context: Context) -> Cow<'_, str> {
     let mut starts = vec![];
     let mut rest = raw;
     while !rest.is_empty() {
-        if let Some(r) = rest.strip_prefix(NUMERIC) {
+        if let Some((name, r)) = unknown_name(rest) {
+            text.extend(["#", name, ";"]);
+            rest = r;
+        } else if let Some(r) = rest.strip_prefix(NUMERIC) {
             starts.push(text.len());
             text.push_str("&#");
             rest = r;
@@ -74,6 +113,27 @@ pub fn decode_value(raw: &str, context: Context) -> Cow<'_, str> {
     }
     out.push_str(&text[at..]);
     Cow::Owned(out)
+}
+
+/// `text` with the literal `&`s that start a character reference Mermaid 13
+/// decodes as placeholders, so that [`decode_value`] reads these too; any
+/// other `&` (`R&D`, `&alpha;`) is text.
+pub fn references(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 8);
+    let mut rest = text;
+    while let Some(at) = rest.find('&') {
+        let (before, after) = (&rest[..at], &rest[at + 1..]);
+        out.push_str(before);
+        let name = after.bytes().take_while(u8::is_ascii_alphanumeric).count();
+        out.push_str(if after.starts_with('#') || crate::literal::decodes(&after[..name]) {
+            AMPERSAND
+        } else {
+            "&"
+        });
+        rest = after;
+    }
+    out.push_str(rest);
+    out
 }
 
 /// An XML 1.0 `Char`.

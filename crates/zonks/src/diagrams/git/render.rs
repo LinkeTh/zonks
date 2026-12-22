@@ -126,10 +126,18 @@ pub(crate) struct Renderer<'a> {
     theme_vars: &'a Value,
     conf: GitConfig,
     id: String,
+    /// Each element kind's paint.
+    paint: super::paint::Paints,
 }
 
 impl<'a> Renderer<'a> {
-    pub(crate) fn render(db: &GitDb, id: &str, cfg: &'a Value, stylesheet: &str, book: &'a FontBook<'a>) -> Result<crate::output::Rendered> {
+    pub(crate) fn render(
+        db: &GitDb,
+        id: &str,
+        cfg: &'a Value,
+        theme: &crate::theme::stylesheet::families::git::Theme,
+        book: &'a FontBook<'a>,
+    ) -> Result<crate::output::Rendered> {
         let conf = GitConfig::from_config(&cfg["gitGraph"])?;
         let theme_vars = &cfg["themeVariables"];
         let family = theme_vars["fontFamily"].as_str().context("themeVariables.fontFamily")?.to_owned();
@@ -148,6 +156,7 @@ impl<'a> Renderer<'a> {
             theme_vars,
             conf,
             id: id.to_owned(),
+            paint: super::paint::Paints::new(theme, crate::diagrams::document::scoped_without_default_id(id, cfg)),
         };
         ensure!(
             matches!(r.dir.as_str(), "LR" | "TB" | "BT"),
@@ -161,13 +170,18 @@ impl<'a> Renderer<'a> {
         }
         r.dom.attr(root, "width", "100%");
         r.dom.attr(root, "xmlns", "http://www.w3.org/2000/svg");
-        let style = r.dom.append(root, "style");
-        r.dom.text(style, stylesheet);
         r.dom.append(root, "g");
         r.draw(db)?;
-        // `setA11yDiagramInfo`, `addSVGa11yTitleDescription`.
-        crate::diagrams::document::a11y(&mut r.dom, root, id, "gitGraph", &db.acc_title, &db.acc_description);
-        Ok(crate::diagrams::document::finish(&r.dom, root))
+        let scoped = crate::diagrams::document::scoped_without_default_id(id, cfg);
+        // An id nothing refers to (the gradient or the drop shadow of a
+        // theme whose rules do not use it) becomes a `data-id` without the
+        // render id's prefix.
+        crate::output::paint::unreferenced_ids(&mut r.dom, id);
+        // `setA11yDiagramInfo`, `addSVGa11yTitleDescription`, as Mermaid 13 writes them.
+        let own = super::paint::root(theme);
+        let names = (id, "mermaid mermaid-gitGraph", "gitGraph");
+        crate::diagrams::document::mermaid13_root(&mut r.dom, root, cfg, names, &db.acc_title, &db.acc_description, scoped.then_some(&own))?;
+        Ok(r.dom.document(root, true))
     }
 
     fn vertical(&self) -> bool {
@@ -254,6 +268,7 @@ impl<'a> Renderer<'a> {
         self.dom.attr_num(t, "x", b.x + b.w / 2.0);
         self.dom.attr_num(t, "y", -self.conf.title_top_margin);
         self.dom.attr(t, "class", "gitTitleText");
+        super::paint::put(&mut self.dom, t, &self.paint.title);
         self.texts.insert(
             t,
             TextInfo {
@@ -365,12 +380,13 @@ impl<'a> Renderer<'a> {
     }
 }
 
-/// `drawText`'s rows: split on `\n`, `\\n` and `<br>` tags, trimmed.
+/// A branch name's rows: split on `\n` and a written `\\n`, trimmed, each
+/// with its character references read. A tag is text, `<br>` too
+/// (Mermaid 13).
 fn rows(text: &str) -> Vec<String> {
-    static ROWS: std::sync::LazyLock<regex::Regex> =
-        std::sync::LazyLock::new(|| regex::Regex::new(&format!(r"(?i)\\n|\n|<br{}*/?>", crate::parse::JS_SPACE_CLASS)).expect("rows"));
+    static ROWS: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"(?i)\\n|\n").expect("rows"));
     ROWS.split(text)
-        .map(|r| crate::text::sanitize::text_value(r.trim_matches(crate::parse::js_space)))
+        .map(|r| crate::diagrams::label::characters(r.trim_matches(crate::parse::js_space)))
         .collect()
 }
 

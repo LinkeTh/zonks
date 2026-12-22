@@ -144,6 +144,9 @@ pub(crate) struct LayoutNode {
     pub(crate) preset: Option<Box<Preset>>,
     /// C4 elements (`buildC4Node`): the stacked `c4LabelHelper` label.
     pub(crate) c4: Option<Box<C4Node>>,
+    /// Embedded diagram blocks (shape `embed`): the diagram or the folded
+    /// block's type ([`super::embed`]).
+    pub(crate) embed: Option<Box<super::embed::EmbedNode>>,
 }
 
 /// A C4 element's label sections and the stylesheet's `.label` font for
@@ -302,8 +305,9 @@ pub(crate) fn default_layout(diagram_type: &str) -> Option<&'static str> {
 /// The layout of a `diagram_type` render whose configuration names
 /// `layout` (empty when none): zonks-flow for the graph families, the
 /// tidy tree for mindmaps. Mermaid's engines are aliases of it (`dagre`,
-/// `elk`, `elk.*`, `cose-bilkent`, `fcose`, `swimlane`; and any other name falls back to it, as Mermaid's
-/// `getRegisteredLayoutAlgorithm` falls back to its default. Only a mindmap
+/// Mermaid 13's `layered`, `tree`, `compass`, `elk`, `elk.*`, `cose-bilkent`,
+/// `swimlane`); any other name falls back to it, as Mermaid 13 falls back
+/// to the family's default (with a warning, `engine::dispatch::layout_name_warning`). Only a mindmap
 /// in zonks-flow fails: the engine does not lay out trees of that kind.
 /// `grid` is Mermaid's grid (authored cells in zonks-flow), mindmaps
 /// included.

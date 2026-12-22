@@ -271,6 +271,22 @@ fn a_label_carrier_leaves_its_route_room_to_turn_off_the_stub() {
     assert!(result.scene.labels.iter().any(|l| l.edge == EdgeId(4)));
 }
 
+/// `asymmetric-margins`: `FUZZ_CELLS=1 FUZZ_MARGINS=1` seed 99, shrunk (jdi
+/// #595): loops on nodes 4 and 2 and the connector 0 → 3, all labelled, with
+/// margins on one side of nodes 1, 2 and 4. A repair round turns node 4's
+/// loop to its bottom, where `authored::boxes` reserved no room for its label
+/// (it reserves the unturned side): the label reached into the shelf row the
+/// round before had asked for, over the shelved label of 0 → 3.
+#[test]
+fn labels_keep_apart_beside_nodes_with_asymmetric_margins() {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/cells");
+    let read = |ext: &str| std::fs::read_to_string(format!("{dir}/asymmetric-margins.{ext}.json")).unwrap();
+    let graph: MeasuredGraph = serde_json::from_str(&read("graph")).unwrap();
+    let options: LayoutOptions = serde_json::from_str(&read("options")).unwrap();
+    let result = layout(LayoutRequest::new(&graph, &options)).unwrap_or_else(|e| panic!("{e}"));
+    validate::scene(&graph, &options, &result.scene).unwrap_or_else(|e| panic!("{e:?}"));
+}
+
 /// `hand-drawn-polygons`: `conformance/cases/flow-shapes-svg/hand-drawn-polygons.mmd`
 /// under a forced `layout: grid` (captured with `FLOW_CAPTURE`). The grid
 /// requests the right side of the hourglass `m` for `m --> o`; its only point
@@ -386,4 +402,29 @@ fn a_pair_searched_again_shares_no_track() {
     let result = layout(LayoutRequest::new(&graph, &options)).unwrap_or_else(|e| panic!("{e}"));
     validate::scene(&graph, &options, &result.scene).unwrap_or_else(|e| panic!("{e:?}"));
     assert!(result.feedback.is_empty(), "{:?}", result.feedback);
+}
+
+/// Where the first pass found no route, the carrier-room rounds of the
+/// next keep label carriers a turning room beyond every stub tip
+/// (`Repairs::turning_room`), so a crowded side's ends turn between their
+/// tips and another connector's carrier. Graphs captured with
+/// `FLOW_CAPTURE` under a forced `layout: grid`, in `tests/fixtures/cells/`:
+///
+/// - `fuzz-elk-840`: `regressions/flowchart/fuzz-elk-random-840.mmd` (jdi
+///   #455). The carrier of `n43 --- n27` sat 1.5 px beyond the tips of
+///   `n43`'s top side; the first route to turn there ran along the tips'
+///   line and enclosed the stub of `n14 --> n43`, in every round.
+/// - `content-processing`: `corpus/public/flowchart/microsoft__content-processing-solution-accelerator__1.mmd`
+///   with grid `rowGap` 150 and `columnGap` 50 (jdi #472): seven ends on a
+///   node's top had two tracks' room below a carrier.
+#[test]
+fn a_carrier_leaves_a_crowded_side_room_to_turn() {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/cells");
+    for name in ["fuzz-elk-840", "content-processing"] {
+        let read = |ext: &str| std::fs::read_to_string(format!("{dir}/{name}.{ext}.json")).unwrap_or_else(|e| panic!("{name}.{ext}.json: {e}"));
+        let graph: MeasuredGraph = serde_json::from_str(&read("graph")).unwrap();
+        let options: LayoutOptions = serde_json::from_str(&read("options")).unwrap();
+        let result = layout(LayoutRequest::new(&graph, &options)).unwrap_or_else(|e| panic!("{name}: {e}"));
+        validate::scene(&graph, &options, &result.scene).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+    }
 }

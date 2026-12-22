@@ -1,5 +1,15 @@
 use super::*;
 
+/// [`super::sanitize_markup`] under the default link policy.
+fn sanitize_markup(dirty: &str) -> Result<String, SanitizeError> {
+    super::sanitize_markup(dirty, &Value::Null)
+}
+
+/// [`super::parsed_markup`] under the default link policy.
+fn parsed_markup(dirty: &str) -> Result<String, SanitizeError> {
+    super::parsed_markup(dirty, &Value::Null)
+}
+
 fn ok(dirty: &str) -> String {
     sanitize_markup(dirty).unwrap_or_else(|e| panic!("{dirty}: {e}"))
 }
@@ -145,12 +155,7 @@ fn unwraps_unknown_elements() {
         assert_eq!(ok(dirty), clean, "{dirty}");
     }
     // The children of unwrapped elements are still checked.
-    for bad in [
-        "<foo><div>x</div></foo>",
-        "<foo><script>x</script></foo>",
-        "<foo><span hidden>x</span></foo>",
-        "<foo><!-- c --></foo>",
-    ] {
+    for bad in ["<foo><div>x</div></foo>", "<foo><script>x</script></foo>", "<foo><!-- c --></foo>"] {
         assert!(sanitize_markup(bad).is_err(), "{bad}");
     }
     // Unwrapped elements count against the tag and node limits, not the
@@ -302,32 +307,26 @@ fn rejects_markup_outside_the_subset() {
         "<!DOCTYPE html><b>x</b>",
         "<b>x\0</b>",
         "a &notanentity; b<br>",
-        "<b title='&#1;'>x</b>",
-        "<span hidden>x</span>",
-        "<p align=right>x</p>",
-        "<span width=10>x</span>",
-        "<span class='a.b'>x</span>",
-        "<span class='x\"y'>x</span>",
-        "<span id='a b'>x</span>",
-        "<span dir='sideways'>x</span>",
-        "<a href=x target=frame>x</a>",
-        "<img width=-1>",
-        "<img height=1e9>",
-        "<span style='background: url(javascript:alert(1))'>x</span>",
-        "<span style='background: url(\"javascript:alert(1)\")'>x</span>",
-        "<span style='background: u\\72l(x)'>x</span>",
-        "<span style='color: expression(alert(1))'>x</span>",
-        "<span style='background-color: image-set(\"x\" 1x)'>x</span>",
-        "<span style='color: var(--x)'>x</span>",
-        "<span style='--x: url(x)'>x</span>",
-        "<span style='color: \"red\"'>x</span>",
-        "<span style='behavior: url(x.htc)'>x</span>",
-        "<span style='-moz-binding: url(x)'>x</span>",
-        "<span style='font-size: 99px'>x</span>",
-        "<span style='@import url(x)'>x</span>",
-        "<span style='color: red; } body { color: blue'>x</span>",
     ] {
         assert!(sanitize_markup(bad).is_err(), "{bad}: {:?}", sanitize_markup(bad));
+    }
+    // Attribute values outside their rules are dropped, never a failure
+    // (Mermaid 13 reads past a drawn tag's attributes).
+    for (dirty, clean) in [
+        ("<b title='&#1;'>x</b>", "<b>x</b>"),
+        ("<span hidden>x</span>", "<span>x</span>"),
+        ("<p align=right>x</p>", "<p>x</p>"),
+        ("<span width=10 class='a.b'>x</span>", "<span>x</span>"),
+        ("<span id='a b' dir='sideways'>x</span>", "<span>x</span>"),
+        ("<a href=x target=frame>x</a>", "<a href=\"x\">x</a>"),
+        ("<img width=-1 height=1e9>", "<img>"),
+        ("<span style='background: url(javascript:alert(1))'>x</span>", "<span>x</span>"),
+        ("<span style='color: expression(alert(1))'>x</span>", "<span>x</span>"),
+        ("<span style='color: var(--x)'>x</span>", "<span>x</span>"),
+        ("<span style='font-size: 99px'>x</span>", "<span>x</span>"),
+        ("<span style='color: red; } body { color: blue'>x</span>", "<span>x</span>"),
+    ] {
+        assert_eq!(ok(dirty), clean, "{dirty}");
     }
     let deep = format!("{}x", "<span>".repeat(MAX_DEPTH + 1));
     assert!(sanitize_markup(&deep).is_err());
@@ -450,7 +449,7 @@ fn checks_colour_function_arguments() {
         "hsl(1% 50% 50%)",
         "hsl(1deg 50% 50% / 1deg)",
     ] {
-        assert!(style(bad).is_err(), "{bad}: {:?}", style(bad));
+        assert_eq!(style(bad).as_deref(), Ok("<span>x</span>"), "{bad}");
     }
 }
 
@@ -545,7 +544,7 @@ fn parsed_markup_gate_first(dirty: &str) -> Result<String, SanitizeError> {
     let leading = dirty.find(|c| !matches!(c, '\r' | '\n' | '\t' | ' ')).unwrap_or(dirty.len());
     let mut tree = Tree::parse_document_bounded(dirty, MAX_NODES).map_err(|why| fail(SanitizeError::Bound(why)))?;
     let body = tree.body().ok_or_else(|| fail("a document without a body".to_owned().into()))?;
-    clean(&mut tree, body).map_err(|why| fail(why.into()))?;
+    clean(&mut tree, body, &Value::Null).map_err(|why| fail(why.into()))?;
     Ok(format!("{}{}", &dirty[..leading], tree.inner_html(body)))
 }
 

@@ -17,13 +17,17 @@
 //! ```
 use super::db::RequirementDb;
 use crate::diagnostics::ParseFailure;
-use crate::parse::jison_lex::{Lexer, Rule, Token, Tokens, line_len, spaces_len, word};
+use crate::parse::jison_lex::{Lexer, Rule, Token, Tokens, line_len, run, spaces_len, word};
 use crate::parse::lines::keyword;
 use crate::parse::{failure_at, found, js_space, trim};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum K {
     Newline,
+    /// A line break after blanks that follow other text on its line
+    /// (Mermaid 13, D431): a line break where the grammar needs one, skipped
+    /// anywhere else (where Mermaid 12's `\s+` swallowed it).
+    NewlineAfterBlank,
     /// The `$` rule's token.
     Eof,
     /// The lexer's end (`$end`).
@@ -133,9 +137,34 @@ const KEYWORDS: [(&str, K); 30] = [
     ("class", K::Class),
 ];
 
+/// Whether only blanks stand between the last line feed (or the start) and
+/// the lexer position.
+fn at_line_start(lx: &Lx<'_>) -> bool {
+    let before = &lx.text[..lx.pos];
+    let line = before.rfind('\n').map_or(before, |i| &before[i + 1..]);
+    line.chars().all(js_space)
+}
+
+/// `direction`, blanks (no line break) and `TB`, `BT`, `RL` or `LR`
+/// (without regard to case, then `\b`), read at a line start only
+/// (Mermaid 13, D432; Mermaid 12's `.*direction\s+(TB|BT|RL|LR)[^\n]*` took
+/// the whole line wherever `direction` stood on it): the length and value.
+fn direction(rest: &str) -> Option<(usize, &'static str)> {
+    if !crate::parse::lines::keyword(rest, "direction") {
+        return None;
+    }
+    let after = &rest["direction".len()..];
+    let gap = run(after, |c| js_space(c) && !matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}'));
+    if gap == 0 {
+        return None;
+    }
+    let value = ["TB", "BT", "RL", "LR"].into_iter().find(|d| word(&after[gap..], d))?;
+    Some(("direction".len() + gap + 2, value))
+}
+
 /// The rules every state shares (`\w+`, `[0-9]+`, `,`).
 fn shared(rest: &str) -> Rule<K> {
-    let w = crate::parse::jison_lex::run(rest, |c| c.is_ascii_alphanumeric() || c == '_');
+    let w = run(rest, |c| c.is_ascii_alphanumeric() || c == '_');
     if w > 0 {
         return Some((w, Some(K::Alpha)));
     }
@@ -166,10 +195,9 @@ fn initial(lx: &mut Lx<'_>, rest: &str) -> Rule<K> {
         lx.begin(State::AccDescrMultiline);
         return Some((len, None));
     }
-    for (dir, value) in [("TB", "TB"), ("BT", "BT"), ("RL", "RL"), ("LR", "LR")] {
-        if let Some(len) = crate::parse::jison_lex::direction_len(rest, dir, true) {
-            return Some((len, Some(K::Direction(value))));
-        }
+    let clean = at_line_start(lx);
+    if clean && let Some((len, value)) = direction(rest) {
+        return Some((len, Some(K::Direction(value))));
     }
     // `(\r?\n)+`.
     let mut breaks = 0;
@@ -181,7 +209,17 @@ fn initial(lx: &mut Lx<'_>, rest: &str) -> Rule<K> {
     }
     let first = rest.chars().next()?;
     if js_space(first) {
-        return Some((spaces_len(rest), None));
+        // `\s+` (D431): skipped whole at a line start, line breaks included;
+        // after other text it ends at its first line break, and the line
+        // breaks there are a token of their own.
+        let len = spaces_len(rest);
+        if clean {
+            return Some((len, None));
+        }
+        return Some(match rest[..len].find('\n') {
+            Some(lf) => (lf + run(&rest[lf..], |c| c == '\n' || c == '\r'), Some(K::NewlineAfterBlank)),
+            None => (len, None),
+        });
     }
     if first == '#' || first == '%' {
         return Some((line_len(rest), None));
@@ -287,11 +325,30 @@ struct Parser<'a> {
 }
 
 impl<'a> Parser<'a> {
+    /// The next token past any line break after blanks (D431: where the
+    /// grammar needs no line break, Mermaid 12's `\s+` swallowed it).
     fn peek(&mut self) -> Result<Tok<'a>, ParseFailure> {
-        self.tokens.peek()
+        loop {
+            let t = self.tokens.peek()?;
+            if t.kind != K::NewlineAfterBlank {
+                return Ok(t);
+            }
+            self.tokens.bump()?;
+        }
+    }
+
+    /// `nl`: a line break, after blanks or not.
+    fn newline(&mut self) -> Result<(), ParseFailure> {
+        let t = self.tokens.bump()?;
+        if matches!(t.kind, K::Newline | K::NewlineAfterBlank) {
+            Ok(())
+        } else {
+            Err(self.error(&t, "a line break"))
+        }
     }
 
     fn bump(&mut self) -> Result<Tok<'a>, ParseFailure> {
+        self.peek()?;
         self.tokens.bump()
     }
 
@@ -391,7 +448,7 @@ impl<'a> Parser<'a> {
             None
         };
         self.expect(K::StructStart, "`{`")?;
-        self.expect(K::Newline, "a line break")?;
+        self.newline()?;
         let mut lines = vec![];
         loop {
             let t = self.bump()?;
@@ -401,7 +458,7 @@ impl<'a> Parser<'a> {
                 field if fields.contains(&field) => {
                     self.expect(K::ColonSep, "`:`")?;
                     let v = value(self, field)?;
-                    self.expect(K::Newline, "a line break")?;
+                    self.newline()?;
                     lines.push((field, v));
                 }
                 _ => return Err(self.error(&t, "a field or `}`")),
@@ -420,6 +477,10 @@ impl<'a> Parser<'a> {
             k if k.directive() => self.directive(db)?,
             K::Direction(dir) => {
                 self.bump()?;
+                // A direction statement ends its line (D432).
+                if self.tokens.peek()?.kind != K::Eof {
+                    self.newline()?;
+                }
                 db.set_direction(dir);
             }
             K::RequirementType(kind) => {
@@ -533,7 +594,7 @@ pub(super) fn parse(input: &str, db: &mut RequirementDb) -> Result<(), ParseFail
             p.bump()?;
         }
     }
-    p.expect(K::Newline, "a line break")?;
+    p.newline()?;
     while p.peek()?.kind != K::Eof {
         p.statement(db)?;
     }

@@ -5,6 +5,7 @@ use anyhow::{Context, Result, ensure};
 
 pub(crate) mod dom;
 mod embed;
+pub(crate) mod paint;
 pub(crate) mod svg_text;
 pub(crate) use embed::embed_fonts;
 pub use embed::faces::split_text_by_face;
@@ -30,19 +31,41 @@ pub(crate) mod scan {
         word.wrapping_sub(u64::from(bound) * LOW) & !word & HIGH != 0
     }
 
+    /// Whether some byte of `word` with the bits `clear` cleared is `byte`:
+    /// two bytes that differ in one bit in one test.
+    #[inline]
+    pub(crate) fn has_masked(word: u64, clear: u8, byte: u8) -> bool {
+        has(word & !(u64::from(clear) * LOW), byte)
+    }
+
     /// The first index at or after `from` whose byte `hit` accepts;
-    /// `word` holds for every 8-byte word with such a byte.
+    /// `word` holds for every 8-byte word with such a byte (and may hold
+    /// for others), but not for one of the letter `a` alone.
     #[inline]
     pub(crate) fn find(bytes: &[u8], from: usize, word: impl Fn(u64) -> bool, hit: impl Fn(u8) -> bool) -> Option<usize> {
         let mut i = from;
         while let Some(chunk) = bytes.get(i..i + 8) {
             let w = u64::from_le_bytes(chunk.try_into().expect("eight bytes"));
-            if word(w) {
-                break;
+            if word(w)
+                && let Some(k) = chunk.iter().position(|&b| hit(b))
+            {
+                return Some(i + k);
             }
             i += 8;
         }
-        bytes[i..].iter().position(|&b| hit(b)).map(|k| i + k)
+        let rest = &bytes[i..];
+        if rest.is_empty() {
+            return None;
+        }
+        // The rest as one word: the last eight bytes, or padded.
+        let w = match bytes.last_chunk() {
+            Some(last) => u64::from_le_bytes(*last),
+            None => rest.iter().fold(u64::from(b'a') * LOW, |w, &b| w << 8 | u64::from(b)),
+        };
+        if !word(w) {
+            return None;
+        }
+        rest.iter().position(|&b| hit(b)).map(|k| i + k)
     }
 }
 
@@ -193,7 +216,7 @@ fn has_invalid_xml_chars(svg: &str) -> bool {
 /// leaves as it is is not scanned again: the writer found that the scan
 /// keeps it as it is.
 pub(crate) fn xml_output(svg: Rendered) -> anyhow::Result<String> {
-    let Rendered { svg, checked } = svg;
+    let Rendered { svg, checked, .. } = svg;
     if checked && !has_invalid_xml_chars(&svg) {
         debug_assert!(
             matches!(scan_attributes(&svg, true), (std::borrow::Cow::Borrowed(_), false)),
@@ -334,6 +357,10 @@ pub(crate) struct Attribute {
     pub(crate) end: usize,
     pub(crate) name: (usize, usize),
     pub(crate) value: (usize, usize),
+    /// The name is a valid XML name without a prefix (and not `xmlns`) or
+    /// `xml:space`,
+    /// known to the writer: [`tag_attribute_names`] need not test it.
+    pub(crate) plain: bool,
 }
 
 /// Buffers [`tag_attribute_names`] reuses from tag to tag.
@@ -384,6 +411,7 @@ pub(crate) fn simple_start_tag(svg: &str, lt: usize, attributes: &mut Vec<Attrib
             end: close + 1 - lt,
             name: (name_start - lt, j - lt),
             value: (j + 2 - lt, close - lt),
+            plain: false,
         });
         j = close + 1;
     }
@@ -464,6 +492,7 @@ fn read_attributes(tag: &str, name: &str, attributes: &mut Vec<Attribute>) -> Op
             end: j.min(tag.len()),
             name,
             value,
+            plain: false,
         });
     }
     Some(())
@@ -546,7 +575,9 @@ pub(crate) fn tag_attribute_names(
     let mut xml_dropped = false;
     for (k, a) in attributes.iter().enumerate() {
         let (name, value) = name_value(a);
-        let expanded = if !xml_name(name) {
+        let expanded = if a.plain {
+            Some(("", name))
+        } else if !xml_name(name) {
             None
         } else if name == "xmlns" {
             let uri = xml_unescape(value);
@@ -599,7 +630,9 @@ pub(crate) fn tag_attribute_names(
 /// [`zonks_html::sanitize::uri_check_keeps`] of an attribute as written
 /// (references decoded first); a value that starts with an ASCII character
 /// other than a letter, white space or `&` passes without the check, and so
-/// does every value of a name the check skips.
+/// does every value of a name the check skips. A link's target passes when
+/// the render's link policy allows it (`linkSchemes` may list schemes the
+/// check does not know).
 fn purify_keeps(element: &str, name: &str, value: &str) -> bool {
     let bytes = value.as_bytes();
     let fast = match bytes.first() {
@@ -615,7 +648,11 @@ fn purify_keeps(element: &str, name: &str, value: &str) -> bool {
             .is_none_or(|&c| c.is_ascii() && !matches!(c, b':' | b'&')),
         Some(_) => false,
     };
-    fast || zonks_html::sanitize::uri_check_skips(name) || zonks_html::sanitize::uri_check_keeps(element, name, &xml_unescape(value))
+    fast || zonks_html::sanitize::uri_check_skips(name) || {
+        let value = xml_unescape(value);
+        zonks_html::sanitize::uri_check_keeps(element, name, &value)
+            || (element == "a" && matches!(name, "href" | "xlink:href") && crate::text::sanitize::checked_plain_link(&value).is_some())
+    }
 }
 
 /// An attribute value's characters: XML's predefined entities and

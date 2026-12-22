@@ -12,8 +12,6 @@ pub(crate) mod tests;
 use super::parser::{FlowText, Link, LinkInfo, Member, Position, Sink};
 use crate::config::js;
 use crate::diagrams::graph::data::{LayoutData, LayoutEdge, LayoutNode, would_create_containment_cycle};
-use crate::parse::common::collapse_newline_space;
-use crate::parse::load_yaml;
 use crate::text::sanitize::{format_url, sanitize_text};
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use serde_json::{Map, Value};
@@ -43,6 +41,11 @@ struct Vertex {
     asset_height: Option<f64>,
     /// AgentFlowDB's `vertex.metadata`.
     metadata: Option<Map<String, Value>>,
+    /// An embedded diagram block ([`crate::diagrams::graph::embed`]).
+    embed: bool,
+    /// A statement gave the vertex its own label or shape (which a block's
+    /// id cannot also have).
+    shaped: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -108,9 +111,19 @@ pub(crate) struct FlowDb<'c> {
     pub(crate) acc_title: String,
     pub(crate) acc_description: String,
     pub(crate) diagram_title: String,
+    /// The embedded diagram blocks' ids, in text order.
+    embeds: Vec<String>,
 }
 
 type Res<T> = Result<T, String>;
+
+/// A block id that another statement gives its own label or shape.
+fn duplicate_block_node(id: &str) -> String {
+    format!(
+        "Duplicate id `{id}`: it names the `mermaid {id}` block, so it cannot also be a node with its own shape or label. \
+         Rename the node, or drop its shape and label to connect to the block."
+    )
+}
 
 /// `txt.startsWith('"') && txt.endsWith('"')` then `substring(1, length - 1)`
 /// (a lone `"` stays, as `substring` swaps reversed bounds).
@@ -127,6 +140,20 @@ fn sanitize_label_type(label_type: Option<&str>) -> String {
     match label_type {
         Some(t @ ("markdown" | "string" | "text")) => t.to_owned(),
         _ => "markdown".to_owned(),
+    }
+}
+
+/// A shape data label (`@{ label: … }`) and its type (`shapeDataLabel`):
+/// without a written `labelType`, a value in backticks (a Markdown string
+/// after YAML took its quotes) is Markdown without them, and any other
+/// value is plain text.
+fn shape_data_label(text: String, label_type: Option<&Value>) -> (String, String) {
+    match label_type {
+        Some(kind) => (text, sanitize_label_type(kind.as_str())),
+        None => match crate::diagrams::label::in_backticks(trim(&text)) {
+            Some(inner) => (inner.to_owned(), "markdown".to_owned()),
+            None => (text, "text".to_owned()),
+        },
     }
 }
 
@@ -287,6 +314,7 @@ impl<'c> FlowDb<'c> {
             acc_title: String::new(),
             acc_description: String::new(),
             diagram_title: String::new(),
+            embeds: vec![],
         }
     }
 
@@ -335,7 +363,7 @@ impl<'c> FlowDb<'c> {
             None => None,
             Some(m) => {
                 let yaml = if m.contains('\n') { format!("{m}\n") } else { format!("{{\n{m}\n}}") };
-                Some(load_yaml(&yaml)?)
+                Some(crate::parse::load_shape_data_yaml(&yaml)?)
             }
         };
         let doc = match doc {
@@ -382,6 +410,15 @@ impl<'c> FlowDb<'c> {
             }
         };
         self.vertex_counter += 1;
+        let shaping = text_obj.is_some()
+            || kind.is_some()
+            || doc
+                .as_ref()
+                .is_some_and(|d| ["shape", "label", "icon", "img"].iter().any(|k| d.contains_key(*k)));
+        if shaping && self.vertices[index].embed {
+            return Err(duplicate_block_node(&id));
+        }
+        self.vertices[index].shaped |= shaping;
         if let Some(text_obj) = text_obj {
             let txt = strip_quotes(self.sanitize(trim(&text_obj.text))?);
             let vertex = &mut self.vertices[index];
@@ -395,7 +432,8 @@ impl<'c> FlowDb<'c> {
             vertex.kind = Some(kind.to_owned());
         }
         if let Some(style) = style {
-            vertex.styles.extend(style.iter().cloned());
+            // Mermaid 13 joins a font list the split cut (D706).
+            vertex.styles.extend(crate::theme::classes::join_style(style));
         }
         let Some(doc) = doc else {
             return Ok(());
@@ -421,9 +459,10 @@ impl<'c> FlowDb<'c> {
             }
             _ => metadata_string(&doc, "label")?,
         };
-        if let Some(label) = &label {
-            vertex.text = Some(label.clone());
-            vertex.label_type = sanitize_label_type(doc.get("labelType").and_then(Value::as_str));
+        if let Some(label) = label {
+            let (text, kind) = shape_data_label(label, doc.get("labelType"));
+            vertex.text = Some(text);
+            vertex.label_type = kind;
         }
         // `!doc.label?.trim() && vertex.text === id`: a non-nullish
         // non-string label (`0`, `false`) throws there; a number is drawn
@@ -462,6 +501,48 @@ impl<'c> FlowDb<'c> {
             vertex.asset_height = Some(metadata_number(&doc["h"], "shape data h")?);
         }
         Ok(())
+    }
+
+    /// An embedded diagram block `mermaid id["title"] {…}`: a vertex of
+    /// shape `embed`, titled by `title` (untitled: an empty label). A second
+    /// block with its id, or a node that gives the id its own label or
+    /// shape, is an error (Mermaid 13's `EMBED_DUPLICATE_ID`).
+    fn add_embed(&mut self, id: &str, title: Option<&FlowText>) -> Res<()> {
+        if self.embeds.iter().any(|e| e == id) {
+            return Err(format!(
+                "Duplicate block id `{id}`: another `mermaid {id}` block has it. Give each block its own id."
+            ));
+        }
+        if self.vertex_index.get(id).is_some_and(|&i| self.vertices[i].shaped) {
+            return Err(duplicate_block_node(id));
+        }
+        self.add_vertex(id, None, None, None, None)?;
+        let text = match title {
+            Some(title) => Some((strip_quotes(self.sanitize(trim(&title.text))?), title.kind)),
+            None => None,
+        };
+        let vertex = &mut self.vertices[self.vertex_index[id]];
+        (vertex.text, vertex.label_type) = match text {
+            Some((text, kind)) => (Some(text), kind.to_owned()),
+            None => (Some(String::new()), "text".to_owned()),
+        };
+        vertex.embed = true;
+        vertex.kind = Some("embed".into());
+        self.embeds.push(id.to_owned());
+        Ok(())
+    }
+
+    /// The embedded blocks' ids in text order, each with whether
+    /// `id@{ view: collapsed }` folds it.
+    pub(crate) fn embeds(&self) -> Vec<(String, bool)> {
+        self.embeds
+            .iter()
+            .map(|id| {
+                let vertex = &self.vertices[self.vertex_index[id]];
+                let folded = vertex.metadata.as_ref().and_then(|m| m.get("view")).is_some_and(|v| v == "collapsed");
+                (id.clone(), folded)
+            })
+            .collect()
     }
 
     fn add_single_link(&mut self, start: &str, end: &str, link: &Link, id: Option<&str>) -> Res<()> {
@@ -506,7 +587,7 @@ impl<'c> FlowDb<'c> {
         }
         let max = self.config.get("maxEdges");
         let limit = match max {
-            None | Some(Value::Null) => 500.0,
+            None | Some(Value::Null) => 5000.0,
             Some(v) => js::number(v),
         };
         if (self.edges.len() as f64) < limit {
@@ -563,6 +644,7 @@ impl<'c> FlowDb<'c> {
     }
 
     fn update_link(&mut self, positions: &[Position], style: &[String]) -> Res<()> {
+        let style = &crate::theme::classes::join_style(style)[..];
         for pos in positions {
             match pos {
                 Position::Default => self.default_style = Some(style.to_vec()),
@@ -588,6 +670,8 @@ impl<'c> FlowDb<'c> {
             .split(';')
             .map(str::to_owned)
             .collect();
+        // Mermaid 13 joins a font list the split cut (D706).
+        let style = crate::theme::classes::join_style(style);
         for id in ids.split(',') {
             let index = match self.classes.iter().position(|(n, _)| n == id) {
                 Some(i) => i,
@@ -664,10 +748,9 @@ impl<'c> FlowDb<'c> {
     }
 
     fn add_sub_graph(&mut self, id_obj: Option<&FlowText>, list: &[Member], title_obj: Option<&FlowText>, same: bool) -> Res<String> {
-        let Some(id_obj) = id_obj else {
-            return Err("Cannot read properties of undefined (reading 'text')".into());
-        };
-        let mut id = Some(trim(&id_obj.text).to_owned());
+        // A bare `subgraph` (no id) takes a generated id and no title
+        // (Mermaid 13; 12.4.1 failed reading `undefined.text`).
+        let mut id = id_obj.map(|o| trim(&o.text).to_owned());
         let title_text = title_obj.map(|t| t.text.as_str());
         if same && title_text.is_some_and(|t| t.chars().any(crate::parse::js_space)) {
             id = None;
@@ -777,6 +860,14 @@ impl<'c> FlowDb<'c> {
 
     /// `getData()`.
     pub(crate) fn data(&self) -> Res<LayoutData> {
+        if let Some(id) = self.embeds.iter().find(|id| self.sub_graph_lookup.contains_key(*id)) {
+            return Err(format!(
+                "Duplicate id `{id}`: a subgraph has the id of the `mermaid {id}` block. Give the block its own id."
+            ));
+        }
+        // Mermaid 13's `markdownAlwaysOn`: every label is Markdown.
+        let always = crate::config::markdown_always_on(&self.config, "flowchart");
+        let label_type = |t: &String| if always { "markdown".to_owned() } else { t.clone() };
         let config = &self.config;
         let flowchart = config.get("flowchart");
         let look = config.get("look").filter(|v| !v.is_null()).cloned();
@@ -886,7 +977,7 @@ impl<'c> FlowDb<'c> {
             nodes.push(LayoutNode {
                 id: sg.id.clone(),
                 label: sg.title.clone(),
-                label_type: sg.label_type.clone(),
+                label_type: label_type(&sg.label_type),
                 parent_id: parent_db.get(&sg.id).cloned(),
                 padding: Value::from(8),
                 css_styles: None,
@@ -931,7 +1022,7 @@ impl<'c> FlowDb<'c> {
             nodes.push(LayoutNode {
                 id: vertex.id.clone(),
                 label: vertex.text.clone().unwrap_or_default(),
-                label_type: vertex.label_type.clone(),
+                label_type: label_type(&vertex.label_type),
                 parent_id: parent_db.get(&vertex.id).cloned(),
                 padding: padding.clone(),
                 css_styles: Some(vertex.styles.clone()),
@@ -999,7 +1090,7 @@ impl<'c> FlowDb<'c> {
                 end: end.clone(),
                 kind: raw.kind.clone().unwrap_or_else(|| "normal".into()),
                 label: raw.text.clone(),
-                label_type: raw.label_type.clone(),
+                label_type: label_type(&raw.label_type),
                 thickness: raw.stroke.clone(),
                 minlen: raw.length,
                 classes: if invisible {
@@ -1062,14 +1153,12 @@ fn destruct_link(end: &str, start: Option<&str>) -> LinkInfo {
 
 impl<'c> FlowDb<'c> {
     fn set_acc_title(&mut self, text: &str) -> Res<()> {
-        let text = self.sanitize(text)?;
-        self.acc_title = text.trim_start_matches(crate::parse::js_space).to_owned();
+        self.acc_title = crate::parse::common::acc_title(text);
         Ok(())
     }
 
     fn set_acc_description(&mut self, text: &str) -> Res<()> {
-        let text = self.sanitize(text)?;
-        self.acc_description = collapse_newline_space(&text);
+        self.acc_description = crate::parse::common::acc_description(text);
         Ok(())
     }
 }
@@ -1083,6 +1172,9 @@ impl Sink for FlowDb<'_> {
     }
     fn add_vertex(&mut self, id: &str, text: Option<&FlowText>, kind: Option<&str>, style: Option<&[String]>, shape_data: Option<&str>) -> Res<()> {
         FlowDb::add_vertex(self, id, text, kind, style, shape_data)
+    }
+    fn add_embed(&mut self, id: &str, title: Option<&FlowText>) -> Res<()> {
+        FlowDb::add_embed(self, id, title)
     }
     fn destruct_link(&self, end: &str, start: Option<&str>) -> LinkInfo {
         destruct_link(end, start)

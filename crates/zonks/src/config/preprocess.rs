@@ -5,7 +5,10 @@ use super::merge::{assign_with_depth, deep_merge};
 use serde_json::{Map, Value};
 
 /// `cleanupText`: newline normalization and double-quoted tag attributes.
+/// A byte order mark at the start is how the file was saved, not text: it
+/// is skipped, so front matter after it is read (Mermaid 13, D642).
 pub(crate) fn cleanup_text(code: &str) -> String {
+    let code = code.strip_prefix('\u{feff}').unwrap_or(code);
     let code = code.replace("\r\n", "\n").replace('\r', "\n");
     // /<(\w+)([^>]*)>/g -> attributes `="x"` become `='x'`.
     let mut out = String::with_capacity(code.len());
@@ -57,45 +60,120 @@ fn quote_attributes(attributes: &str) -> String {
     out
 }
 
+/// A front matter block of a text.
 pub(crate) struct FrontMatter<'a> {
+    /// Where the opening fence's line starts; only blank, comment and
+    /// directive lines come before it.
+    pub start: usize,
     pub indent: &'a str,
-    pub body: &'a str,
-    /// Length of the whole block, as `text.slice(match.length)` uses it.
-    pub length: usize,
+    /// The YAML between the fences; `None` for a block that is skipped
+    /// unread.
+    pub body: Option<&'a str>,
+    /// Where the diagram text starts.
+    pub end: usize,
 }
 
-/// `matchFrontMatter`: `/^([^\S\n\r]*)-{3}\s*[\n\r](.*?)[\n\r]\1-{3}\s*[\n\r]+/s`.
+/// The line of `text` at `start` without its break, and where the next one
+/// starts.
+fn line_at(text: &str, start: usize) -> (&str, usize) {
+    let rest = &text[start..];
+    let end = rest.find('\n').unwrap_or(rest.len());
+    (&rest[..end], start + (end + 1).min(rest.len()))
+}
+
+fn is_fence(line: &str) -> bool {
+    line.strip_prefix("---").is_some_and(|rest| rest.trim().is_empty())
+}
+
+/// Whether front matter may follow `line`: it is blank, a `%%` comment, or
+/// one directive closed on it with nothing after it.
+fn skippable(line: &str) -> bool {
+    let line = line.trim();
+    line.is_empty()
+        || line
+            .strip_prefix("%%")
+            .is_some_and(|rest| !rest.starts_with('{') || rest.find("}%%").is_some_and(|close| close + 3 == rest.len()))
+}
+
+/// The front matter of `text` (normalized line breaks), as Mermaid 13's
+/// `scanFrontMatter` finds it: the opening `---` is on the first line that
+/// is not blank, a comment or a whole directive (D704), the closing one at
+/// the same indentation. One with only blank lines before it closes an
+/// empty block, unless a later one does (D894, D940). An indented block
+/// closed only by a `---` at the line start is skipped unread (D864).
 pub(crate) fn match_front_matter(text: &str) -> Option<FrontMatter<'_>> {
-    let horizontal = |c: char| c.is_whitespace() && c != '\n' && c != '\r';
-    let indent_len = text.find(|c: char| !horizontal(c)).unwrap_or(text.len());
-    let indent = &text[..indent_len];
-    let after = text[indent_len..].strip_prefix("---")?;
-    let open = text.len() - after.len();
-    // `\s*[\n\r]`: the body starts after the last newline of the whitespace run.
-    let run = after.find(|c: char| !c.is_whitespace()).unwrap_or(after.len());
-    let last_newline = after[..run].rfind(['\n', '\r'])?;
-    let body_start = open + last_newline + 1;
-    // Lazy body: the first `[\n\r]indent---` followed by whitespace containing a newline.
-    let mut search = body_start;
-    while let Some(offset) = text[search..].find(['\n', '\r']) {
-        let newline = search + offset;
-        let candidate = &text[newline + 1..];
-        if let Some(close) = candidate.strip_prefix(indent).and_then(|c| c.strip_prefix("---")) {
-            let close_start = text.len() - close.len();
-            let run = close.find(|c: char| !c.is_whitespace()).unwrap_or(close.len());
-            if let Some(last) = close[..run].rfind(['\n', '\r']) {
-                return Some(FrontMatter {
-                    indent,
-                    body: &text[body_start..newline],
-                    length: close_start + last + 1,
-                });
-            }
+    let mut start = 0;
+    loop {
+        let (line, next) = line_at(text, start);
+        if next >= text.len() {
+            return None;
         }
-        search = newline + 1;
+        if !skippable(line) {
+            break;
+        }
+        start = next;
+    }
+    let (opening, body_start) = line_at(text, start);
+    let indent = &opening[..opening.len() - opening.trim_start().len()];
+    if !is_fence(&opening[indent.len()..]) {
+        return None;
+    }
+    let mut first = body_start;
+    let mut closing = None;
+    let mut unindented = None;
+    let mut at = body_start;
+    while at < text.len() && closing.is_none_or(|(closer, _)| closer <= first) {
+        let (line, next) = line_at(text, at);
+        if line.strip_prefix(indent).is_some_and(is_fence) {
+            closing = Some((at, next));
+        } else if at == first && line.trim().is_empty() {
+            first = next;
+        } else if unindented.is_none() && is_fence(line) {
+            unindented = Some(next);
+        }
+        at = next;
+    }
+    let (body, end) = match (closing, unindented) {
+        // Without the line break before the closing fence.
+        (Some((closer, end)), _) => (Some(&text[body_start..closer.max(body_start + 1) - 1]), end),
+        (None, Some(end)) => (None, end),
+        (None, None) => return None,
+    };
+    Some(FrontMatter { start, indent, body, end })
+}
+
+/// Where the text after a second front matter block starts, when `text` (what
+/// follows the first one) begins with one closed at the line start: Mermaid
+/// skips it unread (`closedFrontMatterEnd`). Comments and directives may
+/// come before it; the first offset is the block's.
+fn second_front_matter(text: &str) -> Option<(usize, usize)> {
+    let mut at = 0;
+    loop {
+        at = text.len() - text[at..].trim_start_matches(crate::parse::js_space).len();
+        let rest = &text[at..];
+        if rest.starts_with("%%{") {
+            at += directive_matches(rest).first().filter(|m| m.start == 0)?.end;
+        } else if rest.starts_with("%%") {
+            at = line_at(text, at).1;
+        } else {
+            break;
+        }
+    }
+    let (opening, mut next) = line_at(text, at);
+    if !is_fence(opening) {
+        return None;
+    }
+    while next < text.len() {
+        let (line, after) = line_at(text, next);
+        if is_fence(line) {
+            return Some((at, after));
+        }
+        next = after;
     }
     None
 }
 
+#[derive(Default)]
 pub(crate) struct Metadata {
     pub title: Option<String>,
     pub display_mode: Option<String>,
@@ -114,28 +192,22 @@ fn json_text(value: &Value) -> String {
 /// The largest front matter block a render reads.
 const FRONT_MATTER_LIMIT: usize = 16 * 1024;
 
-/// `extractFrontMatter`: the remaining text and recognized metadata. Where
+/// The metadata Mermaid reads from a front matter block. Where
 /// Mermaid would coerce, it fails explicitly instead: a block over 16 KiB,
 /// a `config` that is not an object, a `title` that is a mapping or a
 /// sequence.
-pub(crate) fn extract_front_matter(text: &str) -> Result<(&str, Metadata), String> {
-    let empty = Metadata {
-        title: None,
-        display_mode: None,
-        config: None,
+fn metadata(text: &str, front: &FrontMatter<'_>) -> Result<Metadata, String> {
+    let mut metadata = Metadata::default();
+    let Some(raw) = front.body else {
+        return Ok(metadata);
     };
-    let Some(front) = match_front_matter(text) else {
-        return Ok((text, empty));
-    };
-    if front.body.len() > FRONT_MATTER_LIMIT {
+    if raw.len() > FRONT_MATTER_LIMIT {
         return Err("frontmatter exceeds 16 KiB".into());
     }
     let body = if front.indent.is_empty() {
-        front.body.to_string()
+        raw.to_string()
     } else {
-        front
-            .body
-            .split('\n')
+        raw.split('\n')
             .map(|line| line.strip_prefix(front.indent).unwrap_or(line))
             .collect::<Vec<_>>()
             .join("\n")
@@ -144,10 +216,9 @@ pub(crate) fn extract_front_matter(text: &str) -> Result<(&str, Metadata), Strin
         Value::Null
     } else {
         // The body's first line in the source.
-        let first_line = 1 + text[..front.body.as_ptr().addr() - text.as_ptr().addr()].matches('\n').count() as u64;
+        let first_line = 1 + text[..raw.as_ptr().addr() - text.as_ptr().addr()].matches('\n').count() as u64;
         crate::parse::yaml_value(&body, first_line).map_err(|e| format!("invalid YAML frontmatter: {e}"))?
     };
-    let mut metadata = empty;
     if let Value::Object(object) = parsed {
         if let Some(mode) = object.get("displayMode").filter(|v| super::js::truthy(v)) {
             metadata.display_mode = Some(json_text(mode));
@@ -165,7 +236,7 @@ pub(crate) fn extract_front_matter(text: &str) -> Result<(&str, Metadata), Strin
             metadata.config = Some(config.clone());
         }
     }
-    Ok((&text[front.length..], metadata))
+    Ok(metadata)
 }
 
 /// One `%%{type: args}%%` match of `directiveRegex`.
@@ -273,8 +344,11 @@ fn detect_directives(text: &str, kind: &dyn Fn(&str) -> bool) -> Result<Vec<Dire
     Ok(result)
 }
 
-/// Mermaid diagram type ids in detector registration order (full build,
-/// zenuml registered last as an external diagram).
+/// Mermaid diagram type ids in detector registration order, with Mermaid
+/// 13's patterns (`tools/gen-config/src/registry.ts::V12_DETECTORS`): the
+/// C4 headers anchored and word-bounded (D451), bare headers without
+/// `-beta` (D946), and Mermaid 13's own types `c4-beta` (drawn by the C4
+/// renderer) and `json`/`yaml` (both drawn by the JSON diagram).
 /// A diagram type id and its detector.
 type Detector = (&'static str, fn(&str) -> bool);
 
@@ -292,9 +366,14 @@ const DETECTORS: &[Detector] = &[
                 .is_some_and(|r| r.is_empty() || r.starts_with(|c| crate::parse::js_space(c) || c == ';'))
         })
     }),
+    // `^\s*C4(Context|Container|Component|Dynamic|Deployment)\b`.
     ("c4", |t| {
-        starts(t, "C4Context") || ["C4Container", "C4Component", "C4Dynamic", "C4Deployment"].iter().any(|k| t.contains(k))
+        ["C4Context", "C4Container", "C4Component", "C4Dynamic", "C4Deployment"]
+            .iter()
+            .any(|k| starts_word(t, k))
     }),
+    // `^\s*c4-beta(?![\w-])`.
+    ("c4beta", |t| starts_bare(t, "c4-beta")),
     ("kanban", |t| starts(t, "kanban")),
     ("classDiagram", |t| starts(t, "classDiagram")),
     ("er", |t| starts(t, "erDiagram")),
@@ -303,7 +382,8 @@ const DETECTORS: &[Detector] = &[
     ("pie", |t| starts(t, "pie")),
     ("requirement", |t| starts(t, "requirement")),
     ("sequence", |t| starts(t, "sequenceDiagram")),
-    ("swimlane", |t| starts_word(t, "swimlane-beta")),
+    // `^\s*swimlane(?:-beta\b|(?![\w-]))`.
+    ("swimlane", |t| starts_word(t, "swimlane-beta") || starts_bare(t, "swimlane")),
     ("flowchart-v2", |t| starts(t, "graph") || starts(t, "flowchart")),
     ("timeline", |t| starts(t, "timeline")),
     ("gitGraph", |t| starts(t, "gitGraph")),
@@ -315,8 +395,9 @@ const DETECTORS: &[Detector] = &[
     ("xychart", |t| starts(t, "xychart")),
     ("block", |t| starts(t, "block")),
     ("eventmodeling", |t| starts(t, "eventmodeling")),
-    ("treeView", |t| starts(t, "treeView-beta")),
-    ("radar", |t| starts(t, "radar-beta")),
+    // `^\s*treeView(?:-beta|(?![\w-]))`, `^\s*radar(?:-beta|(?![\w-]))`.
+    ("treeView", |t| starts_beta_or_bare(t, "treeView")),
+    ("radar", |t| starts_beta_or_bare(t, "radar")),
     ("ishikawa", |t| {
         let t = t.trim_start().to_ascii_lowercase();
         t.strip_prefix("ishikawa")
@@ -326,30 +407,51 @@ const DETECTORS: &[Detector] = &[
     ("treemap", |t| starts(t, "treemap")),
     // Mermaid's railroad and wardley detectors ignore case, their Langium
     // grammars do not: an uppercase header is no diagram (render agrees).
-    ("railroad", |t| starts(t, "railroad-beta")),
-    ("railroadEbnf", |t| starts(t, "railroad-ebnf-beta")),
-    ("railroadAbnf", |t| starts(t, "railroad-abnf-beta")),
-    ("railroadPeg", |t| starts(t, "railroad-peg-beta")),
-    ("venn", |t| starts(t, "venn-beta")),
-    ("wardley", |t| starts(t, "wardley-beta")),
+    // `^\s*railroad(?:-beta|(?![\w-]|%%\{))` and `^\s*railroad-ebnf(?:-beta|(?![\w-]))` …
+    ("railroad", |t| {
+        starts(t, "railroad-beta") || (starts_bare(t, "railroad") && !t.trim_start()["railroad".len()..].starts_with("%%{"))
+    }),
+    ("railroadEbnf", |t| starts_beta_or_bare(t, "railroad-ebnf")),
+    ("railroadAbnf", |t| starts_beta_or_bare(t, "railroad-abnf")),
+    ("railroadPeg", |t| starts_beta_or_bare(t, "railroad-peg")),
+    ("venn", |t| starts_beta_or_bare(t, "venn")),
+    ("wardley", |t| starts_beta_or_bare(t, "wardley")),
+    // `^\s*cynefin(?:-beta)?(?:[\s:]|$)`.
     ("cynefin", |t| {
-        t.trim_start()
-            .strip_prefix("cynefin-beta")
-            .is_some_and(|r| r.is_empty() || r.starts_with(|c: char| c.is_whitespace() || c == ':'))
+        let t = t.trim_start();
+        let rest = t.strip_prefix("cynefin-beta").or_else(|| t.strip_prefix("cynefin"));
+        rest.is_some_and(|r| r.is_empty() || r.starts_with(|c: char| crate::parse::js_space(c) || c == ':'))
     }),
+    // `^\s*usecase(?:-beta)?(?:\s|$)`.
     ("usecase", |t| {
-        t.trim_start()
-            .strip_prefix("usecase-beta")
-            .is_some_and(|r| r.is_empty() || r.starts_with(char::is_whitespace))
+        let t = t.trim_start();
+        let rest = t.strip_prefix("usecase-beta").or_else(|| t.strip_prefix("usecase"));
+        rest.is_some_and(|r| r.is_empty() || r.starts_with(crate::parse::js_space))
     }),
-    ("zenuml", |t| starts(t, "zenuml")),
+    // `^\s*json(?:-beta)?(?![\w-])`, `^\s*yaml(?:-beta)?(?![\w-])`.
+    ("json", |t| starts_bare(t, "json-beta") || starts_bare(t, "json")),
+    ("yaml", |t| starts_bare(t, "yaml-beta") || starts_bare(t, "yaml")),
+    // `^\s*zenuml(?![\w-])`.
+    ("zenuml", |t| starts_bare(t, "zenuml")),
 ];
 
 fn starts(text: &str, prefix: &str) -> bool {
     text.trim_start().starts_with(prefix)
 }
+/// `^\s*prefix\b`.
 fn starts_word(text: &str, prefix: &str) -> bool {
     text.trim_start().strip_prefix(prefix).is_some_and(|r| !r.starts_with(is_word))
+}
+/// `^\s*bare(?![\w-])`.
+fn starts_bare(text: &str, bare: &str) -> bool {
+    text.trim_start()
+        .strip_prefix(bare)
+        .is_some_and(|r| !r.starts_with(|c| is_word(c) || c == '-'))
+}
+/// `^\s*bare(?:-beta|(?![\w-]))`: `bare-beta` as a prefix (as Mermaid 12
+/// matched it), or the bare word (Mermaid 13, D946).
+fn starts_beta_or_bare(text: &str, bare: &str) -> bool {
+    text.trim_start().strip_prefix(bare).is_some_and(|r| r.starts_with("-beta")) || starts_bare(text, bare)
 }
 
 /// `stripAnyComments`: `text.replace(/\s*%%.*\n/gm, '\n')`.
@@ -374,12 +476,19 @@ fn strip_any_comments(text: &str) -> String {
 
 /// `detectType(text)`: the diagram type id, or `None` (UnknownDiagramError).
 pub(crate) fn detect_type(text: &str) -> Option<&'static str> {
+    // The text may be the source as given ([`cleanup_text`]).
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let text = match match_front_matter(text) {
-        Some(front) => &text[front.length..],
+        Some(front) => &text[front.end..],
         None => text,
     };
+    let text = second_front_matter(text).map_or(text, |(_, end)| &text[end..]);
     let text = strip_any_comments(&remove_directives(text));
-    DETECTORS.iter().find(|(_, detector)| detector(&text)).map(|(id, _)| *id)
+    // The detectors' `^\s*`: `trim_start` alone leaves a byte order mark,
+    // which JavaScript's `\s` matches (as after a blank line or the front
+    // matter).
+    let text = text.trim_start_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
+    DETECTORS.iter().find(|(_, detector)| detector(text)).map(|(id, _)| *id)
 }
 
 /// `detectInit(text)`: the merged `%%{init}%%` arguments, with `config` moved
@@ -438,9 +547,12 @@ pub(crate) struct Preprocessed {
     pub config: Value,
     /// `cleanupText(code)`: the source with normalized line breaks.
     pub normalized: String,
-    /// The byte length of the front matter block at the start of
-    /// [`Self::normalized`] (0 without one).
+    /// Where the diagram text starts in [`Self::normalized`]: after the
+    /// front matter (0 without one).
     pub front_matter: usize,
+    /// Where a front matter block starts that is skipped unread
+    /// ([`match_front_matter`], [`second_front_matter`]).
+    pub unread_front_matter: Option<usize>,
     pub cleaned: String,
     /// `code.withComments`: the code before `cleanupComments`.
     pub with_comments: String,
@@ -454,7 +566,24 @@ pub(crate) struct Preprocessed {
 /// The configuration part of `preprocessDiagram(code)`.
 pub(crate) fn preprocess(code: &str, config_keys: &dyn Fn(&str) -> bool) -> Result<Preprocessed, String> {
     let normalized = cleanup_text(code);
-    let (text, metadata) = extract_front_matter(&normalized)?;
+    let front = match_front_matter(&normalized);
+    let metadata = front.as_ref().map(|front| metadata(&normalized, front)).transpose()?.unwrap_or_default();
+    let mut front_matter = front.as_ref().map_or(0, |front| front.end);
+    let mut unread_front_matter = front.as_ref().filter(|front| front.body.is_none()).map(|front| front.start);
+    // The directives above the front matter apply (D705), those in its YAML
+    // do not; one in a comment line is comment text.
+    let mut directives = String::new();
+    for line in normalized[..front.map_or(0, |front| front.start)].split_inclusive('\n') {
+        if line.trim_start().starts_with("%%{") {
+            directives.push_str(line);
+        }
+    }
+    if let Some((start, end)) = second_front_matter(&normalized[front_matter..]) {
+        directives.push_str(&normalized[front_matter..front_matter + start]);
+        unread_front_matter.get_or_insert(front_matter + start);
+        front_matter += end;
+    }
+    let text = &normalized[front_matter..];
     let mut front_config = metadata.config.unwrap_or_else(|| Value::Object(Map::new()));
     if let Some(mode) = metadata.display_mode
         && let Value::Object(object) = &mut front_config
@@ -464,14 +593,18 @@ pub(crate) fn preprocess(code: &str, config_keys: &dyn Fn(&str) -> bool) -> Resu
             gantt.insert("displayMode".into(), Value::String(mode));
         }
     }
-    let directive = directive_config(text, config_keys);
+    let directive = if directives.is_empty() {
+        directive_config(text, config_keys)
+    } else {
+        directive_config(&(directives + text), config_keys)
+    };
     // cleanAndMerge(frontMatter.config, directive) = merge({}, a, b)
     let mut config = Value::Object(Map::new());
     deep_merge(&mut config, &front_config);
     deep_merge(&mut config, &directive);
+    crate::theme::canonicalize(&mut config);
     let with_comments = remove_directives(text);
     let title = metadata.title;
-    let front_matter = normalized.len() - text.len();
     let detected = detect_type(&normalized);
     Ok(Preprocessed {
         config,
@@ -479,6 +612,7 @@ pub(crate) fn preprocess(code: &str, config_keys: &dyn Fn(&str) -> bool) -> Resu
         with_comments,
         title,
         front_matter,
+        unread_front_matter,
         normalized,
         detected,
     })

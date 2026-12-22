@@ -3,8 +3,8 @@
 
 use super::parser::{self, Ast};
 use super::{Annotation, Builder, Pipeline, WLink, WNode};
+use crate::diagrams::label::{Reader, in_backticks};
 use crate::output::dom::num;
-use crate::text::sanitize::text_value;
 use anyhow::{Context, Result, bail, ensure};
 
 /// `toPercent`.
@@ -51,22 +51,33 @@ fn arrow_flow(arrow: Option<&str>) -> (Option<&'static str>, Option<String>) {
 }
 
 /// `populateDb(ast, db)` (after `populateCommonDb`).
-pub(super) fn populate(ast: &Ast) -> Result<Builder> {
+pub(super) fn populate(ast: &Ast, labels: Reader) -> Result<Builder> {
+    let read = |name: &str| labels.quoted(name);
     let mut b = Builder {
         size: ast.size,
         ..Builder::default()
     };
     if let Some(stages) = &ast.evolution {
-        let trim = |t: &str| text_value(t.trim_matches(crate::parse::js_space));
+        let trim = |t: &str| t.trim_matches(crate::parse::js_space).to_owned();
         b.stages = Some(
             stages
                 .iter()
-                .map(|st| match st.second_name.as_deref().filter(|s| !s.is_empty()) {
-                    // `if (stage.secondName)`: truthiness.
-                    Some(second) => format!("{} / {}", trim(&st.name), trim(second)),
-                    None => trim(&st.name),
+                .map(|st| {
+                    let name = trim(&st.name);
+                    let Some(second) = st.second_name.as_deref() else {
+                        return read(&name);
+                    };
+                    let second = trim(second);
+                    // Two names are Markdown when both are.
+                    match (in_backticks(&name), in_backticks(&second)) {
+                        (Some(a), Some(b)) => read(&format!("`{a} / {b}`")),
+                        _ => {
+                            let both = format!("{name} / {second}");
+                            labels.text(&both)
+                        }
+                    }
                 })
-                .collect(),
+                .collect::<Result<_>>()?,
         );
         b.stage_boundaries = Some(stages.iter().filter_map(|st| st.boundary).collect());
     }
@@ -76,7 +87,7 @@ pub(super) fn populate(ast: &Ast) -> Result<Builder> {
         let y = to_percent(a.visibility, &format!("{ctx} visibility"))?;
         b.add_node(WNode {
             id: a.name.clone(),
-            label: text_value(&a.name),
+            label: read(&a.name)?,
             x: Some(x),
             y: Some(y),
             class_name: Some("anchor".into()),
@@ -90,7 +101,7 @@ pub(super) fn populate(ast: &Ast) -> Result<Builder> {
         let (ox, oy) = label_offsets(c.label);
         b.add_node(WNode {
             id: c.name.clone(),
-            label: text_value(&c.name),
+            label: read(&c.name)?,
             x: Some(x),
             y: Some(y),
             class_name: Some("component".into()),
@@ -105,13 +116,13 @@ pub(super) fn populate(ast: &Ast) -> Result<Builder> {
         let ctx = format!("Note \"{}\"", n.name);
         let x = to_percent(n.evolution, &format!("{ctx} evolution"))?;
         let y = to_percent(n.visibility, &format!("{ctx} visibility"))?;
-        b.notes.push((text_value(&n.name), x, y));
+        b.notes.push((read(&n.name)?, x, y));
     }
     for p in &ast.pipelines {
-        add_pipeline(&mut b, p)?;
+        add_pipeline(&mut b, p, labels)?;
     }
     for l in &ast.links {
-        let link = link(&b, l);
+        let link = link(&b, l, labels)?;
         b.links.push(link);
     }
     for (component, target) in &ast.evolves {
@@ -136,7 +147,7 @@ pub(super) fn populate(ast: &Ast) -> Result<Builder> {
         b.annotations.push(Annotation {
             number: a.number,
             coordinates: vec![(x, y)],
-            text: Some(text_value(&a.text)),
+            text: Some(read(&a.text)?),
         });
     }
     for (list, label) in [(&ast.accelerators, "Accelerator"), (&ast.deaccelerators, "Deaccelerator")] {
@@ -146,9 +157,9 @@ pub(super) fn populate(ast: &Ast) -> Result<Builder> {
             let x = to_percent(a.y, &format!("{ctx} evolution"))?;
             let y = to_percent(a.x, &format!("{ctx} visibility"))?;
             if label == "Accelerator" {
-                b.accelerators.push((text_value(&a.name), x, y));
+                b.accelerators.push((read(&a.name)?, x, y));
             } else {
-                b.deaccelerators.push((text_value(&a.name), x, y));
+                b.deaccelerators.push((read(&a.name)?, x, y));
             }
         }
     }
@@ -159,7 +170,7 @@ pub(super) fn populate(ast: &Ast) -> Result<Builder> {
 }
 
 /// A `pipeline` statement: the parent becomes a pipeline of its components.
-fn add_pipeline(b: &mut Builder, p: &parser::Pipeline) -> Result<()> {
+fn add_pipeline(b: &mut Builder, p: &parser::Pipeline, labels: Reader) -> Result<()> {
     let parent = &p.parent;
     let parent_y = b
         .node(parent)
@@ -182,7 +193,7 @@ fn add_pipeline(b: &mut Builder, p: &parser::Pipeline) -> Result<()> {
         let x = to_percent(c.evolution, &format!("Pipeline component \"{}\" evolution", c.name))?;
         b.add_node(WNode {
             id: id.clone(),
-            label: text_value(&c.name),
+            label: labels.quoted(&c.name)?,
             x: Some(x),
             y: Some(parent_y),
             class_name: Some("pipeline-component".into()),
@@ -202,7 +213,7 @@ fn add_pipeline(b: &mut Builder, p: &parser::Pipeline) -> Result<()> {
 }
 
 /// A link statement with its flow (ports, then the arrow) and label.
-fn link(b: &Builder, l: &parser::Link) -> WLink {
+fn link(b: &Builder, l: &parser::Link, labels: Reader) -> Result<WLink> {
     let arrow = l.arrow.as_deref();
     let dashed = arrow.is_some_and(|a| a.contains("-.->") || a.contains(".-."));
     let mut flow = port_flow(l.from_port.as_deref()).or_else(|| port_flow(l.to_port.as_deref()));
@@ -210,18 +221,20 @@ fn link(b: &Builder, l: &parser::Link) -> WLink {
     if flow.is_none() && arrow_flow.is_some() {
         flow = arrow_flow;
     }
-    WLink {
+    let label = flow_label.or_else(|| l.label.clone());
+    Ok(WLink {
         source: b.resolve(&l.from),
         target: b.resolve(&l.to),
         dashed,
-        label: flow_label.or_else(|| l.label.clone()).map(|l| text_value(&l)),
+        label: label.map(|l| labels.label(&l)).transpose()?,
         flow,
-    }
+    })
 }
 
 /// The common database and the builder of a Wardley map source.
 pub(super) fn parse_db_with(code: &crate::config::Preprocessed, config: &serde_json::Value) -> Result<(crate::parse::common::CommonDb, Builder)> {
     let (ast, title) = crate::parse::langium_input_with(code, config, parser::parse)?;
-    let common = crate::parse::common::populate(&ast.common, title.as_deref(), config)?;
-    Ok((common, populate(&ast)?))
+    let labels = Reader::new(config, "wardley-beta");
+    let common = crate::parse::common::populate(&ast.common, title.as_deref(), Some(labels))?;
+    Ok((common, populate(&ast, labels)?))
 }

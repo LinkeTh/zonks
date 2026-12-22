@@ -30,10 +30,13 @@ mod cmap;
 
 /// The generic families and the common sans, serif and monospace font
 /// names, resolved to the bundled Noto families (which are not
-/// metric-compatible with the named fonts).
+/// metric-compatible with the named fonts). `arimo` and `liberation sans`
+/// head and follow Arial in Mermaid 13's default font stack.
 const ALIASES: &[(&str, &str)] = &[
     ("arial", SANS),
     ("helvetica", SANS),
+    ("arimo", SANS),
+    ("liberation sans", SANS),
     ("courier", MONO),
     ("courier new", MONO),
     ("times", SERIF),
@@ -359,6 +362,12 @@ impl FaceSet {
         self.standard_or(families, weight, italic).map(Into::into)
     }
 
+    /// Whether a family of the list `families` is available, generic ones
+    /// included: text in it is not drawn in [`INITIAL_FAMILY`] instead.
+    pub(crate) fn has_family_of(&self, families: &str) -> Result<bool> {
+        Ok(self.resolve_list(families, 400, false)?.resolved > 0)
+    }
+
     /// `families`, or `serif` when no family of the list is available.
     fn standard_or<'f>(&self, families: &'f str, weight: u16, italic: bool) -> Result<&'f str> {
         Ok(if self.resolve_list(families, weight, italic)?.resolved == 0 {
@@ -370,17 +379,18 @@ impl FaceSet {
 
     /// The font for a CSS `font-family` list at `weight` and style: the
     /// first resolvable family's face (CSS font matching within the
-    /// family; a missing bold or italic face is synthesized), and the faces
-    /// of up to three further resolvable families for per-glyph fallback.
+    /// family; a missing bold or italic face is synthesized), and up to
+    /// three further distinct faces of the list for per-glyph fallback.
     pub(crate) fn font(&self, families: &str, weight: u16, italic: bool, size: f64) -> Result<Font> {
         let resolved = self.resolve_list(families, weight, italic)?;
         let face = resolved.faces[0].with_context(|| format!("no supplied font matches font-family {families:?}"))?;
+        // Families that resolve to a face already in the list add nothing:
+        // Mermaid 13's default stack (`Arimo, Arial, "Liberation Sans",
+        // Helvetica, sans-serif`) is one face here.
         ensure!(
-            resolved.resolved <= LIST + 1,
+            resolved.distinct <= LIST + 1,
             "font-family lists with more than {LIST} fallback families are not implemented"
         );
-        // One face per resolved family: the rest fits.
-        debug_assert!(resolved.distinct <= LIST + 1);
         let mut list = [None; LIST];
         list.copy_from_slice(&resolved.faces[1..]);
         Ok(Font {

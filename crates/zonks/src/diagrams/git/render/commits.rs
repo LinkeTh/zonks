@@ -51,6 +51,7 @@ impl<'a> Renderer<'a> {
     pub(super) fn draw_commits(&mut self, commits: &[&Commit], modify: bool) -> Result<()> {
         let bullets = self.dom.append(Dom::ROOT, "g");
         self.dom.attr(bullets, "class", "commit-bullets");
+        crate::diagrams::git::paint::put(&mut self.dom, bullets, &self.paint.bullets);
         let labels = self.dom.append(Dom::ROOT, "g");
         self.dom.attr(labels, "class", "commit-labels");
         let mut pos = if self.vertical() { DEFAULT_POS } else { 0.0 };
@@ -187,6 +188,8 @@ impl<'a> Renderer<'a> {
         let color = color_index(branch_index, THEME_COLOR_LIMIT, color_theme(&self.theme));
         let dark = dark_theme(&self.theme);
         let id = &commit.id;
+        let slot = self.paint.slot(color);
+        let put = crate::diagrams::git::paint::put;
         let d = &mut self.dom;
         if symbol == HIGHLIGHT {
             let outer = d.append(g, "rect");
@@ -195,12 +198,14 @@ impl<'a> Renderer<'a> {
             d.attr_num(outer, "width", if redux { 14.0 } else { 20.0 });
             d.attr_num(outer, "height", if redux { 14.0 } else { 20.0 });
             d.attr(outer, "class", format!("commit {id} commit-highlight{color} {type_class}-outer"));
+            put(d, outer, &slot.highlight);
             let inner = d.append(g, "rect");
             d.attr_num(inner, "x", p.x - 6.0 + if redux { 2.0 } else { 0.0 });
             d.attr_num(inner, "y", p.y - 6.0 + if redux { 2.0 } else { 0.0 });
             d.attr_num(inner, "width", if redux { 8.0 } else { 12.0 });
             d.attr_num(inner, "height", if redux { 8.0 } else { 12.0 });
             d.attr(inner, "class", format!("commit {id} commit{color} {type_class}-inner"));
+            put(d, inner, &slot.highlight_inner);
         } else if symbol == CHERRY_PICK {
             let c = d.append(g, "circle");
             d.attr_num(c, "cx", p.x);
@@ -231,12 +236,14 @@ impl<'a> Renderer<'a> {
             d.attr_num(c, "cy", p.y);
             d.attr_num(c, "r", if redux { 7.0 } else { 10.0 });
             d.attr(c, "class", format!("commit {id} commit{color}"));
+            put(d, c, &slot.commit);
             if symbol == MERGE {
                 let c2 = d.append(g, "circle");
                 d.attr_num(c2, "cx", p.x);
                 d.attr_num(c2, "cy", p.y);
                 d.attr_num(c2, "r", if redux { 5.0 } else { 6.0 });
                 d.attr(c2, "class", format!("commit {type_class} {id} commit{color}"));
+                put(d, c2, &slot.merge);
             }
             if symbol == REVERSE {
                 let cross = d.append(g, "path");
@@ -257,6 +264,7 @@ impl<'a> Renderer<'a> {
                     ),
                 );
                 d.attr(cross, "class", format!("commit {type_class} {id} commit{color}"));
+                put(d, cross, &slot.reverse);
             }
         }
     }
@@ -305,6 +313,8 @@ impl<'a> Renderer<'a> {
                 );
             }
         }
+        crate::diagrams::git::paint::put(&mut self.dom, bkg, &self.paint.commit_label_bkg);
+        crate::diagrams::git::paint::put(&mut self.dom, text, &self.paint.commit_label);
         Ok(())
     }
 
@@ -397,6 +407,10 @@ impl<'a> Renderer<'a> {
                 self.dom.attr_num(text, "y", y_origin + 3.0);
                 self.dom.attr(text, "transform", format!("translate(14,14) {rotate}"));
             }
+            let put = crate::diagrams::git::paint::put;
+            put(&mut self.dom, rect, &self.paint.tag_label_bkg);
+            put(&mut self.dom, hole, &self.paint.tag_hole);
+            put(&mut self.dom, text, &self.paint.tag_label);
         }
         Ok(())
     }

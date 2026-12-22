@@ -7,7 +7,14 @@ use super::{Draw, Node};
 use crate::output::dom::Dom;
 use anyhow::{Context, Result};
 
-pub(super) fn vertical_layout(d: &mut Draw, tasks: &[Task], sections: &[String], left_margin: f64, multicolor: bool, title_text: &str) -> Result<()> {
+pub(super) fn vertical_layout(
+    d: &mut Draw,
+    tasks: &[Task],
+    sections: &[String],
+    left_margin: f64,
+    multicolor: bool,
+    title_text: &crate::diagrams::label::LabelText,
+) -> Result<()> {
     const NODE_WIDTH: f64 = 200.0;
     const NODE_PADDING: f64 = 5.0;
     const NODE_TOTAL_WIDTH: f64 = NODE_WIDTH + NODE_PADDING * 2.0;
@@ -100,8 +107,7 @@ pub(super) fn vertical_layout(d: &mut Draw, tasks: &[Task], sections: &[String],
                     let l = d.line(lw, timeline_x, ly, events_x, ly);
                     d.dom.attr(l, "stroke-width", "2");
                     d.dom.attr(l, "stroke", "black");
-                    let marker = format!("url(#{}-arrowhead)", d.id);
-                    d.dom.attr(l, "marker-end", marker);
+                    d.wrapper_line(l);
                     d.dom.attr(l, "stroke-dasharray", "5,5");
                     cy = cy + eh + EVENT_SPACING;
                 }
@@ -150,8 +156,7 @@ pub(super) fn vertical_layout(d: &mut Draw, tasks: &[Task], sections: &[String],
     let l = d.line(lw, timeline_x, content_top - size * 2.0, timeline_x, b.y + b.h + size * 0.5 + 20.0);
     d.dom.attr(l, "stroke-width", "4");
     d.dom.attr(l, "stroke", "black");
-    let marker = format!("url(#{}-arrowhead)", d.id);
-    d.dom.attr(l, "marker-end", marker);
+    d.wrapper_line(l);
     d.dom.lower(lw);
     Ok(())
 }

@@ -99,6 +99,9 @@ enum S {
     Alias,
     Line,
     Config,
+    /// Right after an arrow (Mermaid 13, D875): a `-` or `+` is the
+    /// activation shortcut, never the start of another arrow.
+    ArrowEnd,
 }
 
 /// `[^\n]` length of one character as JavaScript's `.`/`[^…]` match it: a
@@ -336,6 +339,7 @@ fn rules<'a>(lx: &mut Lexer<'a, S>, rest: &'a str) -> Rule<K> {
     }
     for &(arrow, kind) in ARROWS {
         if crate::parse::lines::keyword(rest, arrow) {
+            lx.begin(S::ArrowEnd);
             return Some((arrow.len(), Some(K::Arrow(kind))));
         }
     }
@@ -406,6 +410,20 @@ fn state_rules<'a>(lx: &mut Lexer<'a, S>, state: S, rest: &'a str) -> Rule<K> {
             Some((1, Some(K::ConfigEnd)))
         }
         S::Id => id_rules(lx, rest, skip),
+        S::ArrowEnd => {
+            // `(?!\n)\s+` is skipped whole (a run of `\s` that does not
+            // start with a line break); anything else leaves the state
+            // without reading, and the initial state reads it.
+            if rest.starts_with(|c: char| c != '\n' && js_space(c)) {
+                return Some((spaces_len(rest), None));
+            }
+            lx.pop();
+            match rest.chars().next() {
+                Some('-') => Some((1, Some(K::Minus))),
+                Some('+') => Some((1, Some(K::Plus))),
+                _ => rules(lx, rest),
+            }
+        }
     }
 }
 

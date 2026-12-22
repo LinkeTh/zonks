@@ -26,7 +26,7 @@ const LABELS: [(&str, &str); 6] = [
     ("x #60;b#62;z#60;/b#62; y", "x <b>z</b> y"),
     ("x #38;#35;65#59; y", "x &#65; y"),
     ("x #38;amp#59; y", "x &amp; y"),
-    ("x #fllig;#deg;#deg;65#para;#szlig; y", "x \u{fb02}\u{b0}\u{b0}65\u{b6}\u{df} y"),
+    ("x #64258;#deg;#deg;65#para;#223; y", "x \u{fb02}\u{b0}\u{b0}65\u{b6}\u{df} y"),
 ];
 
 type Source = fn(&str) -> String;
@@ -120,7 +120,7 @@ fn placeholders_decode_once_in_text_and_attributes() {
 /// HTML labels with real elements and attributes: the sanitizer turns the
 /// references into characters, and nothing decodes the placeholder
 /// characters among them a second time (Mermaid's `createText` does, so
-/// `#fllig;#deg;#deg;65#para;#szlig;` would show `A`).
+/// `#64258;#deg;#deg;65#para;#223;` would show `A`).
 #[test]
 fn placeholders_decode_once_in_html_markup() {
     use Shown::{Attribute, Text};
@@ -148,12 +148,12 @@ fn placeholders_decode_once_in_html_markup() {
     ];
     let labels = [
         (
-            "<b>x #fllig;#deg;#deg;65#para;#szlig; y</b>",
+            "<b>x #64258;#deg;#deg;65#para;#223; y</b>",
             "x \u{fb02}\u{b0}\u{b0}65\u{b6}\u{df} y",
             Text,
         ),
         (
-            "<span title='#fllig;#deg;#deg;65#para;#szlig;'>x</span>",
+            "<span title='#64258;#deg;#deg;65#para;#223;'>x</span>",
             "\u{fb02}\u{b0}\u{b0}65\u{b6}\u{df}",
             Attribute,
         ),

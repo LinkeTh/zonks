@@ -22,9 +22,17 @@ fn errors() {
         ("architecture-beta\nservice Bob\n", 26),
         ("architecture-beta\na:L - R:b\n", 24),
         ("architecture-beta\nalign row a\n", 29),
-        ("architecture\n", 0),
+        ("architectures\n", 0),
+        ("architecture-betax\n", 0),
     ] {
         let e = parse(input).unwrap_err();
         assert_eq!(e.offset, Some(offset), "{input:?}: {}", e.message);
     }
+}
+
+#[test]
+fn bare_header() {
+    let ast = parse("architecture\nservice architecture(server)[A]\nservice db\narchitecture:R -- L:db\n").unwrap();
+    assert_eq!(ast.services[0].id, "architecture");
+    assert_eq!(ast.edges.len(), 1);
 }

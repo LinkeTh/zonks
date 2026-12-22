@@ -1,6 +1,12 @@
 //! Mermaid's git graph database (`gitGraphAst.ts`) filled from the Langium
 //! AST as `gitGraphParser.ts` does (`populate`).
+//!
+//! Commit ids, tags, messages and branch names are text, not labels
+//! (Mermaid 13, D563): their character references are read and a tag in
+//! them is drawn as written. A branch name is kept as written, since
+//! `checkout` and `merge` name it so; its rows are read when drawn.
 use super::parser::{Ast, Statement};
+use crate::diagrams::label::characters;
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -66,25 +72,16 @@ pub(crate) struct GitDb {
     curr_branch: String,
     pub(crate) direction: String,
     seq: usize,
-    /// The configuration's `gitGraph` section (`sanitize_command`).
-    git: Value,
+    /// Every `id:` a `commit` or `merge` writes: generated ids keep clear
+    /// of them.
+    written: std::collections::HashSet<String>,
     pub(crate) acc_title: String,
     pub(crate) acc_description: String,
     pub(crate) title: String,
 }
 
-/// A generated commit id: the sequence number and seven hex digits of a
-/// hash (FNV-1a) over the branch, the parent and `content`, so an id depends
-/// on the diagram alone (Mermaid draws the digits from `Math.random`).
-fn generated_id(seq: usize, branch: &str, parent: Option<&str>, content: &str) -> String {
-    let mut hash: u32 = 0x811c_9dc5;
-    for part in [branch, parent.unwrap_or(""), content] {
-        for b in part.bytes().chain([0]) {
-            hash = (hash ^ u32::from(b)).wrapping_mul(0x0100_0193);
-        }
-    }
-    format!("{seq}-{:07x}", hash >> 4)
-}
+/// The 32-bit golden-ratio constant of Mermaid 13's `nextId` (D260).
+const GOLDEN: u32 = 0x9e37_79b1;
 
 impl GitDb {
     /// `populate(ast, db)` after `clear()`: `config` is the resolved
@@ -105,7 +102,14 @@ impl GitDb {
             curr_branch: main.clone(),
             direction: "LR".into(),
             seq: 0,
-            git: git.clone(),
+            written: ast
+                .statements
+                .iter()
+                .filter_map(|s| match s {
+                    Statement::Commit { id, .. } | Statement::Merge { id, .. } => id.clone(),
+                    _ => None,
+                })
+                .collect(),
             acc_title: String::new(),
             acc_description: String::new(),
             title: String::new(),
@@ -113,8 +117,8 @@ impl GitDb {
         db.branch_config.set(&main, main_order);
         db.branches.set(&main, None);
         // The frontmatter title (`Diagram.fromText`), then `populateCommonDb`.
-        let common = crate::parse::common::populate(&ast.common, frontmatter_title, config)?;
-        (db.title, db.acc_title, db.acc_description) = (common.title, common.acc_title, common.acc_description);
+        let common = crate::parse::common::populate(&ast.common, frontmatter_title, None)?;
+        (db.title, db.acc_title, db.acc_description) = (common.title.to_string(), common.acc_title, common.acc_description);
         if let Some(dir) = &ast.dir {
             db.direction.clone_from(dir);
         }
@@ -144,34 +148,34 @@ impl GitDb {
         Ok(db)
     }
 
-    /// `common.sanitizeText(text, getConfig())` in `gitGraphAst`: its
-    /// `getConfig` is the gitGraph section, which has no `securityLevel`,
-    /// so markup and `=` are escaped.
-    fn sanitize_command(&self, text: &str) -> Result<String> {
-        crate::text::sanitize::sanitize_text(text, &self.git).map_err(anyhow::Error::new)
-    }
-
-    /// [`Self::sanitize_command`] with its entities decoded: commit ids,
-    /// messages and tags (branch names are decoded per row when drawn).
-    fn command_text(&self, text: &str) -> Result<String> {
-        self.sanitize_command(text).map(|t| crate::text::sanitize::text_value(&t))
+    /// Mermaid 13's `nextId` (D260): `<seq>-` and the first seven of eight
+    /// hex digits of `Math.imul(salt, GOLDEN) >>> 0`, the salt starting at
+    /// `seq + 1` and stepping by `GOLDEN` while the id is in use or written
+    /// in the text (Mermaid 12.4.1 drew the digits from `Math.random`).
+    fn next_id(&self) -> String {
+        // `salt` is a double in JavaScript; `Math.imul` reads it mod 2^32.
+        let mut salt = (self.seq as u32).wrapping_add(1);
+        loop {
+            let hex = format!("{:08x}", salt.wrapping_mul(GOLDEN));
+            let id = format!("{}-{}", self.seq, &hex[..7]);
+            if !self.commits.has(&id) && !self.written.contains(&id) {
+                return id;
+            }
+            salt = salt.wrapping_add(GOLDEN);
+        }
     }
 
     fn commit(&mut self, id: Option<String>, msg: String, kind: u8, tags: Option<Vec<String>>) -> Result<()> {
         let id = match id {
-            Some(id) => self.command_text(&id)?,
+            Some(id) => characters(&id),
             None => String::new(),
         };
-        let message = self.command_text(&msg)?;
+        let message = characters(&msg);
         let tags = match tags {
-            Some(t) => t.iter().map(|t| self.command_text(t)).collect::<Result<Vec<_>>>()?,
+            Some(t) => t.iter().map(|t| characters(t)).collect(),
             None => vec![],
         };
-        let id = if id.is_empty() {
-            generated_id(self.seq, &self.curr_branch, self.head.as_deref(), &message)
-        } else {
-            id
-        };
+        let id = if id.is_empty() { self.next_id() } else { id };
         let commit = Commit {
             id: id.clone(),
             message,
@@ -192,30 +196,24 @@ impl GitDb {
     }
 
     fn branch(&mut self, name: &str, order: Option<f64>) -> Result<()> {
-        let name = self.sanitize_command(name)?;
         ensure!(
-            !self.branches.has(&name),
+            !self.branches.has(name),
             "Trying to create an existing branch. (Help: Either use a new name if you want create a new branch or try using \"checkout {name}\")"
         );
-        self.branches.set(&name, self.head.clone());
-        self.branch_config.set(&name, order);
-        self.checkout(&name)
+        self.branches.set(name, self.head.clone());
+        self.branch_config.set(name, order);
+        self.checkout(name)
     }
 
     fn merge(&mut self, other: &str, custom_id: String, override_type: Option<u8>, tags: Option<Vec<String>>) -> Result<()> {
-        let other = self.sanitize_command(other)?;
-        let custom_id = if custom_id.is_empty() {
-            custom_id
-        } else {
-            self.command_text(&custom_id)?
-        };
+        let custom_id = characters(&custom_id);
         let current = self
             .branches
             .get(&self.curr_branch)
             .cloned()
             .flatten()
             .and_then(|id| self.commits.get(&id).cloned());
-        let other_head = self.branches.get(&other).cloned().flatten();
+        let other_head = self.branches.get(other).cloned().flatten();
         let other_commit = other_head.as_ref().and_then(|id| self.commits.get(id).cloned());
         if let (Some(c), Some(_)) = (&current, &other_commit) {
             ensure!(c.branch != other, "Cannot merge branch '{other}' into itself.");
@@ -223,7 +221,7 @@ impl GitDb {
         ensure!(self.curr_branch != other, "Incorrect usage of \"merge\". Cannot merge a branch to itself");
         let current = current.with_context(|| format!("Incorrect usage of \"merge\". Current branch ({})has no commits", self.curr_branch))?;
         ensure!(
-            self.branches.has(&other),
+            self.branches.has(other),
             "Incorrect usage of \"merge\". Branch to be merged ({other}) does not exist"
         );
         let other_commit = other_commit.with_context(|| format!("Incorrect usage of \"merge\". Branch to be merged ({other}) has no commits"))?;
@@ -235,11 +233,7 @@ impl GitDb {
             custom_id.is_empty() || !self.commits.has(&custom_id),
             "Incorrect usage of \"merge\". Commit with id:{custom_id} already exists, use different custom id"
         );
-        let id = if custom_id.is_empty() {
-            generated_id(self.seq, &self.curr_branch, self.head.as_deref(), &other)
-        } else {
-            custom_id.clone()
-        };
+        let id = if custom_id.is_empty() { self.next_id() } else { custom_id.clone() };
         let parents = match &self.head {
             None => vec![],
             Some(h) => vec![h.clone(), other_head.unwrap_or_default()],
@@ -251,7 +245,7 @@ impl GitDb {
             kind: MERGE,
             custom_type: override_type,
             custom_id: !custom_id.is_empty(),
-            tags: tags.unwrap_or_default().iter().map(|t| crate::text::sanitize::text_value(t)).collect(),
+            tags: tags.unwrap_or_default().iter().map(|t| characters(t)).collect(),
             parents,
             branch: self.curr_branch.clone(),
         };
@@ -264,15 +258,9 @@ impl GitDb {
     }
 
     fn cherry_pick(&mut self, source: Option<String>, tags: Option<Vec<String>>, parent: Option<String>) -> Result<()> {
-        let source = self.command_text(&source.unwrap_or_default())?;
-        let tags = match tags {
-            Some(t) => Some(t.iter().map(|t| self.command_text(t)).collect::<Result<Vec<_>>>()?),
-            None => None,
-        };
-        let parent = match parent {
-            Some(p) => self.command_text(&p)?,
-            None => String::new(),
-        };
+        let source = characters(&source.unwrap_or_default());
+        let tags = tags.map(|t| t.iter().map(|t| characters(t)).collect::<Vec<_>>());
+        let parent = parent.map(|p| characters(&p)).unwrap_or_default();
         let source_commit = self
             .commits
             .get(&source)
@@ -303,7 +291,7 @@ impl GitDb {
             self.commits.has(&current),
             "Incorrect usage of \"cherry-pick\". Current branch has no commits"
         );
-        let id = generated_id(self.seq, &self.curr_branch, self.head.as_deref(), &source_commit.id);
+        let id = self.next_id();
         let tags = match tags {
             Some(t) => t.into_iter().filter(|t| !t.is_empty()).collect(),
             None => vec![format!(
@@ -340,13 +328,12 @@ impl GitDb {
     }
 
     fn checkout(&mut self, branch: &str) -> Result<()> {
-        let branch = self.sanitize_command(branch)?;
         let head = self
             .branches
-            .get(&branch)
+            .get(branch)
             .with_context(|| format!("Trying to checkout branch which is not yet created. (Help try using \"branch {branch}\")"))?;
         self.head = head.clone().filter(|id| !id.is_empty()).filter(|id| self.commits.has(id));
-        self.curr_branch = branch;
+        self.curr_branch = branch.to_owned();
         Ok(())
     }
 
@@ -366,3 +353,6 @@ impl GitDb {
         list.into_iter().map(|(_, n)| n).collect()
     }
 }
+
+#[cfg(test)]
+mod tests;

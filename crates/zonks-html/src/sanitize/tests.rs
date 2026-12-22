@@ -24,24 +24,137 @@ fn sanitizes_text_per_security_level() {
     // no more through than `strict`). (Without a level, the fallback
     // escapes as for an unknown one; the configuration defaults to
     // `strict`.)
+    // Every known level reads Mermaid 13's drawn tags (`loose` lets no
+    // more through than `strict`); every other tag is text.
     for config in [
         json!({"securityLevel": "strict"}),
+        json!({"securityLevel": "stricter"}),
         json!({"securityLevel": "antiscript"}),
         json!({"securityLevel": "sandbox"}),
         json!({"securityLevel": "loose"}),
     ] {
         assert_eq!(sanitize_text("<b onclick=x>a</b><br>", &config).unwrap(), "<b>a</b><br>", "{config}");
-        for bad in ["<script>x</script>", "<img src=x><div>x</div>", "<!--x-->", "<foo><title>x</title></foo>"] {
-            assert!(sanitize_text(bad, &config).is_err(), "{config} {bad}");
-        }
-        // Unknown elements are unwrapped, as DOMPurify unwraps them.
         assert_eq!(
-            sanitize_text("<b>p 7<atbsuf onclick=x>3</b> 0", &config).unwrap(),
-            "<b>p 73</b> 0",
+            sanitize_text("<script>x</script>", &config).unwrap(),
+            "&lt;script>x&lt;/script>",
             "{config}"
         );
+        assert_eq!(
+            sanitize_text("<img src=x><div>x</div>", &config).unwrap(),
+            "&lt;img src=x>&lt;div>x&lt;/div>"
+        );
+        assert_eq!(sanitize_text("<!--x-->", &config).unwrap(), "&lt;!--x-->");
+        assert_eq!(
+            sanitize_text("<b>p 7<atbsuf onclick=x>3</b> 0", &config).unwrap(),
+            "<b>p 7&lt;atbsuf onclick=x&gt;3</b> 0"
+        );
+        let (_, literal) = sanitize_label("List<T>", &config, Markup::Label).unwrap();
+        assert!(literal.tags);
     }
-    assert!(sanitize_text("x", &json!({"dompurifyConfig": {}})).is_err());
+    // Images with the integrator's `imageLabels` only.
+    let images = json!({"securityLevel": "strict", "imageLabels": true});
+    assert_eq!(sanitize_text("<img src=x>", &images).unwrap(), "<img src=\"x\">");
+    // `dompurifyConfig` is gone in Mermaid 13: ignored.
+    assert_eq!(sanitize_text("x", &json!({"dompurifyConfig": {}})).unwrap(), "x");
+}
+
+/// Mermaid 13 refuses network paths and markup characters under every
+/// level, and anything but relative links under `stricter`.
+#[test]
+fn refuses_network_paths_and_keeps_stricter_relative() {
+    for url in [
+        "//evil.example/x",
+        "\\\\server\\share",
+        "/\\evil.example",
+        "/\t/evil.example",
+        "%2F%2Fevil.example",
+        "a<b",
+        "x?%3Cscript%3E",
+    ] {
+        assert_eq!(link(url), REFUSED, "{url:?}");
+    }
+    let config = json!({"securityLevel": "stricter"});
+    let stricter = LinkPolicy::of(&config);
+    assert_eq!(stricter, LinkPolicy::RelativeOnly);
+    assert_eq!(LinkPolicy::of(&json!({"securityLevel": "loose"})), LinkPolicy::Schemes);
+    for url in ["https://x.org", "mailto:a@b.c"] {
+        assert!(check_link_under(url, LinkPolicy::Schemes).is_some(), "{url}");
+        assert_eq!(check_link_under(url, stricter), None, "{url}");
+    }
+    for url in ["./a", "#frag", "/abs?q=1", "page.html"] {
+        assert_eq!(check_link_under(url, stricter).as_deref(), Some(url));
+    }
+}
+
+/// `linkSchemes` replaces the default schemes (Mermaid 13's `checkUrl`);
+/// `stricter` overrides it.
+#[test]
+fn link_schemes_replace_the_default_list() {
+    let config = json!({"securityLevel": "strict", "linkSchemes": ["tel", "https", "vscode", "Sms", "ftp:", 5]});
+    let policy = LinkPolicy::of(&config);
+    for url in ["tel:+1", "TEL:+1", "https://x.org", "HTTPS://x.org", "vscode://file/x", "./a", "#f"] {
+        assert_eq!(check_link_under(url, policy).as_deref(), Some(url));
+    }
+    for url in ["http://x.org", "mailto:a@b.c", "sms:1", "ftp:x", "//host", "tel:<b>"] {
+        assert_eq!(check_link_under(url, policy), None, "{url}");
+    }
+    let none = json!({"linkSchemes": []});
+    assert_eq!(check_link_under("https://x.org", LinkPolicy::of(&none)), None);
+    assert_eq!(check_link_under("a.html", LinkPolicy::of(&none)).as_deref(), Some("a.html"));
+    let stricter = json!({"securityLevel": "stricter", "linkSchemes": ["https"]});
+    assert_eq!(LinkPolicy::of(&stricter), LinkPolicy::RelativeOnly);
+    // No list: the default schemes.
+    assert_eq!(LinkPolicy::of(&json!({"linkSchemes": "tel"})), LinkPolicy::Schemes);
+    // Label anchors follow the list, images do not.
+    let label = |url: &str| sanitize_text(&format!("<a href=\"{url}\">x</a>"), &config).unwrap();
+    assert_eq!(label("tel:+1"), "<a href=\"tel:+1\">x</a>");
+    assert_eq!(label("mailto:a@b.c"), "<a>x</a>");
+    let images = json!({"linkSchemes": ["tel"], "imageLabels": true, "securityLevel": "strict"});
+    assert_eq!(
+        sanitize_text("<img src='tel:1'><img src='https://x.org/a.png'>", &images).unwrap(),
+        "<img><img src=\"https://x.org/a.png\">"
+    );
+}
+
+/// Script and local file schemes stay refused when `linkSchemes` lists
+/// them, however they are written.
+#[test]
+fn link_schemes_never_allow_script() {
+    let config = json!({"linkSchemes": ["javascript", "vbscript", "data", "file", "https", "tel"]});
+    let obfuscated = [
+        "javascript:alert(1)",
+        "JaVaScRiPt:alert(1)",
+        " \u{1}javascript:alert(1)",
+        "java\tscript:alert(1)",
+        "java\nscript:alert(1)",
+        "java\u{a0}script:alert(1)",
+        "java\u{200b}script:alert(1)",
+        "javascript&colon;alert(1)",
+        "javascript&#58;alert(1)",
+        "javascript&#x3A;alert(1)",
+        "&#106;avascript:alert(1)",
+        "&#x6A;avascript:alert(1)",
+        "java&Tab;script:alert(1)",
+        "java&NewLine;script:alert(1)",
+        "javascript%3Aalert(1)",
+        "%6Aavascript:alert(1)",
+        "%256Aavascript:alert(1)",
+        "java\\nscript:alert(1)",
+        "-javascript:alert(1)",
+        "vbscript:x",
+        "VBScript&#58;x",
+        "data:text/html,x",
+        "DATA:text/html;base64,eA==",
+        "da&#116;a:text/html,x",
+        "data:image/svg+xml,x",
+        "file:///etc/passwd",
+        "File%3A///etc/passwd",
+    ];
+    for policy in [LinkPolicy::Schemes, LinkPolicy::of(&config), LinkPolicy::RelativeOnly] {
+        for url in obfuscated {
+            assert_eq!(check_link_under(url, policy), None, "{url:?} under {policy:?}");
+        }
+    }
 }
 
 #[test]
@@ -50,7 +163,7 @@ fn formats_urls_by_trimming() {
     assert_eq!(format_url(" javascript:x ").unwrap(), "javascript:x");
 }
 
-/// Only `http:`, `https:`, `mailto:`, `tel:` and scheme-less URLs pass, on
+/// Only `http:`, `https:`, `mailto:` and scheme-less URLs pass (Mermaid 13), on
 /// the written and the decoded value; schemes follow the URL grammar
 /// (`ALPHA *( ALPHA / DIGIT / "+" / "-" / "." ) ":"`), case-insensitively,
 /// after what browsers strip.
@@ -63,8 +176,6 @@ fn allows_only_the_link_policy_schemes() {
         "HtTpS://x",
         "mailto:a@b.c",
         "MAILTO:a@b.c",
-        "tel:+49-30-1234",
-        "TEL:123",
         "#frag",
         "#a:b",
         "/a:b",
@@ -84,9 +195,11 @@ fn allows_only_the_link_policy_schemes() {
         "",
     ];
     for url in allowed {
-        assert!(link_scheme_allowed(url), "{url:?}");
+        assert!(link_scheme_allowed(url, LinkPolicy::Schemes), "{url:?}");
     }
     let refused = [
+        "tel:+49-30-1234",
+        "TEL:123",
         "ftp://x/",
         "ftps://x/",
         "sms:123",
@@ -116,7 +229,7 @@ fn allows_only_the_link_policy_schemes() {
         "  web3:x",
     ];
     for url in refused {
-        assert!(!link_scheme_allowed(url), "{url:?}");
+        assert!(!link_scheme_allowed(url, LinkPolicy::Schemes), "{url:?}");
         assert_eq!(link(url), REFUSED, "{url:?}");
     }
     // Refused on the decoded value too, although written without a scheme.
@@ -125,7 +238,7 @@ fn allows_only_the_link_policy_schemes() {
     }
     // Whitespace other than C0 and space is no part of a scheme to a
     // browser, so it leaves a relative URL there.
-    assert!(link_scheme_allowed("\u{a0}ftp:x"));
+    assert!(link_scheme_allowed("\u{a0}ftp:x", LinkPolicy::Schemes));
 }
 
 #[test]
@@ -177,7 +290,7 @@ fn checks_links_on_their_decoded_value() {
         ("", REFUSED),
         ("\u{200b}", REFUSED),
         ("%E0%A4%A", "%E0%A4%A"),
-        ("tel:123\\n", "tel:123\\n"),
+        ("tel:123\\n", REFUSED),
         ("./?q=&a\u{1F600}", "./?q=&a\u{1F600}"),
         // HTML has no `&COLON;` reference (upstream's scheme regex matches it
         // case-insensitively): a browser reads a relative path.
@@ -404,4 +517,50 @@ fn uri_check_skips_safe_names_and_keeps_data_uris_on_media() {
     assert!(!uri_check_keeps("image", "href", "da ta:x"));
     assert!(!uri_check_keeps("a", "href", "data:x"));
     assert!(!uri_check_keeps("image", "fill", "data:x"));
+}
+
+#[test]
+fn stricter_links_are_relative_only() {
+    for url in ["page.html", "/docs/a", "#top", "?q=1", "../up", "a:b/../c"] {
+        let want = if url == "a:b/../c" { None } else { Some(url.to_owned()) };
+        assert_eq!(check_link_under(url, LinkPolicy::RelativeOnly), want, "{url}");
+    }
+    for url in [
+        "https://example.com",
+        "HTTP://x",
+        "mailto:a@b.c",
+        "tel:123",
+        "//example.com/a",
+        "\\\\host\\a",
+        "/\\host",
+        " //x",
+        "/\t/x",
+        "https&#58;//x",
+        "&#104;ttps://x",
+        "javascript:alert(1)",
+        "%2F%2Fhost",
+    ] {
+        assert_eq!(check_link_under(url, LinkPolicy::RelativeOnly), None, "{url}");
+    }
+}
+
+/// An entity code left in the URL is a relative URL to a browser; the check
+/// also reads it as the character it stands for (Mermaid 13).
+#[test]
+fn entity_codes_are_decoded_in_the_check() {
+    for refused in [
+        "java#Tab;script:x",
+        "#NewLine;javascript:x",
+        "javascript#58;x",
+        "java%23Tab;script:x",
+        "java#num;Tab;script:x",
+        "&#lt;script:x",
+        "#sol;/host.example",
+        "java&#38#35;Tab;script:x",
+    ] {
+        assert_eq!(super::check_link(refused), None, "{refused}");
+    }
+    for kept in ["https://a.example/p#sec;q", "p#bogus;q:r", "#a;b", "/x?a=1;b#c;", "#", "#;"] {
+        assert_eq!(super::check_link(kept).as_deref(), Some(kept));
+    }
 }

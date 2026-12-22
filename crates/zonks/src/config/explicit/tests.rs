@@ -74,10 +74,12 @@ fn the_default_value_written_is_explicit() {
 #[test]
 fn invalid_values_are_explicit_as_written() {
     // The renderer reads them as Mermaid does (its fallback included).
-    for value in [json!("abc"), json!(0), json!(-5), json!("300"), json!([1])] {
+    for value in [json!("abc"), json!(0), json!("300"), json!([1])] {
         let e = explicit(json!({"kanban": {"sectionWidth": value.clone()}}), KANBAN);
         assert_eq!(e.get("kanban.sectionWidth"), Some(&value), "{value}");
     }
+    // A negative one is dropped with a warning (`theme_values::layout_kind`).
+    assert!(!explicit(json!({"kanban": {"sectionWidth": -5}}), KANBAN).contains("kanban.sectionWidth"));
 }
 
 #[test]

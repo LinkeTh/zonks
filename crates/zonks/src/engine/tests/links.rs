@@ -25,7 +25,7 @@ fn try_hrefs(config: &serde_json::Value, source: &str) -> Result<Vec<Option<Stri
 }
 
 /// Whether a browser would read `url` with a scheme outside the link
-/// policy (`http:`, `https:`, `mailto:`, `tel:`, or none): the WHATWG URL
+/// policy (`http:`, `https:`, `mailto:`, or none): the WHATWG URL
 /// parser strips leading C0 controls and spaces and removes tabs and line
 /// breaks anywhere; a scheme is `ALPHA *( ALPHA / DIGIT / "+" / "-" / "." )`
 /// before a `:`, case-insensitive.
@@ -40,7 +40,7 @@ pub(super) fn dangerous(url: &str) -> bool {
     };
     let is_scheme =
         scheme.starts_with(|c: char| c.is_ascii_alphabetic()) && scheme.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'));
-    is_scheme && !["http", "https", "mailto", "tel"].iter().any(|s| scheme.eq_ignore_ascii_case(s))
+    is_scheme && !["http", "https", "mailto"].iter().any(|s| scheme.eq_ignore_ascii_case(s))
 }
 
 const A: &str = "\u{fb02}\u{b0}";
@@ -229,7 +229,6 @@ fn benign_links_survive_at_every_level() {
         ("http://example.com:8080/a", "http://example.com:8080/a"),
         ("mailto:a@b.c", "mailto:a@b.c"),
         ("MAILTO:a@b.c", "MAILTO:a@b.c"),
-        ("tel:+49-30-1234", "tel:+49-30-1234"),
         ("/a:b", "/a:b"),
         // Controls are removed in every family (no failure).
         ("https://example.com/#127;x", "https://example.com/x"),
@@ -306,5 +305,84 @@ fn loose_renders_like_strict_and_drops_script_links() {
     for (family, source, extra) in &families() {
         let got = hrefs(&with("loose", extra), &source("#106;avascript#58;alert(1)"));
         assert!(got.iter().all(Option::is_none), "{family}: {got:?}");
+    }
+}
+
+/// A label's link inside a linked node is drawn as its text (Mermaid 13's
+/// `NESTED_LINK`); a node link that was refused is none.
+#[test]
+fn links_do_not_nest() {
+    let outer = "https://a.example";
+    let inner = "https://b.example";
+    let html = format!("see <a href='{inner}'>in</a>");
+    for source in [
+        format!("flowchart LR\n A[\"{html}\"]\n click A \"{outer}\""),
+        format!("flowchart LR\n A[\"`see [in]({inner})`\"]\n click A \"{outer}\""),
+        format!("classDiagram\n class A[\"{html}\"]\n link A \"{outer}\""),
+    ] {
+        let mut s = EngineSession::new(crate::fonts::default());
+        let svg = s.render_svg(&source, "l").unwrap();
+        assert_eq!(hrefs(&json!({}), &source), [Some(outer.to_owned())], "{source}");
+        assert!(svg.contains(">see in</tspan>"), "{source}: {svg}");
+        let kinds: Vec<_> = s.warnings().iter().map(|w| w.kind).collect();
+        assert_eq!(kinds, [crate::engine::WarningKind::UnsupportedMarkup], "{source}");
+    }
+    for source in [
+        format!("flowchart LR\n A[\"{html}\"]"),
+        format!("flowchart LR\n A[\"{html}\"]\n click A \"javascript:alert(1)\""),
+    ] {
+        let links: Vec<_> = hrefs(&json!({}), &source).into_iter().flatten().collect();
+        assert_eq!(links, [inner], "{source}");
+    }
+}
+
+/// `#name;` with a name Mermaid 13 does not decode stays as written, in
+/// labels, plain texts and link targets.
+#[test]
+fn unknown_entities_stay_as_written() {
+    let mut s = EngineSession::new(crate::fonts::default());
+    for source in [
+        "flowchart LR\n A[\"#bogus; #alpha; #amp;\"]",
+        "flowchart LR\n A[\"`#bogus; #alpha; #amp;`\"]",
+        "flowchart LR\n A -- \"#bogus; #alpha; #amp;\" --> B",
+        "sequenceDiagram\n A->>B: #bogus; #alpha; #amp;",
+        "classDiagram\n class A[\"#bogus; #alpha; #amp;\"]",
+        "pie title #bogus; #alpha; #amp;\n \"a\" : 1",
+        "kanban\n a[#bogus; #alpha; #amp;]",
+    ] {
+        let svg = s.render_svg(source, "e").unwrap();
+        assert!(svg.contains("#bogus; #alpha; &amp;"), "{source}: {svg}");
+    }
+    let link = "flowchart LR\n A[x]\n click A \"https://a.example/p#sec;q\"";
+    assert_eq!(hrefs(&json!({}), link), [Some("https://a.example/p#sec;q".to_owned())]);
+    // A gantt task's link holds its bar and its label, after the others
+    // (Mermaid 13); the last `click` counts, a link in the label is its text.
+    let gantt = |tail: &str| format!("gantt\n dateFormat YYYY-MM-DD\n A :a, 2024-01-01, 5d\n <a href='/l'>B</a> :b, 2024-01-02, 5d\n{tail}");
+    let source = gantt(" click a,b href \"https://x.example\"\n click a call f() href \"https://a.example/?q=1&r=2\"\n");
+    let links = [Some("https://a.example/?q=1&r=2".to_owned()), Some("https://x.example".to_owned())];
+    assert_eq!(hrefs(&json!({}), &source), links);
+    let mut s = EngineSession::new(crate::fonts::default());
+    let svg = s.render_svg(&source, "l").unwrap();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    for a in doc.descendants().filter(|n| n.tag_name().name() == "a") {
+        let tags: Vec<_> = a.descendants().map(|n| n.tag_name().name()).collect();
+        assert!(tags.contains(&"rect") && tags.contains(&"text"), "{tags:?}");
+    }
+    assert_eq!(hrefs(&json!({}), &gantt(" click b call f()\n")), [Some("/l".to_owned())]);
+    // The link check reads the code as the character it could stand for,
+    // in a label's link too.
+    for url in [
+        "java#Tab;script:alert(1)",
+        "#Tab;javascript:alert(1)",
+        "javascript#NewLine;:alert(1)",
+        "java%23Tab;script:alert(1)",
+    ] {
+        for source in [
+            format!("flowchart LR\n A[x]\n click A \"{url}\""),
+            format!("flowchart LR\n A[\"<a href='{url}'>x</a>\"]"),
+            format!("gantt\n dateFormat YYYY-MM-DD\n A :a, 2024-01-01, 5d\n click a href \"{url}\""),
+        ] {
+            assert!(hrefs(&json!({}), &source).iter().all(Option::is_none), "{source}");
+        }
     }
 }

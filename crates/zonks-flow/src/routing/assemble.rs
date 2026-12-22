@@ -384,15 +384,30 @@ pub(super) fn routes(
         for segment in &edge.segments {
             let before = Recorded::new(|| *methods);
             spaces.get_mut(&segment.scope).unwrap().retire(edge.edge);
+            let a = docks.dock(segment, true);
+            let b = docks.dock(segment, false);
+            // A grid keeps its authored or derived gaps, which a stub may
+            // not clear: one running through a neighbouring item needs room
+            // at its end, as a stub tip inside it does (`route::Router::path`).
+            if cx.check_stubs {
+                let d = || LayoutError::SearchExhausted(Diagnostic::new("blocked-terminal", super::STUB_MEETS));
+                for (source, dock) in [(true, a), (false, b)] {
+                    if stub_blocked(cx, &spaces[&segment.scope], edge.edge, segment, source, dock) {
+                        return Err(with_edge(d(), edge.edge, segment.scope, super::failure_target(cx, segment, Some(source))));
+                    }
+                    // A dock on the scope's own border within a neighbouring
+                    // item's clearance: the gaps around the group need room.
+                    if let Some(outer) = border_crowded(cx, spaces, segment, source, dock) {
+                        return Err(with_edge(d(), edge.edge, outer, SpaceTarget::Scope));
+                    }
+                }
+            }
             if let Some((path, how)) = planned.remove(&(edge.edge, segment.scope)) {
-                let ends = [docks.dock(segment, true), docks.dock(segment, false)];
-                parts.push((segment.scope, ends, path));
+                parts.push((segment.scope, [a, b], path));
                 how.count(methods);
                 router.probe.method(edge.edge, segment.scope, &before, methods);
                 continue;
             }
-            let a = docks.dock(segment, true);
-            let b = docks.dock(segment, false);
             let space = spaces.get_mut(&segment.scope).unwrap();
             let mark = space.committed_len();
             let mut path = vec![a.point, a.stub];
@@ -483,6 +498,42 @@ pub(super) fn routes(
         });
     }
     Ok(())
+}
+
+/// Whether the stub of `segment`'s end at an item (`source`, docked at
+/// `dock`) meets an obstacle besides its own item: another item or its
+/// clearance, a label or another connector's marker in its way.
+fn stub_blocked(cx: &Inputs<'_>, space: &RoutingSpace, edge: EdgeId, segment: &ScopeSegment, source: bool, dock: route::Dock) -> bool {
+    let Some(item) = (match segment.terminal(source) {
+        Terminal::Item(_) => cx.h.project(segment.scope, segment.terminal(source)),
+        Terminal::Boundary(_) => None,
+    }) else {
+        return false;
+    };
+    let own = cx.index.rect(item).inflate(cx.request.options.edge_clearance);
+    space.blocked_beside(Some(edge), dock.point, dock.stub, own)
+}
+
+/// The scope around `segment`'s scope's group where the end `source`
+/// docks on that group's border (at `dock`) within the clearance of an
+/// item beside the group (or a label or title band there).
+fn border_crowded(
+    cx: &Inputs<'_>,
+    spaces: &BTreeMap<ScopeId, RoutingSpace>,
+    segment: &ScopeSegment,
+    source: bool,
+    dock: route::Dock,
+) -> Option<ScopeId> {
+    let Terminal::Boundary(p) = segment.terminal(source) else {
+        return None;
+    };
+    let group = cx.h.portals[p.0 as usize].group;
+    if cx.h[segment.scope].group != Some(group) {
+        return None;
+    }
+    let outer = cx.h.outer(group);
+    let own = cx.index.rect(Endpoint::Group(group)).inflate(cx.request.options.edge_clearance);
+    spaces.get(&outer)?.fixed_beside(dock.point, own).then_some(outer)
 }
 
 /// What a crossing costs the second search of a pair crossed twice

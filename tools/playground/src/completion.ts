@@ -1,40 +1,24 @@
 // Mermaid completion for CodeMirror: diagram headers on the first line, then
 // the detected family's keywords, directions, flowchart shape names inside
-// `@{ shape: … }` and the ids already in the document. Line-based and
+// `@{ shape: … }` and the ids already in the diagram; inside an embedded
+// `mermaid id {` block, those of the block's diagram. Line-based and
 // tolerant of incomplete input, like the highlighter; it is not a parser.
 // Never inside quoted strings, `%%` comments or the frontmatter.
 
 import { acceptCompletion, autocompletion, closeCompletion, moveCompletionSelection, startCompletion, type Completion, type CompletionContext, type CompletionResult } from "@codemirror/autocomplete";
 import { type Extension, Prec, type Text } from "@codemirror/state";
 import { keymap } from "@codemirror/view";
-
-/** Diagram headers and what they draw. */
-const HEADERS: [string, string][] = [
-  ["flowchart", "flowchart"], ["graph", "flowchart"], ["sequenceDiagram", "sequence"],
-  ["classDiagram", "class"], ["stateDiagram-v2", "state"], ["stateDiagram", "state"],
-  ["erDiagram", "entity relationship"], ["pie", "pie chart"], ["gantt", "Gantt chart"],
-  ["mindmap", "mindmap"], ["timeline", "timeline"], ["journey", "user journey"],
-  ["gitGraph", "Git graph"], ["quadrantChart", "quadrant chart"], ["xychart", "XY chart"],
-  ["xychart-beta", "XY chart"], ["sankey", "Sankey"], ["sankey-beta", "Sankey"],
-  ["block", "block"], ["block-beta", "block"], ["packet", "packet"], ["packet-beta", "packet"],
-  ["architecture-beta", "architecture"], ["kanban", "kanban"], ["radar-beta", "radar"],
-  ["treemap-beta", "treemap"], ["requirementDiagram", "requirement"],
-  ["C4Context", "C4 context"], ["C4Container", "C4 container"], ["C4Component", "C4 component"],
-  ["C4Dynamic", "C4 dynamic"], ["C4Deployment", "C4 deployment"], ["zenuml", "ZenUML"],
-  ["swimlane-beta", "swimlane"], ["venn-beta", "Venn"], ["wardley-beta", "Wardley map"],
-  ["ishikawa-beta", "Ishikawa"], ["cynefin-beta", "Cynefin"], ["treeView-beta", "tree view"],
-  ["railroad-beta", "railroad"], ["eventmodeling", "event modeling"], ["agentflow", "agent flow"],
-];
+import { HEADER_NAMES, HEADERS } from "./diagram-types";
 
 const COMMON = ["title", "accTitle", "accDescr"];
 
 /** Keywords by family (the header's family, see `family`). */
 const KEYWORDS: Record<string, string[]> = {
-  flowchart: ["subgraph", "end", "direction", "classDef", "class", "style", "linkStyle", "click", "callback", "href", "call"],
+  flowchart: ["subgraph", "end", "direction", "classDef", "class", "style", "linkStyle", "click", "callback", "href", "call", "mermaid"],
   sequence: ["participant", "actor", "as", "alt", "else", "opt", "loop", "par", "and", "critical", "break", "rect",
     "Note", "note", "over", "left", "right", "of", "activate", "deactivate", "autonumber", "box", "create", "destroy", "end", "link", "links"],
   class: ["class", "namespace", "direction", "classDef", "style", "cssClass", "click", "callback", "link", "note", "for", "<<interface>>", "<<abstract>>", "<<enumeration>>"],
-  state: ["state", "direction", "note", "end", "left", "right", "of", "<<fork>>", "<<join>>", "<<choice>>", "classDef", "class", "style", "as", "[*]"],
+  state: ["state", "direction", "note", "end", "left", "right", "of", "<<fork>>", "<<join>>", "<<choice>>", "classDef", "class", "style", "as", "[*]", "mermaid"],
   er: ["direction", "style", "classDef", "class", "PK", "FK", "UK"],
   gantt: ["dateFormat", "axisFormat", "tickInterval", "excludes", "includes", "todayMarker", "weekday", "section", "done", "active", "crit", "milestone", "after", "until"],
   gitGraph: ["commit", "branch", "checkout", "switch", "merge", "cherry-pick", "id:", "tag:", "type:", "order:", "NORMAL", "REVERSE", "HIGHLIGHT"],
@@ -53,6 +37,10 @@ const KEYWORDS: Record<string, string[]> = {
   c4: ["Person", "Person_Ext", "System", "System_Ext", "SystemDb", "SystemQueue", "Container", "ContainerDb", "Component",
     "Boundary", "System_Boundary", "Enterprise_Boundary", "Container_Boundary", "Rel", "BiRel", "Rel_U", "Rel_D", "Rel_L", "Rel_R",
     "UpdateElementStyle", "UpdateRelStyle", "UpdateLayoutConfig"],
+  c4beta: ["person", "softwareSystem", "container", "component", "group", "deploymentNode", "infrastructureNode",
+    "instances", "direction", "legend", "on", "off", "style"],
+  usecase: ["actor", "systemBoundary", "end", "direction", "note", "for", "<<include>>", "<<extend>>", "classDef", "class", "style"],
+  json: ["direction", "classDef", "class", "style"],
 };
 
 const DIRECTIONS = ["LR", "RL", "TB", "TD", "BT"];
@@ -74,68 +62,100 @@ const SHAPES = (
   "lined-document icon image"
 ).split(" ");
 
-const HEADER_NAMES = new Set(HEADERS.map(([name]) => name));
 const ALL_KEYWORDS = new Set([...HEADER_NAMES, ...COMMON, ...DIRECTIONS, ...Object.values(KEYWORDS).flat()]);
 
 /** The family a header line names, or `null`. */
 export function family(header: string): string | null {
   const word = /^\s*([\w-]+)/.exec(header)?.[1];
   if (!word) return null;
-  if (word === "graph" || word === "flowchart" || word === "swimlane-beta" || word === "agentflow") return "flowchart";
+  const bare = word.replace(/-beta$/, "");
+  if (["graph", "flowchart", "swimlane", "agentflow"].includes(bare)) return "flowchart";
+  if (word === "c4-beta") return "c4beta";
   if (word.startsWith("C4")) return "c4";
+  if (bare === "yaml") return "json";
+  if (bare.startsWith("railroad")) return "railroad";
   const map: Record<string, string> = {
     sequenceDiagram: "sequence", classDiagram: "class", stateDiagram: "state", "stateDiagram-v2": "state",
     erDiagram: "er", gitGraph: "gitGraph", quadrantChart: "quadrant", requirementDiagram: "requirement",
-    "architecture-beta": "architecture", "block-beta": "block", "xychart-beta": "xychart",
   };
-  return map[word] ?? (HEADER_NAMES.has(word) ? word.replace(/-beta$/, "") : null);
+  return map[bare] ?? (HEADER_NAMES.has(word) ? bare : null);
 }
 
-interface Lines {
-  /** The 1-based number of the header line, or `null` if there is none before `upTo`. */
-  header: number | null;
-  /** Line `upTo` is inside the frontmatter. */
-  inFrontmatter: boolean;
-}
+/** The diagrams that may hold embedded ones (`mermaid id["Title"] {` … `}`). */
+const HOST = /^\s*(flowchart|graph|swimlane(-beta)?|stateDiagram(-v2)?)\b/;
+/** A block's opener line, as the engine reads it (`embed::opener`). */
+const OPENER = /^[ \t]*mermaid[ \t]+[^\s{].*\{[ \t]*$/;
 
-/** The header line and whether line `upTo` (1-based) is in the frontmatter. */
-function scan(doc: Text, upTo: number): Lines {
-  let frontmatter = false;
-  for (let n = 1; n <= doc.lines; n++) {
-    const text = doc.line(n).text;
-    if (n === 1 && /^---\s*$/.test(text)) { frontmatter = true; if (n === upTo) return { header: null, inFrontmatter: true }; continue; }
-    if (frontmatter) {
-      if (/^---\s*$/.test(text)) frontmatter = false;
-      if (n === upTo) return { header: null, inFrontmatter: true };
-      continue;
-    }
-    if (n >= upTo) return { header: null, inFrontmatter: false };
-    if (/^\s*(%%.*)?$/.test(text)) continue;
-    return { header: n, inFrontmatter: false };
+/** The line that closes the block opened on line `opener`, or one past the
+ * last line (`embed::closing_line`): a line starting with `}` closes a
+ * level, one ending in `{` outside a string opens one. */
+function closingLine(doc: Text, opener: number): number {
+  let depth = 1;
+  for (let n = opener + 1; n <= doc.lines; n++) {
+    const text = doc.line(n).text.trim();
+    if (text.startsWith("%%")) continue;
+    if (text.startsWith("}") && --depth === 0) return n;
+    if (text.replace(/"[^"]*"?/g, " ").endsWith("{")) depth++;
   }
-  return { header: null, inFrontmatter: false };
+  return doc.lines + 1;
 }
 
-/** Above this size the document's ids are not offered (the scan and the
- * option list would lag on the big diagrams). */
-const ID_SCAN_LIMIT = 256 * 1024;
+interface Scope {
+  /** The number of the header line, or `null` if there is none before the
+   * line looked for. */
+  header: number | null;
+  /** The line looked for is inside the frontmatter. */
+  inFrontmatter: boolean;
+  /** The line after the diagram's last. */
+  end: number;
+}
+
+/** The innermost diagram line `upTo` (1-based) is in: the document's own, or
+ * an embedded block's. It starts on line `start`. */
+function scope(doc: Text, upTo: number, start = 1, end = doc.lines + 1): Scope {
+  let frontmatter = false;
+  for (let n = start; n < upTo; n++) {
+    const text = doc.line(n).text;
+    if (/^\s*---\s*$/.test(text) && (frontmatter || n === start)) { frontmatter = !frontmatter; continue; }
+    if (frontmatter || /^\s*(%%.*)?$/.test(text)) continue;
+    if (HOST.test(text) && doc.length <= SCAN_LIMIT) {
+      for (let k = n + 1; k < upTo; k++) {
+        if (!OPENER.test(doc.line(k).text)) continue;
+        const close = closingLine(doc, k);
+        if (close > upTo) return scope(doc, upTo, k + 1, close);
+        k = close;
+      }
+    }
+    return { header: n, inFrontmatter: false, end };
+  }
+  return { header: null, inFrontmatter: frontmatter, end };
+}
+
+/** Above this size the document's ids are not offered and embedded blocks
+ * not looked for (the scans and the option list would lag on the big
+ * diagrams). */
+const SCAN_LIMIT = 256 * 1024;
 
 /** Lines that name no new ids: styles, titles, sections and the like. */
 const NO_IDS = /^\s*(classDef|style|linkStyle|click|title|accTitle|accDescr|section|dateFormat|axisFormat|excludes|includes|todayMarker|tickInterval|weekday)\b/;
 
-/** The ids per document, computed once for each version. */
-const idCache = new WeakMap<Text, string[]>();
+/** The ids per document version and header line, computed once. */
+const idCache = new WeakMap<Text, Map<number, string[]>>();
 
-/** The ids in the document: its words outside strings, comments, labels,
- * `:` texts (messages, members, ER labels), edge texts and `#` colours,
- * minus keywords. */
-function ids(doc: Text, header: number): string[] {
-  const cached = idCache.get(doc);
+/** The ids in the diagram (not in the blocks embedded in it): its words
+ * outside strings, comments, labels, `:` texts (messages, members, ER
+ * labels), edge texts and `#` colours, minus keywords. */
+function ids(doc: Text, header: number, end: number): string[] {
+  const cache = idCache.get(doc) ?? new Map<number, string[]>();
+  idCache.set(doc, cache);
+  const cached = cache.get(header);
   if (cached) return cached;
+  const host = HOST.test(doc.line(header).text);
   const found = new Set<string>();
-  if (doc.length <= ID_SCAN_LIMIT) {
-    for (let n = header + 1; n <= doc.lines; n++) {
+  if (doc.length <= SCAN_LIMIT) {
+    for (let n = header + 1; n < end; n++) {
       const raw = doc.line(n).text;
+      if (host && OPENER.test(raw)) n = closingLine(doc, n);
       if (NO_IDS.test(raw)) continue;
       const text = raw.replace(/%%.*$/, "").replace(/"[^"]*"?/g, " ")
         // ER cardinalities (`||--o{`) before labels, whose openers they share.
@@ -151,7 +171,7 @@ function ids(doc: Text, header: number): string[] {
     }
   }
   const list = [...found];
-  idCache.set(doc, list);
+  cache.set(header, list);
   return list;
 }
 
@@ -173,11 +193,11 @@ export function mermaidCompletions(context: CompletionContext): CompletionResult
   if (!(word && /\w/.test(word.text)) && !context.explicit) return null;
   const from = word?.from ?? pos;
 
-  const { header, inFrontmatter } = scan(state.doc, line.number);
+  const { header, inFrontmatter, end } = scope(state.doc, line.number);
   if (inFrontmatter) return null;
   if (header === null) {
     // This line is the header: the directions after `flowchart`/`graph`.
-    if (/^\s*(flowchart|graph)\s+\w*$/.test(before)) return { from, options: options(DIRECTIONS, "constant"), validFor: /^\w*$/ };
+    if (/^\s*(flowchart|graph|swimlane(-beta)?)\s+\w*$/.test(before)) return { from, options: options(DIRECTIONS, "constant"), validFor: /^\w*$/ };
     if (/\S\s/.test(before.trimStart())) return null;
     return {
       from,
@@ -196,13 +216,16 @@ export function mermaidCompletions(context: CompletionContext): CompletionResult
   // Message, member and relation texts after `:`.
   if (kind !== "flowchart" && kind !== "gitGraph" && kind !== "requirement" && /(?<!:):(?!:)/.test(before) && !/\w:$/.test(word?.text ?? "")) return null;
   if (/\bdirection\s+\w*$/.test(before)) return { from, options: options(DIRECTIONS, "constant"), validFor: /^\w*$/ };
+  // The flowchart family's agentflow holds no blocks.
+  const host = HOST.test(state.doc.line(header).text);
+  const keywords = (KEYWORDS[kind ?? ""] ?? []).filter((word) => word !== "mermaid" || host);
   return {
     from,
     options: [
-      ...options(KEYWORDS[kind ?? ""] ?? [], "keyword", 1),
+      ...options(keywords, "keyword", 1),
       ...options(COMMON, "keyword"),
       // Not the word as typed: Tab would only accept what is there.
-      ...options(ids(state.doc, header).filter((id) => id !== word?.text), "variable", 2),
+      ...options(ids(state.doc, header, end).filter((id) => id !== word?.text), "variable", 2),
     ],
     validFor: /^\w*$/,
   };

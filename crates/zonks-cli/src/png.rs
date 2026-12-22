@@ -8,9 +8,10 @@
 //! `→` came out in Noto Sans Mono), keeps missing glyphs where the fallback
 //! shapes to another glyph count (joined scripts, emoji sequences), and
 //! merges the spans of one chunk by byte counts.
-//! Before rasterizing, the stylesheet is
-//! resolved into `style` attributes ([`zonks::inline_styles`]: resvg
-//! matches only part of CSS's selectors), and a filter that references no
+//! Before rasterizing, what is left of a
+//! stylesheet (the engine writes presentation attributes) is resolved into
+//! `style` attributes ([`zonks::inline_styles`]: resvg matches only part
+//! of CSS's selectors), and a filter that references no
 //! `<filter>` element is dropped, as browsers ignore it (resvg would skip
 //! the element), and `rem` lengths become px (usvg knows no `rem`). Images
 //! embedded as `data:` URIs are drawn; linked images are not loaded: such

@@ -85,9 +85,9 @@ impl SequenceDb {
                 ActorTextKind::Links => self.merge_json(&actor, &text.text, true)?,
                 ActorTextKind::Link => self.add_a_link(&actor, &text.text)?,
                 ActorTextKind::Properties => self.merge_json(&actor, &text.text, false)?,
-                ActorTextKind::Details => {
-                    return Err("sequence details statements (read from the host document) are not implemented".into());
-                }
+                // Mermaid 13 parses `details` and reads nothing from it
+                // (12.4.1 read a menu from the host page's element).
+                ActorTextKind::Details => {}
             },
             Statement::AddMessage {
                 from,
@@ -98,6 +98,10 @@ impl SequenceDb {
                 central,
             } => {
                 let (from, to) = (Some(from), Some(to));
+                // Mermaid 13 (D123) binds a `create`/`destroy` to its own
+                // message, whatever notes or block lines come between;
+                // 12.4.1 kept the statement index, which then missed it.
+                let index = self.messages.len();
                 // Mermaid names the participant `lastCreated.name` /
                 // `lastDestroyed.name`, `undefined` on the actor key string;
                 // zonks names the key the declaration wrote.
@@ -107,6 +111,7 @@ impl SequenceDb {
                             "The created participant {created} does not have an associated creating message after its declaration. Please check the sequence diagram."
                         ));
                     }
+                    set_entry(&mut self.created_actors, created, index);
                     self.last_created = None;
                 } else if let Some(destroyed) = &self.last_destroyed {
                     if to.as_ref() != Some(destroyed) && from.as_ref() != Some(destroyed) {
@@ -114,6 +119,7 @@ impl SequenceDb {
                             "The destroyed participant {destroyed} does not have an associated destroying message after its declaration. Please check the sequence diagram."
                         ));
                     }
+                    set_entry(&mut self.destroyed_actors, destroyed, index);
                     self.last_destroyed = None;
                 }
                 let central = central.map_or(0, |c| c as i64);

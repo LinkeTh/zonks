@@ -490,7 +490,7 @@ pub(crate) fn parse(input: &str) -> Result<Ast, ParseFailure> {
 
 /// `setAst` (frame names must be unique; the line is the parser input's)
 /// and `populateCommonDb`.
-pub(crate) fn db(ast: Ast, input: &str, frontmatter_title: Option<&str>, config: &Value) -> Result<Db> {
+pub(crate) fn db(ast: Ast, input: &str, frontmatter_title: Option<&str>) -> Result<Db> {
     for (i, f) in ast.frames.iter().enumerate() {
         if ast.frames[..i].iter().any(|g| g.name == f.name) {
             let line = input[..f.at].matches('\n').count() + 1;
@@ -498,7 +498,7 @@ pub(crate) fn db(ast: Ast, input: &str, frontmatter_title: Option<&str>, config:
         }
     }
     Ok(Db {
-        common: common::populate(&ast.common, frontmatter_title, config)?,
+        common: common::populate(&ast.common, frontmatter_title, None)?,
         kind: "EventModel",
         frames: ast.frames,
         data_entities: ast.data,
@@ -511,7 +511,7 @@ pub(crate) fn db(ast: Ast, input: &str, frontmatter_title: Option<&str>, config:
 /// The database of an event modeling source.
 pub(crate) fn parse_db_with(code: &crate::config::Preprocessed, config: &Value) -> Result<Db> {
     let ((ast, input), title) = crate::parse::langium_input_with(code, config, |input| Ok((parse(input)?, input.to_owned())))?;
-    db(ast, &input, title.as_deref(), config)
+    db(ast, &input, title.as_deref())
 }
 
 #[cfg(test)]

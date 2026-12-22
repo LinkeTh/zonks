@@ -4,15 +4,10 @@
 // Line-based and tolerant of incomplete input; it is not a parser.
 
 import { StreamLanguage, type StringStream } from "@codemirror/language";
+import { HEADER_NAMES } from "./diagram-types";
 
 const KEYWORDS = new Set([
-  "flowchart", "graph", "sequenceDiagram", "classDiagram", "stateDiagram", "stateDiagram-v2",
-  "erDiagram", "pie", "gantt", "mindmap", "timeline", "journey", "gitGraph", "quadrantChart",
-  "xychart-beta", "xychart", "sankey-beta", "sankey", "block-beta", "block", "packet-beta", "packet",
-  "architecture-beta", "kanban", "radar-beta", "treemap-beta", "requirementDiagram", "C4Context",
-  "C4Container", "C4Component", "C4Dynamic", "C4Deployment", "zenuml", "swimlane-beta",
-  "venn-beta", "wardley-beta", "ishikawa-beta", "cynefin-beta", "treeView-beta", "railroad-beta",
-  "eventmodeling", "agentflow",
+  ...HEADER_NAMES,
   "subgraph", "end", "direction", "LR", "RL", "TD", "TB", "BT",
   "participant", "actor", "activate", "deactivate", "autonumber", "alt", "else", "opt", "loop",
   "par", "and", "critical", "break", "rect", "note", "Note", "over", "left", "right", "of", "as",

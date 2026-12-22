@@ -5,9 +5,11 @@ use super::style::{
 };
 use super::{C4Sections, LabelBox, Measure, Overrides, Rect};
 use crate::diagrams::graph::data::{LayoutEdge, LayoutNode};
+use crate::diagrams::label::LabelText;
 use crate::output::dom::Fragment;
 use crate::svg::common::number as n;
 use crate::text::fonts::Font;
+use crate::text::inline::{Anchor, LabelFont, Placed};
 use crate::text::measure::TextStyle;
 use anyhow::{Context, Result, ensure};
 
@@ -47,6 +49,30 @@ pub(crate) struct TerminalLabel<'a> {
 pub(crate) struct MeasuredTerminals<'a> {
     pub(crate) labels: Vec<TerminalLabel<'a>>,
     pub(crate) work: LabelWork,
+}
+
+/// A diagram's title, measured ([`Measure::title`]).
+pub(crate) struct Title {
+    pub(crate) text: LabelText,
+    /// The title laid out with its markup; `None` for plain text.
+    pub(crate) laid: Option<crate::output::svg_text::TextLabel>,
+    /// Its first baseline.
+    pub(crate) baseline: f64,
+    /// Its box when centred on `x = 0`.
+    pub(crate) bounds: Rect,
+}
+
+impl Title {
+    /// Where a laid out title goes: centred on `x`, its first baseline at
+    /// `baseline`.
+    pub(crate) fn place<'a>(x: f64, baseline: f64) -> Placed<'a> {
+        Placed {
+            x,
+            y: baseline,
+            anchor: Anchor::Middle,
+            ..Default::default()
+        }
+    }
 }
 
 impl Measure<'_> {
@@ -96,26 +122,41 @@ impl Measure<'_> {
         )?))
     }
 
-    /// `insertTitle`'s `<text>` (`flowchartTitleText`: 18px in the
-    /// diagram font, `text-anchor: middle`) at `x = 0` with its baseline
-    /// at `baseline`: its `getBBox()`.
+    /// A diagram's title (Mermaid's `insertTitle`: the diagram's font,
+    /// `text-anchor: middle`) with its first baseline at `baseline`.
     /// `size` is the title class's font size (`None`: inherited from the
     /// diagram root, `themeVariables.fontSize`).
-    pub(crate) fn title_box(&self, title: &str, baseline: f64, size: Option<f64>) -> Result<Rect> {
-        ensure!(!title.contains(['<', '>', '&']), "flowchart titles with markup are not implemented");
-        // SVG text collapses and trims white space: measured collapsed.
+    pub(crate) fn title(&self, title: LabelText, baseline: f64, size: Option<f64>) -> Result<Title> {
         let family = self.font_family()?;
         let size = match size {
             Some(size) => size,
             None => self.label_font()?.size,
         };
-        let font = self.fonts.font_or_standard(family, 400, false, size)?;
-        let b = crate::text::measure::svg_text_box_at(self.fonts, &[(font, title.to_owned())], baseline)?;
-        Ok(Rect {
-            x: b.x,
-            y: b.y,
-            w: b.width,
-            h: b.height,
+        let laid = if title.is_rich() {
+            crate::diagrams::label::label(self.fonts, self.icons, LabelFont::new(family, size), &title, Default::default())?
+        } else {
+            None
+        };
+        // The last line of a broken title keeps the title's place.
+        let baseline = baseline - crate::diagrams::label::extra_height(laid.as_ref());
+        let bounds = match &laid {
+            Some(laid) => Title::place(0.0, baseline).bounds(laid),
+            None => {
+                let font = self.fonts.font_or_standard(family, 400, false, size)?;
+                let b = crate::text::measure::svg_text_box_at(self.fonts, &[(font, title.to_string())], baseline)?;
+                Rect {
+                    x: b.x,
+                    y: b.y,
+                    w: b.width,
+                    h: b.height,
+                }
+            }
+        };
+        Ok(Title {
+            text: title,
+            laid,
+            baseline,
+            bounds,
         })
     }
 
@@ -164,7 +205,7 @@ impl Measure<'_> {
             return measure.label(node, ignore_min_width);
         }
         ensure!(
-            node.img.is_none()
+            (node.img.is_none() || image_shape(node))
                 && (node.icon.is_none()
                     || matches!(node.shape.as_str(), "icon" | "iconSquare" | "iconRounded" | "iconCircle")
                     || node.node_type.is_some()),
@@ -173,11 +214,14 @@ impl Measure<'_> {
         let label = node.label.as_str();
         // `icon` sets `node.width` before `labelHelper`: the label wraps at
         // it and has no minimum width.
-        // Mindmap nodes (`node.type`) draw no icon: it only gives the label
-        // its background (`addBackground`).
+        // Mindmap nodes (`node.type`) draw their icon beside the label
+        // (`Measure::mindmap_icon`); here it only gives the label its
+        // background (`addBackground`).
         let icon_width = icon_shape(node).then(|| icon_size(node));
+        // An image node sets `node.width` to its image's width likewise.
+        let asset_width = icon_width.or_else(|| image_shape(node).then(|| image_size(node).0));
         let preset_width = node.preset.as_ref().and_then(|p| p.width).is_some_and(|w| w != 0.0 && !w.is_nan());
-        let min_width = if label.is_empty() || ignore_min_width || icon_width.is_some() || preset_width {
+        let min_width = if label.is_empty() || ignore_min_width || asset_width.is_some() || preset_width {
             0.0
         } else {
             crate::config::number_or(node.min_width.as_ref(), 0.0)
@@ -196,7 +240,7 @@ impl Measure<'_> {
             .filter(|w| !w.is_nan())
             .unwrap_or_else(|| self.wrapping_width(200.0));
         let wrapping = preset_wrapping.unwrap_or(wrapping);
-        let wrapping = match icon_width {
+        let wrapping = match asset_width {
             Some(size) => {
                 let configured = self.wrapping_width(0.0);
                 size.max(configured)
@@ -416,7 +460,34 @@ impl Measure<'_> {
         let (label_styles, _) = styles_to_strings(node);
         let text_style = crate::diagrams::graph::paint::node_label_text_style(&label_styles);
         let mut rendered = vec![];
+        // A section with markup, formulas or icons is laid out with them, in
+        // the label's colour.
+        let labels = crate::diagrams::label::Reader::new(self.config, "c4");
+        let color = text_style
+            .split(';')
+            .find_map(|d| d.trim().strip_prefix("fill:"))
+            .map(|c| c.trim().to_owned());
+        let mut boxed = vec![];
         for (text, class, size, weight) in sections {
+            let font = crate::text::inline::LabelFont {
+                weight,
+                ..crate::text::inline::LabelFont::new(&c4.font_family, size)
+            };
+            let how = crate::text::inline::Lines {
+                height: Some(1.1 * size),
+                wrap: width,
+            };
+            if let Some(laid) = labels.quoted_lines(self.fonts, self.icons, font, text, how)? {
+                let b = Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    w: laid.width,
+                    h: laid.height,
+                };
+                boxed.push((rendered.len(), laid));
+                rendered.push((class, b, None));
+                continue;
+            }
             // Sanitized with its entity placeholders, which the SVG words
             // decode to their characters (`SvgWord::run_text`).
             let text = crate::text::sanitize::sanitize_text(text, self.config).map_err(anyhow::Error::new)?;
@@ -448,13 +519,13 @@ impl Measure<'_> {
             }
             // A section without glyphs: the empty box at its origin.
             let b = union.unwrap_or_default();
-            rendered.push((class, b, label));
+            rendered.push((class, b, Some(label)));
         }
         let total_width = rendered.iter().map(|(_, b, _)| b.w).fold(0.0, f64::max);
         let mut y = 0.0;
         let mut markup = Fragment::new();
         let mut union: Option<Rect> = None;
-        for (class, b, label) in &rendered {
+        for (k, (class, b, label)) in rendered.iter().enumerate() {
             let (bx, by, bw, bh) = (b.x, b.y, b.w, b.h);
             let (tx, ty) = (total_width / 2.0 - bx - bw / 2.0, y - by);
             let section = markup.append_with(
@@ -462,6 +533,19 @@ impl Measure<'_> {
                 "g",
                 &[("class", class), ("transform", &format!("translate({}, {})", n(tx), n(ty)))],
             );
+            if let Some((_, laid)) = boxed.iter().find(|(i, _)| *i == k) {
+                let at = crate::text::inline::Placed {
+                    anchor: crate::text::inline::Anchor::Start,
+                    baseline: crate::text::inline::Baseline::Top,
+                    color: color.as_deref(),
+                    ..Default::default()
+                };
+                crate::text::inline::append(&mut markup, section, laid, &at)?;
+                crate::output::dom::bbox::grow(&mut union, b.translated(tx, ty));
+                y += bh + SECTION_GAP;
+                continue;
+            }
+            let label = label.as_ref().expect("a section without boxes has its text");
             let inner = markup.append(section, "g");
             markup.append_with(inner, "rect", &[("class", "background"), ("style", "stroke: none")]);
             // The section's `createText` output: centred lines, the words
@@ -511,6 +595,20 @@ pub(crate) fn icon_size(node: &LayoutNode) -> f64 {
     node.asset_height.unwrap_or(48.0).max(node.asset_width.unwrap_or(48.0))
 }
 
+/// A flowchart image node (`@{ img: … }`, the `imageSquare` shape).
+pub(crate) fn image_shape(node: &LayoutNode) -> bool {
+    node.img.is_some() && node.shape == "imageSquare"
+}
+
+/// An image node's image size (width, height): its `w` and `h` shape data
+/// (`assetWidth`, `assetHeight`) above 0 and at most 4000, else Mermaid
+/// 13's 80 px. zonks never fetches the image, so its natural size (which
+/// Mermaid 12 read) is unknown; Mermaid 13 does not read it either.
+pub(crate) fn image_size(node: &LayoutNode) -> (f64, f64) {
+    let side = |v: Option<f64>| v.filter(|v| *v > 0.0 && *v <= 4000.0).unwrap_or(80.0);
+    (side(node.asset_width), side(node.asset_height))
+}
+
 /// The `<p>` elements of an HTML label's markup (`.icon-shape p` pads each).
 pub(crate) fn icon_paragraphs(inner: &str) -> usize {
     inner.matches("<p>").count() + inner.matches("<p ").count()
@@ -525,8 +623,8 @@ fn pad_icon_paragraphs(label: &mut LabelBox) -> Result<()> {
     let text = &mut label.html.as_mut().context("an HTML label")?.text;
     label.width += 2.0 * pad;
     text.width += 2.0 * pad;
-    for mark in &mut text.marks {
-        *mark = mark.translated(pad, 0.0);
+    for formula in &mut text.marks {
+        *formula = formula.translated(pad, 0.0);
     }
     Ok(())
 }

@@ -70,6 +70,18 @@ fn bounded(v: f64) -> Result<f64> {
     Ok(v)
 }
 
+/// A plain SVG number within the icon coordinate bounds.
+pub(crate) fn check_number(s: &str) -> Result<f64> {
+    number(s)
+}
+
+/// A `points` list: at least one pair, in pairs.
+pub(crate) fn check_points(s: &str) -> Result<()> {
+    let points = numbers(s)?;
+    ensure!(points.len() >= 2 && points.len() % 2 == 0, "icon points required in pairs");
+    Ok(())
+}
+
 /// A list of plain SVG numbers (`points`, `stroke-dasharray`).
 fn numbers(s: &str) -> Result<Vec<f64>> {
     let mut list = Vec::new();
@@ -81,7 +93,7 @@ fn numbers(s: &str) -> Result<Vec<f64>> {
 }
 
 /// A presentation attribute an icon element may carry, its value checked.
-fn check_presentation(name: &str, value: &str) -> Result<()> {
+pub(crate) fn check_presentation(name: &str, value: &str) -> Result<()> {
     match name {
         "fill" | "stroke" => check_fill(value),
         "stroke-width" | "stroke-miterlimit" | "stroke-dashoffset" | "opacity" | "fill-opacity" | "stroke-opacity" => number(value).map(drop),
@@ -95,7 +107,7 @@ fn check_presentation(name: &str, value: &str) -> Result<()> {
 }
 
 /// The geometry attributes of the icon elements implemented here.
-fn geometry(tag: &str) -> Option<&'static [&'static str]> {
+pub(crate) fn geometry(tag: &str) -> Option<&'static [&'static str]> {
     Some(match tag {
         "g" => &[],
         "path" => &["d"],

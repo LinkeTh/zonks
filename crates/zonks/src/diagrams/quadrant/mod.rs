@@ -1,7 +1,7 @@
 //! Mermaid's quadrant chart (`diagrams/quadrant-chart`): its grammar
 //! (`parser.rs`) into `quadrantDb`, `QuadrantBuilder.build()` and `quadrantRenderer.ts`
-//! (no text measurement there; the view box is the chart size). Where the
-//! user set no chart size, zonks grows the view box to the measured text
+//! (no text measurement there; the view box is the chart size). zonks grows
+//! the view box to the measured text, as Mermaid 13 does
 //! ([`crate::config::zonks_defaults::quadrant_margin`]), and a point label
 //! that collides with other text moves to another side of its point
 //! ([`crate::config::zonks_defaults::quadrant_point_label_place`]). An
@@ -10,8 +10,11 @@
 //! ([`crate::config::zonks_defaults::quadrant_axis_label_lines`]).
 mod builder;
 mod parser;
+#[cfg(test)]
+mod tests;
 
 use crate::config::zonks_defaults::{QUADRANT_AXIS_LINE_PITCH, quadrant_axis_label_lines, quadrant_margin, quadrant_point_label_place};
+use crate::diagrams::label::{self, LabelText, Reader};
 use crate::output::dom::{Dom, NodeId, num};
 use crate::svg::Bounds;
 use crate::text::measure::LineEdges;
@@ -32,7 +35,7 @@ struct Styles {
 struct Point {
     x: f64,
     y: f64,
-    text: String,
+    text: LabelText,
     class_name: String,
     styles: Styles,
 }
@@ -40,16 +43,23 @@ struct Point {
 #[derive(Debug)]
 pub(super) struct Db<'c> {
     config: &'c Value,
-    title: String,
+    title: LabelText,
     acc_title: String,
     acc_description: String,
-    quadrants: [String; 4],
-    x_left: String,
-    x_right: String,
-    y_bottom: String,
-    y_top: String,
+    quadrants: [LabelText; 4],
+    x_left: LabelText,
+    x_right: LabelText,
+    y_bottom: LabelText,
+    y_top: LabelText,
     points: Vec<Point>,
     classes: Vec<(String, Styles)>,
+}
+
+/// A label as written: its text, and whether it is a Markdown string (its
+/// text is the inside of its backticks).
+pub(super) struct Text {
+    pub(super) text: String,
+    pub(super) markdown: bool,
 }
 
 /// `InvalidStyleError`.
@@ -58,40 +68,26 @@ fn invalid(style: &str, value: &str, kind: &str) -> String {
 }
 
 impl Db<'_> {
-    fn sanitize(&self, t: &str) -> Result<String, String> {
-        crate::text::sanitize::sanitize_text(t, self.config)
-            .map(|t| crate::text::sanitize::text_value(&t))
-            .map_err(String::from)
-    }
-
     /// `textSanitizer`: trimmed, then sanitized.
-    pub(super) fn text(&self, t: &str) -> Result<String, String> {
-        self.sanitize(t.trim_matches(crate::parse::js_space))
+    pub(super) fn text(&self, t: &Text) -> Result<LabelText, String> {
+        let text = t.text.trim_matches(crate::parse::js_space);
+        let labels = Reader::new(self.config, "quadrantChart");
+        let read = if t.markdown { labels.markdown(text) } else { labels.text(text) };
+        read.map_err(|e| format!("{e:#}"))
     }
 
     pub(super) fn set_diagram_title(&mut self, t: &str) -> Result<(), String> {
-        self.title = self.sanitize(t)?;
+        self.title = Reader::new(self.config, "quadrantChart").label(t).map_err(|e| format!("{e:#}"))?;
         Ok(())
     }
 
     pub(super) fn set_acc_title(&mut self, t: &str) -> Result<(), String> {
-        self.acc_title = self.sanitize(t)?.trim_start_matches(crate::parse::js_space).to_owned();
+        self.acc_title = crate::parse::common::acc_title(t);
         Ok(())
     }
 
     pub(super) fn set_acc_description(&mut self, t: &str) -> Result<(), String> {
-        let d = self.sanitize(t)?;
-        let mut out = String::new();
-        let mut chars = d.chars().peekable();
-        while let Some(c) = chars.next() {
-            out.push(c);
-            if c == '\n' {
-                while chars.peek().is_some_and(|c| crate::parse::js_space(*c)) {
-                    chars.next();
-                }
-            }
-        }
-        self.acc_description = out;
+        self.acc_description = crate::parse::common::acc_description(t);
         Ok(())
     }
 
@@ -144,12 +140,27 @@ impl Db<'_> {
         Ok(out)
     }
 
-    pub(super) fn add_point(&mut self, text: &str, class_name: &str, x: &str, y: &str, styles: &[String]) -> Result<(), String> {
+    pub(super) fn add_point(&mut self, text: &Text, class_name: &str, x: &str, y: &str, styles: &[String]) -> Result<(), String> {
         let styles = Self::parse_styles(styles)?;
-        let number = |v: &str| v.parse::<f64>().map_err(|e| format!("point {v:?}: {e}"));
+        // Mermaid 13 (D226): a coordinate the lexer took that is no number
+        // from 0 to 1 (`0x5`, `0 5`; the grammar's `0(.\d+)?` has an
+        // unescaped `.`) leaves the point out of the drawing with a warning.
+        // It still counts as a point for the layout (the x axis moves
+        // below the square), as Mermaid 12.4.1 drew it off the chart.
+        let number = |v: &str| v.parse::<f64>().ok().filter(|n| (0.0..=1.0).contains(n));
+        let (x_value, y_value) = match (number(x), number(y)) {
+            (Some(x), Some(y)) => (x, y),
+            _ => {
+                crate::engine::warn(
+                    crate::engine::WarningKind::InvalidValue,
+                    format!("Left out point \"{}\": its coordinates [{x}, {y}] are not numbers from 0 to 1", text.text),
+                );
+                (f64::NAN, f64::NAN)
+            }
+        };
         let point = Point {
-            x: number(x)?,
-            y: number(y)?,
+            x: x_value,
+            y: y_value,
             text: self.text(text)?,
             class_name: class_name.to_owned(),
             styles,
@@ -195,7 +206,7 @@ impl Anchor {
 
 /// One `QuadrantTextType`.
 struct Label {
-    text: String,
+    text: LabelText,
     fill: String,
     x: f64,
     y: f64,
@@ -210,6 +221,9 @@ struct Label {
     /// Whether the wrapped lines stack up (toward −y before the rotation),
     /// so that the last line keeps Mermaid's place; else down from it.
     stack_up: bool,
+    /// The label laid out with its markup, formulas and icons; `None` for
+    /// plain text.
+    boxed: Option<crate::output::svg_text::TextLabel>,
 }
 
 impl Label {
@@ -245,7 +259,28 @@ fn theme(tv: &Value, key: &str) -> String {
     }
 }
 
-fn text_node(dom: &mut Dom, parent: NodeId, l: &Label, text_first: bool) {
+fn text_node(dom: &mut Dom, parent: NodeId, l: &Label, text_first: bool, cfg: &Value) -> Result<()> {
+    if let Some(boxed) = &l.boxed {
+        use crate::text::inline;
+        let transform = format!(
+            "translate({}, {}) rotate({})",
+            num(l.x),
+            num(l.y),
+            num(if l.rotation == 0.0 || l.rotation.is_nan() { 0.0 } else { l.rotation })
+        );
+        let at = inline::Placed {
+            anchor: inline::Anchor::of(l.anchor.as_str()),
+            baseline: if l.top { inline::Baseline::Top } else { inline::Baseline::Middle },
+            color: Some(&l.fill),
+            transform: Some(&transform),
+            ..Default::default()
+        };
+        let g = inline::append(dom, parent, boxed, &at)?;
+        // `styles.ts`'s `svg{…}` reaches a nested icon `<svg>`.
+        let svg = crate::theme::stylesheet::nested_svg_paint(cfg).map_err(anyhow::Error::msg)?;
+        crate::output::paint::inline_styles(dom, g, &|d, n| (d.tag(n) == Some("svg")).then(|| svg.clone()));
+        return Ok(());
+    }
     let t = dom.append(parent, "text");
     dom.attr(t, "x", "0");
     dom.attr(t, "y", "0");
@@ -270,6 +305,7 @@ fn text_node(dom: &mut Dom, parent: NodeId, l: &Label, text_first: bool) {
     if !text_first {
         label_text(dom, t, l);
     }
+    Ok(())
 }
 
 /// The text of `l` in its `<text>` element `t`: Mermaid's one line, or a
@@ -291,14 +327,14 @@ fn label_text(dom: &mut Dom, t: NodeId, l: &Label) {
 pub(super) fn parse_db_with<'c>(code: &crate::config::Preprocessed, cfg: &'c Value) -> Result<Db<'c>> {
     let mut db = Db {
         config: cfg,
-        title: String::new(),
+        title: LabelText::default(),
         acc_title: String::new(),
         acc_description: String::new(),
         quadrants: Default::default(),
-        x_left: String::new(),
-        x_right: String::new(),
-        y_bottom: String::new(),
-        y_top: String::new(),
+        x_left: LabelText::default(),
+        x_right: LabelText::default(),
+        y_bottom: LabelText::default(),
+        y_top: LabelText::default(),
         points: vec![],
         classes: vec![],
     };
@@ -322,6 +358,17 @@ fn line_edges(font: (&crate::text::fonts::FontBook, &str), l: &Label, text: &str
     let (book, family) = font;
     if !(l.font_size > 0.0 && l.font_size.is_finite() && l.x.is_finite() && l.y.is_finite()) {
         return Ok(None);
+    }
+    if let Some(boxed) = &l.boxed {
+        // A label laid out with its markup is one block (never wrapped here).
+        let top = if l.top { 0.0 } else { -boxed.height / 2.0 };
+        return Ok(Some(LineEdges {
+            start_x: 0.0,
+            width: boxed.width,
+            logical: boxed.width,
+            top,
+            bottom: top + boxed.height,
+        }));
     }
     let face = book.font_or_standard(family, 400, false, l.font_size)?;
     let baseline = if l.top { "hanging" } else { "middle" };
@@ -356,13 +403,11 @@ fn label_bounds(font: (&crate::text::fonts::FontBook, &str), l: &Label) -> Resul
 }
 
 /// Wraps the axis labels wider than their part of the axis
-/// ([`quadrant_axis_label_lines`]) where the view box can grow for the
-/// added lines (`grow`: whether the chart width and height are unset; the
-/// y labels' lines stack sideways, the x labels' up or down); the others
-/// keep Mermaid's one line.
-fn wrap_axis_labels(font: (&crate::text::fonts::FontBook, &str), l: &Layout, grow: (bool, bool), axis: &mut [Label]) -> Result<()> {
+/// ([`quadrant_axis_label_lines`]); the y labels' lines stack sideways, the
+/// x labels' up or down.
+fn wrap_axis_labels(font: (&crate::text::fonts::FontBook, &str), l: &Layout, axis: &mut [Label]) -> Result<()> {
     for label in axis.iter_mut() {
-        if !(if label.rotation == -90.0 { grow.0 } else { grow.1 }) {
+        if label.boxed.is_some() {
             continue;
         }
         let width = |t: &str| Ok(line_edges(font, label, t)?.map_or(0.0, |e| e.width));
@@ -433,25 +478,10 @@ fn measure_font<'f>(
     Ok((fonts.book()?, family))
 }
 
-/// Whether the view box may grow sideways and up and down: the chart width
-/// and height the user did not set.
-fn grows(config: &crate::config::RenderConfig) -> (bool, bool) {
-    let explicit = config.explicit();
-    (
-        !explicit.contains("quadrantChart.chartWidth"),
-        !explicit.contains("quadrantChart.chartHeight"),
-    )
-}
-
 /// The view box margins `[left, top, right, bottom]` beyond Mermaid's
-/// `chartWidth` × `chartHeight`: on the sides whose chart size the user did
-/// not set, grown to the measured text ([`quadrant_margin`]); zero where
-/// the size is set, as in Mermaid.
+/// `chartWidth` × `chartHeight`, grown to the measured text
+/// ([`quadrant_margin`]).
 fn margins(config: &crate::config::RenderConfig, fonts: &crate::fonts::RenderFonts, c: &Config, labels: &[&Label]) -> Result<[f64; 4]> {
-    let (grow_x, grow_y) = grows(config);
-    if !grow_x && !grow_y {
-        return Ok([0.0; 4]);
-    }
     let font = measure_font(config, fonts)?;
     let mut text: Option<Bounds> = None;
     for l in labels {
@@ -461,9 +491,12 @@ fn margins(config: &crate::config::RenderConfig, fonts: &crate::fonts::RenderFon
     }
     let Some(b) = text else { return Ok([0.0; 4]) };
     let (w, h) = (c.chart_width, c.chart_height);
-    let x = |overflow: f64| if grow_x { quadrant_margin(w, overflow) } else { 0.0 };
-    let y = |overflow: f64| if grow_y { quadrant_margin(h, overflow) } else { 0.0 };
-    Ok([x(-b.x), y(-b.y), x(b.x + b.w - w), y(b.y + b.h - h)])
+    Ok([
+        quadrant_margin(w, -b.x),
+        quadrant_margin(h, -b.y),
+        quadrant_margin(w, b.x + b.w - w),
+        quadrant_margin(h, b.y + b.h - h),
+    ])
 }
 
 pub(crate) fn render(
@@ -471,6 +504,7 @@ pub(crate) fn render(
     id: &str,
     config: &crate::config::RenderConfig,
     fonts: &crate::fonts::RenderFonts,
+    icons: &crate::engine::IconPacks,
 ) -> Result<crate::output::Rendered> {
     let cfg = &config.resolved.config;
     let db = parse_db_with(&*config.code_for(source)?, cfg)?;
@@ -483,9 +517,24 @@ pub(crate) fn render(
     let mut points = points(&db, &c, tv, &l)?;
     let quadrants = quadrants(&db, &c, tv, &l)?;
     let mut axis = axis_labels(&db, &c, tv, &l)?;
-    let grow = grows(config);
-    if !axis.is_empty() && (grow.0 || grow.1) {
-        wrap_axis_labels(measure_font(config, fonts)?, &l, grow, &mut axis)?;
+    let mut quadrants = quadrants;
+    let lay = |label: &mut Label| -> Result<()> {
+        let (book, family) = measure_font(config, fonts)?;
+        let font = crate::text::inline::LabelFont::new(family, label.font_size);
+        if label.font_size > 0.0 && label.font_size.is_finite() {
+            label.boxed = label::label(book, icons, font, &label.text, Default::default())?;
+        }
+        Ok(())
+    };
+    for label in axis
+        .iter_mut()
+        .chain(quadrants.iter_mut().map(|q| &mut q.3))
+        .chain(points.iter_mut().map(|p| &mut p.4))
+    {
+        lay(label)?;
+    }
+    if !axis.is_empty() {
+        wrap_axis_labels(measure_font(config, fonts)?, &l, &mut axis)?;
     }
     // A chart title above a top x axis moves up by its labels' added lines.
     let rise = axis
@@ -496,7 +545,7 @@ pub(crate) fn render(
     let ext = theme(tv, "quadrantExternalBorderStrokeFill");
     let int = theme(tv, "quadrantInternalBorderStrokeFill");
     let borders = borders(&c, &l, &ext, &int);
-    let title = l.show_title.then(|| Label {
+    let mut title = l.show_title.then(|| Label {
         text: db.title.clone(),
         fill: theme(tv, "quadrantTitleFill"),
         x: c.chart_width / 2.0,
@@ -507,7 +556,13 @@ pub(crate) fn render(
         rotation: 0.0,
         lines: vec![],
         stack_up: false,
+        boxed: None,
     });
+    if let Some(title) = &mut title {
+        lay(title)?;
+        // Its last line keeps the title's place.
+        title.y -= label::extra_height(title.boxed.as_ref());
+    }
     if !points.is_empty() {
         let fixed: Vec<&Label> = title.iter().chain(quadrants.iter().map(|q| &q.3)).chain(&axis).collect();
         place_point_labels(measure_font(config, fonts)?, &c, l.quadrant_area(), &fixed, &mut points)?;
@@ -522,7 +577,9 @@ pub(crate) fn render(
     let (width, height) = (width + left + right, height + top + bottom);
 
     // The DOM.
-    let mut dom = crate::diagrams::document::svg_root(id, &config.stylesheet(id)?)?;
+    // No stylesheet rules of its own (v12's `quadrantDiagram.ts` has
+    // none): the root's paint and the attributes below.
+    let mut dom = crate::diagrams::document::painted_root(id)?;
     let root = Dom::ROOT;
     let group = dom.append(root, "g");
     dom.attr(group, "class", "main");
@@ -544,7 +601,7 @@ pub(crate) fn render(
     let title_g = dom.append(group, "g");
     dom.attr(title_g, "class", "title");
     if let Some(title) = &title {
-        text_node(&mut dom, title_g, title, false);
+        text_node(&mut dom, title_g, title, false, cfg)?;
     }
     for (fill, w, x1, y1, x2, y2) in borders {
         let l = dom.append(border_g, "line");
@@ -552,8 +609,7 @@ pub(crate) fn render(
         dom.attr_num(l, "y1", y1);
         dom.attr_num(l, "x2", x2);
         dom.attr_num(l, "y2", y2);
-        dom.style(l, "stroke", Some(fill))?;
-        dom.style(l, "stroke-width", Some(&num(w)))?;
+        crate::output::paint::Paint::inline(&[("stroke", fill), ("stroke-width", &num(w))]).write(&mut dom, l, None);
     }
     for (x, y, fill, _) in &quadrants {
         let g = dom.append(quadrants_g, "g");
@@ -567,12 +623,12 @@ pub(crate) fn render(
     }
     for (i, (_, _, _, label)) in quadrants.iter().enumerate() {
         let g = dom.children(quadrants_g)[i];
-        text_node(&mut dom, g, label, false);
+        text_node(&mut dom, g, label, false, cfg)?;
     }
     for l in &axis {
         let g = dom.append(labels_g, "g");
         dom.attr(g, "class", "label");
-        text_node(&mut dom, g, l, true);
+        text_node(&mut dom, g, l, true, cfg)?;
     }
     for (x, y, fill, radius, _, stroke, stroke_width) in &points {
         let g = dom.append(points_g, "g");
@@ -582,14 +638,24 @@ pub(crate) fn render(
         dom.attr_num(ci, "cy", *y);
         dom.attr_num(ci, "r", *radius);
         dom.attr(ci, "fill", fill.as_str());
-        dom.attr(ci, "stroke", stroke.as_str());
+        if let Some(stroke) = stroke {
+            dom.attr(ci, "stroke", stroke.as_str());
+        }
         dom.attr(ci, "stroke-width", stroke_width.as_str());
     }
     for (i, (_, _, _, _, label, _, _)) in points.iter().enumerate() {
         let g = dom.children(points_g)[i];
-        text_node(&mut dom, g, label, true);
+        text_node(&mut dom, g, label, true, cfg)?;
     }
 
-    crate::diagrams::document::a11y(&mut dom, root, id, "quadrantChart", &db.acc_title, &db.acc_description);
-    Ok(crate::diagrams::document::finish(&dom, root))
+    crate::diagrams::document::mermaid13_root(
+        &mut dom,
+        root,
+        &config.resolved.config,
+        (id, "mermaid mermaid-quadrant", "quadrantChart"),
+        &db.acc_title,
+        &db.acc_description,
+        Some(&crate::output::paint::Paint::default()),
+    )?;
+    Ok(dom.document(root, true))
 }

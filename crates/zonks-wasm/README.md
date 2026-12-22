@@ -124,7 +124,7 @@ library's own measurements. Until fonts are set, text fails explicitly ("no
 supplied font matches font-family …"); diagrams without text render. The
 page draws SVG text with its own fonts: `tools/playground` registers the
 default files through `FontFace` under the CSS names the engine resolves
-to them (Arial, Helvetica, Times, Courier and the theme fonts that fall
+to them (Arial, Helvetica, Arimo, Liberation Sans, Times, Courier and the theme fonts that fall
 through to Arial), so its previews display text as measured with
 `embedFonts: false`; other hosts need the same step. Characters only a Noto
 fallback covers draw with the browser's own fallback unless the fonts are

@@ -11,6 +11,8 @@ use serde_json::Value;
 
 mod boundaries;
 mod defs;
+mod legend;
+mod paint;
 mod rels;
 mod shapes;
 
@@ -229,6 +231,8 @@ struct Renderer<'a> {
     zonks: Option<&'a Value>,
     measure: Measure<'a>,
     book: &'a FontBook<'a>,
+    /// The render's icon packs (label icons).
+    icons: &'a crate::engine::IconPacks,
     dom: Dom,
     id: String,
     shape_geom: Vec<Option<Geom>>,
@@ -240,6 +244,10 @@ struct Renderer<'a> {
     text_memo: std::cell::RefCell<rustc_hash::FxHashMap<String, Vec<(TextKey, Text)>>>,
     global_max_x: f64,
     global_max_y: f64,
+    /// `marker path{…}`'s paint for the arrowheads (native themes).
+    marker_path: Option<crate::output::paint::Paint>,
+    /// The rules' paint, by what they select.
+    paints: paint::Paints,
 }
 
 /// `draw(text, id, version, diagObj)`: the SVG document.
@@ -247,8 +255,9 @@ pub(crate) fn draw(
     db: &C4Db,
     id: &str,
     config: &crate::config::RenderConfig,
-    stylesheet: &str,
+    theme: &crate::theme::stylesheet::families::c4::Theme,
     book: &FontBook,
+    icons: &crate::engine::IconPacks,
     screen_width: f64,
 ) -> Result<crate::output::Rendered> {
     let cfg = &config.resolved.config;
@@ -267,12 +276,13 @@ pub(crate) fn draw(
         measure: Measure {
             config: cfg,
             fonts: book,
-            icons: &crate::engine::NO_ICON_PACKS,
+            icons,
             merged_svg: true,
-            stylesheet: None,
+            mentions: None,
             overrides: Default::default(),
         },
         book,
+        icons,
         dom: Dom::new("svg"),
         id: id.to_owned(),
         shape_geom: vec![None; db.shapes.len()],
@@ -282,6 +292,8 @@ pub(crate) fn draw(
         text_memo: Default::default(),
         global_max_x: 0.0,
         global_max_y: 0.0,
+        marker_path: theme.marker_path.clone(),
+        paints: paint::Paints::new(theme, crate::diagrams::document::scoped_without_default_id(id, cfg)),
     };
     let root = Dom::ROOT;
     crate::svg::common::id_attributes(id)?;
@@ -290,8 +302,6 @@ pub(crate) fn draw(
     }
     r.dom.attr(root, "width", "100%");
     r.dom.attr(root, "xmlns", "http://www.w3.org/2000/svg");
-    let style = r.dom.append(root, "style");
-    r.dom.text(style, stylesheet);
     r.dom.append(root, "g");
     r.insert_icons();
     let mut screen = Bounds::default();
@@ -302,8 +312,11 @@ pub(crate) fn draw(
     r.global_max_y = my;
     let top = r.children.boundaries_in(Key::Name("")).to_vec();
     r.draw_inside(&mut screen, &top)?;
-    r.insert_markers()?;
     r.draw_rels()?;
+    if let Some(beta) = db.beta.as_deref().filter(|b| !b.legend.is_empty()) {
+        let x = screen.data.startx.context("bounds")?;
+        r.draw_legend(&beta.legend, x)?;
+    }
     let startx = screen.data.startx.context("bounds")?;
     let starty = screen.data.starty.context("bounds")?;
     let box_height = r.global_max_y - starty;
@@ -311,13 +324,36 @@ pub(crate) fn draw(
     let box_width = r.global_max_x - startx;
     let width = box_width + 2.0 * mx;
     if !db.title.is_empty() {
-        let t = r.dom.append(root, "text");
-        r.dom.text(t, &db.title);
-        r.dom.attr_num(t, "x", box_width / 2.0 - 4.0 * mx);
-        r.dom.attr_num(t, "y", starty + my);
+        // In the diagram's font.
+        let theme = &cfg["themeVariables"];
+        let family = theme["fontFamily"].as_str().unwrap_or("sans-serif");
+        let size = crate::diagrams::theme_px(theme, "fontSize", 16.0);
+        let font = crate::text::inline::LabelFont::new(family, size);
+        match crate::diagrams::label::label(book, icons, font, &db.title, Default::default())? {
+            Some(label) => {
+                let at = crate::text::inline::Placed {
+                    x: box_width / 2.0 - 4.0 * mx,
+                    y: starty + my,
+                    color: theme["textColor"].as_str(),
+                    ..Default::default()
+                };
+                let before = r.dom.children(root).len();
+                crate::text::inline::append(&mut r.dom, root, &label, &at)?;
+                for at in before..r.dom.children(root).len() {
+                    let node = r.dom.children(root)[at];
+                    r.paints.drawn(&mut r.dom, node);
+                }
+            }
+            None => {
+                let t = r.dom.append(root, "text");
+                r.dom.text(t, &db.title);
+                r.dom.attr_num(t, "x", box_width / 2.0 - 4.0 * mx);
+                r.dom.attr_num(t, "y", starty + my);
+            }
+        }
     }
     // `configureSvgSize(diagram, height, width, useMaxWidth)`.
-    if r.conf.use_max_width {
+    if db.beta.as_deref().and_then(|b| b.use_max_width).unwrap_or(r.conf.use_max_width) {
         r.dom.attr(root, "width", "100%");
         r.dom.attr(root, "style", format!("max-width: {}px;", num(width)));
     } else {
@@ -330,14 +366,24 @@ pub(crate) fn draw(
         "viewBox",
         format!("{} -{} {} {}", num(startx - mx), num(my + extra), num(width), num(height + extra)),
     );
-    // `setA11yDiagramInfo`, `addSVGa11yTitleDescription`.
-    r.dom.attr(root, "role", "graphics-document document");
-    r.dom.attr(root, "aria-roledescription", "c4");
-    if !db.acc_description.is_empty() {
-        r.dom.attr(root, "aria-describedby", format!("chart-desc-{id}"));
-        let desc = r.dom.insert_first(root, "desc");
-        r.dom.attr(desc, "id", format!("chart-desc-{id}"));
-        r.dom.text(desc, &db.acc_description);
-    }
-    Ok(crate::diagrams::document::finish(&r.dom, root))
+    // `setA11yDiagramInfo`, `addSVGa11yTitleDescription`, as Mermaid 13 writes them.
+    let kind = if db.beta.is_some() { "c4beta" } else { "c4" };
+    let scoped = crate::diagrams::document::scoped_without_default_id(id, cfg);
+    crate::output::paint::unreferenced_ids(&mut r.dom, id);
+    let none = crate::output::paint::Paint::default();
+    let class = if db.beta.is_some() {
+        "mermaid mermaid-c4beta"
+    } else {
+        "mermaid mermaid-c4"
+    };
+    crate::diagrams::document::mermaid13_root(
+        &mut r.dom,
+        root,
+        cfg,
+        (id, class, kind),
+        &db.acc_title,
+        &db.acc_description,
+        scoped.then_some(&none),
+    )?;
+    Ok(r.dom.document(root, true))
 }

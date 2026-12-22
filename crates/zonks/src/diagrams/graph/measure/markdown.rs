@@ -5,7 +5,7 @@ use anyhow::{Result, ensure};
 
 /// `decodeEntities`: reverts `encodeEntities`' placeholders.
 pub(crate) fn decode_entities(text: &str) -> String {
-    text.replace("ﬂ°°", "&#").replace("ﬂ°", "&").replace("¶ß", ";")
+    zonks_html::entities::placeholder_references(text)
 }
 
 /// A word of `markdownToLines` or `nonMarkdownToLines`: its content as
@@ -223,6 +223,18 @@ pub(crate) fn svg_markdown_lines(text: &str) -> Result<Vec<Vec<SvgWord>>> {
                 }
             }
             Inline::Html(html) => push(lines, word(html, None)),
+            // Mermaid 13: a code span is drawn monospace, a link's text as
+            // text (SVG labels draw no links here).
+            Inline::Code(code) => {
+                let mut w = word(code, parent);
+                w.style.mono = true;
+                push(lines, w);
+            }
+            Inline::Link { children, .. } => {
+                for child in children {
+                    process(child, parent, lines, word);
+                }
+            }
             Inline::Escape(_) | Inline::Other(_) => {}
         }
     }
@@ -232,6 +244,17 @@ pub(crate) fn svg_markdown_lines(text: &str) -> Result<Vec<Vec<SvgWord>>> {
             Block::Paragraph(children) => {
                 for child in &children {
                     process(child, None, &mut lines, &word);
+                }
+            }
+            Block::List(items) => {
+                for item in items {
+                    if lines.last().is_some_and(|l| !l.is_empty()) {
+                        lines.push(vec![]);
+                    }
+                    push(&mut lines, word(if item.nested { "\u{a0}\u{a0}\u{25e6}" } else { "\u{2022}" }, None));
+                    for child in &item.inlines {
+                        process(child, None, &mut lines, &word);
+                    }
                 }
             }
             Block::Html(source) | Block::Other(source) => push(&mut lines, word(&source, None)),
@@ -299,6 +322,7 @@ pub(super) fn non_markdown_to_html(text: &str) -> String {
     if text.is_empty() {
         return String::new();
     }
+    let text = crate::text::sanitize::literal_label(text);
     format!("<p>{}</p>", text.replace("\\n", "<br />").replace('\n', "<br />"))
 }
 
@@ -333,22 +357,50 @@ pub(super) fn markdown_to_html(text: &str, auto_wrap: bool) -> Result<String> {
             }
             Inline::Strong(nodes) => children("strong", nodes),
             Inline::Em(nodes) => children("em", nodes),
+            // Mermaid 13: monospace code (its text as written), and links.
+            Inline::Code(code) => format!("<code>{code}</code>"),
+            Inline::Link { dest, title, children } => {
+                let inner: String = children.iter().map(|t| output(t, auto_wrap)).collect();
+                let quote = |v: &str| v.replace('"', "&quot;");
+                let title = if title.is_empty() {
+                    String::new()
+                } else {
+                    format!(" title=\"{}\"", quote(title))
+                };
+                format!("<a href=\"{}\"{title}>{inner}</a>", quote(dest))
+            }
             Inline::Html(text) | Inline::Escape(text) | Inline::Other(text) => text.clone(),
         }
     }
-    Ok(markdown::parse(text)
+    // Line breaks (`<br>`, a written `\n`) end a line before the Markdown
+    // is read, so a list may follow them (Mermaid 13's `markdownLines`).
+    let text = replace_br_tags(&crate::text::sanitize::literal_label(text), true, "\n");
+    Ok(markdown::parse(&text)
         .iter()
         .map(|block| match block {
             Block::Paragraph(nodes) => {
                 let inner: String = nodes.iter().map(|t| output(t, auto_wrap)).collect();
                 format!("<p>{inner}</p>")
             }
+            // Mermaid 13's bullets, one item a line.
+            Block::List(items) => {
+                let lines: Vec<String> = items
+                    .iter()
+                    .map(|item| {
+                        let bullet = if item.nested { "&nbsp;&nbsp;\u{25e6} " } else { "\u{2022} " };
+                        let inner: String = item.inlines.iter().map(|t| output(t, auto_wrap)).collect();
+                        format!("{bullet}{inner}")
+                    })
+                    .collect();
+                format!("<p>{}</p>", lines.join("<br/>"))
+            }
             Block::Html(text) | Block::Other(text) => text.clone(),
         })
         .collect())
 }
 
-/// `replaceIconSubstring`'s matches: each `/(fa[bklrs]?):fa-([\w-]+)/g`
+/// `replaceIconSubstring`'s matches: each `/(fa[bdklrs]?):fa-([\w-]+)/g`
+/// (Mermaid 13's prefixes, `fad` added)
 /// becomes `<i class='fa fa-name'></i>` (the match with its first `:`
 /// replaced by a space). Mermaid inlines a registered icon (`fa:name`) as
 /// SVG markup instead; here the empty `<i>` carries the reference through
@@ -363,10 +415,10 @@ pub(crate) fn replace_icons(text: &str) -> String {
     while i < bytes.len() {
         let found = bytes[i..].starts_with(b"fa").then(|| {
             let mut j = i + 2;
-            // `[bklrs]?` is greedy but may backtrack.
+            // `[bdklrs]?` is greedy but may backtrack.
             for prefix_end in [j + 1, j] {
                 let has_letter = prefix_end > j;
-                if has_letter && !bytes.get(j).is_some_and(|b| b"bklrs".contains(b)) {
+                if has_letter && !bytes.get(j).is_some_and(|b| b"bdklrs".contains(b)) {
                     continue;
                 }
                 if bytes[prefix_end..].starts_with(b":fa-") {

@@ -119,7 +119,9 @@ fn component(
 /// The attempt in rounds until one has a winner in `selection`:
 /// a round without one applies a space or topology
 /// repair (`repair.rs`) for the next, at most `WorkBudget::refinement_rounds`
-/// times; the last pass puts loops back on their documented sides. Returns
+/// times; a later pass puts loops back on their documented sides, and a
+/// grid with labels runs its passes once more with flow-side label
+/// carriers (`Repairs::flow_carriers`). Returns
 /// the last round's error (`RoundErrors::error`), which the layout fails
 /// with when no round has a winner, and whose exhausted budget it reports
 /// otherwise.
@@ -154,7 +156,21 @@ fn rounds(cx: &Component<'_>, selection: &mut Selection<'_>, feedback: &mut Vec<
                 };
                 let mut router = cx.router(share);
                 let result = solve_unchecked(cx, &repairs, Some(&mut cache), spec, None, None, &mut router);
-                judge(selection, vec![(spec, result, router)], round)?
+                let errors = judge(selection, vec![(spec, result, router)], round)?;
+                // Without a relaxed retry to come, the last round's stubs
+                // that still meet a neighbour route as they lie: a drawing
+                // the repairs could not part, not a failed layout
+                // (`Repairs::loose_stubs`).
+                if !request.budget.retry_relaxed && round == request.budget.refinement_rounds as usize && errors.iter().any(crate::routing::stub_met)
+                {
+                    repairs.loose_stubs = true;
+                    let mut router = cx.router(share);
+                    let result = solve_unchecked(cx, &repairs, Some(&mut cache), spec, None, None, &mut router);
+                    repairs.loose_stubs = false;
+                    judge(selection, vec![(spec, result, router)], round)?
+                } else {
+                    errors
+                }
             } else {
                 match ordering::order(cx, selection, &repairs)? {
                     Ordering::Ordered(chosen) => {
@@ -273,28 +289,43 @@ fn rounds(cx: &Component<'_>, selection: &mut Selection<'_>, feedback: &mut Vec<
                 spilled_error = last_error.take();
             }
             last_error = None;
+            let flow_carriers = repairs.flow_carriers;
             repairs = Repairs::new(request.options.placement);
             repairs.lone_carriers = true;
+            repairs.flow_carriers = flow_carriers;
             cache.clear();
             continue;
-        }
-        // The last: loops back on their documented sides, where spilling
-        // them to other sides left no route (several loops on a small
-        // outline). A failure still reports the spilled layout's error.
-        if repairs.documented_loops || !has_node_loops(request.graph) {
-            break;
         }
         // A failure reports the first pass's error.
         if spilled_error.is_none() {
             spilled_error = last_error.take();
         }
         last_error = None;
-        // The layout's placement stays: this pass turns a grid's borders by
-        // `documented_loops` (`Repairs::apply`), not as a layered layout.
-        let lone_carriers = repairs.lone_carriers;
+        // Then loops back on their documented sides, where spilling them
+        // to other sides left no route (several loops on a small outline).
+        if !repairs.documented_loops && has_node_loops(request.graph) {
+            // The layout's placement stays: this pass turns a grid's borders by
+            // `documented_loops` (`Repairs::apply`), not as a layered layout.
+            let (lone_carriers, flow_carriers) = (repairs.lone_carriers, repairs.flow_carriers);
+            repairs = Repairs::new(request.options.placement);
+            repairs.documented_loops = true;
+            repairs.lone_carriers = lone_carriers;
+            repairs.flow_carriers = flow_carriers;
+            cache.clear();
+            continue;
+        }
+        // The last: a derived grid's passes once more with its label
+        // carriers predicted on their ends' flow sides. The planned sides
+        // keep carriers off loops and turned ends, but where they leave a
+        // carrier no leg (or one that blocks another connector), the flow
+        // sides' prediction can route: neither lays out every layout the
+        // other does (jdi #599). Authored cells gained no layout from it
+        // (measured), only work.
+        if request.options.placement != Placement::Grid || repairs.flow_carriers || !any_label(request.graph) {
+            break;
+        }
         repairs = Repairs::new(request.options.placement);
-        repairs.documented_loops = true;
-        repairs.lone_carriers = lone_carriers;
+        repairs.flow_carriers = true;
         cache.clear();
     }
     Ok(spilled_error.or(last_error))
@@ -323,6 +354,11 @@ fn judge(selection: &mut Selection<'_>, results: Vec<finish::Routed>, round: usi
 fn several_labels(graph: &MeasuredGraph) -> bool {
     let labelled = |e: &&Edge| e.visible && graph.edge(e.id).label.is_some_and(|s| s.width > 0.0 && s.height > 0.0);
     graph.semantic.edges.iter().filter(labelled).nth(1).is_some()
+}
+
+/// Whether a visible edge carries a measured label.
+fn any_label(graph: &MeasuredGraph) -> bool {
+    (graph.semantic.edges.iter()).any(|e| e.visible && graph.edge(e.id).label.is_some_and(|s| s.width > 0.0 && s.height > 0.0))
 }
 
 /// Whether a visible edge connects a node to itself.

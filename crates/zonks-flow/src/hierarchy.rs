@@ -15,6 +15,11 @@ pub struct Portal {
     pub edge: EdgeId,
     pub group: GroupId,
     pub kind: PortalKind,
+    /// The side a group endpoint's edge requests at this border in the
+    /// graph the hierarchy is built from, the input's: the sides authored
+    /// cells derive (`scope::grid::sided`) are not the input's requests.
+    #[serde(default)]
+    pub requested: Option<Side>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Terminal {
@@ -185,11 +190,11 @@ impl Hierarchy {
         for edge in &sem.edges {
             let Span { start, end, owner } = tree.span(edge.source, edge.target, parent_of, |g| group_scope[&g]);
             let mut a = match edge.source {
-                Endpoint::Group(g) => add_portal(&mut portals, edge.id, g, PortalKind::GroupEndpoint),
+                Endpoint::Group(g) => add_portal(&mut portals, edge.id, g, PortalKind::GroupEndpoint, edge.source_side),
                 e => Terminal::Item(e),
             };
             let mut b = match edge.target {
-                Endpoint::Group(g) => add_portal(&mut portals, edge.id, g, PortalKind::GroupEndpoint),
+                Endpoint::Group(g) => add_portal(&mut portals, edge.id, g, PortalKind::GroupEndpoint, edge.target_side),
                 e => Terminal::Item(e),
             };
             // Every crossed border gets a portal identity; only a closed
@@ -199,7 +204,7 @@ impl Hierarchy {
             let mut target_segments = Vec::new();
             for start in tree.below(start, owner) {
                 let scope = &scopes[start.0 as usize];
-                let p = add_portal(&mut portals, edge.id, scope.group.unwrap(), PortalKind::Transit);
+                let p = add_portal(&mut portals, edge.id, scope.group.unwrap(), PortalKind::Transit, None);
                 if !scope.open {
                     source_segments.push(ScopeSegment {
                         edge: edge.id,
@@ -213,7 +218,7 @@ impl Hierarchy {
             }
             for end in tree.below(end, owner) {
                 let scope = &scopes[end.0 as usize];
-                let p = add_portal(&mut portals, edge.id, scope.group.unwrap(), PortalKind::Transit);
+                let p = add_portal(&mut portals, edge.id, scope.group.unwrap(), PortalKind::Transit, None);
                 if !scope.open {
                     target_segments.push(ScopeSegment {
                         edge: edge.id,
@@ -411,9 +416,15 @@ fn open_groups(sem: &SemanticGraph, lanes: bool) -> (BTreeSet<GroupId>, BTreeSet
     }
     (linked, open)
 }
-fn add_portal(portals: &mut Vec<Portal>, edge: EdgeId, group: GroupId, kind: PortalKind) -> Terminal {
+fn add_portal(portals: &mut Vec<Portal>, edge: EdgeId, group: GroupId, kind: PortalKind, requested: Option<Side>) -> Terminal {
     let id = PortalId(portals.len() as u32);
-    portals.push(Portal { id, edge, group, kind });
+    portals.push(Portal {
+        id,
+        edge,
+        group,
+        kind,
+        requested,
+    });
     Terminal::Boundary(id)
 }
 

@@ -25,16 +25,14 @@ pub(crate) fn preprocess(source: &str) -> Result<Preprocessed, String> {
     Ok(code)
 }
 
-/// Whether `text` opens with a `---` line that no later `---` line closes.
+/// Whether `text` has one `---` line only: an opening no later one closes.
 fn unterminated(text: &str) -> bool {
-    let mut lines = text.lines();
-    lines.next().is_some_and(|first| first.trim() == "---") && lines.all(|l| l.trim() != "---")
+    text.lines().filter(|l| l.trim() == "---").count() == 1
 }
 
 /// The failure of a diagram text that begins with `---`.
 const UNRECOGNIZED_FRONT_MATTER: &str = "frontmatter not recognized: the diagram begins with \
-     `---` (front matter opens on the first line and closes with a `---` line at the opening's \
-     indentation)";
+     `---` (front matter closes with a `---` line at the opening's indentation)";
 
 /// The diagram text after preprocessing as detection and dispatch read it:
 /// the cleaned code without the comment lines Mermaid's cleanup keeps (a

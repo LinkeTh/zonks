@@ -330,9 +330,9 @@ pub(crate) fn assign_portals(attach: &Attach<'_>, placement: &mut Placement, ali
                     // A grid places each border port alone (`scope::grid`'s
                     // `portal_point`): kept places there also clear the
                     // markers of edges ending on the group itself (fuzz
-                    // derived-grid seed 737).
+                    // derived-grid seed 737, authored cells 5889).
                     let border_marker = (peers.iter())
-                        .filter(|p| request.options.placement == crate::model::Placement::Grid && p.kind == PortalKind::GroupEndpoint)
+                        .filter(|p| request.options.placement != crate::model::Placement::Layered && p.kind == PortalKind::GroupEndpoint)
                         .map(|p| {
                             let (e, m) = (request.graph.semantic_edge(p.edge).expect("validated edge"), facts.measured(p.edge));
                             let at = Endpoint::Group(p.group);

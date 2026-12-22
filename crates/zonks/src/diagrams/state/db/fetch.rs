@@ -115,6 +115,7 @@ impl StateDb<'_> {
             let fetched = self.fetch_node(parent, item, alt, node_db)?;
             let count = self.graph_item_count;
             let mut data = Self::node_data(id, fetched, parent, look, count);
+            data.node.label_type = crate::config::label_type(crate::config::markdown_always_on(&self.config, "state"));
             data.at = item.at;
             // Mermaid 12.4.1: a parent that is the state itself or one of its
             // descendants is dropped (an existing `parentId` then stays).
@@ -306,7 +307,7 @@ impl StateDb<'_> {
             node: LayoutNode {
                 id: note_id.clone(),
                 label: note.text.clone(),
-                label_type: "markdown".into(),
+                label_type: crate::config::label_type(crate::config::markdown_always_on(&self.config, "state")),
                 css_classes: "statediagram-note".into(),
                 css_styles: Some(vec![]),
                 dom_id: Some(Self::state_dom_id(id, count, "note")),
@@ -342,7 +343,7 @@ impl StateDb<'_> {
             label_style: Some(vec![String::new()]),
             classes: "transition note-edge".into(),
             pattern: Some("dashed".into()),
-            label_type: "markdown".into(),
+            label_type: crate::config::label_type(crate::config::markdown_always_on(&self.config, "state")),
             thickness: Some("normal".into()),
             look: look.clone(),
             label_undefined: true,
@@ -393,7 +394,7 @@ impl StateDb<'_> {
             style: vec!["fill:none".into()],
             label_style: Some(vec![String::new()]),
             label,
-            label_type: "markdown".into(),
+            label_type: crate::config::label_type(crate::config::markdown_always_on(&self.config, "state")),
             thickness: Some("normal".into()),
             classes: "transition".into(),
             look: look.clone(),

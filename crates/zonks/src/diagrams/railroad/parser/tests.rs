@@ -46,13 +46,28 @@ fn dialects() {
 }
 
 #[test]
+fn bare_headers() {
+    for (input, d) in [
+        ("railroad\nrailroad = terminal(\"a\");\n", Dialect::Ir),
+        ("railroad-abnf\nrailroad = \"a\" ;\n", Dialect::Abnf),
+        ("railroad-ebnf\nrailroad ::= \"a\" ;\n", Dialect::Ebnf),
+        ("railroad-peg%% c\nrailroad <- \"a\" ;\n", Dialect::Peg),
+    ] {
+        let parsed = parse(input, d).unwrap_or_else(|e| panic!("{input:?}: {}: {:?}", e.message, e.offset));
+        assert_eq!(parsed.rules[0].name, "railroad", "{input:?}");
+    }
+}
+
+#[test]
 fn errors() {
     for (input, d, offset) in [
         // An ABNF `;` followed by text is a comment.
         ("railroad-abnf-beta\nr = a ;x\n", Dialect::Abnf, 28),
         ("railroad-beta\nchoice = terminal(\"a\");\n", Dialect::Ir, 14),
         ("railroad-peg-beta\nr <- ;\n", Dialect::Peg, 23),
-        ("railroad\n", Dialect::Ir, 0),
+        ("railroadx\n", Dialect::Ir, 0),
+        ("railroad-ebnf\n", Dialect::Ir, 0),
+        ("railroad-beta\nrailroad = terminal(\"a\");\nrailroad\n", Dialect::Ir, 49),
     ] {
         let e = parse(input, d).unwrap_err();
         assert_eq!(e.offset, Some(offset), "{input:?}: {}", e.message);

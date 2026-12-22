@@ -59,9 +59,16 @@ fn icon_forms_draw_inside_their_frame() {
 #[test]
 fn rectangle_css_reaches_rectangle_symbols() {
     let options = crate::Options {
-        config: json!({ "look": "cutwork", "themeCSS": ".node rect {fill:#f0a}" }),
+        config: json!({ "look": "cutwork" }),
         ..Default::default()
     };
-    let svg = options.render("flowchart LR; A[Pack]").unwrap();
-    assert!(svg.contains(".node .symbol-rect{fill:#f0a;}"), "{svg}");
+    let svg = options.render("flowchart LR; A[Pack]:::hot\nclassDef hot fill:#f0a").unwrap();
+    // The class rule (`.hot > *`) paints the symbol body.
+    let xml = roxmltree::Document::parse(&svg).unwrap();
+    let body = xml
+        .descendants()
+        .find(|e| e.attribute("class").is_some_and(|c| c.split(' ').any(|c| c == "symbol-rect")))
+        .unwrap_or_else(|| panic!("{svg}"));
+    assert!(!body.has_tag_name("rect"), "the symbol body is not itself a rect: {svg}");
+    assert_eq!(body.attribute("fill"), Some("#f0a"), "{svg}");
 }

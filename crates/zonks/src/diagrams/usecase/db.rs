@@ -103,19 +103,20 @@ fn class_names(names: &[&str]) -> String {
     names.iter().filter(|n| !n.is_empty()).copied().collect::<Vec<_>>().join(" ")
 }
 
-/// `escapePlainLabel`.
-fn escape_plain(label: &str) -> String {
-    label.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
-}
-
-/// `escapeMarkdownMarkers`: `label.replace(/([*[\\\]_`])/g, '\\$1')`.
-fn escape_markdown(label: &str) -> String {
-    let mut out = String::with_capacity(label.len());
-    for c in label.chars() {
-        if matches!(c, '*' | '[' | '\\' | ']' | '_' | '`') {
-            out.push('\\');
+/// `text` as the markup of a plain label that draws it as written
+/// (Mermaid 13's stereotypes and JSON texts): what a label would read as a
+/// tag, a character reference, Markdown or a written line break becomes
+/// its character reference. Formulas are still drawn.
+fn as_written(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '*' | '_' | '[' | '`' | '\\' => out.push_str(&format!("&#{};", u32::from(c))),
+            _ => out.push(c),
         }
-        out.push(c);
     }
     out
 }
@@ -140,7 +141,7 @@ pub(crate) fn data(model: &Model, config: &Value) -> Result<Data, String> {
         }
     }
     annotate::accessible_names(&mut nodes, &mut edges)?;
-    annotate::prepare_layout(&mut nodes, &mut edges);
+    annotate::prepare_layout(&mut nodes);
     Ok(Data {
         nodes,
         edges,
@@ -258,7 +259,7 @@ impl DataBuilder<'_> {
             actor_type: Some(a.kind.clone()),
             business: Some(a.business),
             icon: a.icon.clone(),
-            stereotype: a.stereotype.as_deref().map(|s| self.sanitize(s)).transpose()?,
+            stereotype: a.stereotype.clone(),
             parent_id: a.parent_id.clone(),
             ..Node::default()
         })
@@ -292,23 +293,15 @@ impl DataBuilder<'_> {
             css_styles: u.styles.clone(),
             css_compiled_styles: compiled_styles(self.model, &u.classes),
             business: Some(u.business),
-            stereotype: u.stereotype.as_deref().map(|s| self.sanitize(s)).transpose()?,
+            stereotype: u.stereotype.clone(),
             parent_id: u.parent_id.clone(),
             ..Node::default()
         })
     }
 
     fn json_node(&self, j: &JsonNode) -> Result<Node, String> {
-        let rows = json::rows(&j.value)
-            .into_iter()
-            .map(|r| {
-                Ok(Row {
-                    key: self.sanitize(&r.key)?,
-                    accessible_key: self.sanitize(&r.accessible_key)?,
-                    value: self.sanitize(&r.value)?,
-                })
-            })
-            .collect::<Result<Vec<_>, String>>()?;
+        // As written: they are no labels (`annotate::prepare_layout`).
+        let rows = json::rows(&j.value);
         let mut classes = vec!["default", "usecase-json-table"];
         classes.extend(j.classes.iter().map(String::as_str));
         Ok(Node {

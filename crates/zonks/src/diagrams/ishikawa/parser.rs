@@ -73,7 +73,7 @@ impl<'a> Lexer<'a> {
 }
 
 /// Parses the parser input into `db`.
-pub(super) fn parse(input: &str, db: &mut Db<'_>) -> Result<(), ParseFailure> {
+pub(super) fn parse(input: &str, db: &mut Db) -> Result<(), ParseFailure> {
     let mut lx = Lexer {
         text: input,
         pos: 0,
@@ -93,15 +93,14 @@ pub(super) fn parse(input: &str, db: &mut Db<'_>) -> Result<(), ParseFailure> {
     if token == Token::Nl {
         (at, token) = lx.next();
     }
-    let add =
-        |db: &mut Db<'_>, level: usize, text: &str, at: usize| db.add_node(level as f64, text.trim_matches(js_space)).map_err(|m| failure_at(at, m));
+    let add = |db: &mut Db, level: usize, text: &str| db.add_node(level as f64, text.trim_matches(js_space));
     loop {
         // A statement; a lone `SPACELIST` leaves its lookahead as the stop.
         let mut lookahead = None;
         match token {
-            Token::Text(t) => add(db, 0, t, at)?,
+            Token::Text(t) => add(db, 0, t),
             Token::SpaceList(s) => match lx.next() {
-                (next_at, Token::Text(t)) => add(db, s.encode_utf16().count(), t, next_at)?,
+                (_, Token::Text(t)) => add(db, s.encode_utf16().count(), t),
                 other => lookahead = Some(other),
             },
             Token::SpaceLine => {}

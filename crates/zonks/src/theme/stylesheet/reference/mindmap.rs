@@ -1,0 +1,113 @@
+//! `diagrams/mindmap/styles.ts`: one colour section per scale colour.
+use super::{Options, Res, Sheet};
+use crate::theme::stylesheet::drop_shadow;
+use crate::theme::stylesheet::families::scale_sections as limit;
+use crate::theme::vars::Key;
+use crate::theme::vars::key as K;
+use crate::theme::vars::{nullish, to_string};
+
+pub(super) fn styles(s: &mut Sheet, o: &Options) -> Res<()> {
+    let theme = o.get(Key::name("theme")).and_then(|t| t.as_str().map(str::to_owned)).unwrap_or_default();
+    let redux = theme.contains("redux");
+    let root_label = if redux {
+        o.text(K::NODE_BORDER)
+    } else {
+        o.text(if theme == "neutral" {
+            Key::name("cScaleLabel1")
+        } else {
+            K::C_SCALE_LABEL0
+        })
+    };
+    s.template(".edge{stroke-width:3;}", o, &[])?;
+    sections(s, o, &theme)?;
+    s.template(
+        r#"
+.section-root rect,.section-root path,.section-root circle,.section-root polygon{fill:${git0};}
+.section-root text{fill:${gitBranchLabel0};}
+.section-root span{color:${rootSpan};}
+.icon-container{height:100%;display:flex;justify-content:center;align-items:center;}
+.edge{fill:none;}
+.mindmap-node-label{dy:1em;alignment-baseline:middle;text-anchor:middle;dominant-baseline:middle;text-align:center;}
+[data-look].mindmap-node{filter:${shadow};}
+[data-look].mindmap-node.section-root rect,[data-look].mindmap-node.section-root path,[data-look].mindmap-node.section-root circle,[data-look].mindmap-node.section-root polygon{fill:${rootFill};}
+[data-look].mindmap-node.section-root .text-inner-tspan,[data-look].mindmap-node.section-root span{fill:${rootLabel};color:${rootLabel};}
+"#,
+        o,
+        &[
+            ("rootSpan", &if redux { o.text(K::NODE_BORDER) } else { o.text(K::GIT_BRANCH_LABEL0) }),
+            ("shadow", &drop_shadow(o, &o.text(K::SVG_ID))?),
+            ("rootFill", &if redux { o.text(K::MAIN_BKG) } else { o.text(K::GIT0) }),
+            ("rootLabel", &root_label),
+        ],
+    )?;
+    if o.truthy(K::USE_GRADIENT) && o.truthy(K::SVG_ID) && o.truthy(K::MAIN_BKG) {
+        for i in limit(o) {
+            s.template(
+                r#"
+[data-look].mindmap-node.section-${n} rect,[data-look].mindmap-node.section-${n} path,[data-look].mindmap-node.section-${n} circle,[data-look].mindmap-node.section-${n} polygon{stroke:url(${svgId}-gradient);fill:${mainBkg};}
+.section-${n} line{stroke-width:0;}
+"#,
+                o,
+                &[("n", &(i as i64 - 1).to_string())],
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// `genSections(options)`.
+fn sections(s: &mut Sheet, o: &Options, theme: &str) -> Res<()> {
+    let redux = theme == "redux" || theme == "redux-dark";
+    for i in limit(o) {
+        let at = |name: &str| o.text(Key::name(&format!("{name}{i}")));
+        let width = (10 - (i as i64 - 1) * 2).max(2);
+        let section_label = if redux {
+            o.text(K::NODE_BORDER)
+        } else if theme == "neutral" {
+            o.text(Key::name("cScaleLabel1"))
+        } else {
+            at("cScaleLabel")
+        };
+        let section_fill = if redux || theme == "neutral" {
+            o.text(K::MAIN_BKG)
+        } else {
+            at("cScale")
+        };
+        let section_stroke = if redux { o.text(K::NODE_BORDER) } else { at("cScale") };
+        let section_edge = if theme.contains("redux") || theme == "neo-dark" {
+            o.text(K::NODE_BORDER)
+        } else {
+            at("cScale")
+        };
+        s.template(
+            r#"
+.section-${n} rect,.section-${n} path,.section-${n} circle,.section-${n} polygon,.section-${n} path{fill:${scale};}
+.section-${n} text{fill:${label};}
+.section-${n} span{color:${label};}
+.node-icon-${n}{font-size:40px;color:${label};}
+.section-edge-${n}{stroke:${scale};}
+.edge-depth-${n}{stroke-width:${width};}
+.section-${n} line{stroke:${inv};stroke-width:3;}
+.disabled,.disabled circle,.disabled text{fill:lightgray;}
+.disabled text{fill:#efefef;}
+[data-look].mindmap-node.section-${n} rect,[data-look].mindmap-node.section-${n} path,[data-look].mindmap-node.section-${n} circle,[data-look].mindmap-node.section-${n} polygon{fill:${sectionFill};stroke:${sectionStroke};stroke-width:${stroke}px;}
+[data-look].section-edge-${n}{stroke:${sectionEdge};}
+[data-look].mindmap-node.section-${n} text,[data-look].mindmap-node.section-${n} span{fill:${sectionLabel};color:${sectionLabel};}
+"#,
+            o,
+            &[
+                ("n", &(i as i64 - 1).to_string()),
+                ("scale", &at("cScale")),
+                ("label", &at("cScaleLabel")),
+                ("inv", &at("cScaleInv")),
+                ("width", &width.to_string()),
+                ("sectionFill", &section_fill),
+                ("sectionStroke", &section_stroke),
+                ("sectionEdge", &section_edge),
+                ("sectionLabel", &section_label),
+                ("stroke", &to_string(&nullish(o.get(K::STROKE_WIDTH), Some(2.into())))),
+            ],
+        )?;
+    }
+    Ok(())
+}

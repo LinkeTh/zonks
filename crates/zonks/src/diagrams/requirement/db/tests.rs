@@ -132,3 +132,23 @@ fn layout_data_matches_mermaid() {
         failures[..failures.len().min(6)].join("\n")
     );
 }
+
+/// Mermaid 13 (D434): a relationship naming no box is left out of the
+/// drawing, and an element that shares a requirement's name is a box of
+/// its own; relations naming it reach the requirement.
+#[test]
+fn unknown_ends_and_shared_names() {
+    let cfg = json!({});
+    let d = super::parse_db(
+        "requirementDiagram\nrequirement a {\n}\nelement a {\n}\na - traces -> a\nx - traces -> a\n",
+        &cfg,
+    )
+    .unwrap();
+    let unknown: Vec<_> = d.unknown_end_relations().map(|(_, src, dst, _)| (src, dst)).collect();
+    assert_eq!(unknown, [("x", "a")]);
+    let data = d.data();
+    let ids: Vec<&str> = data.nodes.iter().map(|n| n.id.as_str()).collect();
+    assert_eq!(ids, ["a", "a-element"]);
+    assert_eq!(data.edges.len(), 1);
+    assert_eq!((data.edges[0].start.as_str(), data.edges[0].end.as_str()), ("a", "a"));
+}

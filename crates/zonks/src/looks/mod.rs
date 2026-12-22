@@ -15,10 +15,34 @@ pub(crate) struct Look {
     pub(crate) rules: &'static [Rule],
     /// Stylesheet rules (with `${themeVariable}` references) after the shared ones.
     pub(crate) css: &'static str,
+    /// The same rules as the paint the painters write (`css`, mapped by
+    /// `cargo xtask looks`), in order.
+    pub(crate) paint: &'static [LookPaint],
     /// The drop shadow its CSS points shapes at (`${svgId}-look-shadow`).
     pub(crate) shadow: Option<Shadow>,
     /// Shapes drawn from the look's own symbols, by handler, sorted.
     pub(crate) symbols: &'static [(&'static str, Symbol)],
+}
+
+/// A look's CSS rule as paint: what it reaches and its declarations (values
+/// with `${svgId}` and `${themeVariable}` references).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct LookPaint {
+    pub(crate) target: LookTarget,
+    pub(crate) declarations: &'static [(&'static str, &'static str)],
+}
+
+/// What a look rule reaches.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum LookTarget {
+    /// `[data-look="<look>"].node <tag>` for each tag (specificity (2,1)).
+    NodeTags(&'static [&'static str]),
+    /// `[data-look="<look>"].node .<class>` (specificity (3,0)).
+    NodeClass(&'static str),
+    /// `[data-look="<look>"].node .<class>, …` for each class.
+    NodeClasses(&'static [&'static str]),
+    /// `${svgId}-look-shadow feDropShadow`: the look shadow's flood colour.
+    ShadowFlood,
 }
 
 /// A look's drop shadow (`<feDropShadow>`; its colour is set by the CSS).

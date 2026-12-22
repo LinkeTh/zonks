@@ -20,10 +20,22 @@ use crate::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
+/// The message of a grid end whose stub meets a neighbour
+/// (`assemble::routes`): a `blocked-terminal` the repairs may not part.
+const STUB_MEETS: &str = "A terminal's stub meets a neighbouring item, label or arrowhead";
+
+/// Whether `error` is a grid stub meeting a neighbour (`Inputs::check_stubs`).
+pub(crate) fn stub_met(error: &LayoutError) -> bool {
+    matches!(error, LayoutError::SearchExhausted(d) if d.code == "blocked-terminal" && d.message == STUB_MEETS)
+}
+
 /// What routing reads: the placed candidate and its attachments.
 pub(crate) struct Inputs<'a> {
     /// A retry keeps other routes off the immovable stubs (portals and items).
     pub protect_stubs: bool,
+    /// A grid end whose stub meets a neighbour fails its route with a
+    /// space demand (`Repairs::loose_stubs` turns it off).
+    pub check_stubs: bool,
     pub request: &'a LayoutRequest<'a>,
     pub h: &'a Hierarchy,
     pub regions: &'a BTreeMap<ScopeId, Rect>,

@@ -93,8 +93,7 @@ impl Measure<'_> {
                 let mut inserted = node.clone();
                 inserted.label = format!("\u{ab}{text}\u{bb}");
                 inserted.min_width = None;
-                // `createText`'s default `markdown: true`, without classes.
-                inserted.label_type = "markdown".into();
+                inserted.label_type = "text".into();
                 let mut s = self.label(&inserted, true)?;
                 if let Some(markup) = &mut s.html {
                     markup.classes = "";
@@ -143,6 +142,7 @@ impl Measure<'_> {
             labelled: true,
             label_styles: label_styles.clone(),
             node_styles: node_styles.clone(),
+            ornament: None,
         };
         if let Some(variant) = actor_variant(&node.shape) {
             // `renderUsecaseActor`: the figure above the label, in an
@@ -417,7 +417,7 @@ impl Measure<'_> {
                 }),
             });
         }
-        self.node_styled_text(node, &sanitized, true, width)
+        self.node_styled_text(node, &sanitized, false, width)
     }
 
     /// `usecaseJsonTable`: the title row and a key/value row per entry.
@@ -540,6 +540,7 @@ impl Measure<'_> {
             labelled: false,
             label_styles: label_styles.to_owned(),
             node_styles: node_styles.to_owned(),
+            ornament: None,
         })
     }
 }

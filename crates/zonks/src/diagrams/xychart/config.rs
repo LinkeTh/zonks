@@ -45,6 +45,9 @@ pub(super) struct Theme {
     pub(super) y_axis: AxisTheme,
     pub(super) legend_text_color: String,
     pub(super) data_label_color: String,
+    /// The shared rule on nested `<svg>`s (label icons; xychart has no
+    /// rules of its own).
+    pub(super) svg: crate::output::paint::Paint,
 }
 
 #[derive(Clone)]
@@ -79,6 +82,25 @@ pub(super) fn string(v: &Value, key: &str) -> Result<String> {
         .and_then(Value::as_str)
         .with_context(|| format!("themeVariables.xyChart.{key}"))?
         .to_owned())
+}
+
+/// `plotColorPalette`: colours with commas between them, or a list of colours
+/// (one without any is the default palette).
+pub(super) fn palette(v: &Value) -> Result<Vec<String>> {
+    if let Some(Value::Array(colors)) = v.get("plotColorPalette") {
+        let colors: Vec<String> = colors.iter().filter_map(Value::as_str).map(str::to_owned).collect();
+        if !colors.is_empty() {
+            return Ok(colors);
+        }
+        crate::engine::warn(
+            crate::engine::WarningKind::InvalidSetting,
+            "themeVariables.xyChart.plotColorPalette names no colour; the default palette is used",
+        );
+        let default = crate::config::default_value("themeVariables.xyChart").context("the default xyChart theme")?;
+        return palette(default);
+    }
+    let text = string(v, "plotColorPalette")?;
+    Ok(text.split(',').map(|c| c.trim_matches(crate::parse::js_space).to_owned()).collect())
 }
 
 impl AxisConfig {
@@ -122,8 +144,10 @@ impl ChartConfig {
 }
 
 impl Theme {
-    /// `themeVariables.xyChart`.
-    pub(super) fn from_config(tc: &Value) -> Result<Self> {
+    /// `themeVariables.xyChart`, and the shared rule's paint from the
+    /// render configuration `cfg`.
+    pub(super) fn from_config(cfg: &Value) -> Result<Self> {
+        let tc = &cfg["themeVariables"]["xyChart"];
         let axis_theme = |prefix: &str| -> Result<AxisTheme> {
             Ok(AxisTheme {
                 title_color: string(tc, &format!("{prefix}AxisTitleColor"))?,
@@ -139,6 +163,7 @@ impl Theme {
             y_axis: axis_theme("y")?,
             legend_text_color: string(tc, "legendTextColor")?,
             data_label_color: string(tc, "dataLabelColor")?,
+            svg: crate::theme::stylesheet::nested_svg_paint(cfg).map_err(anyhow::Error::msg)?,
         })
     }
 }

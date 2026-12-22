@@ -28,7 +28,9 @@ pub(crate) const TRACK_SPACING: f64 = 0.5;
 
 /// What an order weighs, in crossings, that disjoint ranges force where they
 /// close a cycle, or, in the first orders, two verticals on one line at a
-/// carrier or on lines closer than the routes' separation (`levels`).
+/// carrier or on lines closer than the routes' separation (`levels`): at
+/// least this, and more than all crossing preferences together where those
+/// add up to it.
 const FORCED: usize = 1000;
 
 /// Map physical points into (cross, along) coordinates of a flow direction.
@@ -714,6 +716,10 @@ fn levels_with(
     // other's label layer); kept hard unless they close a cycle.
     let mut ranged = Vec::new();
     let mut dropped = vec![false; hypers.len()];
+    // The preferences' weights summed (ties included), and the preferences
+    // that also weigh a forced order.
+    let mut crossing_weights = 0;
+    let mut forced_arcs = Vec::new();
     // Whether `second`, a piece leaving a carrier with room for its track
     // (more than a clearance), can only run after `first`: their ranges
     // hold that order a least spacing apart and not the other. The
@@ -792,13 +798,23 @@ fn levels_with(
                     // other loses the hyper to the general router. Verticals
                     // on lines closer than the separation weigh alike: the
                     // other order runs them a hair beside each other.
-                    let forced = |top: &Hyper, bottom: &Hyper| {
-                        let beside = shares_line(true, bottom, top) || near_line(bottom, top);
-                        cost(top, bottom) + usize::from(orders == Orders::Weighed && beside) * FORCED
+                    let beside =
+                        |top: &Hyper, bottom: &Hyper| orders == Orders::Weighed && (shares_line(true, bottom, top) || near_line(bottom, top));
+                    let (ab, ba) = (cost(ha, hb), cost(hb, ha));
+                    let weight = ab.abs_diff(ba);
+                    crossing_weights += weight + 1;
+                    // The order that runs verticals beside each other loses
+                    // to the other whatever the crossings (the forced weight
+                    // outweighs them all); the arc weighs the crossings it
+                    // saves, the forced weight added below.
+                    let (source, target, weight, forced) = match (beside(ha, hb), beside(hb, ha)) {
+                        (true, false) => (b, a, ab as i64 - ba as i64, true),
+                        (false, true) => (a, b, ba as i64 - ab as i64, true),
+                        _ if ab <= ba => (a, b, weight as i64, false),
+                        _ => (b, a, weight as i64, false),
                     };
-                    let (ab, ba) = (forced(ha, hb), forced(hb, ha));
-                    let (source, target, weight) = if ab <= ba { (a, b, ba - ab) } else { (b, a, ab - ba) };
-                    if weight == 0 {
+                    let tie = weight == 0 && !forced;
+                    if tie {
                         // An end just outside the other's span, nearer than
                         // a clearance: its stub would pass the other's corner.
                         let near = |x: f64, (u, l): (f64, f64)| {
@@ -820,17 +836,27 @@ fn levels_with(
                             std::cmp::Ordering::Equal => false,
                         };
                     }
-                    (if weight == 0 { &mut ties } else { &mut arcs }).push(rank::Arc {
+                    if forced {
+                        forced_arcs.push(arcs.len());
+                    }
+                    (if tie { &mut ties } else { &mut arcs }).push(rank::Arc {
                         edge: Some(EdgeId(0)),
                         source,
                         target,
                         span: 1,
-                        weight: weight as i64 + 1,
+                        weight: weight + 1,
                         reversed: false,
                     });
                 }
             }
         }
+    }
+    // A forced order outweighs all crossings together, so no number of
+    // preferences reverses one: at least `FORCED`, more where the crossing
+    // weights add up to that (jdi #549).
+    let forced_weight = FORCED.max(crossing_weights + 1) as i64;
+    for &k in &forced_arcs {
+        arcs[k].weight += forced_weight;
     }
     let mut hard: Vec<_> = arcs.iter().filter(|a| a.edge.is_none()).cloned().collect();
     if rank::longest_path(hypers.len(), &hard).is_err() {
@@ -841,7 +867,7 @@ fn levels_with(
     arcs.extend(ranged.into_iter().map(|mut arc| {
         if soft {
             arc.edge = Some(EdgeId(0));
-            arc.weight = FORCED as i64;
+            arc.weight = forced_weight;
         }
         arc
     }));

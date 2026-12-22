@@ -1,7 +1,8 @@
 //! Class definitions in Mermaid's stylesheet: the diagram databases'
 //! `getClasses()` and `createCssStyles`' `cssImportantStyles` rules, the
-//! values as written. Bounded: unsupported syntax, properties or values fail
-//! explicitly instead of guessing how the browser would parse them.
+//! values as written. Bounded: declarations with unsupported syntax,
+//! properties or values are left out with a warning instead of guessing how
+//! the browser would parse them, as Mermaid 13 drops them.
 
 /// One `DiagramStyleClassDef`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -9,10 +10,12 @@ pub(crate) struct ClassDef {
     pub(crate) id: String,
     pub(crate) styles: Vec<String>,
     pub(crate) text_styles: Vec<String>,
-    /// The database split the styles at every comma (treemap, state, block
-    /// and class diagrams), also inside a value: a declaration whose
-    /// parentheses the split broke is dropped with a warning
-    /// ([`drop_split_values`]) instead of failing the render.
+    /// The database split the styles at every comma (treemap diagrams), also
+    /// inside a value: a declaration whose parentheses the
+    /// split broke is dropped with a warning ([`drop_split_values`])
+    /// instead of failing the render. State, class and block diagrams join
+    /// the pieces first ([`join_valid_style`]), so only a declaration left
+    /// open reaches this.
     pub(crate) comma_split: bool,
 }
 
@@ -28,13 +31,47 @@ impl ClassDef {
 /// declaration `!important`. Declarations a browser would drop (unknown
 /// properties, invalid values) are left out, the last of a property wins;
 /// values are written as given.
+#[cfg(test)]
 pub(crate) fn class_rules(classes: &[ClassDef]) -> Result<Vec<(String, String)>, String> {
-    let elements = ["> *", "span"];
     let mut rules = vec![];
-    for class in classes {
-        if !is_plain_ident(&class.id) {
-            return Err(format!("unsupported class name {:?}", class.id));
+    for class in class_declarations(classes)? {
+        if !class.shapes.is_empty() {
+            let shapes = block(&class.shapes);
+            for element in ["> *", "span"] {
+                rules.push((format!(".{} {element}", class.id), shapes.clone()));
+            }
         }
+        if !class.texts.is_empty() {
+            rules.push((format!(".{} tspan", class.id), block(&class.texts)));
+        }
+    }
+    Ok(rules)
+}
+
+/// A class definition's declarations as [`class_rules`] writes them:
+/// `shapes` for its elements' children (`.class > *`, `.class span`),
+/// `texts` for its label text (`.class tspan`), each `(property, value,
+/// important)`.
+pub(crate) struct ClassDeclarations {
+    pub(crate) id: String,
+    pub(crate) shapes: Vec<(String, String, bool)>,
+    pub(crate) texts: Vec<(String, String, bool)>,
+}
+
+/// Fails on a class name a rule cannot select as written.
+pub(crate) fn check_names(classes: &[ClassDef]) -> Result<(), String> {
+    match classes.iter().find(|c| !is_plain_ident(&c.id)) {
+        Some(class) => Err(format!("unsupported class name {:?}", class.id)),
+        None => Ok(()),
+    }
+}
+
+/// The declarations of [`class_rules`] by class, for the families whose
+/// painters write a class's paint themselves.
+pub(crate) fn class_declarations(classes: &[ClassDef]) -> Result<Vec<ClassDeclarations>, String> {
+    check_names(classes)?;
+    let mut out = vec![];
+    for class in classes {
         // A declaration a split at commas broke is one the browser drops;
         // its rule stays.
         let split = |styles: &[String]| {
@@ -44,12 +81,11 @@ pub(crate) fn class_rules(classes: &[ClassDef]) -> Result<Vec<(String, String)>,
                 styles.to_vec()
             }
         };
-        if !class.styles.is_empty() {
-            let block = declaration_block(&split(&class.styles))?;
-            for element in elements {
-                rules.push((format!(".{} {element}", class.id), block.clone()));
-            }
-        }
+        let shapes = if class.styles.is_empty() {
+            vec![]
+        } else {
+            checked_block(&split(&class.styles)).0
+        };
         // A text style's `fill` is its class's `color` (the databases turn
         // `fill` into `bgFill` first). Our tspans stand for Mermaid's HTML
         // label spans, where the browser drops `color:none`.
@@ -57,15 +93,75 @@ pub(crate) fn class_rules(classes: &[ClassDef]) -> Result<Vec<(String, String)>,
             styles
                 .iter()
                 .map(|s| s.replacen("color", "fill", 1))
-                .filter(|s| !matches!(declarations(s).as_deref(), Ok([(p, v, _)]) if p == "fill" && v.eq_ignore_ascii_case("none")))
+                .filter(|s| !matches!(declarations(s).0.as_slice(), [(p, v, _)] if p == "fill" && v.eq_ignore_ascii_case("none")))
                 .collect()
         };
-        let styles = text(&split(&class.text_styles));
-        if !styles.is_empty() {
-            rules.push((format!(".{} tspan", class.id), declaration_block(&styles)?));
+        let texts = checked_block(&text(&split(&class.text_styles))).0;
+        out.push(ClassDeclarations {
+            id: class.id.clone(),
+            shapes,
+            texts,
+        });
+    }
+    Ok(out)
+}
+
+/// Mermaid 13's `joinStyle` (D706): the comma pieces of one `style` or
+/// `classDef` statement joined back where the split cut a value. A piece
+/// without `:` joins the one before it, with `, `, when that one has a
+/// parenthesis still open (`rgb(255`, `200`, `200)`) or is a `font-family`
+/// list; a piece with `:` always starts a declaration. Give it one
+/// statement's pieces.
+pub(crate) fn join_style<S: AsRef<str>>(pieces: impl IntoIterator<Item = S>) -> Vec<String> {
+    fn open_paren(s: &str) -> bool {
+        let mut depth = 0u32;
+        for c in s.chars() {
+            match c {
+                '(' => depth += 1,
+                ')' => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+        }
+        depth > 0
+    }
+    fn font_family(s: &str) -> bool {
+        s.trim_start()
+            .split_once(':')
+            .is_some_and(|(p, _)| p.trim_end().eq_ignore_ascii_case("font-family"))
+    }
+    let mut out: Vec<String> = vec![];
+    for piece in pieces {
+        let piece = piece.as_ref();
+        if let Some(prev) = out.last_mut()
+            && !piece.contains(':')
+            && !piece.trim().is_empty()
+            && (open_paren(prev) || font_family(prev))
+        {
+            *prev = format!("{}, {}", prev.trim_end(), piece.trim());
+        } else {
+            out.push(piece.to_owned());
         }
     }
-    Ok(rules)
+    out
+}
+
+/// [`join_style`], then without the declarations that stay invalid (a
+/// parenthesis left open, `fill:rgb(1, 2` from `fill:rgb(1,2,stroke:red`,
+/// or a `\`, which no value takes), each dropped with an
+/// `unsupported-style` warning naming `owner`, as Mermaid 13 drops them.
+pub(crate) fn join_valid_style<S: AsRef<str>>(pieces: impl IntoIterator<Item = S>, owner: &str) -> Vec<String> {
+    let mut joined = join_style(pieces);
+    joined.retain(|d| {
+        let broken = d.contains('\\') || paren_depth(d) > 0;
+        if broken {
+            crate::engine::warn(
+                crate::engine::WarningKind::UnsupportedStyle,
+                format!("{owner}: the declaration `{}` is invalid; dropped", d.trim()),
+            );
+        }
+        !broken
+    });
+    joined
 }
 
 /// An `unsupported-style` warning for each declaration
@@ -186,18 +282,77 @@ fn is_plain_ident(name: &str) -> bool {
     first.is_some_and(|c| c.is_ascii_alphabetic() || c == '_') && chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
 
+/// A kept declaration: property, value, `!important`.
+type Declaration = (String, String, bool);
+/// A declaration left out, as written, and why.
+type Dropped = (String, String);
+
 /// `cssImportantStyles`' declarations (`a !important; b !important;`, after
-/// `sanitizeCss`), the values as written.
-fn declaration_block(styles: &[String]) -> Result<String, String> {
-    // `/` is no such character: only a colour's `/ alpha` passes the value checks.
-    if styles.iter().any(|s| s.contains(['{', '}', '"', '\'', '\\'])) {
-        return Err("unsupported characters in class styles".into());
-    }
-    let block = format!("{} !important;", styles.join(" !important; "));
-    Ok(declarations(&block)?
+/// `sanitizeCss`), the values as written. Declarations outside the
+/// supported subset are left out ([`unsupported_declarations`] names them).
+#[cfg(test)]
+fn declaration_block(styles: &[String]) -> String {
+    block(&checked_block(styles).0)
+}
+
+/// Declarations as a rule body.
+#[cfg(test)]
+fn block(declarations: &[Declaration]) -> String {
+    declarations
         .iter()
         .map(|(p, v, i)| format!("{p}:{v}{};", if *i { "!important" } else { "" }))
-        .collect())
+        .collect()
+}
+
+/// [`declaration_block`]'s declarations, and the ones it leaves out with
+/// the reason.
+fn checked_block(styles: &[String]) -> (Vec<Declaration>, Vec<Dropped>) {
+    // `/` is no such character: only a colour's `/ alpha` passes the value checks.
+    let (styles, mut dropped): (Vec<&String>, Vec<&String>) = styles.iter().partition(|s| !s.contains(['{', '}', '"', '\'', '\\']));
+    let mut dropped: Vec<Dropped> = dropped
+        .drain(..)
+        .map(|s| (s.trim().to_owned(), "unsupported characters".to_owned()))
+        .collect();
+    if styles.is_empty() {
+        return (vec![], dropped);
+    }
+    let block = format!(
+        "{} !important;",
+        styles.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(" !important; ")
+    );
+    let (kept, more) = declarations(&block);
+    dropped.extend(more);
+    (kept, dropped)
+}
+
+/// The `(property, value)` declarations of `styles` (`property:value`
+/// pieces, later ones winning) that a class stylesheet keeps, and those it
+/// leaves out with the reason: for families that draw class styles as
+/// attributes (JSON diagrams).
+pub(crate) fn checked_declarations(styles: &[String]) -> (Vec<(String, String)>, Vec<Dropped>) {
+    let (kept, dropped) = checked_block(styles);
+    (kept.into_iter().map(|(p, v, _)| (p, v)).collect(), dropped)
+}
+
+/// The declarations of `classes`' stylesheet rules that [`class_rules`]
+/// leaves out, each with an `unsupported-style` warning (Mermaid 13 drops
+/// them with `STYLE_PROPERTY_DROPPED`/`STYLE_VALUE_DROPPED`). Apart from
+/// [`class_rules`], whose stylesheet the session caches.
+pub(crate) fn warn_unsupported_declarations(classes: &[ClassDef]) {
+    // The text styles repeat the styles' `color` declarations.
+    for class in classes {
+        let styles = if class.comma_split {
+            drop_split_values(&class.styles).0
+        } else {
+            class.styles.clone()
+        };
+        for (declaration, reason) in checked_block(&styles).1 {
+            crate::engine::warn(
+                crate::engine::WarningKind::UnsupportedStyle,
+                format!("class {}: the declaration `{declaration}` is not drawn ({reason})", class.id),
+            );
+        }
+    }
 }
 
 /// An inline `style` attribute as declarations (`property: value;`, the
@@ -231,8 +386,12 @@ fn inline_style(text: &str, value: impl Fn(&str, String) -> Result<String, Strin
     if text.contains(['{', '}', '"', '\'', '\\']) {
         return Err("unsupported characters in an inline style".into());
     }
+    let (kept, dropped) = declarations(text);
+    if let Some((_, reason)) = dropped.into_iter().next() {
+        return Err(reason);
+    }
     let mut out = vec![];
-    for (p, v, i) in declarations(text)? {
+    for (p, v, i) in kept {
         let v = value(&p, v)?;
         out.push(format!("{p}: {v}{};", if i { " !important" } else { "" }));
     }
@@ -241,16 +400,25 @@ fn inline_style(text: &str, value: impl Fn(&str, String) -> Result<String, Strin
 
 /// The declarations of `block` a browser keeps: split at `;`, invalid ones
 /// dropped, the last of duplicate properties kept (an important one over a
-/// normal one). Values as written.
-fn declarations(block: &str) -> Result<Vec<(String, String, bool)>, String> {
-    // Printable ASCII and CSS whitespace only: other white space (U+00A0,
-    // say) is no CSS separator, so a value checked by splitting at it would
-    // be written as a different, invalid one.
-    if let Some(c) = block.chars().find(|c| !(c.is_ascii_graphic() || c.is_ascii_whitespace())) {
-        return Err(format!("unsupported character {c:?} in class styles"));
-    }
-    let mut declarations: Vec<(String, String, bool)> = vec![];
-    for declaration in block.split(';').map(str::trim).filter(|d| !d.is_empty()) {
+/// normal one). Values as written. Also the declarations outside the
+/// supported subset, left out, each with the reason.
+fn declarations(block: &str) -> (Vec<Declaration>, Vec<Dropped>) {
+    let mut declarations: Vec<Declaration> = vec![];
+    let mut dropped: Vec<Dropped> = vec![];
+    for raw in block.split(';') {
+        // Trimmed of CSS white space only, which `str::trim` is not.
+        let declaration = raw.trim_ascii();
+        if declaration.is_empty() {
+            continue;
+        }
+        let mut drop = |reason: String| dropped.push((declaration.trim_end_matches("!important").trim_end().to_owned(), reason));
+        // Printable ASCII and CSS whitespace only: other white space (U+00A0,
+        // say) is no CSS separator, so a value checked by splitting at it would
+        // be written as a different, invalid one.
+        if let Some(c) = declaration.chars().find(|c| !(c.is_ascii_graphic() || c.is_ascii_whitespace())) {
+            drop(format!("unsupported character {c:?} in class styles"));
+            continue;
+        }
         let (body, important) = match declaration.strip_suffix("!important") {
             Some(body) => (body.trim_end(), true),
             None => (declaration, false),
@@ -258,17 +426,23 @@ fn declarations(block: &str) -> Result<Vec<(String, String, bool)>, String> {
         let Some((property, value)) = body.split_once(':') else {
             // `!important` alone or a bare word: an invalid declaration.
             if body.contains(char::is_whitespace) || body.contains('!') {
-                return Err(format!("unsupported class style {declaration:?}"));
+                drop(format!("unsupported class style {declaration:?}"));
             }
             continue;
         };
         let property = property.trim().to_ascii_lowercase();
         let value = value.trim();
         if value.contains('!') {
-            return Err(format!("unsupported class style {declaration:?}"));
-        }
-        if !kept(&property, value)? {
+            drop(format!("unsupported class style {declaration:?}"));
             continue;
+        }
+        match kept(&property, value) {
+            Ok(true) => {}
+            Ok(false) => continue,
+            Err(reason) => {
+                drop(reason);
+                continue;
+            }
         }
         if declarations.iter().any(|(p, _, i)| *p == property && *i && !important) {
             continue;
@@ -276,7 +450,7 @@ fn declarations(block: &str) -> Result<Vec<(String, String, bool)>, String> {
         declarations.retain(|(p, _, _)| *p != property);
         declarations.push((property, value.to_owned(), important));
     }
-    Ok(declarations)
+    (declarations, dropped)
 }
 
 /// Properties Chromium does not know; their declarations are dropped.

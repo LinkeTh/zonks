@@ -203,6 +203,30 @@ impl Measure<'_> {
         Ok((Outline::Circle(radius), painted))
     }
 
+    /// `ellipse` (`A(-text-)`): Mermaid 12.4.1 parses it and fails with
+    /// `No such shape: ellipse`; Mermaid 13 draws an ellipse of the label
+    /// size times 1.3 by 1.2 plus the padding on each side
+    /// (`shared/src/shapes/extended.ts`), here as a 64-corner polygon.
+    pub(super) fn ellipse(&self, input: &ShapeInput<'_>, state: &mut ShapeState) -> Result<(Outline, Painted)> {
+        let ShapeInput { bw, bh, padding, .. } = *input;
+        let ShapeState { bounds, .. } = state;
+        let (rx, ry) = ((bw * 1.3 + 2.0 * padding) / 2.0, (bh * 1.2 + padding) / 2.0);
+        let points: Vec<(f64, f64)> = (0..64)
+            .map(|i| {
+                let a = f64::from(i) * std::f64::consts::TAU / 64.0;
+                (rx * zonks_num::math::cos(a), ry * zonks_num::math::sin(a))
+            })
+            .collect();
+        bounds.polygon(&points, 0.0, 0.0);
+        let painted = Painted::Rough {
+            paths: outer(vec![points.clone()]),
+            group: outer_group(),
+            kind: RoughKind::Path,
+            colors: None,
+        };
+        Ok((Outline::Polygon(points), painted))
+    }
+
     /// `stadium`.
     pub(super) fn stadium(&self, input: &ShapeInput<'_>, state: &mut ShapeState) -> Result<(Outline, Painted)> {
         let ShapeInput { bw, bh, .. } = *input;

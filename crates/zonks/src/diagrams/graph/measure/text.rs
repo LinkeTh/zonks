@@ -6,43 +6,69 @@ use super::markdown::{
     svg_markdown_lines,
 };
 use super::{HtmlMarkup, LabelBox, Measure, Rect};
-use crate::output::svg_text::{Paint, TextLabel};
+use crate::diagrams::label::{FORMULA, characters, with_formulas};
+use crate::output::svg_text::TextLabel;
 use crate::text::fonts::Font;
-use crate::text::measure::{HtmlBlock, HtmlLayout, HtmlLine, LineHeight, TextStyle, WhiteSpace, html_blocks_text, html_text_label};
+use crate::text::inline::Formulas;
+use crate::text::measure::{HtmlLayout, LineHeight, TextStyle, WhiteSpace, html_blocks_text, html_text_label};
 use anyhow::{Result, ensure};
 use serde_json::Value;
 
 impl Measure<'_> {
-    /// A label holding `$$…$$` formulas (`math::row::label`), centred in
-    /// a box widened to `min_width`; with markup or entities beside them
-    /// (outside `math::row`'s subset) its raw text, one row like the formula row.
-    fn math_label(&self, text: &str, base: TextStyle, fonts: &dyn Fn(TextStyle) -> Result<Font>, min_width: f64) -> Result<Option<LabelBox>> {
+    /// A label holding `$$…$$` formulas: text and formulas only are one
+    /// row (`math::row::label`), centred in a box widened to `min_width`;
+    /// Markdown, tags, line breaks or icons beside them are laid out as in
+    /// a label without formulas, each formula an inline box (Mermaid 13).
+    /// `text` is the label's sanitized markup: TeX and text are read out of
+    /// it as the characters they stand for (`&amp;` is TeX's column
+    /// separator `&`).
+    #[expect(clippy::too_many_arguments)]
+    fn math_label(
+        &self,
+        text: &str,
+        markdown: bool,
+        base: TextStyle,
+        fonts: &dyn Fn(TextStyle) -> Result<Font>,
+        width: f64,
+        min_width: f64,
+        paragraph_padding: f64,
+    ) -> Result<Option<LabelBox>> {
+        let Some((prose, formulas)) = crate::math::row::split(text) else {
+            return Ok(None);
+        };
         let family = self.font_family()?;
-        if crate::math::row::split(text).is_some() && !crate::math::row::supported(text) {
-            crate::engine::warn(
-                crate::engine::WarningKind::UnsupportedMarkup,
-                "labels draw KaTeX (`$$…$$`) with markup beside it as their raw text",
-            );
-            let run = text.split_ascii_whitespace().collect::<Vec<_>>().join(" ");
-            let block = HtmlBlock {
-                lines: vec![HtmlLine {
-                    runs: vec![(run, base)],
-                    paints: vec![Paint::default()],
-                    preserved: None,
-                }],
-                line_height: LineHeight::Inherited,
-                margin_top: 0.0,
-                margin_bottom: 0.0,
-                padding: 0.0,
-                paint: Paint::default(),
+        let plain = |parts: &[&str]| parts.iter().map(|part| characters(part)).collect::<Vec<_>>();
+        let formulas = plain(&formulas);
+        if !text.contains(FORMULA) {
+            // The formulas are taken out first: their TeX is no markup.
+            let source = prose.join(&FORMULA.to_string());
+            let html = if markdown {
+                markdown_to_html(&source, self.markdown_auto_wrap())?
+            } else {
+                non_markdown_to_html(&source)
             };
-            let (measured, lines) = html_blocks_text(self.fonts, fonts, &[block], f64::INFINITY, min_width, WhiteSpace::Normal)?;
-            let label = html_text_label(self.fonts, fonts, lines, measured, family)?;
-            let (w, h, layout) = measured;
-            return Ok(Some(html_box(w, h, layout, crate::svg::escape(text), label)));
+            let html = replace_icons(&html);
+            let one_text = html
+                .strip_prefix("<p>")
+                .and_then(|inner| inner.strip_suffix("</p>"))
+                .is_some_and(|inner| !inner.contains('<'));
+            if !one_text {
+                let font = fonts(TextStyle::default())?;
+                let (inner, mut blocks) = html_lines(&html, self.config, self.icons, base, self.mentions, font.size, paragraph_padding)?;
+                let mut typeset = Formulas::new(self.fonts, font)?;
+                let mut formulas = formulas.iter();
+                for line in blocks.iter_mut().flat_map(|block| &mut block.lines) {
+                    with_formulas(line, &mut formulas, &mut typeset)?;
+                }
+                let (measured, lines) = html_blocks_text(self.fonts, fonts, &blocks, width, min_width, WhiteSpace::BreakSpaces)?;
+                let label = html_text_label(self.fonts, fonts, lines, measured, family)?;
+                let (w, h, layout) = measured;
+                return Ok(Some(html_box(w, h, layout, inner, label)));
+            }
         }
-        let label = crate::math::row::label(self.fonts, fonts, family, text, base, LineHeight::Inherited, min_width)?;
-        Ok(label.map(|(layout, label)| html_box(label.width, label.height, layout, crate::svg::escape(text), label)))
+        let prose = plain(&prose);
+        let (layout, label) = crate::math::row::label(self.fonts, fonts, family, (&prose, &formulas), base, LineHeight::Inherited, min_width)?;
+        Ok(Some(html_box(label.width, label.height, layout, crate::svg::escape(text), label)))
     }
 
     /// `sanitizeText(decodeEntities(label), config)`: the label resolved
@@ -70,7 +96,7 @@ impl Measure<'_> {
                 "text content with KaTeX (`$$…$$`) keeps the formula's raw text",
             );
         }
-        let sanitized = crate::text::sanitize::sanitize_text(&html, self.config).map_err(anyhow::Error::new)?;
+        let sanitized = crate::text::sanitize::sanitize_internal(&html, self.config).map_err(anyhow::Error::new)?;
         let tree = crate::text::html_tree::Tree::parse_fragment(&sanitized, "span");
         Ok(tree.text_content(tree.fragment_root()))
     }
@@ -104,6 +130,9 @@ impl Measure<'_> {
         size: Option<f64>,
         paragraph_padding: f64,
     ) -> Result<LabelBox> {
+        if !markdown {
+            crate::text::not_read::check(text, self.config);
+        }
         let mut font = self.label_font()?;
         ensure!(!base.italic || html, "italic SVG labels are not implemented");
         if base.italic || base.weight != 400 {
@@ -120,7 +149,7 @@ impl Measure<'_> {
             let family = if style.mono { "monospace" } else { self.font_family()? };
             self.fonts.font_or_standard(family, style.weight, style.italic, font.size)
         };
-        if html && let Some(math) = self.math_label(text, base, &fonts, min_width)? {
+        if html && let Some(math) = self.math_label(text, markdown, base, &fonts, width, min_width, paragraph_padding)? {
             return Ok(math);
         }
         if html {
@@ -129,7 +158,7 @@ impl Measure<'_> {
             } else {
                 non_markdown_to_html(text)
             };
-            let (inner, blocks) = html_lines(&html, self.config, self.icons, base, self.stylesheet, font.size, paragraph_padding)?;
+            let (inner, blocks) = html_lines(&html, self.config, self.icons, base, self.mentions, font.size, paragraph_padding)?;
             // `addHtmlSpan`: a label that reaches its maximum width wraps
             // under `white-space: break-spaces`.
             let (measured, text) = html_blocks_text(self.fonts, &fonts, &blocks, width, min_width, WhiteSpace::BreakSpaces)?;

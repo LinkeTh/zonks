@@ -1,4 +1,5 @@
 //! The actor link popup menus (`drawPopup`) with their link sanitization.
+use super::paint::{El, Tag, class};
 use super::{Draw, RActor};
 use crate::output::dom::NodeId;
 use crate::text::measure::split_line_breaks;
@@ -16,10 +17,11 @@ impl Draw<'_> {
         // `rectData.class` of a null `rectData` throws upstream.
         let r = a.rect_data.clone().context("sequence actor popup without its rect")?;
         let root = self.root();
-        let popup_id = format!("{}_popup", self.actor_id("actor", cnt));
+        // Mermaid's id without the diagram's: nothing refers to it.
+        let popup_id = format!("actor{cnt}_popup");
         let d = &mut self.dom;
         let g = d.append(root, "g");
-        d.attr(g, "id", popup_id);
+        d.attr(g, "data-id", popup_id);
         d.attr(g, "class", "actorPopupMenu");
         d.attr(g, "display", if self.conf.force_menus { "block !important" } else { "none" });
         let class = match &r.class {
@@ -28,6 +30,7 @@ impl Draw<'_> {
         };
         let menu_width = if r.width > min_menu_width { r.width } else { min_menu_width };
         let rect = d.append(g, "rect");
+        let classes = class::bits(&class);
         d.attr(rect, "class", class);
         d.attr_num(rect, "x", r.x);
         d.attr_num(rect, "y", r.height);
@@ -41,6 +44,7 @@ impl Draw<'_> {
         d.attr_num(rect, "height", r.height);
         d.attr_num(rect, "rx", r.rx);
         d.attr_num(rect, "ry", r.ry);
+        self.paint(rect, El::new(Tag::Rect, classes).in_g(true));
         let mut link_y = 20.0;
         let keys: Vec<String> = a.links.0.iter().map(|(k, _)| k.clone()).collect();
         for key in crate::diagrams::sequence::renderer::js_key_order(&keys) {
@@ -54,8 +58,13 @@ impl Draw<'_> {
                 Value::String(url) => url.clone(),
                 Value::Null | Value::Bool(false) => String::new(),
                 Value::Number(n) if n.as_f64().is_none_or(|n| n == 0.0) => String::new(),
+                // Left out: no URL to write (Mermaid 13 draws no menu).
                 Value::Array(_) | Value::Object(_) => {
-                    bail!("sequence actor links that are not text are not implemented")
+                    crate::engine::warn(
+                        crate::engine::WarningKind::NonTextValue,
+                        format!("actor link {key} value {value} is not text; it is left out"),
+                    );
+                    continue;
                 }
                 v => {
                     let url = crate::config::js::string(v);
@@ -106,11 +115,13 @@ impl Draw<'_> {
             let span = d.append(text, "tspan");
             d.attr_num(span, "x", x);
             d.attr_num(span, "dy", dy);
+            self.theme.write(d, span, El::tspan_in_text(class::ACTOR));
             d.text(span, &crate::text::sanitize::text_value(line));
             d.attr_num(text, "y", y + height / 2.0);
             d.attr(text, "dominant-baseline", "central");
             d.attr(text, "alignment-baseline", "central");
             d.attr(text, "class", "actor");
+            self.theme.write(d, text, El::new(Tag::Text, class::ACTOR));
         }
         Ok(())
     }

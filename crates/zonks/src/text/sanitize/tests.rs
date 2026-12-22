@@ -38,7 +38,7 @@ fn links_are_checked_after_entity_decoding() {
     assert_eq!(p("?\u{fb02}\u{b0}notit;"), Some("?&notit;".into()));
     assert_eq!(p("?\u{fb02}\u{b0}not/"), Some("?\u{ac}/".into()));
     // Unknown names stay text.
-    assert_eq!(p("?\u{fb02}\u{b0}bogus\u{b6}\u{df}"), Some("?&bogus;".into()));
+    assert_eq!(p("?\u{fb02}\u{b0}bogus\u{b6}\u{df}"), Some("?#bogus;".into()));
     // `&` followed by neither stays text.
     assert_eq!(p("\u{fb02}\u{b0}#;a"), Some("&#;a".into()));
     // Empty links are dropped, also after trimming.

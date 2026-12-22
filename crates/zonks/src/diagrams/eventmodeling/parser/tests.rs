@@ -2,7 +2,7 @@ use super::*;
 
 fn db_of(input: &str) -> Result<Db> {
     let ast = parse(input).map_err(|e| anyhow::anyhow!("{} at {:?}", e.message, e.offset))?;
-    db(ast, input, None, &serde_json::json!({}))
+    db(ast, input, None)
 }
 
 #[test]

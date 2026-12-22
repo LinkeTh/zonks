@@ -12,6 +12,7 @@
 //! `INDENTATION` is the blank run before its name wherever it stands.
 use crate::diagnostics::ParseFailure;
 use crate::diagrams::graph::measure::is_label_style;
+use crate::diagrams::label::{LabelText, Reader};
 use crate::parse::common::{self, CommonDb, Statements};
 use crate::parse::js_space;
 use crate::parse::tokens::{Token, Tokens, unexpected};
@@ -184,7 +185,7 @@ pub(crate) fn parse(input: &str) -> Result<Ast, ParseFailure> {
                 "treemap classDef names need at least two characters (`[a-zA-Z_][a-zA-Z0-9_]+`)",
             ));
         }
-        let name = crate::text::sanitize::text_value(&unquote(p.expect(Kind::String, "a quoted name or `classDef`")?.text));
+        let name = unquote(p.expect(Kind::String, "a quoted name or `classDef`")?.text).to_owned();
         // `Leaf` when a separator follows (after optional blanks).
         let blank = usize::from(p.is(Kind::Indentation));
         let value = if matches!(p.nth(blank), Some(Kind::Separator | Kind::Comma)) {
@@ -213,7 +214,7 @@ pub(crate) fn parse(input: &str) -> Result<Ast, ParseFailure> {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Node {
-    pub(crate) name: String,
+    pub(crate) name: LabelText,
     /// `None` for leaves.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) children: Option<Vec<Node>>,
@@ -281,7 +282,8 @@ fn add_class(classes: &mut Vec<Class>, id: &str, style: &str) {
 /// `buildHierarchy` (a section closes the open ones of its level or
 /// deeper; leaves never open).
 pub(crate) fn db(ast: Ast, frontmatter_title: Option<&str>, config: &Value) -> Result<Db> {
-    let common = common::populate(&ast.common, frontmatter_title, config)?;
+    let common = common::populate(&ast.common, frontmatter_title, Some(Reader::new(config, "treemap")))?;
+    let labels = Reader::new(config, "treemap");
     let mut classes = vec![];
     for row in &ast.rows {
         if let Row::ClassDef { name, style } = row {
@@ -315,7 +317,7 @@ pub(crate) fn db(ast: Ast, frontmatter_title: Option<&str>, config: &Value) -> R
             .map(|c| c.styles.clone())
             .filter(|s| !s.is_empty());
         let node = Node {
-            name,
+            name: labels.quoted(&name)?,
             children: value.is_none().then(Vec::new),
             class_selector,
             css_compiled_styles: styles,

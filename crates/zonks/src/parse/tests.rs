@@ -164,3 +164,19 @@ fn float_prefixes_match_the_grammar() {
         assert_eq!(super::parse_float(text), value, "{text:?}");
     }
 }
+
+/// Mermaid 13 reads flowchart and agentflow shape data with its own YAML
+/// reader: anchors, aliases and tags are a parse error.
+#[test]
+fn shape_data_rejects_anchors_aliases_and_tags() {
+    for invalid in ["{x: &a 1}", "{x: &a 1, y: *a}", "{x: *a}", "{x: !t 1}"] {
+        assert!(
+            load_shape_data_yaml(invalid).unwrap_err().starts_with("invalid shape data: "),
+            "{invalid}"
+        );
+    }
+    assert_eq!(
+        load_shape_data_yaml("{label: \"a & b *c !d\", n: 1}").unwrap(),
+        serde_json::json!({"label": "a & b *c !d", "n": 1})
+    );
+}

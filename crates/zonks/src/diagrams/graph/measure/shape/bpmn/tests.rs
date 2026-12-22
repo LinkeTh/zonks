@@ -17,7 +17,7 @@ fn render(config: Value, source: &str) -> (String, crate::inspect::Layout) {
 
 /// The node group of `id`: its opening tag and its content up to the label.
 fn node<'a>(svg: &'a str, id: &str) -> (&'a str, &'a str) {
-    let at = svg.find(&format!("id=\"mermaid-flowchart-{id}-")).unwrap();
+    let at = svg.find(&format!("data-id=\"flowchart-{id}-")).unwrap();
     let open = svg[..at].rfind("<g ").unwrap();
     let start = at + svg[at..].find('>').unwrap() + 1;
     let end = start + svg[start..].find("<g class=\"label\"").unwrap();
@@ -76,11 +76,17 @@ fn events_draw_their_rings_with_the_caption_below() {
         assert!(body.contains("<rect class=\"bpmn-bounds\""), "{body}");
         assert!(body.contains("opacity=\"0\" aria-hidden=\"true\""), "{body}");
         assert!(
-            body.contains("<g class=\"bpmn-event-body\" style=\"\"><circle class=\"bpmn-event-ring\" r=\"18\""),
+            body.contains("<g class=\"bpmn-event-body\"><circle class=\"bpmn-event-ring\" r=\"18\" "),
             "{body}"
         );
         assert_eq!(body.matches("<circle").count(), rings, "{body}");
-        assert_eq!(body.matches(&format!("style=\"stroke-width: {width}px;\"")).count(), rings, "{body}");
+        // Each ring's own stroke width, as a presentation attribute.
+        let ring_widths = body
+            .split("<circle ")
+            .skip(1)
+            .filter(|c| c[..c.find('>').unwrap()].contains(&format!(" stroke-width=\"{width}px\"")))
+            .count();
+        assert_eq!(ring_widths, rings, "{body}");
         if rings == 2 {
             assert!(body.contains("class=\"bpmn-event-ring bpmn-event-ring-inner\" r=\"15\""), "{body}");
         }
@@ -111,32 +117,34 @@ fn gateways_data_and_annotations_draw_mermaids_markup() {
     let (group, body) = node(&svg, "g");
     assert!(group.contains("class=\"node default  bpmn-gateway\""), "{group}");
     assert!(
-        body.contains("<g class=\"bpmn-gateway-body\"><polygon class=\"bpmn-gateway-diamond\" points=\"0,-25 25,0 0,25 -25,0\" style=\"\">"),
+        body.contains("<g class=\"bpmn-gateway-body\"><polygon class=\"bpmn-gateway-diamond\" points=\"0,-25 25,0 0,25 -25,0\" "),
         "{body}"
     );
     let (group, body) = node(&svg, "a");
     assert!(group.contains("class=\"node default  bpmn-activity\""), "{group}");
     // 16 wider than its label (120: `minNodeWidth`).
     assert!(
-        body.starts_with("<g class=\"bpmn-activity-body\"><rect class=\"bpmn-activity-rect\" x=\"-68\" y=\"-40\" width=\"136\" height=\"80\" rx=\"10\" ry=\"10\" style=\"\">"),
+        body.starts_with(
+            "<g class=\"bpmn-activity-body\"><rect class=\"bpmn-activity-rect\" x=\"-68\" y=\"-40\" width=\"136\" height=\"80\" rx=\"10\" ry=\"10\" "
+        ),
         "{body}"
     );
     let (group, body) = node(&svg, "d");
     assert!(group.contains("class=\"node default  bpmn-data-object\""), "{group}");
     assert!(
-        body.contains("<path class=\"bpmn-data-page\" d=\"M-18,-25 H8 L18,-15 V25 H-18 Z\" style=\"\">"),
+        body.contains("<path class=\"bpmn-data-page\" d=\"M-18,-25 H8 L18,-15 V25 H-18 Z\" "),
         "{body}"
     );
-    assert!(body.contains("<path class=\"bpmn-data-fold\" d=\"M8,-25 V-15 H18\">"), "{body}");
+    assert!(body.contains("<path class=\"bpmn-data-fold\" d=\"M8,-25 V-15 H18\" "), "{body}");
     let (group, body) = node(&svg, "st");
     assert!(group.contains("class=\"node default  bpmn-data-store\""), "{group}");
     assert!(
-        body.contains("<path class=\"bpmn-store-body\" d=\"M-25,-19 a25,6 0 0 1 50,0 V19 a25,6 0 0 1 -50,0 Z\" style=\"\">"),
+        body.contains("<path class=\"bpmn-store-body\" d=\"M-25,-19 a25,6 0 0 1 50,0 V19 a25,6 0 0 1 -50,0 Z\" "),
         "{body}"
     );
     for y in ["-19", "-14", "-9"] {
         assert!(
-            body.contains(&format!("<path class=\"bpmn-store-rings\" d=\"M-25,{y} a25,6 0 0 0 50,0\">")),
+            body.contains(&format!("<path class=\"bpmn-store-rings\" d=\"M-25,{y} a25,6 0 0 0 50,0\" ")),
             "{body}"
         );
     }
@@ -146,7 +154,7 @@ fn gateways_data_and_annotations_draw_mermaids_markup() {
     let (w, h) = reserved(body);
     assert!(h >= 28.0, "{h}");
     let d = format!("M{},{} h-6 V{} h6", -w / 2.0 + 6.0, -h / 2.0, h / 2.0);
-    assert!(body.contains(&format!("<path class=\"bpmn-annotation-bracket\" d=\"{d}\">")), "{body}");
+    assert!(body.contains(&format!("<path class=\"bpmn-annotation-bracket\" d=\"{d}\" ")), "{body}");
 }
 
 #[test]

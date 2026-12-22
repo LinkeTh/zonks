@@ -2,8 +2,7 @@
 //! grammar's actions record, and `getData()`, the layout data the shared
 //! renderer draws (`classRenderer-v3-unified`).
 use crate::diagrams::graph::data::{ClassBox, ClassMember};
-use crate::parse::common::collapse_newline_space;
-use crate::parse::{js_space, trim};
+use crate::parse::trim;
 use crate::text::sanitize::{format_url, sanitize_text};
 use serde_json::Value;
 use std::borrow::Cow;
@@ -112,6 +111,9 @@ pub(crate) struct ClassDb<'c> {
     pub(crate) acc_title: String,
     pub(crate) acc_description: String,
     pub(crate) diagram_title: String,
+    /// `styleClasses`: each `classDef` id with its joined declarations, in
+    /// statement order.
+    style_classes: Vec<(String, Vec<String>)>,
 }
 
 /// `TypeError` text for a property read on `undefined`.
@@ -149,6 +151,7 @@ impl<'c> ClassDb<'c> {
             acc_title: String::new(),
             acc_description: String::new(),
             diagram_title: String::new(),
+            style_classes: vec![],
         }
     }
 
@@ -159,6 +162,7 @@ impl<'c> ClassDb<'c> {
             db.diagram_title = db.sanitize(title)?;
         }
         super::parser::parse(input, &mut db)?;
+        db.apply_style_classes();
         Ok(db)
     }
 
@@ -344,12 +348,45 @@ impl<'c> ClassDb<'c> {
     /// contain an id take its styles (`styleClasses` itself reaches no
     /// output: `getClasses` returns the class nodes).
     pub(super) fn define_class(&mut self, ids: &[String], style: &[String]) {
+        let style = crate::theme::classes::join_valid_style(style.iter().flat_map(|s| s.split(',')), &format!("classDef {}", ids.join(",")));
         for id in ids {
             for node in &mut self.classes {
                 if node.css_classes.contains(id.as_str()) {
-                    node.body.styles.extend(style.iter().flat_map(|s| s.split(',').map(str::to_owned)));
+                    node.body.styles.extend(style.iter().cloned());
                 }
             }
+            match self.style_classes.iter_mut().find(|(i, _)| i == id) {
+                Some((_, styles)) => styles.extend(style.iter().cloned()),
+                None => self.style_classes.push((id.clone(), style.clone())),
+            }
+        }
+    }
+
+    /// Mermaid 13's class styles (`styleCache`): the declarations of every
+    /// `classDef` of a class's CSS classes, wherever the `classDef` stands
+    /// (12.4.1 copied them only into classes that had the CSS class when
+    /// the `classDef` was read), then the class's own styles; a declaration
+    /// already among the own ones is not repeated.
+    fn apply_style_classes(&mut self) {
+        if self.style_classes.is_empty() {
+            return;
+        }
+        for node in &mut self.classes {
+            let own = std::mem::take(&mut node.body.styles);
+            let mut taken: std::collections::HashSet<String> = own.iter().map(|d| d.trim().to_owned()).collect();
+            let mut styles = vec![];
+            for class in node.css_classes.split_whitespace() {
+                let Some((_, defs)) = self.style_classes.iter().find(|(id, _)| id == class) else {
+                    continue;
+                };
+                for d in defs {
+                    if taken.insert(d.trim().to_owned()) {
+                        styles.push(d.clone());
+                    }
+                }
+            }
+            styles.extend(own);
+            node.body.styles = styles;
         }
     }
 
@@ -401,9 +438,11 @@ impl<'c> ClassDb<'c> {
         let Some(class) = self.class_mut(id) else {
             return;
         };
-        for s in styles {
-            class.body.styles.extend(s.split(',').map(str::to_owned));
-        }
+        // Mermaid 13 joins the pieces of a value the split cut (D706).
+        class.body.styles.extend(crate::theme::classes::join_valid_style(
+            styles.iter().flat_map(|s| s.split(',')),
+            &format!("style {id}"),
+        ));
     }
 
     pub(super) fn add_namespace(&mut self, id: &str, label: Option<&str>) -> String {
@@ -486,14 +525,12 @@ impl<'c> ClassDb<'c> {
     }
 
     pub(super) fn set_acc_title(&mut self, text: &str) -> Res<()> {
-        let text = self.sanitize(text)?;
-        self.acc_title = text.trim_start_matches(js_space).to_owned();
+        self.acc_title = crate::parse::common::acc_title(text);
         Ok(())
     }
 
     pub(super) fn set_acc_description(&mut self, text: &str) -> Res<()> {
-        let text = self.sanitize(text)?;
-        self.acc_description = collapse_newline_space(&text);
+        self.acc_description = crate::parse::common::acc_description(text);
         Ok(())
     }
 

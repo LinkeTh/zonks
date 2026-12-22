@@ -496,15 +496,17 @@ pub(super) fn painted(line: &HtmlLine) -> Result<Vec<PaintedRun>> {
 pub(super) type BlockLines = Vec<Vec<Vec<PaintedRun>>>;
 
 /// The laid-out lines of each block: at their natural width, or wrapped
-/// into `width` under `white_space`.
+/// into `width` under `white_space`, then with the widest unbreakable
+/// segment's width (else 0).
 pub(super) fn block_lines(
     book: &FontBook,
     fonts: &dyn Fn(TextStyle) -> Result<Font>,
     blocks: &[HtmlBlock],
     width: Option<f64>,
     white_space: WhiteSpace,
-) -> Result<BlockLines> {
+) -> Result<(BlockLines, f64)> {
     let mut out = vec![];
+    let mut widest: f64 = 0.0;
     for block in blocks {
         let mut lines = vec![];
         let Some(width) = width else {
@@ -516,12 +518,14 @@ pub(super) fn block_lines(
             if runs.is_empty() {
                 lines.push(runs);
             } else {
-                lines.extend(wrap(book, fonts, &runs, width, white_space)?.0);
+                let (wrapped, segment) = wrap(book, fonts, &runs, width, white_space)?;
+                lines.extend(wrapped);
+                widest = widest.max(segment);
             }
         }
         out.push(lines);
     }
-    Ok(out)
+    Ok((out, widest))
 }
 
 /// The box of an HTML label of `blocks`: each line at its natural width;
@@ -550,11 +554,17 @@ pub(super) fn html_blocks_box(
         width = width.max(runs_width(book, fonts, &line.runs)?);
     }
     let (layout, width, lines) = if width > max_width {
-        let table = wrapped_width(book, fonts, blocks, max_width, white_space)?;
-        let lines = block_lines(book, fonts, blocks, Some(table), white_space)?;
+        // The width of the wrapped box: `max_width`, or the widest
+        // unbreakable segment (with the space after it under
+        // `break-spaces`) when that is wider.
+        let (mut lines, widest) = block_lines(book, fonts, blocks, Some(max_width), white_space)?;
+        let table = max_width.max(widest);
+        if table > max_width {
+            lines = block_lines(book, fonts, blocks, Some(table), white_space)?.0;
+        }
         (HtmlLayout::Wrapped, table.max(min_width), lines)
     } else {
-        let lines = block_lines(book, fonts, blocks, None, white_space)?;
+        let (lines, _) = block_lines(book, fonts, blocks, None, white_space)?;
         let layout = if width < min_width { HtmlLayout::MinWidth } else { HtmlLayout::Natural };
         (layout, width.max(min_width), lines)
     };
@@ -563,27 +573,6 @@ pub(super) fn html_blocks_box(
         return Ok(((if min_width > 0.0 { min_width } else { 0.0 }, 0.0, layout), lines));
     }
     Ok(((width, stack(book, fonts, blocks, &lines)?, layout), lines))
-}
-
-/// The width of the wrapped box: `max_width`, or the widest unbreakable
-/// segment (with the space after it under `break-spaces`) when that is
-/// wider.
-pub(super) fn wrapped_width(
-    book: &FontBook,
-    fonts: &dyn Fn(TextStyle) -> Result<Font>,
-    blocks: &[HtmlBlock],
-    max_width: f64,
-    white_space: WhiteSpace,
-) -> Result<f64> {
-    let mut table = max_width;
-    for block in blocks {
-        for runs in block.source_lines(white_space)? {
-            if !runs.is_empty() {
-                table = table.max(wrap(book, fonts, &runs, max_width, white_space)?.1);
-            }
-        }
-    }
-    Ok(table)
 }
 
 /// The stacked height of `blocks` with their laid-out `lines`.

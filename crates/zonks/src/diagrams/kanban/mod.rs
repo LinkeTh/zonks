@@ -6,7 +6,7 @@ mod parser;
 
 use crate::diagrams::graph::data::LayoutNode;
 use crate::diagrams::graph::measure::{LabelBox, Measure};
-use crate::diagrams::graph::paint::{append_html_label, document};
+use crate::diagrams::graph::paint::append_html_label;
 use crate::output::dom::bbox::{grow, rect};
 use crate::output::dom::{Dom, NodeId};
 use crate::svg::Bounds as Rect;
@@ -88,14 +88,15 @@ fn kanban_item(dom: &mut Dom, measure: &Measure, plain: &Measure, node: &DataNod
         label_width = f64::INFINITY;
     }
     let text = |s: &str| measure.resolve_label(s);
+    let markdown = crate::config::markdown_always_on(measure.config, "kanban");
     // `labelHelper`: a markdown label (`markdown-node-label`).
-    let mut title = measure.create_text(&text(&node.label)?, true, true, label_width, 0.0)?;
+    let mut title = measure.create_text(&text(&node.label)?, markdown, true, label_width, 0.0)?;
     if let Some(markup) = &mut title.html {
         markup.classes = "markdown-node-label";
     }
     // `insertLabel`: plain `createText` (markdown by default).
-    let mut ticket = plain.create_text(&text(node.ticket.as_deref().unwrap_or(""))?, true, true, label_width, 0.0)?;
-    let mut assigned = plain.create_text(&text(node.assigned.as_deref().unwrap_or(""))?, true, true, label_width, 0.0)?;
+    let mut ticket = plain.create_text(&text(node.ticket.as_deref().unwrap_or(""))?, markdown, true, label_width, 0.0)?;
+    let mut assigned = plain.create_text(&text(node.assigned.as_deref().unwrap_or(""))?, markdown, true, label_width, 0.0)?;
     // The `text-align: left` label style starts every line at the label's
     // start (Mermaid 12.2.0, probed), as for a graph node's label.
     for label in [&mut title, &mut ticket, &mut assigned] {
@@ -172,11 +173,13 @@ fn kanban_item(dom: &mut Dom, measure: &Measure, plain: &Measure, node: &DataNod
     for b in order {
         bbox = union(bbox, b);
     }
-    if let Some(priority) = &node.priority {
+    // Only the four priorities with a colour draw a bar (Mermaid 13, D375;
+    // Mermaid 12 drew an invisible line without a stroke for the others).
+    if let Some(color) = node.priority.as_ref().and_then(priority_color) {
         let line_x = x + 2.0;
         // `Math.floor(rx / 2)` with `rx` 5.
         let (y1, y2) = (y + 2.0, y + total_height - 2.0);
-        let line = dom.append_with(
+        dom.append_with(
             g,
             "line",
             &[
@@ -185,11 +188,9 @@ fn kanban_item(dom: &mut Dom, measure: &Measure, plain: &Measure, node: &DataNod
                 ("x2", &n(line_x)),
                 ("y2", &n(y2)),
                 ("stroke-width", "4"),
+                ("stroke", color),
             ],
         );
-        if let Some(color) = priority_color(priority) {
-            dom.attr(line, "stroke", color);
-        }
         bbox = union(bbox, rect(line_x, y1, 0.0, y2 - y1));
     }
     Ok(Item {
@@ -263,13 +264,13 @@ pub(crate) fn render(
     icons: &crate::engine::IconPacks,
 ) -> Result<crate::output::Rendered> {
     let cfg = &config.resolved.config;
-    let nodes = parse(&*config.code_for(source)?, cfg)?;
+    let (nodes, common) = parse(&*config.code_for(source)?, cfg)?;
     let measure = Measure {
         config: cfg,
         fonts: fonts.book()?,
         icons,
         merged_svg: false,
-        stylesheet: None,
+        mentions: None,
         overrides: Default::default(),
     };
     // `createText` without its configuration argument keeps the default
@@ -304,7 +305,7 @@ pub(crate) fn render(
         let x = section_width * cnt + ((cnt - 1.0) * PADDING) / 2.0;
         let label = title_measure.create_text(
             &crate::diagrams::graph::measure::decode_entities(&section.label),
-            true,
+            crate::config::markdown_always_on(title_measure.config, "kanban"),
             true,
             section_width,
             0.0,
@@ -341,7 +342,7 @@ pub(crate) fn render(
         let y = board.insert_items(&measure, &title_measure, &nodes, section, placed[k].x)?;
         board.insert_section(k, section, &placed[k], y)?;
     }
-    board.svg(config)
+    board.svg(config, &common)
 }
 
 /// The column width the board's content needs unwrapped: each item's
@@ -349,7 +350,16 @@ pub(crate) fn render(
 /// gap, as an item ([`kanban_item`]'s `width`) plus the column's inset
 /// (`1.5 × PADDING`); each section title with an inset on both sides.
 fn content_width(measure: &Measure, plain: &Measure, nodes: &[DataNode]) -> Result<f64> {
-    let natural = |m: &Measure, s: &str| -> Result<f64> { Ok(m.create_text(&m.resolve_label(s)?, true, true, f64::INFINITY, 0.0)?.width) };
+    let natural = |m: &Measure, s: &str| -> Result<f64> {
+        Ok(m.create_text(
+            &m.resolve_label(s)?,
+            crate::config::markdown_always_on(m.config, "kanban"),
+            true,
+            f64::INFINITY,
+            0.0,
+        )?
+        .width)
+    };
     let mut width = 0.0_f64;
     for node in nodes {
         let needed = if node.is_group {
@@ -374,9 +384,12 @@ pub(crate) fn parse_db_with<'a>(code: &crate::config::Preprocessed, cfg: &'a Val
     Ok(db)
 }
 
-/// Parses the preprocessed `code` into the kanban data nodes.
-fn parse(code: &crate::config::Preprocessed, cfg: &Value) -> Result<Vec<DataNode>> {
-    parse_db_with(code, cfg)?.data().map_err(anyhow::Error::msg)
+/// Parses the preprocessed `code` into the kanban data nodes and the
+/// accessible title and description.
+fn parse(code: &crate::config::Preprocessed, cfg: &Value) -> Result<(Vec<DataNode>, crate::parse::common::CommonDb)> {
+    let db = parse_db_with(code, cfg)?;
+    let common = crate::parse::common::populate(&db.statements, None, None)?;
+    Ok((db.data().map_err(anyhow::Error::msg)?, common))
 }
 
 /// A section's centre x and title label.
@@ -503,7 +516,7 @@ impl Board<'_> {
 
     /// The document: `setupGraphViewbox(undefined, svg, mindmap.padding ??
     /// kanban.padding, mindmap.useMaxWidth ?? kanban.useMaxWidth)`.
-    fn svg(self, config: &crate::config::RenderConfig) -> Result<crate::output::Rendered> {
+    fn svg(self, config: &crate::config::RenderConfig, common: &crate::parse::common::CommonDb) -> Result<crate::output::Rendered> {
         let (cfg, id) = (self.cfg, self.id);
         let mut bounds = self.sections_box;
         if let Some(b) = self.items_box {
@@ -519,7 +532,8 @@ impl Board<'_> {
             .flatten()
             .find(|v| !v.is_null())
             .map_or(Ok(true), |v| v.as_bool().context("boolean useMaxWidth"))?;
-        let b = bounds.context("kanban requires a section")?;
+        // A board without columns draws nothing (Mermaid 13 renders it).
+        let b = bounds.unwrap_or_else(|| rect(0.0, 0.0, 0.0, 0.0));
         let w = n(b.w + viewbox_padding * 2.0);
         let h = n(b.h + viewbox_padding * 2.0);
         let mut dom = self.dom;
@@ -542,14 +556,28 @@ impl Board<'_> {
                 ("aria-roledescription", "kanban"),
             ],
         );
-        let style = dom.append(root, "style");
-        dom.text(style, &config.stylesheet(id)?);
+        let painting = crate::diagrams::graph::paint::style::Style::in_render(config, "kanban", id, &[])?;
+        // The paint is written on the elements (`style::kanban`).
         dom.append(root, "g");
+        painting.paint_board(&mut dom, self.sections);
+        painting.paint_board(&mut dom, self.items);
         dom.adopt(root, self.sections);
         dom.adopt(root, self.items);
+        let (name, kind) = crate::diagrams::document::v13_names("kanban");
+        crate::diagrams::document::mermaid13_root(
+            &mut dom,
+            root,
+            cfg,
+            (id, &format!("mermaid mermaid-{name}"), &kind),
+            &common.acc_title,
+            &common.acc_description,
+            crate::diagrams::document::scoped_without_default_id(id, cfg)
+                .then(crate::output::paint::Paint::default)
+                .as_ref(),
+        )?;
         // The sections' `[data-look].cluster rect` shadow.
         crate::diagrams::graph::paint::theme_shadow(&mut dom, root, id, &config.resolved.config);
-        Ok(document(dom))
+        Ok(crate::diagrams::graph::general::finish(dom, id))
     }
 }
 

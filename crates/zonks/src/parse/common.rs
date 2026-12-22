@@ -2,9 +2,10 @@
 //! Langium `TitleAndAccessibilities` terminals and their value converter,
 //! `matcher.ts`) and `populateCommonDb`.
 use super::js_space;
+use crate::diagrams::label::{LabelText, Reader, characters};
+use crate::text::sanitize::text_value;
 use anyhow::Result;
 use serde::Serialize;
-use serde_json::Value;
 use std::sync::OnceLock;
 
 /// The kind of a common statement.
@@ -185,40 +186,51 @@ pub(crate) fn collapse_newline_space(text: &str) -> String {
     out
 }
 
+/// The accessible title an `accTitle` statement's `text` stands for: the
+/// text as written, its entity codes (`#name;`) read. It is no label
+/// (Mermaid 13): a tag, an `&` and an `&name;` in it are text, which the
+/// SVG writer escapes.
+pub(crate) fn acc_title(text: &str) -> String {
+    text_value(text).trim_start_matches(js_space).to_owned()
+}
+
+/// The accessible description an `accDescr` statement's `text` stands for,
+/// read as [`acc_title`] reads a title, white space after its line breaks
+/// dropped.
+pub(crate) fn acc_description(text: &str) -> String {
+    collapse_newline_space(&text_value(text))
+}
+
 /// `commonDb` after `Diagram.fromText` and `populateCommonDb(ast, db)`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct CommonDb {
-    pub(crate) title: String,
+    pub(crate) title: LabelText,
     pub(crate) acc_title: String,
     pub(crate) acc_description: String,
 }
 
 /// The front matter `title`, then `populateCommonDb`: `accDescr`,
-/// `accTitle` and `title` when the parse has them (all sanitized, then
-/// their entities decoded: plain text).
-pub(crate) fn populate(statements: &Statements, frontmatter_title: Option<&str>, config: &Value) -> Result<CommonDb> {
-    let sanitize = |t: &str| -> Result<String> {
-        crate::text::sanitize::sanitize_text(t, config)
-            .map(|t| crate::text::sanitize::text_value(&t))
-            .map_err(anyhow::Error::new)
+/// `accTitle` and `title` when the parse has them. `titles` reads the title
+/// of a family that draws it as a label with markup; any other draws it as
+/// written, its character references read.
+pub(crate) fn populate(statements: &Statements, frontmatter_title: Option<&str>, titles: Option<Reader<'_>>) -> Result<CommonDb> {
+    let title = match statements.title.as_deref().filter(|s| !s.is_empty()).or(frontmatter_title) {
+        Some(t) => match titles {
+            Some(reader) => reader.label(t)?,
+            None => characters(t).into(),
+        },
+        None => LabelText::default(),
     };
     let mut db = CommonDb {
-        title: match frontmatter_title {
-            Some(t) => sanitize(t)?,
-            None => String::new(),
-        },
+        title,
         ..CommonDb::default()
     };
     if let Some(d) = statements.acc_descr.as_deref().filter(|s| !s.is_empty()) {
-        // `sanitizeText(txt).replace(/\n\s+/g, '\n')`.
-        db.acc_description = collapse_newline_space(&sanitize(d)?);
+        db.acc_description = acc_description(d);
     }
     if let Some(t) = statements.acc_title.as_deref().filter(|s| !s.is_empty()) {
-        db.acc_title = sanitize(t)?.trim_start_matches(js_space).to_owned();
-    }
-    if let Some(t) = statements.title.as_deref().filter(|s| !s.is_empty()) {
-        db.title = sanitize(t)?;
+        db.acc_title = acc_title(t);
     }
     Ok(db)
 }

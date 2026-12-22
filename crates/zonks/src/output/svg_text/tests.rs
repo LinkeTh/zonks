@@ -19,13 +19,17 @@ fn flowchart_labels_are_svg_text() {
         serde_json::json!({}),
     );
     assert!(!svg.contains("<foreignObject"), "{svg}");
-    assert!(svg.contains(">Start <tspan style=\"font-weight: 700;\">bold</tspan>"), "{svg}");
-    assert!(svg.contains("<tspan style=\"font-style: italic;\">it</tspan>"), "{svg}");
+    assert!(svg.contains(">Start <tspan font-weight=\"700\">bold</tspan>"), "{svg}");
+    assert!(svg.contains("<tspan font-style=\"italic\">it</tspan>"), "{svg}");
     assert!(svg.contains(">line one</tspan><tspan"), "{svg}");
     assert!(svg.contains(">edge label</tspan>"), "{svg}");
     // The edge label's background rects are styled by the stylesheet.
-    assert!(svg.contains("<rect class=\"labelBkg\""), "{svg}");
     let doc = roxmltree::Document::parse(&svg).unwrap();
+    let background = doc
+        .descendants()
+        .find(|n| n.has_tag_name("rect") && n.attribute("class") == Some("labelBkg"))
+        .expect("the edge label background");
+    assert_eq!(background.attribute("fill"), Some("rgba(204, 204, 204, 0.5)"), "{svg}");
     assert!(doc.descendants().any(|n| n.has_tag_name("tspan")));
 }
 
@@ -53,9 +57,9 @@ fn inline_paint_reaches_the_runs() {
         "flowchart TD\n  A[\"a <u>b</u> <s>c</s> <span style='color: #ff0000'>d</span>\"]\n",
         serde_json::json!({}),
     );
-    assert!(svg.contains("text-decoration: underline;\">b<"), "{svg}");
-    assert!(svg.contains("text-decoration: line-through;\">c<"), "{svg}");
-    assert!(svg.contains("fill: #ff0000;\">d<"), "{svg}");
+    assert!(svg.contains("<tspan text-decoration=\"underline\">b<"), "{svg}");
+    assert!(svg.contains("<tspan text-decoration=\"line-through\">c<"), "{svg}");
+    assert!(svg.contains("<tspan fill=\"#ff0000\">d<"), "{svg}");
 }
 
 #[test]
@@ -67,12 +71,13 @@ fn wrapped_labels_keep_their_breaks() {
 }
 
 #[test]
-fn unsupported_label_content_fails_explicitly() {
-    let e = render_err("flowchart TD\n  A[\"fa:fa-car Car\"]\n");
-    assert!(e.contains("needs a registered icon pack"), "{e}");
-    // An image's open sides take the 20 px placeholder (`measure::html`).
-    let e = render_err("flowchart TD\n  A[\"<img src='x.png' width='10%' height='5'>\"]\n");
-    assert!(e.contains("image width"), "{e}");
+fn image_sizes_mermaid_13_does_not_read_fall_back() {
+    // A width Mermaid 13 does not read takes the given height (a square).
+    let svg = render(
+        "flowchart TD\n  A[\"<img src='x.png' width='10%' height='5'>\"]\n",
+        serde_json::json!({"imageLabels": true}),
+    );
+    assert!(svg.contains(r#"width="5" height="5""#), "{svg}");
 }
 
 #[test]
@@ -82,7 +87,7 @@ fn label_links_wrap_their_runs() {
         serde_json::json!({}),
     );
     assert!(
-        svg.contains(">see <a xlink:href=\"https://example.com/?a=1&amp;b=2\">the <tspan style=\"font-weight: 700;\">docs</tspan></a> now</tspan>"),
+        svg.contains(">see <a xlink:href=\"https://example.com/?a=1&amp;b=2\" target=\"_blank\" rel=\"noopener noreferrer\">the <tspan font-weight=\"700\">docs</tspan></a> now</tspan>"),
         "{svg}"
     );
     roxmltree::Document::parse(&svg).unwrap();
@@ -120,7 +125,7 @@ fn label_links_wrap_their_runs() {
 fn label_images_are_inline_boxes() {
     let svg = render(
         "flowchart TD\n  A[\"a <img src='logo.png' width='20' height='40' alt='Logo'> b\"]\n  B[\"<img src='https://example.com/i.png' height='30'>\"]\n",
-        serde_json::json!({}),
+        serde_json::json!({"imageLabels": true}),
     );
     let doc = roxmltree::Document::parse(&svg).unwrap();
     let images: Vec<_> = doc.descendants().filter(|n| n.has_tag_name("image")).collect();
@@ -130,9 +135,9 @@ fn label_images_are_inline_boxes() {
     assert_eq!(href(&images[0]), "logo.png");
     assert_eq!((attr(&images[0], "width"), attr(&images[0], "height")), (20.0, 40.0));
     assert_eq!(images[0].attribute("aria-label"), Some("Logo"));
-    // Without text: five times the font size wide (`labelHelper`).
+    // One side given: a square (Mermaid 13).
     assert_eq!(href(&images[1]), "https://example.com/i.png");
-    assert_eq!((attr(&images[1], "width"), attr(&images[1], "height")), (80.0, 30.0));
+    assert_eq!((attr(&images[1], "width"), attr(&images[1], "height")), (30.0, 30.0));
     // The image's bottom sits on the baseline, the line box grows to hold
     // it, and the text after it starts past it.
     let line = doc.descendants().find(|n| n.has_tag_name("tspan") && n.attribute("y").is_some()).unwrap();
@@ -144,9 +149,12 @@ fn label_images_are_inline_boxes() {
     // the box stays, nothing is drawn.
     let svg = render(
         "flowchart TD\n  A[\"<img src='javascript:alert(1)' width='5' height='5'>\"]\n",
-        serde_json::json!({}),
+        serde_json::json!({"imageLabels": true}),
     );
     assert!(!svg.contains("<image"), "{svg}");
+    // Without the integrator's `imageLabels`, an image is drawn as written.
+    let svg = render("flowchart TD\n  A[\"<img src='logo.png'>\"]\n", serde_json::json!({}));
+    assert!(!svg.contains("<image") && svg.contains("&lt;img src="), "{svg}");
 }
 
 #[test]
@@ -269,13 +277,10 @@ fn backgrounds_titles_and_zero_line_heights_survive() {
         "flowchart TD\n  A[\"<span style='background: yellow'>a<b>b</b>c</span>\"]\n",
         config.clone(),
     );
-    assert_eq!(svg.matches("fill: yellow;").count(), 3, "{svg}");
-    // A paragraph's title reaches its text.
-    let svg = render("flowchart TD\n  A[\"<p title='tip'>x</p>\"]\n", config.clone());
+    assert_eq!(svg.matches(r#"fill="yellow""#).count(), 3, "{svg}");
+    // A span's title reaches its text.
+    let svg = render("flowchart TD\n  A[\"<span title='tip'>x</span>\"]\n", config);
     assert!(svg.contains("<title>tip</title>"), "{svg}");
-    // Text in zero-height line boxes is still drawn.
-    let svg = render("flowchart TD\n  A[\"<p style='line-height: 0'>hidden?</p>\"]\n", config);
-    assert!(svg.contains(">hidden?</tspan>"), "{svg}");
 }
 
 #[test]
@@ -288,7 +293,7 @@ fn superscripts_and_subscripts_shift_and_shrink() {
     let runs: Vec<(String, Option<&str>, Option<&str>)> = doc
         .descendants()
         .filter(|n| n.has_tag_name("tspan") && n.attribute("x").is_none())
-        .map(|n| (n.text().unwrap_or("").to_owned(), n.attribute("dy"), n.attribute("style")))
+        .map(|n| (n.text().unwrap_or("").to_owned(), n.attribute("dy"), n.attribute("font-size")))
         .collect();
     // The subscript goes down and the text after it back up; the
     // superscript goes up; both are smaller.
@@ -297,7 +302,7 @@ fn superscripts_and_subscripts_shift_and_shrink() {
     assert!(dy(0) > 0.0 && (dy(0) + dy(1)).abs() < 1e-6, "{runs:?}");
     assert!(dy(2) < 0.0, "{runs:?}");
     assert_eq!(runs[0].0, "2");
-    assert!(runs[0].2.unwrap().starts_with("font-size: "), "{runs:?}");
+    assert!(runs[0].2.unwrap().ends_with("px"), "{runs:?}");
     // Nested scripts shrink and shift again from their parent's baseline.
     let svg = render(
         "flowchart TD\n  A[\"x<sup>a<sup>b</sup></sup>\"]\n  B[\"x<sup>a</sup>\"]\n",
@@ -311,7 +316,7 @@ fn superscripts_and_subscripts_shift_and_shrink() {
     let num = |n: &roxmltree::Node, a: &str| n.attribute(a).unwrap().parse::<f64>().unwrap();
     assert_eq!(runs.len(), 3, "{svg}");
     assert!(num(&runs[1], "dy") < 0.0, "{svg}");
-    assert!(runs[1].attribute("style").unwrap().contains("font-size: 9.72"), "{svg}");
+    assert!(runs[1].attribute("font-size").unwrap().starts_with("9.72"), "{svg}");
     // Superscripts raise the line box: the doubly raised label is taller.
     let heights: Vec<f64> = doc
         .descendants()
@@ -330,7 +335,7 @@ fn math_labels_are_positioned_glyphs_and_rules() {
         serde_json::json!({}),
     );
     let doc = roxmltree::Document::parse(&svg).unwrap();
-    let label = |id: &str| doc.descendants().find(|n| n.attribute("id").is_some_and(|v| v.ends_with(id))).unwrap();
+    let label = |id: &str| doc.descendants().find(|n| n.attribute("data-id") == Some(id)).unwrap();
     let num = |n: &roxmltree::Node, a: &str| n.attribute(a).unwrap().parse::<f64>().unwrap();
     // The fraction: numerator above the bar above the denominator, the
     // identifiers in the serif family's italic face.
@@ -338,13 +343,13 @@ fn math_labels_are_positioned_glyphs_and_rules() {
     let texts: Vec<_> = a.descendants().filter(|n| n.has_tag_name("text")).collect();
     let rules: Vec<_> = a
         .descendants()
-        .filter(|n| n.has_tag_name("rect") && n.attribute("style").is_some_and(|s| s.starts_with("fill: currentColor")))
+        .filter(|n| n.has_tag_name("rect") && n.attribute("fill") == Some("currentColor"))
         .collect();
     assert_eq!(texts.len(), 2, "{svg}");
     assert_eq!(rules.len(), 1, "{svg}");
     assert_eq!(texts[0].text(), Some("u"));
-    assert!(texts[0].attribute("style").unwrap().contains("\"Noto Serif\""));
-    assert!(texts[0].attribute("style").unwrap().contains("font-style: italic"));
+    assert_eq!(texts[0].attribute("font-family"), Some("\"Noto Serif\""));
+    assert_eq!(texts[0].attribute("font-style"), Some("italic"));
     let bar = num(&rules[0], "y");
     assert!(num(&texts[0], "y") < bar && bar < num(&texts[1], "y"), "{svg}");
     // The root: a stretched radical sign and its overbar.
@@ -352,7 +357,7 @@ fn math_labels_are_positioned_glyphs_and_rules() {
     assert!(b.descendants().any(|n| n.has_tag_name("text") && n.text() == Some("\u{221a}")), "{svg}");
     assert_eq!(
         b.descendants()
-            .filter(|n| n.has_tag_name("rect") && n.attribute("style").is_some_and(|s| s.starts_with("fill: currentColor")))
+            .filter(|n| n.has_tag_name("rect") && n.attribute("fill") == Some("currentColor"))
             .count(),
         1,
         "{svg}"
@@ -368,11 +373,10 @@ fn math_labels_are_positioned_glyphs_and_rules() {
             .descendants()
             .find(|n| n.has_tag_name("text") && n.text() == Some("\u{221d}"))
             .unwrap();
-        let style = element.attribute("style").unwrap();
-        assert!(style.contains("\"Noto Sans Math\""), "{style}");
+        assert_eq!(element.attribute("font-family"), Some("\"Noto Sans Math\""), "{svg}");
         // The identifiers stay in Noto Serif's italic face.
         let x = doc.descendants().find(|n| n.has_tag_name("text") && n.text() == Some("x")).unwrap();
-        assert!(x.attribute("style").unwrap().contains("\"Noto Serif\""));
+        assert_eq!(x.attribute("font-family"), Some("\"Noto Serif\""));
     } else {
         let (svg, warnings) = crate::Options::default().render_with_warnings(source);
         assert!(svg.unwrap().contains("\u{221d}"));
@@ -390,16 +394,16 @@ fn math_mixed_with_text_is_one_centred_row() {
     let svg = render("flowchart LR\n  A[\"half $$\\frac{1}{2}$$ done\"]\n", serde_json::json!({}));
     let doc = roxmltree::Document::parse(&svg).unwrap();
     let num = |n: &roxmltree::Node, a: &str| n.attribute(a).unwrap().parse::<f64>().unwrap();
-    // The text items as one line, trimmed (the flex row drops the spaces);
-    // the second placed after the formula.
+    // The text items as one line, their space beside the formula kept (as in
+    // Mermaid 13); the second placed after the formula.
     let spans: Vec<_> = doc.descendants().filter(|n| n.has_tag_name("tspan")).collect();
     assert_eq!(spans.len(), 2, "{svg}");
-    assert_eq!(spans[0].text(), Some("half"));
-    assert_eq!(spans[1].text(), Some("done"));
+    assert_eq!(spans[0].text(), Some("half "));
+    assert_eq!(spans[1].text(), Some(" done"));
     let glyph = |t: &str| doc.descendants().find(|n| n.has_tag_name("text") && n.text() == Some(t)).unwrap();
     let bar = doc
         .descendants()
-        .find(|n| n.has_tag_name("rect") && n.attribute("style").is_some_and(|s| s.starts_with("fill: currentColor")))
+        .find(|n| n.has_tag_name("rect") && n.attribute("fill") == Some("currentColor"))
         .unwrap();
     // The formula between the two runs, its bar (its middle) about the
     // text's middle, above the baseline.
@@ -415,12 +419,12 @@ fn math_mixed_with_text_is_one_centred_row() {
         .descendants()
         .filter_map(|n| n.has_tag_name("tspan").then(|| n.text()).flatten())
         .collect();
-    assert_eq!(texts, ["from", "to"], "{svg}");
+    assert_eq!(texts, ["from ", " to "], "{svg}");
     let glyph = |t: &str| doc.descendants().find(|n| n.has_tag_name("text") && n.text() == Some(t)).unwrap();
     assert!(num(&glyph("a"), "x") < num(&glyph("b"), "x"), "{svg}");
-    // Markup beside a formula draws the label's raw text.
+    // Markup beside a formula is drawn.
     let svg = render("flowchart LR\n  A[\"<b>area</b> $$x^2$$\"]\n", serde_json::json!({}));
-    assert!(svg.contains("&lt;b&gt;area&lt;/b&gt; $$x^2$$"), "{svg}");
+    assert!(svg.contains("font-weight=\"700\">area</tspan>") && !svg.contains("$$"), "{svg}");
 }
 
 #[test]
@@ -465,4 +469,30 @@ fn math_double_backslash_breaks_rows_in_flowchart_labels() {
     let two_breaks = rows(r"\begin{matrix} a \\\\ b \end{matrix}");
     assert!(one_break > 10.0, "two rows: {one_break}");
     assert!(two_breaks > one_break + 5.0, "an empty middle row: {two_breaks} vs {one_break}");
+}
+
+/// Mermaid 13's inline links: `_blank` with `rel` by default, another
+/// allowed target as given, `tel:` and network paths refused, and only
+/// relative links under `stricter`.
+#[test]
+fn label_links_follow_mermaid_13() {
+    let svg = render(
+        "flowchart TD\n  A[\"<a href='x.html' target='_self'>s</a> <a href='https://e.org' target='frame'>f</a>\"]\n",
+        serde_json::json!({}),
+    );
+    assert!(svg.contains(r#"<a xlink:href="x.html" target="_self">"#), "{svg}");
+    assert!(
+        svg.contains(r#"<a xlink:href="https://e.org" target="_blank" rel="noopener noreferrer">"#),
+        "{svg}"
+    );
+    let svg = render(
+        "flowchart TD\n  A[\"<a href='tel:+1'>t</a> <a href='//evil.org'>e</a>\"]\n",
+        serde_json::json!({}),
+    );
+    assert!(!svg.contains("<a "), "{svg}");
+    let svg = render(
+        "flowchart TD\n  A[\"<a href='https://e.org'>abs</a> <a href='docs/x.html'>rel</a>\"]\n",
+        serde_json::json!({"securityLevel": "stricter"}),
+    );
+    assert!(!svg.contains("https://e.org") && svg.contains(r#"xlink:href="docs/x.html""#), "{svg}");
 }

@@ -14,12 +14,15 @@
 //! attribute: STR | STR_KEY STR_VALUE | ATTRIBUTE_EMPTY
 //! ```
 //!
-//! A line with `direction TB` (`BT`, `RL`, `LR`) lexes as Mermaid's
-//! `direction` token, which no statement accepts (Mermaid's action calls a
-//! database function C4 does not have): a parse error here.
-use super::db::{Attr, C4Db};
+//! Mermaid 13's changes (D452, #683, #730): `direction TB|BT|RL|LR` is a
+//! statement where a token starts (Mermaid 12 refused any line holding the
+//! words); an unquoted argument stops at `)` and at the line end, and a line
+//! break leaves the arguments; a tab may come before an opening quote; a
+//! trailing `%%` comment keeps its line break; a lone `title` is an empty
+//! title; `title` and `accDescription` run over a `#`.
+use super::db::{Attr, C4Db, Direction};
 use crate::diagnostics::ParseFailure;
-use crate::parse::jison_lex::{Lexer, Rule, Token, Tokens, dot_len, line_len, run, spaces_len, word};
+use crate::parse::jison_lex::{Lexer, Rule, Token, Tokens, line_len, run, spaces_len, word};
 use crate::parse::{failure_at, js_space, substring, trim};
 
 /// The statements that take an attribute list.
@@ -135,25 +138,17 @@ fn keyword(rest: &str, kw: &str) -> bool {
     rest.starts_with(kw) && word(rest, kw)
 }
 
-/// `.*direction\s+(TB|BT|RL|LR)[^\n]*`: whether the line at `rest` holds a
-/// direction.
-fn direction(rest: &str) -> bool {
-    let line = &rest[..dot_len(rest)];
-    // Each `d` that starts `direction` (the word cannot overlap itself).
-    let mut from = 0;
-    while let Some(d) = line[from..].find('d') {
-        let i = from + d;
-        from = i + 1;
-        if !line[i..].starts_with("direction") {
-            continue;
-        }
-        let after = &rest[i + "direction".len()..];
-        let gap = spaces_len(after);
-        if gap > 0 && ["TB", "BT", "RL", "LR"].iter().any(|d| after[gap..].starts_with(d)) {
-            return true;
-        }
+/// `direction[ \t]+(TB|BT|RL|LR)\b`: the length and the direction.
+fn direction(rest: &str) -> Option<(usize, Direction)> {
+    let after = rest.strip_prefix("direction")?;
+    let gap = run(after, |c| matches!(c, ' ' | '\t'));
+    if gap == 0 {
+        return None;
     }
-    false
+    let value = after[gap..].get(..2)?;
+    let direction = Direction::parse(value)?;
+    let len = "direction".len() + gap + 2;
+    word(rest, &rest[..len]).then_some((len, direction))
 }
 
 /// `kw\s*sep\s*`: the length.
@@ -163,12 +158,12 @@ fn spaced(rest: &str, kw: &str, sep: char) -> Option<usize> {
     rest[at..].starts_with(sep).then(|| at + 1 + spaces_len(&rest[at + 1..]))
 }
 
-/// `kw\s[^#\n;]+`: the length.
+/// `kw\s[^\n;]+`: the length (Mermaid 12.2.0 stopped at a `#`).
 fn line_statement(rest: &str, kw: &str) -> Option<usize> {
     let after = rest.strip_prefix(kw)?;
     let space = after.chars().next().filter(|&c| js_space(c))?;
     let start = kw.len() + space.len_utf8();
-    let len = run(&rest[start..], |c| !matches!(c, '#' | '\n' | ';'));
+    let len = run(&rest[start..], |c| !matches!(c, '\n' | ';'));
     (len > 0).then_some(start + len)
 }
 
@@ -176,8 +171,12 @@ fn rules<'a>(lx: &mut Lexer<'a, S>, rest: &'a str) -> Rule<K> {
     if let Some(state) = lx.state() {
         return state_rules(lx, state, rest);
     }
-    if direction(rest) {
-        return Some((line_len(rest), Some(K::Direction)));
+    if let Some((len, _)) = direction(rest) {
+        return Some((len, Some(K::Direction)));
+    }
+    // `title(?=\n)`: a lone `title` is an empty title.
+    if rest.strip_prefix("title").is_some_and(|after| after.starts_with('\n')) {
+        return Some(("title".len(), Some(K::Title)));
     }
     if let Some(len) = line_statement(rest, "title") {
         return Some((len, Some(K::Title)));
@@ -197,10 +196,19 @@ fn rules<'a>(lx: &mut Lexer<'a, S>, rest: &'a str) -> Rule<K> {
         lx.begin(S::AccDescrMultiline);
         return Some((len, None));
     }
-    if rest.starts_with("%%") {
-        // `%%[^\n]*(\r?\n?)+`.
-        let len = line_len(rest);
-        return Some((len + run(&rest[len..], |c| matches!(c, '\r' | '\n')), None));
+    if let Some(after) = rest.strip_prefix("%%") {
+        // An empty `%%` line between statements is one more line break
+        // (Mermaid 13's `nl = [ COMMENT ] NEWLINE { COMMENT NEWLINE }`; the
+        // preprocessing removes only comments with text): it takes its line
+        // break along.
+        let before = &lx.text[..lx.pos];
+        let line_start = before.trim_end_matches([' ', '\t']).ends_with('\n');
+        if line_start && !before.trim().is_empty() && after.trim_start_matches([' ', '\t', '\r']).starts_with('\n') {
+            let len = 2 + after.find('\n').expect("checked") + 1;
+            return Some((len, None));
+        }
+        // `%%[^\n]*`: the line break after it stays (Mermaid 12 took it).
+        return Some((line_len(rest), None));
     }
     // `\s*(\r?\n)+`: through the white space run's last line feed.
     let blank = spaces_len(rest);
@@ -281,7 +289,7 @@ fn state_rules<'a>(lx: &mut Lexer<'a, S>, state: S, rest: &'a str) -> Rule<K> {
             if rest.starts_with(',') {
                 return Some((1, None));
             }
-            let gap = run(rest, |c| c == ' ');
+            let gap = run(rest, |c| matches!(c, ' ' | '\t'));
             let after = &rest[gap..];
             if after.starts_with("\"\"") {
                 return Some((gap + 2, Some(K::AttributeEmpty)));
@@ -290,11 +298,19 @@ fn state_rules<'a>(lx: &mut Lexer<'a, S>, state: S, rest: &'a str) -> Rule<K> {
                 lx.begin(S::String);
                 return Some((gap + 1, None));
             }
-            if after.starts_with('$') {
+            let spaces = run(rest, |c| c == ' ');
+            if rest[spaces..].starts_with('$') {
                 lx.begin(S::StringKv);
-                return Some((gap + 1, None));
+                return Some((spaces + 1, None));
             }
-            let len = run(rest, |c| c != ',');
+            // `(?=\n)`: a line break leaves the arguments (and the macro).
+            if rest.starts_with('\n') {
+                lx.pop();
+                lx.pop();
+                return Some((0, None));
+            }
+            // `[^,)\n]+`: Mermaid 12's `[^,]+` ran over `)` and line breaks.
+            let len = run(rest, |c| !matches!(c, ',' | ')' | '\n'));
             (len > 0).then_some((len, Some(K::Str)))
         }
         S::String => {
@@ -361,9 +377,6 @@ impl<'a> Parser<'a, '_> {
     }
 
     fn unexpected(&self, t: &Tok<'_>, what: &str) -> ParseFailure {
-        if t.kind == K::Direction {
-            return failure_at(t.at, "C4 diagrams have no `direction` statement");
-        }
         self.tokens.expected(t, what)
     }
 
@@ -387,6 +400,25 @@ impl<'a> Parser<'a, '_> {
                 K::Title | K::AccDescription | K::AccTitle | K::AccDescr | K::AccDescrMultilineValue
             );
             let diagram = matches!(t.kind, K::Element(_));
+            // `direction` on a line of its own, also before a boundary's
+            // first statement (which stays a diagram statement).
+            if t.kind == K::Direction && matches!(prev, Prev::Start | Prev::Break) {
+                self.bump()?;
+                let direction = Direction::parse(&t.text[t.text.len() - 2..]).expect("lexed as a direction");
+                self.db.set_direction(direction);
+                prev = if self.peek()?.kind != K::Newline {
+                    Prev::Diagram
+                } else {
+                    self.bump()?;
+                    // A boundary's body still needs its first diagram statement.
+                    if prev == Prev::Start && diagram_first {
+                        Prev::Start
+                    } else {
+                        Prev::Break
+                    }
+                };
+                continue;
+            }
             let allowed = match prev {
                 Prev::Start => diagram || (other && !diagram_first),
                 Prev::Break => diagram || other,
@@ -436,16 +468,24 @@ impl<'a> Parser<'a, '_> {
         let t = self.bump()?;
         match t.kind {
             K::Title => Self::at(&t, self.db.set_title(&substring(t.text, 6, None))),
-            K::AccDescription => Self::at(&t, self.db.set_acc_description(&substring(t.text, 15, None))),
+            K::AccDescription => {
+                self.db.set_acc_description(&substring(t.text, 15, None));
+                Ok(())
+            }
             K::AccTitle => {
                 let v = self.expect(K::AccTitleValue, "the accessibility title")?;
-                Self::at(&v, self.db.set_title(trim(v.text)))
+                self.db.set_acc_title(trim(v.text));
+                Ok(())
             }
             K::AccDescr => {
                 let v = self.expect(K::AccDescrValue, "the accessibility description")?;
-                Self::at(&v, self.db.set_acc_description(trim(v.text)))
+                self.db.set_acc_description(trim(v.text));
+                Ok(())
             }
-            _ => Self::at(&t, self.db.set_acc_description(trim(t.text))),
+            _ => {
+                self.db.set_acc_description(trim(t.text));
+                Ok(())
+            }
         }
     }
 
@@ -531,6 +571,10 @@ pub(super) fn parse(input: &str, db: &mut C4Db) -> Result<(), ParseFailure> {
         tokens: Tokens::new(input, rules, K::Finish, "C4 diagram"),
         db,
     };
+    // `[ nl ] header`: an empty `%%` line may leave a line break before it.
+    if p.peek()?.kind == K::Newline {
+        p.bump()?;
+    }
     let header = p.expect(K::Header, "a C4 diagram type")?;
     p.expect(K::Newline, "a line break")?;
     p.statements()?;

@@ -1,22 +1,27 @@
-//! Label and link sanitization: `common.sanitizeText` with the label
-//! subset sanitizer ([`crate::label`]) in place of DOMPurify,
-//! `utils.formatUrl`, `@braintree/sanitize-url` 7.1.2 `sanitizeUrl` with
-//! the renderer's link policy, and the checks Mermaid's final DOMPurify
-//! pass applies to attribute values the renderer writes.
+//! Label and link sanitization: `common.sanitizeText` with Mermaid 13's
+//! tag reading ([`crate::literal`]) and the label subset sanitizer
+//! ([`crate::label`]) in place of DOMPurify, `utils.formatUrl`,
+//! `@braintree/sanitize-url` 7.1.2 `sanitizeUrl` with the renderer's link
+//! policy, and the checks Mermaid's final DOMPurify pass applies to
+//! attribute values the renderer writes.
 //!
 //! Security levels (labels are native SVG text, so no level lets markup
-//! outside the subset through; elements of unknown names are unwrapped):
+//! outside Mermaid 13's drawn tags through; every other tag is text):
 //!
-//! - `strict` (the default), `antiscript`, `sandbox` and `loose`: label
-//!   markup goes through the subset sanitizer. (`loose`, which lets any
-//!   HTML through in Mermaid, is no exception: there is no HTML output.)
+//! - `strict` (the default), `stricter`, `antiscript`, `sandbox` and
+//!   `loose`: the drawn tags go through the subset sanitizer. (`loose`,
+//!   which lets any HTML through in Mermaid 12, is no exception.)
 //! - any other value: `<`, `>` and `=` are escaped, so the markup shows
-//!   as text, `<br>` excepted (Mermaid's fallback).
-//! - links are checked by the link policy under every level.
+//!   as text, `<br>` excepted (Mermaid 12's fallback).
+//! - links are checked by the link policy under every level;
+//!   `stricter` keeps relative links only, `linkSchemes` replaces the
+//!   allowed schemes otherwise ([`LinkPolicy`]).
 use serde_json::Value;
 use zonks_num::string::is_whitespace as js_space;
 
 pub(crate) use crate::label::sanitize_markup;
+use crate::literal::literal_markup;
+pub use crate::literal::{Literal, Markup};
 
 /// Why the label sanitizer refused a label.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,16 +75,26 @@ pub fn sanitize_text(text: &str, config: &Value) -> Result<String, String> {
 /// [`sanitize_text`] with the kind of its failure: a resource bound or
 /// unsupported markup.
 pub fn sanitize_text_classified(text: &str, config: &Value) -> Result<String, SanitizeError> {
+    sanitize_label(text, config, Markup::Label).map(|(markup, _)| markup)
+}
+
+/// [`sanitize_text_classified`] under the tag rules `rules`, with what
+/// the reading of Mermaid 13's tags found ([`literal_markup`]: tags it
+/// does not draw are text, and so are references it does not decode;
+/// `<img>` is drawn only with the integrator's `imageLabels: true`).
+pub fn sanitize_label(text: &str, config: &Value, rules: Markup) -> Result<(String, Literal), SanitizeError> {
     if text.is_empty() {
-        return Ok(String::new());
+        return Ok((String::new(), Literal::default()));
     }
-    if config.get("dompurifyConfig").is_some_and(|v| !v.is_null()) {
-        return Err(SanitizeError::Unsupported("dompurifyConfig is not supported".into()));
-    }
-    let more = sanitize_more(text, config)?;
+    // Mermaid 13 removed `dompurifyConfig`: ignored.
+    let images = config.get("imageLabels").and_then(Value::as_bool) == Some(true);
+    // A written `\n` breaks the line in every label (Mermaid 13).
+    let text = crate::literal::with_written_breaks(text);
+    let (text, literal) = literal_markup(&text, rules, images);
+    let more = sanitize_more(&text, config)?;
     // `DOMPurify.sanitize(text, {FORBID_TAGS: ['style']})`: the subset
     // sanitizer.
-    sanitize_markup(&more)
+    Ok((sanitize_markup(&more, config)?, literal))
 }
 
 /// `sanitizeMore(text, config)`.
@@ -87,7 +102,8 @@ fn sanitize_more(text: &str, config: &Value) -> Result<String, SanitizeError> {
     let level = config.get("securityLevel").and_then(Value::as_str);
     match level {
         // `removeScript`: DOMPurify, here the subset sanitizer.
-        Some("antiscript" | "strict" | "sandbox") => sanitize_markup(text),
+        // Mermaid 13's `stricter` sanitizes as `strict`.
+        Some("antiscript" | "strict" | "sandbox" | "stricter") => sanitize_markup(text, config),
         Some("loose") => Ok(text.to_owned()),
         _ => {
             let text = break_to_placeholder(text);
@@ -250,6 +266,12 @@ pub fn checked_link(raw: &str) -> Option<String> {
     check_link(&decode_value(raw, Context::Attribute))
 }
 
+/// [`checked_link`] under `policy`.
+pub(crate) fn checked_link_under(raw: &str, policy: LinkPolicy<'_>) -> Option<String> {
+    use crate::entities::{Context, decode_value};
+    check_link_under(&decode_value(raw, Context::Attribute), policy)
+}
+
 /// A character the attribute checks are ported for (no controls but tab,
 /// line feed and carriage return).
 fn purifiable(c: char) -> bool {
@@ -272,7 +294,7 @@ pub fn format_url(link: &str) -> Option<String> {
 /// `&newline;`, control and invisible characters, escaped whitespace and
 /// percent-encoding are decoded until none is left. Unlike upstream, the
 /// scheme is the one a browser reads (`browser_scheme`), in the written
-/// value and in the decoded one: only `http:`, `https:`, `mailto:`, `tel:`
+/// value and in the decoded one: only `http:`, `https:`, `mailto:`
 /// and scheme-less (relative, fragment) URLs pass, any other scheme is
 /// refused, also behind leading characters that start no URL part
 /// (`unprefixed`; upstream refuses `javascript:`, `data:` and `vbscript:`
@@ -286,20 +308,98 @@ pub fn format_url(link: &str) -> Option<String> {
 /// (upstream decodes without a bound), and so is a value that could close
 /// a comment or a raw-text element if the SVG were parsed as HTML.
 pub fn check_link(url: &str) -> Option<String> {
+    check_link_under(url, LinkPolicy::Schemes)
+}
+
+/// Which URLs a link may have (Mermaid 13's `checkUrl` by `securityLevel`
+/// and `linkSchemes`). Whatever the policy, [`FORBIDDEN_SCHEMES`], network
+/// paths and markup characters are refused.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LinkPolicy<'a> {
+    /// `http:`, `https:`, `mailto:` and URLs without a scheme.
+    #[default]
+    Schemes,
+    /// The integrator's `linkSchemes` in place of the default three (lower
+    /// case, without `:`; other entries match nothing), and URLs without a
+    /// scheme.
+    Only(&'a [Value]),
+    /// URLs without a scheme only.
+    RelativeOnly,
+}
+
+/// The schemes no link may have, also when `linkSchemes` lists them
+/// (Mermaid 13's `RE_FORBIDDEN_SCHEME`): they run script or read local
+/// files.
+pub const FORBIDDEN_SCHEMES: [&str; 4] = ["javascript", "vbscript", "data", "file"];
+
+impl<'a> LinkPolicy<'a> {
+    /// The policy of a configuration: relative links only under
+    /// `securityLevel: stricter`, else those of its `linkSchemes` list,
+    /// else the default schemes.
+    pub fn of(config: &'a Value) -> Self {
+        if config.get("securityLevel").and_then(Value::as_str) == Some("stricter") {
+            return Self::RelativeOnly;
+        }
+        match config.get("linkSchemes").and_then(Value::as_array) {
+            Some(schemes) => Self::Only(schemes),
+            None => Self::Schemes,
+        }
+    }
+
+    /// Whether a link may have `scheme` (any case, without its `:`).
+    fn allows(self, scheme: &str) -> bool {
+        let scheme = scheme.to_ascii_lowercase();
+        !FORBIDDEN_SCHEMES.contains(&scheme.as_str())
+            && match self {
+                Self::Schemes => ["http", "https", "mailto"].contains(&scheme.as_str()),
+                Self::Only(schemes) => schemes.iter().any(|s| s.as_str() == Some(&scheme)),
+                Self::RelativeOnly => false,
+            }
+    }
+}
+
+/// [`check_link`] under `policy`. Under every policy a network-path
+/// reference (`//host`, `\\host`) and a URL holding `<` or `>` are
+/// refused (Mermaid 13's `RE_NETWORK_PATH`, `RE_MARKUP`).
+pub fn check_link_under(url: &str, policy: LinkPolicy<'_>) -> Option<String> {
     let written = remove_ctrl(url.trim_matches(js_space));
     let written = written.trim_matches(js_space);
-    if written.is_empty() || !link_scheme_allowed(written) || unsafe_value("href", written) {
+    let allowed_in = |v: &str| link_scheme_allowed(v, policy) && !network_path(v) && !v.contains(['<', '>']);
+    if written.is_empty() || !allowed_in(written) || unsafe_value("href", written) {
         return None;
     }
-    let decoded = decoded_for_check(url)?;
-    let allowed = !decoded.is_empty()
-        && link_scheme_allowed(&decoded)
-        && link_scheme_allowed(unprefixed(&decoded))
-        && [written, &decoded].iter().all(|v| {
-            let squeezed = without_unicode_space(v);
-            link_scheme_allowed(&squeezed) && link_scheme_allowed(unprefixed(&squeezed))
-        });
-    allowed.then(|| written.to_owned())
+    let squeezed_allowed = |v: &str| {
+        let squeezed = without_unicode_space(v);
+        allowed_in(&squeezed) && link_scheme_allowed(unprefixed(&squeezed), policy)
+    };
+    if !squeezed_allowed(written) {
+        return None;
+    }
+    // Every form the URL could be read as: decoded, then with the entity
+    // codes left in it decoded too, until none is left.
+    let mut decoded = decoded_for_check(url)?;
+    for _ in 0..MAX_DECODE_ROUNDS {
+        let allowed = !decoded.is_empty() && allowed_in(&decoded) && link_scheme_allowed(unprefixed(&decoded), policy) && squeezed_allowed(&decoded);
+        if !allowed {
+            return None;
+        }
+        let Some(references) = entity_code_references(&decoded) else {
+            return Some(written.to_owned());
+        };
+        decoded = decoded_for_check(&references)?;
+    }
+    None
+}
+
+/// A network-path reference as a browser reads it: two slashes or
+/// backslashes first, after leading controls and spaces, tabs and line
+/// breaks removed (`/\t/host` is `//host`).
+fn network_path(url: &str) -> bool {
+    let mut chars = url
+        .trim_start_matches(|c: char| c <= ' ')
+        .chars()
+        .filter(|c| !matches!(c, '\t' | '\n' | '\r'));
+    chars.next().is_some_and(|c| matches!(c, '/' | '\\')) && chars.next().is_some_and(|c| matches!(c, '/' | '\\'))
 }
 
 /// `value` without the non-ASCII white space a browser keeps in a URL but a
@@ -344,12 +444,40 @@ fn decoded_for_check(url: &str) -> Option<String> {
     None
 }
 
-/// The link policy: whether a browser reads `url` as an `http:`, `https:`,
-/// `mailto:` or `tel:` URL or as one without a scheme (relative or a
-/// fragment). Every other scheme (`ftp:`, custom ones, `data:`,
-/// `javascript:`, ...) is refused.
-pub(crate) fn link_scheme_allowed(url: &str) -> bool {
-    browser_scheme(url).is_none_or(|scheme| ["http", "https", "mailto", "tel"].iter().any(|s| scheme.eq_ignore_ascii_case(s)))
+/// `s` with Mermaid's entity codes (`#name;`, `#58;`) as the references an
+/// application could take them for (`&name;`, `&#58;`). A code with a name
+/// no label decodes stays as written in the link (`java#Tab;script:`, a
+/// relative URL to a browser), so the check decodes it, as Mermaid 13's
+/// `unwrap(url, deep)` does. `None` without one.
+fn entity_code_references(s: &str) -> Option<String> {
+    let mut out = String::new();
+    // The part of `s` copied up to here.
+    let mut copied = 0;
+    for (at, _) in s.match_indices('#') {
+        let name = &s[at + 1..];
+        let len = name.bytes().take_while(u8::is_ascii_alphanumeric).count();
+        let number = name[..len].bytes().all(|b| b.is_ascii_digit());
+        // `&#58;` is a reference already.
+        if len == 0 || !name[len..].starts_with(';') || (number && s[..at].ends_with('&')) {
+            continue;
+        }
+        out.push_str(&s[copied..at]);
+        out.push_str(if number { "&#" } else { "&" });
+        copied = at + 1;
+    }
+    if copied == 0 {
+        return None;
+    }
+    out.push_str(&s[copied..]);
+    Some(out)
+}
+
+/// The link policy: whether a browser reads `url` as a URL of a scheme
+/// `policy` allows (by default `http:`, `https:` and `mailto:`, Mermaid
+/// 13's `DEFAULT_SCHEMES`) or as one without a scheme (relative or a
+/// fragment).
+pub(crate) fn link_scheme_allowed(url: &str, policy: LinkPolicy<'_>) -> bool {
+    browser_scheme(url).is_none_or(|scheme| policy.allows(&scheme))
 }
 
 /// `url` without the leading characters that start no URL part: a scheme

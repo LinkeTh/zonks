@@ -13,7 +13,7 @@ zonks detect diagram.mmd                  # prints e.g. flowchart-v2
 ```
 
 The bundled fonts are Noto Sans, Noto Serif and Noto Sans Mono (Latin, Greek and Cyrillic; `Arial`, `Helvetica`,
-`Times`, `Courier` and the generic families resolve to them). The binary also bundles Noto coverage fallbacks (math
+`Arimo`, `Liberation Sans`, `Times`, `Courier` and the generic families resolve to them). The binary also bundles Noto coverage fallbacks (math
 symbols, emoji, symbols, Arabic, Devanagari, Hebrew, Coptic and a CJK subset; 3.7 MiB, see
 `crates/zonks/assets/fonts/noto/README.md`; cargo feature `fallback-fonts`, on by default, formerly `noto`). Built
 without them (`--no-default-features --features png`), such characters draw as the missing glyph with a
@@ -52,9 +52,10 @@ Noto fallbacks when built with them, or the `--font` files) and never with syste
 fonts lack draws as a missing glyph, where a browser showing the SVG would fall back to a system font. Each glyph
 comes from the face the layout measured it with: a label line that draws with more than one face (`→` from Noto Sans
 Math in a Noto Sans label, Arabic, Devanagari, emoji sequences) is split into one positioned run per face
-(`zonks::split_text_by_face`), as resvg's own fallback would shape the whole line in one fallback face. Before
-rasterizing, the stylesheet is resolved into each element's `style` attribute (`zonks::inline_styles`; resvg
-matches only part of CSS's selectors), a filter that references no `<filter>` element is dropped, as browsers
+(`zonks::split_text_by_face`), as resvg's own fallback would shape the whole line in one fallback face. The SVG
+carries its colours as presentation attributes; before rasterizing, what is left of a stylesheet (a `themeCSS` rule
+zonks could not resolve) is resolved into each element's `style` attribute (`zonks::inline_styles`; resvg matches
+only part of CSS's selectors), a filter that references no `<filter>` element is dropped, as browsers
 ignore it, and `rem` lengths (which resvg does not read) become px against the page root's 16 px. Images embedded as `data:` URIs (PNG, JPEG, GIF, WebP) are drawn; linked images are not loaded: a diagram with one (an `<img>` in a label or an image shape with a URL) fails for PNG output. The root's
 background colour (`--background`, or the native palette's canvas) fills the image; without one it is
 transparent. A colour usvg cannot paint exactly (`hwb()`, `lab()`, `lch()`, `oklab()`, `oklch()`, `color()`,

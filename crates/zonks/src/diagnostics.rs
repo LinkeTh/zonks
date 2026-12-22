@@ -105,13 +105,6 @@ pub(crate) fn element_id(error: &anyhow::Error) -> Option<(Element, String)> {
         .last()
 }
 
-/// A configuration value the renderer does not support, naming its key.
-pub(crate) fn unsupported_setting(path: &str, value: impl fmt::Display) -> anyhow::Error {
-    Err::<(), _>(anyhow::anyhow!("{path} = {value} is not implemented"))
-        .at(Site::Config { path: path.to_owned() })
-        .unwrap_err()
-}
-
 /// A source parse failure with its upstream message (Mermaid's parser text)
 /// and position in the diagram source.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -328,6 +321,9 @@ pub(crate) struct SourceMap<'a> {
     /// The line [`Self::body`] starts on.
     first_line: usize,
     cleaned: &'a str,
+    /// The text whose lines match the source's: `cleaned` itself, or the
+    /// text before embedded blocks' bodies were blanked in it.
+    lines: &'a str,
     input: &'a str,
     exact: bool,
 }
@@ -348,8 +344,19 @@ impl<'a> SourceMap<'a> {
             body: &code.normalized[code.front_matter..],
             first_line: line_column(&code.normalized, code.front_matter).0,
             cleaned,
+            lines: cleaned,
             input,
             exact: input.strip_suffix('\n') == Some(cleaned) || input == cleaned,
+        }
+    }
+
+    /// As [`Self::with_cleaned`] for `blanked`, `cleaned` with embedded
+    /// blocks' bodies blanked (`graph::embed::extract`: same offsets, same
+    /// lines): positions outside the bodies map as for `cleaned`.
+    pub(crate) fn with_blanked(code: &'a crate::config::Preprocessed, cleaned: &'a str, blanked: &'a str, input: &'a str) -> Self {
+        Self {
+            lines: cleaned,
+            ..Self::with_cleaned(code, blanked, input)
         }
     }
 
@@ -406,7 +413,7 @@ impl<'a> SourceMap<'a> {
             .enumerate()
             .filter(|(_, l)| !l.trim_start().starts_with("%%"))
             .skip_while(|(_, l)| l.trim().is_empty());
-        for (i, ((n, original), cleaned)) in kept.zip(self.cleaned.split('\n')).enumerate() {
+        for (i, ((n, original), cleaned)) in kept.zip(self.lines.split('\n')).enumerate() {
             // The first kept line may have lost its leading white space.
             let shift = if i == 0 && original.trim_start() == cleaned {
                 original.chars().count() - cleaned.chars().count()

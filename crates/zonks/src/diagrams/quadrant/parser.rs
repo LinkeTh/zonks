@@ -10,7 +10,7 @@
 //!          | "title" TEXT | "accTitle:" TEXT | "accDescr:" TEXT | "accDescr{" TEXT "}")
 //! eol: NEWLINE | ";" | EOF
 //! ```
-use super::Db;
+use super::{Db, Text};
 use crate::diagnostics::ParseFailure;
 use crate::parse::jison_lex::{Lexer, Rule, Token, Tokens, line_len, spaces_len as js_spaces, word};
 use crate::parse::lines::keyword;
@@ -382,7 +382,7 @@ impl<'a> Parser<'a> {
     }
 
     /// `text`: the concatenated token texts.
-    fn text(&mut self) -> Result<String, ParseFailure> {
+    fn text(&mut self) -> Result<Text, ParseFailure> {
         let t = self.bump()?;
         if !t.kind.text_start() {
             return Err(self.error(&t, "a text"));
@@ -391,7 +391,10 @@ impl<'a> Parser<'a> {
         while self.peek()?.kind.text_more() {
             out.push_str(self.bump()?.text);
         }
-        Ok(out)
+        Ok(Text {
+            text: out,
+            markdown: t.kind == K::MdStr,
+        })
     }
 
     /// `stylesOpt`: the trimmed styles.
@@ -449,8 +452,10 @@ impl<'a> Parser<'a> {
                         second = Some(self.text()?);
                     }
                 }
-                let first = if arrow && second.is_none() { first + " ⟶ " } else { first };
-                let first = db.text(&first).map_err(db_error)?;
+                let mut first = db.text(&first).map_err(db_error)?;
+                if arrow && second.is_none() {
+                    first = first.suffixed(" ⟶");
+                }
                 let second = second.map(|s| db.text(&s)).transpose().map_err(db_error)?;
                 if t.kind == K::XAxis {
                     db.x_left = first;

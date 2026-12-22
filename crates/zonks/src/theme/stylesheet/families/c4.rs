@@ -1,9 +1,12 @@
-//! `diagrams/c4/styles.js`: shared C4 rules and each element type's font
-//! rule from the `c4` configuration (`personFontFamily` and friends). Font
-//! values are checked against their property's grammar, as upstream builds
-//! them through the CSSOM; values outside it fail explicitly.
-use super::{Options, Res, Sheet};
-use crate::theme::vars::{to_string, truthy};
+//! The values of `diagrams/c4/styles.js`: shared C4 rules and each element
+//! type's font rule from the `c4` configuration (`personFontFamily` and
+//! friends), which the C4 painter writes (`diagrams::c4::render::paint`).
+//! Font values are checked against their property's grammar, as upstream
+//! builds them through the CSSOM; values outside it fail explicitly.
+use crate::output::paint::Paint;
+use crate::theme::stylesheet::{Options, Shared};
+use crate::theme::vars::key as K;
+use crate::theme::vars::{Key, Res, to_string, truthy};
 use serde_json::Value;
 
 /// `C4_ELEMENT_TYPES` (`c4ShapeAdapter.ts`): each type and its external twin.
@@ -20,44 +23,65 @@ const ELEMENT_TYPES: [&str; 10] = [
     "component_queue",
 ];
 
-pub(super) fn styles(s: &mut Sheet, o: &Options) -> Res<()> {
-    s.template(".person{stroke:${personBorder};fill:${personBkg};}", o, &[])?;
-    if crate::theme::native_variables(o.config).is_some() {
-        s.template("marker path{fill:${arrowheadColor};stroke:${lineColor};}", o, &[])?;
-    }
+/// The C4 theme values for one render.
+#[derive(Debug)]
+pub(crate) struct Theme {
+    pub(crate) shared: Shared,
+    /// `.person{stroke:${personBorder};fill:${personBkg}}`.
+    pub(crate) person: Paint,
+    /// `marker path{fill:${arrowheadColor};stroke:${lineColor}}` (native
+    /// themes).
+    pub(crate) marker_path: Option<Paint>,
+    /// `.c4-shape.c4-${type} .label{font-family;font-size;font-weight}`
+    /// by element type (`external_` twins included).
+    pub(crate) label_fonts: Vec<(String, Paint)>,
+}
+
+/// The C4 values for the options `o` (the stylesheet's checks included).
+pub(crate) fn theme(o: &Options) -> Res<Theme> {
+    let shared = Shared::of(o)?;
+    let person = Paint::checked::<&str>(&[
+        ("stroke", &o.value(Key::name("personBorder"))?),
+        ("fill", &o.value(Key::name("personBkg"))?),
+    ]);
+    let marker_path = match crate::theme::native_variables(o.config) {
+        Some(_) => Some(Paint::checked::<&str>(&[
+            ("fill", &o.value(Key::name("arrowheadColor"))?),
+            ("stroke", &o.value(K::LINE_COLOR)?),
+        ])),
+        None => None,
+    };
     let c4 = o.config.get("c4").cloned().unwrap_or(Value::Null);
+    let mut label_fonts = vec![];
     for kind in ELEMENT_TYPES.iter().flat_map(|t| [t.to_string(), format!("external_{t}")]) {
         let get = |suffix: &str| c4.get(format!("{kind}{suffix}")).cloned();
-        let mut body = String::new();
+        let mut declarations: Vec<(&str, String)> = vec![];
         if let Some(family) = get("FontFamily").filter(|v| truthy(&Some(v.clone()))) {
-            body.push_str(&declaration("font-family", &to_string(&Some(family)))?);
+            declarations.push(("font-family", declaration("font-family", &to_string(&Some(family)))?));
         }
         if let Some(size) = get("FontSize").filter(|v| truthy(&Some(v.clone()))) {
             let size = match size {
                 Value::Number(_) => format!("{}px", to_string(&Some(size))),
                 size => to_string(&Some(size)),
             };
-            body.push_str(&declaration("font-size", &size)?);
+            declarations.push(("font-size", declaration("font-size", &size)?));
         }
         if let Some(weight) = get("FontWeight").filter(|v| truthy(&Some(v.clone()))) {
-            body.push_str(&declaration("font-weight", &to_string(&Some(weight)))?);
+            declarations.push(("font-weight", declaration("font-weight", &to_string(&Some(weight)))?));
         }
-        s.rule(&format!(".c4-shape.c4-{kind} .label"), &body)?;
+        let pairs: Vec<(&str, &str)> = declarations.iter().map(|(n, v)| (*n, v.as_str())).collect();
+        label_fonts.push((kind, Paint::checked::<&str>(&pairs)));
     }
-    s.template(
-        r#"
-.c4-shape .label,.c4-shape .label text{color:inherit;fill:currentColor;}
-.c4-shape .label .c4-name{font-weight:bold;}
-.c4-shape .label .c4-type{font-size:0.75em;}
-.c4-shape .label .c4-descr{font-size:0.82em;}
-.c4-shape .basic,.c4-shape rect,.c4-shape path,.c4-shape circle,.c4-shape ellipse,.c4-shape line{stroke-width:2px;}
-"#,
-        o,
-        &[],
-    )
+    Ok(Theme {
+        shared,
+        person,
+        marker_path,
+        label_fonts,
+    })
 }
 
-/// `property:value;` for a value of the property's grammar.
+/// The value of a declaration of `property`, when it is of the property's
+/// grammar (minified as the stylesheet writes it).
 fn declaration(property: &str, value: &str) -> Res<String> {
     let value = value.trim();
     let valid = match property {
@@ -68,7 +92,7 @@ fn declaration(property: &str, value: &str) -> Res<String> {
     if !valid {
         return Err(format!("unsupported CSS value {property}: {value:?}"));
     }
-    Ok(format!("{property}:{value};"))
+    Ok(crate::theme::stylesheet::sheet::minify(value))
 }
 
 /// An ASCII identifier (`--x`, `-x`, `x`).

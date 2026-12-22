@@ -1,5 +1,5 @@
 //! The railroad style option checks (`diagrams/railroad/styles.ts`), shared
-//! by the renderer and the stylesheet.
+//! by the renderer and its paint (`paint.rs`).
 use serde_json::Value;
 
 /// A number or `parseFloat` of a string; NaN otherwise.

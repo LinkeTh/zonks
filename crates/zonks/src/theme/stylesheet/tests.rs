@@ -1,14 +1,17 @@
+use super::Sheet;
+use super::reference::{create_user_styles, user_styles};
 use super::sheet::{check_substitution, check_value, minify};
-use super::{Sheet, create_user_styles, user_styles};
 use serde_json::Value;
 
 /// A diagram type each upstream style module is registered for.
 const MODULES: [(&str, &str); 31] = [
+    ("diagrams/architecture/architectureStyles.ts", "architecture"),
+    ("diagrams/c4/styles.js", "c4"),
+    ("diagrams/timeline/styles.js", "timeline"),
+    ("diagrams/git/styles.js", "gitGraph"),
     ("diagrams/flowchart/styles.ts", "flowchart-v2"),
     ("diagrams/mindmap/styles.ts", "mindmap"),
-    ("diagrams/architecture/architectureStyles.ts", "architecture"),
     ("diagrams/agentflow/styles.ts", "agentflow"),
-    ("diagrams/c4/styles.js", "c4"),
     ("diagrams/kanban/styles.ts", "kanban"),
     ("diagrams/class/styles.js", "classDiagram"),
     ("diagrams/er/styles.ts", "er"),
@@ -17,8 +20,6 @@ const MODULES: [(&str, &str); 31] = [
     ("diagrams/requirement/styles.js", "requirement"),
     ("diagrams/sequence/styles.js", "sequence"),
     ("diagrams/swimlanes/styles.ts", "swimlane"),
-    ("diagrams/timeline/styles.js", "timeline"),
-    ("diagrams/git/styles.js", "gitGraph"),
     ("diagrams/state/styles.js", "stateDiagram"),
     ("diagrams/user-journey/styles.js", "journey"),
     ("diagrams/quadrant-chart/quadrantDiagram.ts", "quadrantChart"),
@@ -37,6 +38,12 @@ const MODULES: [(&str, &str); 31] = [
     ("diagrams/usecase/styles.ts", "usecase"),
 ];
 
+/// The style modules whose rules the family's painter writes as attributes
+/// (Mermaid 13's structure) and whose selectors share no class to filter
+/// them by ([`PAINTED`]): their stylesheets are not compared (the
+/// family's painter tests check its attributes against the rules).
+const PAINTED_MODULES: &[&str] = &["diagrams/sequence/styles.js"];
+
 /// Every style module's stylesheet equals the pinned Mermaid's, captured
 /// once (`fixtures/mermaid-stylesheets.json`) under the site configurations
 /// `{theme, look}` recorded with it.
@@ -49,12 +56,15 @@ fn stylesheets_match_mermaid() {
     let mut compared = 0;
     for case in capture["cases"].as_array().unwrap() {
         let module = case["module"].as_str().unwrap();
+        if PAINTED_MODULES.contains(&module) {
+            continue;
+        }
         // Node has no CSSOM: C4's font rules failed upstream.
         let Some(expected) = case["output"].as_str() else {
             assert_eq!(module, "diagrams/c4/styles.js");
             continue;
         };
-        let expected = as_default_look(&without_rough_nodes(expected));
+        let expected = without_painted_rules(&as_default_look(&without_rough_nodes(expected)), module);
         let expected = expected.as_str();
         let (theme, look) = (case["theme"].as_str().unwrap(), case["look"].as_str().unwrap());
         let mut state = crate::config::ConfigState::new();
@@ -80,12 +90,120 @@ fn stylesheets_match_mermaid() {
             Err(error) => failures.push(format!("{module} {theme}/{look}: {error}")),
         }
     }
-    assert!(compared > 20, "only {compared} cases");
+    assert!(compared > 10, "only {compared} cases");
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// The modules whose family rules the painters write as attributes
+/// (Mermaid 13's structure), by a class their selectors name: the
+/// stylesheet no longer holds them (each family's paint tests compare them
+/// with the capture).
+const PAINTED: [(&str, &[&str]); 17] = [
+    ("diagrams/railroad/styles.ts", &[".railroad-"]),
+    ("diagrams/treeView/styles.ts", &[".treeView-"]),
+    ("diagrams/cynefin/styles.ts", &[".cynefin"]),
+    ("diagrams/ishikawa/ishikawaStyles.ts", &[".ishikawa"]),
+    ("diagrams/pie/pieStyles.ts", &[".pie", ".slice", ".legend"]),
+    ("diagrams/packet/styles.ts", &[".packet"]),
+    (
+        "diagrams/user-journey/styles.js",
+        &[
+            ".label",
+            ".mouth",
+            "svg line",
+            ".legend",
+            ".face",
+            " .node",
+            ".arrowheadPath",
+            ".edgePaths",
+            ".flowchart-link",
+            ".edgeLabel",
+            ".cluster text",
+            ".mermaidTooltip",
+            "-type-",
+        ],
+    ),
+    (
+        "diagrams/gantt/styles.js",
+        &[
+            ".mermaid-main-font",
+            ".exclude-range",
+            ".section",
+            ".grid",
+            ".today",
+            ".task",
+            ".milestone",
+            ".done",
+            ".active",
+            ".crit",
+            ".vert",
+            ".titleText",
+        ],
+    ),
+    ("diagrams/radar/styles.ts", &[".radar"]),
+    (
+        "diagrams/sankey/styles.js",
+        &[" .label", ".node-labels", ".sankey-label", " .node rect", " .link"],
+    ),
+    ("diagrams/wardley/styles.ts", &[".wardley"]),
+    ("diagrams/venn/styles.ts", &[".venn"]),
+    ("diagrams/treemap/styles.ts", &[".treemap"]),
+    (
+        "diagrams/timeline/styles.js",
+        &[
+            "=.edge",
+            ".section-",
+            ".node-icon-",
+            ".disabled",
+            ".lineWrapper",
+            ".icon-container",
+            ".eventWrapper",
+            ".edge-depth-",
+        ],
+    ),
+    (
+        "diagrams/git/styles.js",
+        &[".commit", ".branch", ".label", ".arrow", ".tag-", ".gitTitleText"],
+    ),
+    (
+        "diagrams/architecture/architectureStyles.ts",
+        &["=.edge", ".arrow", ".node-bkg", ".node-icon-text"],
+    ),
+    ("diagrams/c4/styles.js", &[".person", "marker path", ".c4-shape"]),
+];
+
+/// `css` without the rules [`PAINTED`] names for `module`.
+fn without_painted_rules(css: &str, module: &str) -> String {
+    let Some((_, classes)) = PAINTED.iter().find(|(m, _)| *m == module) else {
+        return css.to_owned();
+    };
+    let mut out = String::new();
+    let mut rest = css;
+    while let Some(close) = rest.find('}') {
+        let rule = &rest[..=close];
+        let selectors = rule.split('{').next().unwrap_or_default();
+        // `=selector`: a selector of the list that is exactly this one
+        // (after the SVG's scope), where its name also starts others'.
+        let exact = |s: &str| {
+            selectors
+                .split(',')
+                .any(|one| one.split_once(' ').map_or("&", |(_, rest)| rest.trim()) == s)
+        };
+        let names = |class: &&str| match class.strip_prefix('=') {
+            Some(s) => exact(s),
+            None => selectors.contains(class),
+        };
+        if !classes.iter().any(names) {
+            out.push_str(rule);
+        }
+        rest = &rest[close + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
 /// Rules zonks adds to a module's stylesheet on purpose, by their selector
-/// (`docs/TECH_DEPTS.md`).
+/// (deliberate deviations, each documented where its rule is added).
 const OWN_RULES: [(&str, &str); 1] = [
     // A class note's SVG text takes the note text colour (jdi #469).
     ("diagrams/class/styles.js", ".noteLabel text{"),
@@ -170,7 +288,9 @@ fn filled_values_cannot_change_the_rule_structure() {
     state
         .initialize(&serde_json::json!({"themeVariables": {"lineColor": "red} * {fill:red"}}))
         .unwrap();
-    assert!(create_user_styles(&state.effective(), "flowchart-v2", &[], "d").is_err());
+    // The configuration drops such a value before any rule is filled.
+    let css = create_user_styles(&state.effective(), "flowchart-v2", &[], "d").unwrap();
+    assert!(!css.contains("fill:red"), "{css}");
     // A line break ends a CSS string (a bad string).
     for value in ["\"a\nb\"", "'a\rb'", "\"a\x0Cb\""] {
         assert!(check_value(value).is_err(), "{value:?}");
@@ -195,7 +315,9 @@ fn substitutions_are_single_values() {
         serde_json::json!({"mainBkg": "image-set(\"x.png\" 1x)"}),
         serde_json::json!({"fontFamily": "\"a\nb\""}),
     ] {
-        assert!(styles(vars.clone()).is_err(), "{vars}");
+        assert_eq!(styles(vars.clone()), styles(serde_json::json!({})), "{vars}");
+        let value = vars.as_object().unwrap().values().next().unwrap().as_str().unwrap();
+        assert!(check_substitution(value, false, true).is_err(), "{value}");
     }
     // Palette colours are written into rules directly: checked the same way.
     let palette = |module: &str, color: &str| {
@@ -209,12 +331,11 @@ fn substitutions_are_single_values() {
         create_user_styles(&state.effective(), module, &[], "d")
     };
     for (module, _) in MODULES {
-        let css = palette(module, "#123456").unwrap();
-        assert!(palette(module, "red;position:fixed").is_err() || !css.contains("#123456"));
+        let css = palette(module, "red;position:fixed").unwrap();
+        assert!(!css.contains("position:fixed"), "{module}");
     }
     for module in ["flowchart-v2", "er", "classDiagram", "stateDiagram"] {
         assert!(palette(module, "#123456").unwrap().contains("stroke:#123456;"));
-        assert!(palette(module, "red;position:fixed").is_err(), "{module}");
     }
     let fragment = styles(serde_json::json!({"mainBkg": "url(#pattern)"})).unwrap();
     assert!(fragment.contains("fill:url(#pattern);"), "{fragment}");
@@ -334,17 +455,17 @@ fn planned_lines_equal_the_general_path() {
 #[test]
 fn reshaped_shapes_keep_their_tag_rules() {
     assert_eq!(
-        super::reshaped_selector("#d .node rect.basic").as_deref(),
+        super::reference::reshaped_selector("#d .node rect.basic").as_deref(),
         Some("#d .node path[data-shape=\"rect\"].basic")
     );
-    assert_eq!(super::reshaped_selector("#d .rectangle,#d .rect").as_deref(), None);
+    assert_eq!(super::reference::reshaped_selector("#d .rectangle,#d .rect").as_deref(), None);
     assert_eq!(
-        super::reshaped_selector("#d :not(circle)").as_deref(),
+        super::reference::reshaped_selector("#d :not(circle)").as_deref(),
         Some("#d :not(path[data-shape=\"circle\"])")
     );
     let css = "#d .a rect{fill:red;}@keyframes k{to{x:0;}}#d .b path{fill:blue;}";
     assert_eq!(
-        super::reshaped_tags(css),
+        super::reference::reshaped_tags(css),
         "#d .a rect{fill:red;}#d .a path[data-shape=\"rect\"]{fill:red;}@keyframes k{to{x:0;}}#d .b path{fill:blue;}"
     );
 }

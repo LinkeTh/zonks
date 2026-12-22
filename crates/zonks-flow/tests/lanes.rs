@@ -231,3 +231,60 @@ fn lane_edit_seed_472_lays_out() {
         validate::scene(&g, &o, &result.scene).unwrap();
     }
 }
+
+/// Fuzz lane seed 1885 (shrunk): a thin trapezoid (4 wide, 116 high) takes
+/// an arrow on its bottom from a wide cylinder below. A side that short has
+/// almost no central part, and following the cylinder's dock a short step
+/// (`docks::sides::align_facing`) must not carry the arrow past it: beyond
+/// the bottom's outline the dock lies up the slanted side, beside another
+/// connector's stub (`route-marker`).
+#[test]
+fn lane_seed_1885_keeps_an_arrow_on_a_thin_side() {
+    let mut g = MeasuredGraph::default();
+    for id in 30_000..30_003 {
+        g.add_group(Group::new(id), GroupMeasurement::new(id));
+    }
+    let trapezoid = Shape::Polygon(vec![
+        Point::new(0.2, 0.0),
+        Point::new(1.0, 0.0),
+        Point::new(0.8, 1.0),
+        Point::new(0.0, 1.0),
+    ]);
+    for (id, lane, size, shape) in [
+        (0, 2, (60.0, 30.0), Shape::Rectangle),
+        (2, 0, (43.037158, 2.033872), Shape::Cylinder { depth: 0.01244167 }),
+        (3, 2, (60.0, 30.0), Shape::Rectangle),
+        (4, 1, (60.0, 30.0), Shape::Rectangle),
+        (6, 0, (4.258426, 115.563561), trapezoid),
+    ] {
+        let mut n = Node::new(id);
+        n.parent = Some(GroupId(30_000 + lane));
+        let mut m = NodeMeasurement::new(id, size.0, size.1);
+        m.shape = shape;
+        if id == 2 {
+            m.margins = Insets::uniform(8.80832);
+        }
+        g.add_node(n, m);
+    }
+    for (id, a, b, span) in [(2, 6, 3, 1), (4, 2, 6, 1), (7, 2, 4, 3), (8, 6, 0, 1)] {
+        let mut e = Edge::new(id, Endpoint::Node(NodeId(a)), Endpoint::Node(NodeId(b)));
+        e.min_span = span;
+        let mut m = EdgeMeasurement::new(id);
+        if id == 4 {
+            m.target_marker = Marker {
+                length: 14.31831,
+                width: 3.774036,
+                stacks: false,
+            };
+        }
+        g.add_edge(e, m);
+    }
+    let o = LayoutOptions {
+        direction: Direction::Up,
+        node_spacing: 10.0,
+        rank_spacing: 10.0,
+        ..options(Direction::Up)
+    };
+    let result = layout(LayoutRequest::new(&g, &o)).unwrap();
+    validate::scene(&g, &o, &result.scene).unwrap();
+}

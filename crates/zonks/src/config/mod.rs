@@ -8,10 +8,14 @@ mod keys;
 pub(crate) mod merge;
 mod preprocess;
 mod sanitize;
+pub(crate) mod theme_values;
 pub(crate) mod zonks_defaults;
 
 pub(crate) use explicit::Explicit;
-use keys::{config_key, is_config_key};
+pub(crate) use keys::config_key;
+#[cfg(test)]
+pub(crate) use keys::config_keys;
+use keys::is_config_key;
 use merge::assign;
 use serde_json::{Map, Value, json};
 use std::borrow::Cow;
@@ -19,23 +23,47 @@ use std::sync::LazyLock;
 
 use crate::cache::Caches;
 
-pub(crate) use preprocess::{MAX_TEXTLENGTH_EXCEEDED_MSG, Preprocessed, check_text_size, detect_type, parser_input, render_text};
+pub(crate) use preprocess::{MAX_TEXTLENGTH_EXCEEDED_MSG, Preprocessed, check_text_size, detect_type, match_front_matter, parser_input, render_text};
 
 /// `preprocessDiagram(source)`: configuration, cleaned code and title.
 pub(crate) fn preprocess_diagram(source: &str) -> Result<Preprocessed, String> {
     preprocess::preprocess(source, &is_config_key)
 }
 
+/// Mermaid 13's `securityLevel` values (D854).
+pub(crate) const SECURITY_LEVELS: [&str; 3] = ["strict", "loose", "stricter"];
+
 /// Settings that belong to `initialize()`, never to a diagram's untrusted
 /// front matter or directives.
-const INITIALIZE_ONLY: [&str; 6] = [
+/// `imageLabels` and `linkSchemes` are integrator-only in Mermaid 13.
+const INITIALIZE_ONLY: [&str; 8] = [
     "secure",
     "securityLevel",
     "startOnLoad",
     "maxTextSize",
     "suppressErrorRendering",
     "maxEdges",
+    "imageLabels",
+    "linkSchemes",
 ];
+
+/// Whether every label of the diagram type whose configuration section is
+/// `section` is read as Markdown (Mermaid 13's `markdownAlwaysOn`): the
+/// section's own `markdownAlwaysOn`, else the top-level one, else the
+/// type's default, on for `er`, `requirement`, `kanban`, `architecture`,
+/// `mindmap` and `state` (the types that read emphasis in plain labels in
+/// Mermaid 12) and off elsewhere (`class` included).
+pub(crate) fn markdown_always_on(config: &Value, section: &str) -> bool {
+    let read = |v: Option<&Value>| v.and_then(|v| v.get("markdownAlwaysOn")).and_then(Value::as_bool);
+    read(config.get(section))
+        .or_else(|| read(Some(config)))
+        .unwrap_or(matches!(section, "er" | "requirement" | "kanban" | "architecture" | "mindmap" | "state"))
+}
+
+/// The `labelType` of a label read as Markdown or not.
+pub(crate) fn label_type(markdown: bool) -> String {
+    if markdown { "markdown" } else { "text" }.to_owned()
+}
 
 /// `sanitizeDirective` of a directive or front matter configuration.
 pub(crate) fn sanitize_directive_config(config: &mut Value) {
@@ -147,7 +175,14 @@ fn is_theme(name: &Value) -> bool {
 /// With overrides, a session's `caches` memoize the result (without, the
 /// built-in themes' variables are computed once per process).
 fn theme_variables(theme: &str, overrides: Option<&Value>, caches: Option<&Caches>) -> Result<Value, String> {
+    theme_values::derived(overrides, |overrides| plain_theme_variables(theme, overrides, caches))
+}
+
+/// [`theme_variables`] of overrides without an `!important`.
+fn plain_theme_variables(theme: &str, overrides: Option<&Value>, caches: Option<&Caches>) -> Result<Value, String> {
     let compute = || match crate::theme::variables(theme, overrides) {
+        // A native theme paints its background behind the diagram.
+        Some(Ok(variables)) if crate::theme::is_native(theme) => theme_values::check_canvas(&variables["background"]).map(|()| variables),
         Some(Ok(variables)) => Ok(variables),
         Some(Err(e)) => Err(format!("the {theme} theme's variables: {e}")),
         None => Err(format!("unknown theme {theme}")),
@@ -166,11 +201,12 @@ fn theme_variables(theme: &str, overrides: Option<&Value>, caches: Option<&Cache
 /// Why `config`'s `themeVariables.THEME_COLOR_LIMIT` is refused, if it is:
 /// theme derivation and the stylesheets loop up to it (`Number` coerces it),
 /// so values above [`crate::engine::MAX_THEME_COLOR_LIMIT`] would bound no
-/// work. Smaller values, NaN included, keep their Mermaid meaning.
+/// work. Smaller values, NaN included, keep their Mermaid meaning. The value
+/// is read as the layers will clean it ([`theme_values::count`]).
 pub(crate) fn theme_color_limit_error(config: &Value) -> Option<String> {
     const MAX: u32 = crate::engine::MAX_THEME_COLOR_LIMIT;
     let limit = config.get("themeVariables")?.get("THEME_COLOR_LIMIT")?;
-    let n = js::number_unicode_trim(limit);
+    let n = js::number_unicode_trim(&theme_values::count(limit));
     (n > f64::from(MAX)).then(|| {
         format!(
             "themeVariables.THEME_COLOR_LIMIT {} exceeds the maximum of {MAX}",
@@ -365,13 +401,17 @@ fn string_number_read(text: &str) -> Option<f64> {
     }
 }
 
-const APPEARANCE_KEYS: [&str; 3] = ["theme", "look", "layout"];
+/// The keys Mermaid 13 resolves by layer (diagram text, `initialize`,
+/// defaults), a section's value before the top-level one in each layer:
+/// a top-level value in the diagram beats a section's from `initialize`.
+const APPEARANCE_KEYS: [&str; 4] = ["theme", "look", "layout", "markdownAlwaysOn"];
 
 fn usable_appearance(key: &str, value: &Value) -> bool {
     match key {
         "theme" => value.as_str() == Some("null") || is_theme(value),
         // A registered look (`crate::looks`); any other falls through to `default`.
         "look" => value.as_str().and_then(crate::looks::find).is_some(),
+        "markdownAlwaysOn" => value.is_boolean(),
         _ => true,
     }
 }
@@ -387,6 +427,8 @@ pub(crate) struct ConfigState {
     /// `initialize`'s options (`assign({}, options)`), before the theme's
     /// variables are derived: what the user set at the site.
     from_initialize: std::sync::Arc<Value>,
+    /// What `initialize` dropped of them ([`theme_values::drop_unusable`]).
+    dropped: Vec<String>,
     /// The last renders' resolved configurations, most recent first: a
     /// pure function of this state, the render's configuration and its
     /// diagram type, so `initialize` (a new state) resets it.
@@ -402,9 +444,20 @@ struct ResolvedEntry {
     /// preprocessing found it (before sanitizing).
     input: Value,
     diagram_type: &'static str,
+    settled: Settled,
+}
+
+/// What resolving a render's settings gives.
+#[derive(Clone)]
+struct Settled {
+    /// The configuration, as a cache key.
     config: crate::cache::JsonText,
+    /// [`setting_magnitude_error`] of `config`.
     magnitude_error: Option<String>,
+    /// The settings the user set ([`Explicit`]).
     explicit: Explicit,
+    /// The theme values dropped on the way ([`theme_values::drop_unusable`]).
+    dropped: std::sync::Arc<[String]>,
 }
 
 /// The site configuration: [`DEFAULT_SITE`], or what `setSiteConfig(conf)`
@@ -475,6 +528,7 @@ impl ConfigState {
             site: Site::Default,
             site_delta: json!({}),
             from_initialize: Default::default(),
+            dropped: vec![],
             resolved: Default::default(),
         }
     }
@@ -485,14 +539,13 @@ impl ConfigState {
     }
 
     /// The kept entry for `input` and `diagram_type`, moved to the front.
-    fn recall(&self, input: &Value, diagram_type: &str) -> Option<(crate::cache::JsonText, Option<String>, Explicit)> {
+    fn recall(&self, input: &Value, diagram_type: &str) -> Option<Settled> {
         let mut entries = self.resolved.borrow_mut();
         let i = entries
             .iter()
             .position(|e| e.diagram_type == diagram_type && crate::cache::same_text(&e.input, input))?;
         entries[..=i].rotate_right(1);
-        let entry = &entries[0];
-        Some((entry.config.clone(), entry.magnitude_error.clone(), entry.explicit.clone()))
+        Some(entries[0].settled.clone())
     }
 
     fn keep(&self, entry: ResolvedEntry) {
@@ -512,13 +565,22 @@ impl ConfigState {
     /// variables cannot be derived; the state is then unchanged.
     pub(crate) fn initialize_in(&mut self, user: &Value, caches: Option<&Caches>) -> Result<(), String> {
         let mut options = assign(json!({}), user);
+        crate::theme::canonicalize(&mut options);
         let Value::Object(object) = &mut options else {
             return Ok(());
         };
-        // `sandbox` (Mermaid's iframe wrapper) renders as `strict`.
-        if object.get("securityLevel").and_then(Value::as_str) == Some("sandbox") {
+        // Mermaid 13's levels are `strict`, `loose` and `stricter`; the
+        // retired ones (`antiscript`, `sandbox`, `default`) and unknown
+        // values render as `strict` (`engine::dispatch` warns).
+        if object
+            .get("securityLevel")
+            .is_some_and(|level| !level.is_null() && !SECURITY_LEVELS.contains(&level.as_str().unwrap_or_default()))
+        {
             object.insert("securityLevel".into(), "strict".into());
         }
+        let mut dropped = vec![];
+        theme_values::drop_unusable(&mut options, &mut dropped);
+        let object = options.as_object_mut().expect("options is an object");
         // Legacy location of the font family.
         if js::truthy_opt(object.get("fontFamily")) && !js::truthy_opt(object.get("themeVariables").and_then(|v| v.get("fontFamily"))) {
             let family = object["fontFamily"].clone();
@@ -528,20 +590,23 @@ impl ConfigState {
             }
             variables["fontFamily"] = family;
         }
+        let theme = object.get("theme").cloned();
+        let named = theme.as_ref().filter(|t| is_theme(t)).and_then(Value::as_str);
+        let name = named.unwrap_or_else(|| DEFAULT_CONFIG["theme"].as_str().unwrap_or("default"));
+        let variables = loop {
+            let overrides = object.get_mut("themeVariables");
+            match theme_variables(name, overrides.as_deref(), caches) {
+                Ok(variables) => break variables,
+                Err(e) if theme_values::drop_underivable(&mut [overrides], &e, &mut dropped) => {}
+                Err(e) => return Err(e),
+            }
+        };
         let from_initialize = assign(json!({}), &options);
         let object = options.as_object_mut().expect("options is an object");
-        let theme = object.get("theme").cloned();
         let user_overrides = crate::theme::has_overrides(object.get("themeVariables"));
-        let variables = if theme.as_ref().is_some_and(is_theme) {
-            let name = theme.unwrap();
-            theme_variables(name.as_str().unwrap(), object.get("themeVariables"), caches)?
-        } else {
-            let fallback = DEFAULT_CONFIG["theme"].as_str().unwrap_or("default").to_owned();
-            if theme.as_ref().is_some_and(|t| !t.is_null() && t.as_str() != Some("null")) {
-                object.insert("theme".into(), Value::String(fallback.clone()));
-            }
-            theme_variables(&fallback, object.get("themeVariables"), caches)?
-        };
+        if named.is_none() && theme.as_ref().is_some_and(|t| !t.is_null() && t.as_str() != Some("null")) {
+            object.insert("theme".into(), Value::from(name));
+        }
         // A built-in theme's own variables reproduce themselves as overrides
         // (`builtin_variables_are_their_own_fixed_point`), so `setSiteConfig`
         // needs no second derivation of them.
@@ -549,6 +614,7 @@ impl ConfigState {
         object.insert("themeVariables".into(), variables);
         self.set_site(options, derived, caches)?;
         self.from_initialize = std::sync::Arc::new(from_initialize);
+        self.dropped = dropped;
         Ok(())
     }
 
@@ -591,12 +657,14 @@ impl ConfigState {
     }
 
     /// `updateCurrentConfig(siteConfig, directives)` for the (sanitized)
-    /// `directives` and the diagram `scope`.
-    fn current(&self, directives: &[Value], scope: Option<&str>, caches: Option<&Caches>) -> Result<Value, String> {
+    /// `directives` and the diagram `scope`; `dropped` takes the colours the
+    /// diagram's theme cannot derive others from.
+    fn current(&self, directives: &[Value], scope: Option<&str>, caches: Option<&Caches>, dropped: &mut Vec<String>) -> Result<Value, String> {
         // `assign({}, site)`: a settled copy of the site, settled in place
         // when the site was built for this render.
         let site = self.site.build();
         let site_theme = site.get("theme").cloned();
+        let site_canvas = site.get("themeVariables").and_then(|v| v.get("background")).cloned();
         let mut cfg = match site {
             Cow::Borrowed(site) => assign(json!({}), site),
             Cow::Owned(site) => merge::assign_owned(site),
@@ -610,17 +678,32 @@ impl ConfigState {
         let overridden = js::truthy_opt(sum.get("theme")) || cfg.get("theme") != site_theme.as_ref();
         if overridden && cfg.get("theme").is_some_and(|t| js::truthy(t) && is_theme(t)) {
             let initialize = assign(json!({}), &self.from_initialize);
-            let base = initialize
+            let mut base = initialize
                 .get("themeVariables")
                 .filter(|v| js::truthy(v))
                 .cloned()
                 .unwrap_or_else(|| json!({}));
-            let variables = match sum.get("themeVariables") {
-                Some(extra) => assign(base, extra),
-                None => base,
-            };
+            let mut extra = sum.get("themeVariables").cloned();
             let theme = cfg["theme"].as_str().unwrap().to_owned();
-            cfg["themeVariables"] = theme_variables(&theme, Some(&variables), caches)?;
+            cfg["themeVariables"] = loop {
+                let variables = match &extra {
+                    Some(extra) => assign(base.clone(), extra),
+                    None => base.clone(),
+                };
+                match theme_variables(&theme, Some(&variables), caches) {
+                    Ok(variables) => break variables,
+                    // The diagram's colour goes first: the site's then applies.
+                    Err(e) if theme_values::drop_underivable(&mut [extra.as_mut(), Some(&mut base)], &e, dropped) => {}
+                    Err(e) => return Err(e),
+                }
+            };
+        } else if let Some(canvas) = site_canvas
+            && crate::theme::native_variables(&cfg).is_some()
+            && let Err(e) = theme_values::check_canvas(&cfg["themeVariables"]["background"])
+            && theme_values::drop_underivable(&mut [sum.get_mut("themeVariables")], &e, dropped)
+        {
+            // The site's theme stays, and with it its canvas.
+            cfg["themeVariables"]["background"] = canvas;
         }
         Ok(cfg)
     }
@@ -634,20 +717,30 @@ impl ConfigState {
         layers.extend(directives.iter().rev());
         layers.push(&self.site_delta);
         layers.push(&*DEFAULT_CONFIG);
+        // The section a type reads below its own (Mermaid 13's chained
+        // sections), as far as zonks resolves it: `markdownAlwaysOn`.
+        let below = match scope {
+            "swimlane" | "agentflow" => Some("flowchart"),
+            "zenuml" => Some("sequence"),
+            _ => None,
+        };
         for key in APPEARANCE_KEYS {
+            let below = below.filter(|_| key == "markdownAlwaysOn");
             let found = layers.iter().find_map(|layer| {
-                let section = layer.get(scope).and_then(|s| s.get(key));
-                [section, layer.get(key)]
+                let section = |name: &str| layer.get(name).and_then(|s| s.get(key));
+                [section(scope), below.and_then(section), layer.get(key)]
                     .into_iter()
                     .flatten()
                     .find(|value| usable_appearance(key, value))
                     .cloned()
             });
             if let Some(value) = found {
-                if let Some(Value::Object(section)) = cfg.get_mut(scope)
-                    && section.contains_key(key)
-                {
-                    section.insert(key.into(), value.clone());
+                for name in [Some(scope), below].into_iter().flatten() {
+                    if let Some(Value::Object(section)) = cfg.get_mut(name)
+                        && section.contains_key(key)
+                    {
+                        section.insert(key.into(), value.clone());
+                    }
                 }
                 cfg[key] = value;
             }
@@ -655,9 +748,13 @@ impl ConfigState {
     }
 
     /// `addDirective(directive)`'s preparation of a directive, including
-    /// `updateCurrentConfig`'s `sanitize`.
-    fn directive(&self, mut directive: Value) -> Value {
+    /// `updateCurrentConfig`'s `sanitize`; `dropped` takes the theme values
+    /// left out.
+    fn directive(&self, mut directive: Value, dropped: &mut Vec<String>) -> Value {
+        theme_values::drop_unusable(&mut directive, dropped);
+        let held = theme_values::Held::take(&mut directive, dropped);
         sanitize::sanitize_directive(&mut directive, &is_config_key);
+        held.restore(&mut directive);
         if let Value::Object(object) = &mut directive
             && js::truthy_opt(object.get("fontFamily"))
             && !js::truthy_opt(object.get("themeVariables").and_then(|v| v.get("fontFamily")))
@@ -687,23 +784,26 @@ impl ConfigState {
     }
 
     /// `getConfig()` with the given directives and diagram scope.
-    fn effective_with(&self, directives: &[Value], scope: Option<&str>, caches: Option<&Caches>) -> Result<Value, String> {
-        Ok(merge::assign_owned(self.current(directives, scope, caches)?))
+    fn effective_with(&self, directives: &[Value], scope: Option<&str>, caches: Option<&Caches>, dropped: &mut Vec<String>) -> Result<Value, String> {
+        let mut config = merge::assign_owned(self.current(directives, scope, caches, dropped)?);
+        theme_values::mark_important(&mut config);
+        Ok(config)
     }
 
     /// `getConfig()` outside a render.
     #[cfg(test)]
     pub(crate) fn effective(&self) -> Value {
-        self.effective_with(&[], None, None).expect("the site configuration's theme variables")
+        self.effective_with(&[], None, None, &mut vec![])
+            .expect("the site configuration's theme variables")
     }
 
     /// What one render of `source` sets after `reset()`: the combined
     /// frontmatter and directive configuration (`addDirective`) and the
     /// diagram scope (`setDiagramConfigScope`).
-    fn render_layers(&self, code: &Preprocessed) -> (Value, Option<String>) {
+    fn render_layers(&self, code: &Preprocessed, dropped: &mut Vec<String>) -> (Value, Option<String>) {
         // Detection sees the preprocessed text (normalized newlines).
         let scope = code.detected.map(|d| config_key(d).to_owned());
-        (self.directive(code.config.clone()), scope)
+        (self.directive(code.config.clone(), dropped), scope)
     }
 
     /// The configuration steps of `render(id, source)`: preprocessing,
@@ -712,24 +812,24 @@ impl ConfigState {
     #[cfg(test)]
     pub(crate) fn begin_render(&self, source: &str) -> Result<Value, String> {
         let code = preprocess::preprocess(source, &is_config_key)?;
-        let (directive, scope) = self.render_layers(&code);
-        self.effective_with(&[directive], scope.as_deref(), None)
+        let (directive, scope) = self.render_layers(&code, &mut vec![]);
+        self.effective_with(&[directive], scope.as_deref(), None, &mut vec![])
     }
 }
+
+/// The estimated bytes of a family's theme record kept in a session's
+/// caches ([`Resolved::shared`]).
+pub(crate) const SHARED_THEME_BYTES: usize = 16 * 1024;
 
 /// The configuration a diagram renders with: Mermaid's `getConfig()` inside
 /// `render`, after `initialize`, frontmatter and directives, with defaults and
 /// theme variables applied.
 pub(crate) struct Resolved<'a> {
     pub(crate) config: std::sync::Arc<Value>,
-    /// `config` as the stylesheet cache's key (sharing it).
-    key: crate::cache::JsonText,
-    /// [`setting_magnitude_error`] of `config`.
-    magnitude_error: Option<String>,
-    /// The settings the user set ([`Explicit`]).
-    explicit: Explicit,
+    /// What the settings resolved to (sharing `config`).
+    settled: Settled,
     pub(crate) diagram_type: &'static str,
-    /// The session's caches (theme variables, the stylesheet).
+    /// The session's caches (theme variables, the painters' shared values).
     caches: Option<&'a Caches>,
     /// The render's source and its preprocessing, computed once
     /// ([`Self::code_for`]).
@@ -758,28 +858,27 @@ impl<'a> Resolved<'a> {
     /// Resolutions are kept on `state` (see [`ConfigState::recall`]) unless
     /// the session's cache budget keeps nothing.
     pub(crate) fn from_code(state: &ConfigState, source: &str, code: Preprocessed, caches: Option<&'a Caches>) -> Result<Self, String> {
-        let resolved = |key: crate::cache::JsonText, magnitude_error, explicit, diagram_type, code| Self {
-            config: key.value.clone(),
-            key,
-            magnitude_error,
-            explicit,
+        let resolved = |settled: Settled, diagram_type, code| Self {
+            config: settled.config.value.clone(),
+            settled,
             diagram_type,
             caches,
             source: source.to_owned(),
             code,
         };
         if let Some(diagram_type) = code.detected
-            && let Some((key, magnitude_error, explicit)) = state.recall(&code.config, diagram_type)
+            && let Some(settled) = state.recall(&code.config, diagram_type)
         {
-            return Ok(resolved(key, magnitude_error, explicit, diagram_type, code));
+            return Ok(resolved(settled, diagram_type, code));
         }
-        let (directive, scope) = state.render_layers(&code);
+        let mut dropped = state.dropped.clone();
+        let (directive, scope) = state.render_layers(&code, &mut dropped);
         if let Some(error) = theme_color_limit_error(&directive) {
             return Err(error);
         }
         let directives = [directive];
         let explicit = Explicit::new(state.from_initialize.clone(), std::sync::Arc::new(directives[0].clone()));
-        let mut config = state.effective_with(&directives, scope.as_deref(), caches)?;
+        let mut config = state.effective_with(&directives, scope.as_deref(), caches, &mut dropped)?;
         let diagram_type = code.detected.ok_or("no diagram type detected")?;
         match user_layout(state, &directives, diagram_type) {
             // The merged top-level value is already in place.
@@ -792,27 +891,35 @@ impl<'a> Resolved<'a> {
             }
         }
         let magnitude_error = setting_magnitude_error(&config);
-        let key = crate::cache::JsonText::new(std::sync::Arc::new(config));
+        let settled = Settled {
+            config: crate::cache::JsonText::new(std::sync::Arc::new(config)),
+            magnitude_error,
+            explicit,
+            dropped: dropped.into(),
+        };
         if caches.is_none_or(Caches::keeps) {
             state.keep(ResolvedEntry {
                 input: code.config.clone(),
                 diagram_type,
-                config: key.clone(),
-                magnitude_error: magnitude_error.clone(),
-                explicit: explicit.clone(),
+                settled: settled.clone(),
             });
         }
-        Ok(resolved(key, magnitude_error, explicit, diagram_type, code))
+        Ok(resolved(settled, diagram_type, code))
     }
 
     /// The settings the user set for this render ([`Explicit`]).
     pub(crate) fn explicit(&self) -> &Explicit {
-        &self.explicit
+        &self.settled.explicit
+    }
+
+    /// The theme values the user set that were dropped, each described.
+    pub(crate) fn dropped_theme_values(&self) -> &[String] {
+        &self.settled.dropped
     }
 
     /// [`setting_magnitude_error`] of the configuration.
     pub(crate) fn magnitude_error(&self) -> Option<&str> {
-        self.magnitude_error.as_deref()
+        self.settled.magnitude_error.as_deref()
     }
 
     /// `preprocessDiagram(source)`: the render's own preprocessing when
@@ -825,24 +932,39 @@ impl<'a> Resolved<'a> {
         }
     }
 
-    /// The diagram's compiled `<style>` text (`createUserStyles`) for the SVG
-    /// element id `svg_id` (without `#`), with the class definitions its
-    /// database returned (class diagrams: `getClasses` is the class nodes).
+    /// `compute`'s value, which derives from the configuration, the render
+    /// id `svg_id`, the class definitions and what `kind` names (a
+    /// family's name and its other inputs as text; one value type per
+    /// kind), kept in the session's caches (an estimated `bytes` beyond
+    /// the key) and shared by the renders with the same inputs.
+    pub(crate) fn shared<T: std::any::Any + Send + Sync>(
+        &self,
+        kind: &str,
+        svg_id: &str,
+        classes: &[crate::theme::classes::ClassDef],
+        bytes: usize,
+        compute: impl FnOnce() -> anyhow::Result<T>,
+    ) -> anyhow::Result<std::sync::Arc<T>> {
+        let Some(caches) = self.caches else {
+            return compute().map(std::sync::Arc::new);
+        };
+        let value = caches.remember(
+            &caches.shared,
+            (self.settled.config.clone(), kind.to_owned(), classes.to_vec(), svg_id.to_owned()),
+            || compute().map(|v| std::sync::Arc::new(v) as crate::cache::SharedValue),
+            |(config, kind, classes, id), _| {
+                crate::cache::json_bytes(&config.value) + kind.len() + id.len() + bytes + classes.iter().map(|c| c.bytes()).sum::<usize>()
+            },
+        )?;
+        Ok(value.downcast::<T>().expect("one value type per kind"))
+    }
+
+    /// Mermaid 12's `<style>` text of the diagram (`createUserStyles`) for
+    /// the SVG element id `svg_id` (without `#`): the rules the painters'
+    /// attributes are checked against.
+    #[cfg(test)]
     pub(crate) fn stylesheet_with(&self, svg_id: &str, classes: &[crate::theme::classes::ClassDef]) -> anyhow::Result<String> {
-        crate::theme::classes::warn_split_values(classes);
-        let compute = || crate::theme::stylesheet::create_user_styles(&self.config, self.diagram_type, classes, svg_id);
-        match self.caches {
-            Some(caches) => caches.remember(
-                &caches.styles,
-                (self.key.clone(), self.diagram_type, classes.to_vec(), svg_id.to_owned()),
-                compute,
-                |(config, _, classes, id), css| {
-                    crate::cache::json_bytes(&config.value) + id.len() + css.len() + classes.iter().map(|c| c.bytes()).sum::<usize>()
-                },
-            ),
-            None => compute(),
-        }
-        .map_err(anyhow::Error::msg)
+        crate::theme::stylesheet::create_user_styles(&self.config, self.diagram_type, classes, svg_id).map_err(anyhow::Error::msg)
     }
 }
 
@@ -899,11 +1021,6 @@ impl RenderConfig<'_> {
     /// See [`Resolved::code_for`].
     pub(crate) fn code_for(&self, source: &str) -> anyhow::Result<Cow<'_, Preprocessed>> {
         self.resolved.code_for(source).map_err(anyhow::Error::msg)
-    }
-
-    /// [`Resolved::stylesheet_with`] for a diagram without class definitions.
-    pub(crate) fn stylesheet(&self, svg_id: &str) -> anyhow::Result<String> {
-        self.resolved.stylesheet_with(svg_id, &[])
     }
 }
 

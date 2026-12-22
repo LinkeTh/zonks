@@ -10,7 +10,7 @@ mod parser;
 pub(crate) use paint::render;
 
 use crate::svg::Bounds;
-use anyhow::{Result, bail};
+use anyhow::Result;
 use db::Db;
 use serde_json::Value;
 
@@ -49,7 +49,7 @@ fn parse_db_with(code: &crate::config::Preprocessed, config: &Value) -> Result<(
     let input = crate::config::parser_input(text);
     let map = crate::diagnostics::SourceMap::new(code, &input);
     let ast = parser::parse(&input).map_err(|e| crate::parse::located(e, &map))?;
-    let common = crate::parse::common::populate(&ast.common, code.title.as_deref(), config)?;
+    let common = crate::parse::common::populate(&ast.common, code.title.as_deref(), None)?;
     let locate = |at| map.position(at).map(|(line, column)| crate::engine::Location { line, column });
     Ok((common, Db::populate(&ast, locate)?))
 }
@@ -112,20 +112,4 @@ pub(crate) fn conf(c: &Value, icon_size_set: bool) -> Result<Conf> {
         ideal_edge_length_multiplier: n("idealEdgeLengthMultiplier"),
         use_max_width: c.get("useMaxWidth").is_none_or(crate::config::js::truthy),
     })
-}
-
-/// What the layout rejects as Mermaid's cytoscape does (`addEdges`): an
-/// edge id `lhs-rhs` used twice or by a group, service or junction. (A
-/// loop with a `{group}` end never gets here: it does not pass through two
-/// groups.)
-pub(crate) fn check_edges(db: &Db) -> Result<()> {
-    let mut ids: Vec<String> = vec![];
-    for e in &db.edges {
-        let id = format!("{}-{}", e.lhs, e.rhs);
-        if ids.contains(&id) || db.groups.iter().any(|g| g.id == id) || db.nodes.iter().any(|n| n.id == id) {
-            bail!("Can not create second element with ID `{id}`");
-        }
-        ids.push(id);
-    }
-    Ok(())
 }

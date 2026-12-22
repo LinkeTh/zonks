@@ -2,6 +2,7 @@
 //! their labels.
 
 use super::Renderer;
+use crate::diagrams::c4::beta::RelLook;
 use crate::diagrams::c4::db::{OBJECT, Val};
 use crate::diagrams::graph::measure::Outline;
 use crate::diagrams::graph::placed::{P, intersect_outline};
@@ -84,10 +85,29 @@ impl<'a> Renderer<'a> {
                 Some(Val::Str(s)) if !s.is_empty() => crate::parse::parse_int(s, None),
                 _ => 0.0,
             };
+            // Mermaid 13 (D457): an offset that is no number counts as 0.
+            let offset = |k: &str| {
+                let v = offset(k);
+                if v.is_nan() {
+                    crate::engine::warn(
+                        crate::engine::WarningKind::InvalidSetting,
+                        format!("C4 relationship `{k}` takes a whole number of pixels; it counts as 0"),
+                    );
+                    return 0.0;
+                }
+                v
+            };
             let (ox, oy) = (offset("offsetX"), offset("offsetY"));
-            ensure!(!ox.is_nan() && !oy.is_nan(), "non-numeric C4 offsets are not implemented");
             let kind = rel.str("type").unwrap_or("");
-            self.draw_rel_line(g, start, end, &stroke, kind, first)?;
+            let look = match self.db.beta.as_deref().and_then(|b| b.rels.get(n)) {
+                Some(look) => *look,
+                None => RelLook {
+                    start: kind == "birel" || kind == "rel_b",
+                    end: kind != "rel_b",
+                    dash: None,
+                },
+            };
+            self.draw_rel_line(g, start, end, &stroke, look, first)?;
             first = false;
             let mx = start.x.min(end.x) + (end.x - start.x).abs() / 2.0 + ox;
             let my = start.y.min(end.y) + (end.y - start.y).abs() / 2.0 + oy;
@@ -106,12 +126,35 @@ impl<'a> Renderer<'a> {
         Ok(())
     }
 
+    /// A relationship's arrowheads drawn in place after `edge`: at its start
+    /// (`marker-start`, along the path from `start.0` toward `start.1`) and
+    /// at its end (`marker-end`, along the path into `end.0` from `end.1`),
+    /// in the order the markers' copies take.
+    fn arrows(&mut self, edge: NodeId, at_start: bool, at_end: bool, start: (P, P), end: (P, P)) {
+        // The points as written (their angles from the written numbers).
+        let read = |p: P| (num(p.x).parse::<f64>().unwrap_or(p.x), num(p.y).parse::<f64>().unwrap_or(p.y));
+        let angle = |(x0, y0): (f64, f64), (x1, y1): (f64, f64)| {
+            if x0 == x1 && y0 == y1 {
+                0.0
+            } else {
+                zonks_num::math::atan2(y1 - y0, x1 - x0).to_degrees()
+            }
+        };
+        let marker = self.marker_path.clone();
+        if at_start {
+            let (p, toward) = (read(start.0), read(start.1));
+            super::paint::arrow(&mut self.dom, edge, marker.as_ref(), false, p, angle(p, toward));
+        }
+        if at_end {
+            let (p, from) = (read(end.0), read(end.1));
+            super::paint::arrow(&mut self.dom, edge, marker.as_ref(), true, p, angle(from, p));
+        }
+    }
+
     /// A relationship's line: straight for the first, a quadratic curve for
     /// the others, with the markers its type asks for.
-    fn draw_rel_line(&mut self, g: NodeId, start: P, end: P, stroke: &str, kind: &str, straight: bool) -> Result<()> {
-        let marker_end = kind != "rel_b";
-        let marker_start = kind == "birel" || kind == "rel_b";
-        let id = self.id.clone();
+    fn draw_rel_line(&mut self, g: NodeId, start: P, end: P, stroke: &str, look: RelLook, straight: bool) -> Result<()> {
+        let (marker_start, marker_end) = (look.start, look.end);
         if straight {
             let line = self.dom.append(g, "line");
             self.dom.attr_num(line, "x1", start.x);
@@ -121,17 +164,19 @@ impl<'a> Renderer<'a> {
             self.dom.attr(line, "stroke-width", "1");
             self.dom.attr(line, "stroke", stroke);
             self.dom.style(line, "fill", Some("none"))?;
-            if marker_end {
-                self.dom.attr(line, "marker-end", format!("url(#{id}-arrowhead)"));
+            if let Some(dash) = look.dash {
+                self.dom.attr(line, "stroke-dasharray", dash);
             }
-            if marker_start {
-                self.dom.attr(line, "marker-start", format!("url(#{id}-arrowend)"));
-            }
+            self.paints.drawn(&mut self.dom, line);
+            self.arrows(line, marker_start, marker_end, (start, end), (end, start));
         } else {
             let path = self.dom.append(g, "path");
             self.dom.attr(path, "fill", "none");
             self.dom.attr(path, "stroke-width", "1");
             self.dom.attr(path, "stroke", stroke);
+            if let Some(dash) = look.dash {
+                self.dom.attr(path, "stroke-dasharray", dash);
+            }
             let cx = start.x + (end.x - start.x) / 2.0 - (end.x - start.x) / 4.0;
             let cy = start.y + (end.y - start.y) / 2.0;
             self.dom.attr(
@@ -147,12 +192,8 @@ impl<'a> Renderer<'a> {
                     num(end.y)
                 ),
             );
-            if marker_end {
-                self.dom.attr(path, "marker-end", format!("url(#{id}-arrowhead)"));
-            }
-            if marker_start {
-                self.dom.attr(path, "marker-start", format!("url(#{id}-arrowend)"));
-            }
+            let control = P { x: cx, y: cy };
+            self.arrows(path, marker_start, marker_end, (start, control), (end, control));
         }
         Ok(())
     }

@@ -57,6 +57,7 @@ export function PreviewPane({ app, state }: { app: AppController; state: AppStat
           <pre id="warning-message">
             {state.warnings.map((w) => w.location ? `Line ${w.location.line}: ${w.message}` : w.message).join("\n")}
           </pre>
+          {state.hint && <p className="muted small" id="warning-hint">{state.hint}</p>}
         </div>
       </div>
     </div>

@@ -1,9 +1,9 @@
 //! The caches of a reusable [`EngineSession`](crate::engine::EngineSession)
 //! (tier 2 of the two cache tiers; constant data lives in process-wide
-//! `LazyLock`s): shaped text runs, compiled stylesheets and theme variables
-//! computed with overrides. They only memoize: every key holds the full
-//! input of what it caches (a run's key is its font and text: the session's
-//! font set is part of the input, so
+//! `LazyLock`s): shaped text runs, theme variables computed
+//! with overrides and what the painters derive from them. They only
+//! memoize: every key holds the full input of what it caches (a run's key
+//! is its font and text: the session's font set is part of the input, so
 //! [`set_fonts`](crate::engine::EngineSession::set_fonts) empties the
 //! caches), so a render in a reused session equals a fresh session's, and
 //! other changed settings need no invalidation.
@@ -46,10 +46,6 @@ pub(crate) const ENTRY_OVERHEAD: usize = 64;
 
 /// A shaped text: the font's shaping inputs and the text.
 pub(crate) type RunKey = (FaceKey, Cow<'static, str>);
-
-/// A stylesheet's inputs: the render configuration (as its JSON text),
-/// the diagram type, the class definitions and the render id.
-pub(crate) type StyleKey = (JsonText, &'static str, Vec<ClassDef>, String);
 
 /// A JSON value as a key that stands for its compact text: equal when the
 /// texts are (same key order, numbers of the same spelling), hashed
@@ -146,6 +142,14 @@ fn hash_text<H: std::hash::Hasher>(value: &Value, state: &mut H) {
     }
 }
 
+/// A render's shared derived data ([`crate::config::Resolved::shared`]):
+/// the render configuration, what it is (a family's name and its own
+/// inputs as text), the class definitions and the render id.
+pub(crate) type SharedKey = (JsonText, String, Vec<ClassDef>, String);
+
+/// A value of [`Caches::shared`], of the type its key's kind names.
+pub(crate) type SharedValue = Arc<dyn std::any::Any + Send + Sync>;
+
 /// A theme with overrides: the theme name and the overrides (as JSON text).
 pub(crate) type ThemeKey = (String, String);
 
@@ -181,8 +185,11 @@ pub(crate) struct Caches {
     budget: usize,
     used: Cell<usize>,
     pub(crate) runs: Memo<RunKey, Arc<[FontRun]>>,
-    pub(crate) styles: Memo<StyleKey, String>,
     pub(crate) themes: Memo<ThemeKey, Value>,
+    /// What the painters derive from the configuration once per render
+    /// (their rules with the theme values filled in, and what they resolve
+    /// of them).
+    pub(crate) shared: Memo<SharedKey, SharedValue>,
 }
 
 impl Caches {
@@ -191,8 +198,8 @@ impl Caches {
             budget,
             used: Cell::new(0),
             runs: Memo::default(),
-            styles: Memo::default(),
             themes: Memo::default(),
+            shared: Memo::default(),
         }
     }
 
@@ -213,8 +220,8 @@ impl Caches {
 
     pub(crate) fn clear(&self) {
         self.runs.clear();
-        self.styles.clear();
         self.themes.clear();
+        self.shared.clear();
         self.used.set(0);
     }
 

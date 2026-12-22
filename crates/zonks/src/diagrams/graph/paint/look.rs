@@ -4,14 +4,15 @@ use crate::looks::geometry::{Subpath, ellipse, fillet, flatten, pixel};
 use crate::looks::{Look, Rule};
 use crate::output::dom::{Dom, NodeId};
 use crate::svg::common::number as n;
+use zonks_flow::meter::WorkLimit;
 
 /// Applies `look`'s rules to the shape the node group `g` holds from its
 /// child `from` on; `fill` is the bodies' face colour (the inline rule's
 /// channel). `slant`: whether the node was measured slanted (C4 elements,
-/// sized by their shape, are not).
-pub(super) fn apply(dom: &mut Dom, g: NodeId, from: usize, look: &Look, fill: &str, slant: bool) {
+/// sized by their shape, are not). Fails once the render's work budget is spent.
+pub(super) fn apply(dom: &mut Dom, g: NodeId, from: usize, look: &Look, fill: &str, slant: bool) -> Result<(), WorkLimit> {
     if look.rules.is_empty() {
-        return;
+        return Ok(());
     }
     for rule in look.rules {
         let shape = dom.children(g).get(from..).unwrap_or_default().to_vec();
@@ -20,8 +21,8 @@ pub(super) fn apply(dom: &mut Dom, g: NodeId, from: usize, look: &Look, fill: &s
             collect(dom, node, false, &mut elements);
         }
         match *rule {
-            Rule::Fillet { cut } => reshape(dom, &elements, |subs| fillet(subs, cut), false),
-            Rule::Pixel { grid } => reshape(dom, &elements, |subs| pixel(subs, grid), true),
+            Rule::Fillet { cut } => reshape(dom, &elements, |subs| Ok(fillet(subs, cut)), false)?,
+            Rule::Pixel { grid } => reshape(dom, &elements, |subs| pixel(subs, grid), true)?,
             Rule::Inline { outer, channel } => inline(dom, &elements, outer, channel, fill),
             Rule::Skew { .. } if !slant => {}
             Rule::Skew { x, rotate } => {
@@ -35,6 +36,7 @@ pub(super) fn apply(dom: &mut Dom, g: NodeId, from: usize, look: &Look, fill: &s
             }
         }
     }
+    Ok(())
 }
 
 /// The drawn geometry elements below `node` (`node` included), with whether
@@ -127,13 +129,18 @@ fn subpaths(dom: &Dom, node: NodeId) -> Option<Vec<Subpath>> {
 
 /// Each element redrawn as a `<path>` of `rule`'s data; `round` shapes
 /// (circles, ellipses) are reshaped only when `rounds_too`.
-fn reshape(dom: &mut Dom, elements: &[(NodeId, bool)], rule: impl Fn(&[Subpath]) -> String, rounds_too: bool) {
+fn reshape(
+    dom: &mut Dom,
+    elements: &[(NodeId, bool)],
+    rule: impl Fn(&[Subpath]) -> Result<String, WorkLimit>,
+    rounds_too: bool,
+) -> Result<(), WorkLimit> {
     for &(node, _) in elements {
         if !rounds_too && matches!(dom.tag(node), Some("circle" | "ellipse")) {
             continue;
         }
         let Some(subs) = subpaths(dom, node) else { continue };
-        let d = rule(&subs);
+        let d = rule(&subs)?;
         if d.is_empty() {
             continue;
         }
@@ -147,6 +154,7 @@ fn reshape(dom: &mut Dom, elements: &[(NodeId, bool)], rule: impl Fn(&[Subpath])
         dom.set_tag(node, "path");
         dom.attr(node, "d", d);
     }
+    Ok(())
 }
 
 /// Bodies drawn with an `outer` stroke and a copy above it in the face

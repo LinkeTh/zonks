@@ -1,8 +1,10 @@
 //! `svgDraw.ts`: wrapped texts, the node shapes and the boxes they take.
 
-use super::{Draw, Node, Rect};
+use super::{Draw, Node, Rect, paint};
+use crate::diagrams::label::{self, LabelText};
 use crate::output::dom::bbox;
 use crate::output::dom::{Dom, NodeId, num};
+use crate::text::inline::{LabelFont, Lines, Placed, append};
 use anyhow::Result;
 use std::rc::Rc;
 
@@ -83,6 +85,32 @@ impl Draw<'_> {
         Ok(lines)
     }
 
+    /// `node`'s text laid out with its markup, formulas and icons in the
+    /// current font, wrapped to `width`, its lines 1.1em apart; `None` when
+    /// it has none of these.
+    fn inline(&self, text: &str, width: f64) -> Result<Option<crate::output::svg_text::TextLabel>> {
+        let font = LabelFont {
+            weight: self.font.weight,
+            ..LabelFont::new(&self.family, self.font.size)
+        };
+        let how = Lines {
+            height: Some(1.1 * self.font.size),
+            wrap: width,
+        };
+        self.labels.lines(self.book, self.icons, font, text, how)
+    }
+
+    /// The box of an inline label drawn by [`Self::text`]: centred on
+    /// x = 0, from y = 0 down.
+    fn inline_box(label: &crate::output::svg_text::TextLabel) -> Rect {
+        Rect {
+            x: -label.width / 2.0,
+            y: 0.0,
+            w: label.width,
+            h: label.height,
+        }
+    }
+
     /// The wrapped lines of `node` in the current font and their box
     /// (`getBBox()` of the `<text>`), measured once per font, text and
     /// width: the virtual measurement and the drawing share it.
@@ -112,6 +140,16 @@ impl Draw<'_> {
 
     /// The `<text>` with its wrapped tspans and its box (`getBBox()`).
     fn text(&mut self, parent: NodeId, node: &Node) -> Result<(NodeId, Option<Rect>)> {
+        if let Some(label) = self.inline(&node.descr, node.width)? {
+            use crate::text::inline::{Anchor, Baseline, Placed, append};
+            let at = Placed {
+                anchor: Anchor::Middle,
+                baseline: Baseline::Top,
+                ..Default::default()
+            };
+            let g = append(&mut self.dom, parent, &label, &at)?;
+            return Ok((g, Some(Self::inline_box(&label))));
+        }
         let (lines, out) = self.measured(node)?;
         let t = self.dom.append(parent, "text");
         self.dom.attr(t, "dy", "1em");
@@ -134,6 +172,13 @@ impl Draw<'_> {
         let mut width = 0.0_f64;
         for font in [drawn, self.root_font] {
             self.font = font;
+            let laid = self.inline(text, f64::INFINITY);
+            self.font = drawn;
+            if let Some(label) = laid? {
+                width = width.max(label.width);
+                continue;
+            }
+            self.font = font;
             let widest = self
                 .wrap(text, f64::INFINITY)
                 .and_then(|lines| lines.iter().try_fold(0.0_f64, |w, line| Ok(w.max(self.text_length(line)?))));
@@ -148,7 +193,10 @@ impl Draw<'_> {
     pub(super) fn virtual_height(&mut self, node: &Node) -> Result<f64> {
         // Measured below the SVG, outside `.section-*`: the root's weight.
         let styled = std::mem::replace(&mut self.font, self.root_font);
-        let measured = self.measured(node);
+        let measured = self.inline(&node.descr, node.width).and_then(|laid| match laid {
+            Some(label) => Ok((None, Some(Self::inline_box(&label)))),
+            None => self.measured(node).map(|(l, b)| (Some(l), b)),
+        });
         self.font = styled;
         let (_, b) = measured?;
         let h = b.map_or(0.0, |b| b.h);
@@ -165,6 +213,8 @@ impl Draw<'_> {
         let bkg = self.dom.append(g, "g");
         let text_g = self.dom.append(g, "g");
         let (_, tb) = self.text(text_g, node)?;
+        let t = &self.paint;
+        crate::output::paint::inline_styles(&mut self.dom, text_g, &|d, n| paint::section_element(d, n, t, section));
         let h = tb.map_or(0.0, |b| b.h) + self.font_size * 1.1 * 0.5 + node.padding;
         let height = h.max(node.max_height);
         let width = node.width + 2.0 * node.padding;
@@ -198,10 +248,11 @@ impl Draw<'_> {
             format!("M0 {} v{} h{} v{} H0 Z", num(height - rd), num(-(height - rd)), num(width), num(height))
         };
         let path = self.dom.append(bkg, "path");
-        self.dom.attr(path, "id", format!("{}-node-{}", self.id, self.node_count));
+        crate::output::paint::data_id(&mut self.dom, path, &format!("node-{}", self.node_count));
         self.node_count += 1;
         self.dom.attr(path, "class", "node-bkg");
         self.dom.attr(path, "d", d);
+        paint::shape(&self.paint, section).write(&mut self.dom, path, None);
         self.boxes.leaf(path, path_box(height, width, r, rd));
         if !redux {
             let l = self.dom.append(bkg, "line");
@@ -210,6 +261,7 @@ impl Draw<'_> {
             self.dom.attr_num(l, "y1", height);
             self.dom.attr_num(l, "x2", width);
             self.dom.attr_num(l, "y2", height);
+            paint::line(&self.paint, section).write(&mut self.dom, l, None);
             self.boxes.leaf(l, bbox::line(0.0, height, width, height));
         }
         self.dom.attr(g, "data-look", "default");
@@ -248,7 +300,16 @@ impl Draw<'_> {
         if let Some(c) = class {
             self.dom.attr(g, "class", c);
         }
+        if class == Some("eventWrapper") {
+            paint::event_wrapper().write(&mut self.dom, g, None);
+        }
         g
+    }
+
+    /// A line of a `.lineWrapper` ending in the arrowhead.
+    pub(super) fn wrapper_line(&mut self, l: NodeId) {
+        paint::wrapper_line(&self.paint).write(&mut self.dom, l, None);
+        self.arrows.push(l);
     }
 
     pub(super) fn place(&mut self, g: NodeId, x: f64, y: f64) {
@@ -300,7 +361,26 @@ fn path_box(height: f64, width: f64, r: f64, rd: f64) -> Rect {
 }
 
 /// The title `<text>` (`font-size: 4ex`, bold) at `(x, 20)` and its box.
-pub(super) fn title(d: &mut Draw, text: &str, x: f64) -> Result<()> {
+pub(super) fn title(d: &mut Draw, text: &LabelText, x: f64) -> Result<()> {
+    if text.has_boxes() {
+        let size = crate::text::measure::x_height(d.book, d.font)? * 4.0;
+        let font = LabelFont {
+            weight: 700,
+            ..LabelFont::new(&d.family, size)
+        };
+        if let Some(laid) = label::label(d.book, d.icons, font, text, Lines::default())? {
+            let at = Placed {
+                x,
+                y: 20.0,
+                color: d.text_color,
+                ..Default::default()
+            };
+            let g = append(&mut d.dom, Dom::ROOT, &laid, &at)?;
+            crate::output::paint::label(&mut d.dom, g, &d.paint.shared.svg);
+            d.boxes.leaf(g, at.bounds(&laid));
+            return Ok(());
+        }
+    }
     let t = d.dom.append(Dom::ROOT, "text");
     d.dom.text(t, text);
     d.dom.attr_num(t, "x", x);

@@ -209,7 +209,7 @@ impl<'c> MindmapDb<'c> {
             placement_id: Some(n.node_id.clone()),
             dom_id: Some(format!("node_{}", n.id)),
             label: n.descr.clone(),
-            label_type: "markdown".into(),
+            label_type: crate::config::label_type(crate::config::markdown_always_on(self.config, "mindmap")),
             shape: self.shape(n.kind).into(),
             // `labelHelper` wraps at `node.width || …`.
             wrapping_width: crate::config::js::truthy(&n.width).then(|| n.width.clone()),

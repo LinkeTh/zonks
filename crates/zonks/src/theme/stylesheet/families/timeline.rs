@@ -1,70 +1,104 @@
-//! `diagrams/timeline/styles.js`: one colour section per scale colour, or the
-//! redux themes' node-border sections (palette colours under the colour
-//! themes).
+//! The values `diagrams/timeline/styles.js` fills into its rules: one
+//! colour section per scale colour, or the redux themes' node-border
+//! sections (palette colours under the colour themes). The timeline's
+//! painters write them (`diagrams::timeline::paint`).
 use super::palette::{color_slot_count, is_color_theme, palette};
-use super::{Options, Res, Sheet};
+use crate::theme::stylesheet::{Options, Shared, filled as value};
 use crate::theme::vars::Key;
 use crate::theme::vars::key as K;
-use crate::theme::vars::{V, darken, is_dark, lighten, nullish, s as text, to_string};
+use crate::theme::vars::{Res, nullish, s as text, to_string};
 
-pub(super) fn styles(s: &mut Sheet, o: &Options) -> Res<()> {
+/// One colour section's values (`section-{i - 1}` for slot `i`).
+#[derive(Debug)]
+pub(crate) struct Section {
+    /// The shapes' fill: `cScale{i}`, or the redux fill.
+    pub(crate) fill: String,
+    /// The redux shapes' stroke.
+    pub(crate) stroke: String,
+    /// The texts' fill: `cScaleLabel{i}`, or the redux `nodeBorder`.
+    pub(crate) label: String,
+    /// The node line's stroke: `cScaleInv{i}`.
+    pub(crate) inv: String,
+}
+
+/// The timeline's theme values for one render.
+#[derive(Debug)]
+pub(crate) struct Theme {
+    pub(crate) shared: Shared,
+    /// A redux theme (`genReduxSections`).
+    pub(crate) redux: bool,
+    /// The colour sections, by slot.
+    pub(crate) sections: Vec<Section>,
+    /// The redux values: `nodeBorder`, `strokeWidth`, `fontWeight` and the
+    /// drop shadow filter.
+    pub(crate) node_border: String,
+    pub(crate) stroke_width: String,
+    pub(crate) font_weight: String,
+    pub(crate) shadow: String,
+    /// `mainBkg` and the gradient's `url(#…)` when the gradient rules
+    /// apply.
+    pub(crate) gradient: Option<(String, String)>,
+}
+
+/// The timeline's values for the options `o` (the stylesheet's checks
+/// included: a value that would have broken it fails the render).
+pub(crate) fn theme(o: &Options) -> Res<Theme> {
+    let shared = Shared::of(o)?;
     let theme = o.config.get("theme").and_then(|t| t.as_str()).unwrap_or("");
     let svg_id = o.text(K::SVG_ID);
     let raw_id = svg_id.strip_prefix('#').unwrap_or(&svg_id).to_owned();
-    s.template(".edge{stroke-width:3;}", o, &[])?;
     let slots = color_slot_count(&o.get(K::THEME_COLOR_LIMIT), &None);
-    if theme.contains("redux") {
-        redux_sections(s, o, theme, &raw_id, slots)?;
+    let redux = theme.contains("redux");
+    let mut t = Theme {
+        shared,
+        redux,
+        sections: vec![],
+        node_border: String::new(),
+        stroke_width: String::new(),
+        font_weight: String::new(),
+        shadow: String::new(),
+        gradient: None,
+    };
+    if redux {
+        redux_sections(&mut t, o, theme, &raw_id, slots)?;
     } else {
-        sections(s, o, slots)?;
+        sections(&mut t, o, slots)?;
     }
     if o.truthy(K::USE_GRADIENT) && !raw_id.is_empty() && o.truthy(K::THEME_COLOR_LIMIT) && theme != "neutral" {
-        for i in 0..slots {
-            s.template(
-                r#"
-.section-${n}[data-look] rect,.section-${n}[data-look] path,.section-${n}[data-look] circle{fill:${mainBkg};stroke:url(#${id}-gradient);stroke-width:2;}
-.section-${n}[data-look] line{stroke:url(#${id}-gradient);stroke-width:2;}
-"#,
-                o,
-                &[("n", &(i as i64 - 1).to_string()), ("id", &raw_id)],
-            )?;
-        }
+        t.gradient = Some((o.value(K::MAIN_BKG)?, format!("url(#{raw_id}-gradient)")));
     }
-    s.template(
-        r#"
-.section-root rect,.section-root path,.section-root circle{fill:${git0};}
-.section-root text{fill:${gitBranchLabel0};}
-.icon-container{height:100%;display:flex;justify-content:center;align-items:center;}
-.edge{fill:none;}
-.eventWrapper{filter:brightness(120%);}
-"#,
-        o,
-        &[],
-    )
+    // `.section-root …{fill:${git0}}`, `.section-root text{fill:${gitBranchLabel0}}`:
+    // no element takes these classes; the values are checked as written.
+    o.value(Key::name("git0"))?;
+    o.value(Key::name("gitBranchLabel0"))?;
+    Ok(t)
 }
 
-/// `options.tertiaryColor ?? 'lightgray'` and `options.clusterBorder ?? '#efefef'`.
-fn disabled(o: &Options) -> (String, String) {
-    (
-        to_string(&nullish(o.get(K::TERTIARY_COLOR), text("lightgray"))),
-        to_string(&nullish(o.get(K::CLUSTER_BORDER), text("#efefef"))),
-    )
+/// `options.tertiaryColor ?? 'lightgray'` and `options.clusterBorder ?? '#efefef'`
+/// (the `.disabled` rules, which no element takes), checked.
+fn check_disabled(o: &Options) -> Res<()> {
+    value(&to_string(&nullish(o.get(K::TERTIARY_COLOR), text("lightgray"))))?;
+    value(&to_string(&nullish(o.get(K::CLUSTER_BORDER), text("#efefef"))))?;
+    Ok(())
 }
 
 /// `genReduxSections(options)`.
-fn redux_sections(s: &mut Sheet, o: &Options, theme: &str, raw_id: &str, slots: usize) -> Res<()> {
+fn redux_sections(t: &mut Theme, o: &Options, theme: &str, raw_id: &str, slots: usize) -> Res<()> {
     let dark = theme.contains("dark");
     let border = o.get(K::BORDER_COLOR_ARRAY);
     let colors = match is_color_theme(&o.config.get("theme").cloned(), &border) {
         true => palette(&border)?,
         false => None,
     };
-    let shadow = if raw_id.is_empty() {
-        to_string(&nullish(o.get(K::DROP_SHADOW), text("none")))
+    t.shadow = if raw_id.is_empty() {
+        value(&to_string(&nullish(o.get(K::DROP_SHADOW), text("none"))))?
     } else {
         format!("url(#{raw_id}-drop-shadow)")
     };
-    let (disabled, disabled_text) = disabled(o);
+    t.node_border = o.value(K::NODE_BORDER)?;
+    t.stroke_width = o.value(K::STROKE_WIDTH)?;
+    t.font_weight = o.value(K::FONT_WEIGHT)?;
+    check_disabled(o)?;
     for i in 0..slots {
         let slot = colors.as_ref().map(|c| c[i % c.len()].clone());
         let fill = match &slot {
@@ -73,72 +107,30 @@ fn redux_sections(s: &mut Sheet, o: &Options, theme: &str, raw_id: &str, slots: 
             None => o.text(K::MAIN_BKG),
         };
         let stroke = slot.unwrap_or_else(|| o.text(K::NODE_BORDER));
-        s.template(
-            r#"
-.section-${n} rect,.section-${n} path,.section-${n} circle{fill:${fill};stroke:${stroke};stroke-width:${strokeWidth};filter:${shadow};}
-.section-${n} text{fill:${nodeBorder};font-weight:${fontWeight};}
-.node-icon-${n}{font-size:40px;color:${label};}
-.section-edge-${n}{stroke:${scale};}
-.edge-depth-${n}{stroke-width:${width};}
-.section-${n} line{stroke:${inv};stroke-width:3;}
-.lineWrapper line{stroke:${nodeBorder};stroke-width:${strokeWidth};}
-.disabled,.disabled circle,.disabled text{fill:${disabled};}
-.disabled text{fill:${disabledText};}
-"#,
-            o,
-            &[
-                ("n", &(i as i64 - 1).to_string()),
-                ("fill", &fill),
-                ("stroke", &stroke),
-                ("shadow", &shadow),
-                ("label", &o.text(Key::name(&format!("cScaleLabel{i}")))),
-                ("scale", &o.text(Key::name(&format!("cScale{i}")))),
-                ("inv", &o.text(Key::name(&format!("cScaleInv{i}")))),
-                ("width", &(17 - 3 * i as i64).to_string()),
-                ("disabled", &disabled),
-                ("disabledText", &disabled_text),
-            ],
-        )?;
+        // `.node-icon-${n}{color:${label}}`, `.section-edge-${n}{stroke:${scale}}`:
+        // no element takes these classes.
+        o.value(Key::name(&format!("cScaleLabel{i}")))?;
+        o.value(Key::name(&format!("cScale{i}")))?;
+        t.sections.push(Section {
+            fill: value(&fill)?,
+            stroke: value(&stroke)?,
+            label: t.node_border.clone(),
+            inv: o.value(Key::name(&format!("cScaleInv{i}")))?,
+        });
     }
     Ok(())
 }
 
 /// `genSections(options)`.
-fn sections(s: &mut Sheet, o: &Options, slots: usize) -> Res<()> {
-    // The section line colours are derived (and must be colours) but not used.
+fn sections(t: &mut Theme, o: &Options, slots: usize) -> Res<()> {
+    check_disabled(o)?;
     for i in 0..slots {
-        let line: V = nullish(o.get(Key::name(&format!("lineColor{i}"))), o.get(Key::name(&format!("cScaleInv{i}"))));
-        if is_dark(&line)? {
-            lighten(&line, 20.0)?;
-        } else {
-            darken(&line, 20.0)?;
-        }
-    }
-    let (disabled, disabled_text) = disabled(o);
-    for i in 0..slots {
-        s.template(
-            r#"
-.section-${n} rect,.section-${n} path,.section-${n} circle,.section-${n} path{fill:${scale};}
-.section-${n} text{fill:${label};}
-.node-icon-${n}{font-size:40px;color:${label};}
-.section-edge-${n}{stroke:${scale};}
-.edge-depth-${n}{stroke-width:${width};}
-.section-${n} line{stroke:${inv};stroke-width:3;}
-.lineWrapper line{stroke:${label};}
-.disabled,.disabled circle,.disabled text{fill:${disabled};}
-.disabled text{fill:${disabledText};}
-"#,
-            o,
-            &[
-                ("n", &(i as i64 - 1).to_string()),
-                ("label", &o.text(Key::name(&format!("cScaleLabel{i}")))),
-                ("scale", &o.text(Key::name(&format!("cScale{i}")))),
-                ("inv", &o.text(Key::name(&format!("cScaleInv{i}")))),
-                ("width", &(17 - 3 * i as i64).to_string()),
-                ("disabled", &disabled),
-                ("disabledText", &disabled_text),
-            ],
-        )?;
+        t.sections.push(Section {
+            fill: o.value(Key::name(&format!("cScale{i}")))?,
+            stroke: String::new(),
+            label: o.value(Key::name(&format!("cScaleLabel{i}")))?,
+            inv: o.value(Key::name(&format!("cScaleInv{i}")))?,
+        });
     }
     Ok(())
 }

@@ -284,3 +284,32 @@ fn later_descriptions_repeat_sanitization_on_changed_lines() {
     assert_eq!(node.label, "Order title");
     assert_eq!(node.description.as_deref().unwrap(), ["<br><br>", "line three", "line four"]);
 }
+
+/// A composite whose last concurrency region is empty draws without
+/// regions, with one warning (Mermaid 13, D115); 12.4.1 failed with
+/// `No such shape: divider`.
+#[test]
+fn trailing_empty_region_draws_without_regions() {
+    for source in [
+        "stateDiagram-v2\nstate X {\n a --> b\n --\n c\n --\n}\n",
+        "stateDiagram-v2\nstate X {\n --\n}\nstate Y {\n a\n --\n}\n",
+    ] {
+        let mut s = crate::EngineSession::new(crate::fonts::default());
+        let svg = s.render_svg(source, "a").unwrap_or_else(|e| panic!("{source}: {e}"));
+        assert!(!svg.contains("divider-id"), "{source}");
+        let warnings: Vec<_> = s.warnings().iter().map(|w| w.kind).collect();
+        assert_eq!(warnings, [crate::engine::WarningKind::IgnoredStatement], "{source}");
+    }
+}
+
+/// Every region of a composite is drawn with its states, without a warning.
+#[test]
+fn concurrency_regions_draw_their_states() {
+    let source = "stateDiagram-v2\nstate X {\n one --> two\n --\n state three {\n  four\n  --\n  five\n }\n --\n six\n}\n";
+    let mut s = crate::EngineSession::new(crate::fonts::default());
+    let svg = s.render_svg(source, "a").unwrap();
+    for state in ["X", "one", "two", "three", "four", "five", "six"] {
+        assert!(svg.contains(&format!(">{state}<")), "{state}: {svg}");
+    }
+    assert!(s.warnings().is_empty(), "{:?}", s.warnings());
+}

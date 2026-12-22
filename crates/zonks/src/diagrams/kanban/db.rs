@@ -44,6 +44,11 @@ pub(crate) struct KanbanDb<'a> {
     pub(crate) nodes: Vec<KanbanNode>,
     sections: Vec<usize>,
     cnt: usize,
+    /// The node `::icon(…)` and `:::class` decorate: the last item, or the
+    /// column a reused id named.
+    last: Option<usize>,
+    /// The `accTitle` and `accDescr` statements (Mermaid 13, D742).
+    pub(crate) statements: crate::parse::common::Statements,
 }
 
 impl<'a> KanbanDb<'a> {
@@ -53,6 +58,8 @@ impl<'a> KanbanDb<'a> {
             nodes: vec![],
             sections: vec![],
             cnt: 0,
+            last: None,
+            statements: crate::parse::common::Statements::default(),
         }
     }
 
@@ -82,7 +89,9 @@ impl<'a> KanbanDb<'a> {
     }
 
     /// `addNode(level, id, descr, type, shapeData)`.
-    pub(super) fn add_node(&mut self, level: usize, id: &str, descr: &str, shape_data: Option<&str>) -> Res<()> {
+    /// `shaped`: the item has a shape (`id[Title]`), which gives a reused
+    /// column id its title.
+    pub(super) fn add_node(&mut self, level: usize, id: &str, descr: &str, shaped: bool, shape_data: Option<&str>) -> Res<()> {
         let id = match self.sanitize(id)? {
             s if s.is_empty() => {
                 let generated = format!("kbn{}", self.cnt);
@@ -98,6 +107,7 @@ impl<'a> KanbanDb<'a> {
             label: self.sanitize(descr)?,
             ..KanbanNode::default()
         };
+        let mut labelled = shaped;
         if let Some(data) = shape_data {
             let yaml = if data.contains('\n') {
                 format!("{data}\n")
@@ -108,14 +118,16 @@ impl<'a> KanbanDb<'a> {
             let doc = match doc {
                 Value::Object(map) => map,
                 Value::Null => {
-                    return Err("Cannot read properties of null (reading 'shape')".into());
+                    return Err("The `@{ … }` data is empty or `null`. Write `key: value` pairs in it, such as `ticket: T-1`, or remove it.".into());
                 }
-                other => return Err(format!("kanban shape data {other} is not implemented")),
+                // A scalar or a list is ignored, as in Mermaid.
+                _ => serde_json::Map::new(),
             };
             if crate::config::js::truthy_opt(doc.get("shape")) {
-                let shape = doc["shape"].as_str().ok_or("doc.shape.toLowerCase is not a function")?;
-                if shape != shape.to_lowercase() || shape.contains('_') {
-                    return Err(format!("No such shape: {shape}. Shape names should be lowercase."));
+                let shape = doc["shape"].as_str().filter(|s| *s == s.to_lowercase() && !s.contains('_'));
+                if shape.is_none() {
+                    let shape = crate::config::js::string(&doc["shape"]);
+                    return Err(format!("No such shape: {shape}. Shape names are lower case, with no `_`."));
                 }
                 // Only `kanbanItem` would be kept, and it is not lowercase.
             }
@@ -123,6 +135,7 @@ impl<'a> KanbanDb<'a> {
             // reads any other value as its string.
             if crate::config::js::truthy_opt(doc.get("label")) {
                 node.label = crate::config::js::string(&doc["label"]);
+                labelled = true;
             }
             // `doc.icon.toString()` and so on.
             for (key, slot) in [("icon", &mut node.icon), ("assigned", &mut node.assigned), ("ticket", &mut node.ticket)] {
@@ -134,12 +147,37 @@ impl<'a> KanbanDb<'a> {
                 node.priority = doc.get("priority").cloned();
             }
         }
+        self.last = Some(self.nodes.len());
         match self.get_section(level)? {
             Some(section) => {
                 // `section.id || 'kbn' + cnt++`: ids are never empty.
                 node.parent_id = Some(self.nodes[section].id.clone());
             }
-            None => self.sections.push(self.nodes.len()),
+            // A column id used again names the same column (Mermaid 13,
+            // D855): a shape or `@{ label }` gives it its title, its data is
+            // updated, and the cards after it are appended to it.
+            None => match self.sections.iter().copied().find(|&s| self.nodes[s].id == node.id) {
+                Some(first) => {
+                    self.last = Some(first);
+                    let column = &mut self.nodes[first];
+                    if labelled {
+                        column.label.clone_from(&node.label);
+                    }
+                    for (slot, value) in [
+                        (&mut column.icon, &node.icon),
+                        (&mut column.assigned, &node.assigned),
+                        (&mut column.ticket, &node.ticket),
+                    ] {
+                        if value.is_some() {
+                            slot.clone_from(value);
+                        }
+                    }
+                    if node.priority.is_some() {
+                        column.priority.clone_from(&node.priority);
+                    }
+                }
+                None => self.sections.push(self.nodes.len()),
+            },
         }
         self.nodes.push(node);
         Ok(())
@@ -152,7 +190,10 @@ impl<'a> KanbanDb<'a> {
         if let Some(class) = class {
             self.sanitize(class)?;
         }
-        let node = self.nodes.last_mut().ok_or("Cannot set properties of undefined")?;
+        let node = self
+            .last
+            .map(|i| &mut self.nodes[i])
+            .ok_or("An `::icon(…)` or `:::class` line decorates the item before it, and there is none here. Write it on the line after its item.")?;
         if let Some(icon) = icon {
             node.icon = Some(icon);
         }

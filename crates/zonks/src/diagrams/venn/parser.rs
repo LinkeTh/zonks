@@ -3,7 +3,7 @@
 //! the grammar actions, and its statements.
 //!
 //! ```text
-//! start: NEWLINE* "venn-beta" (NEWLINE | statement)* EOF
+//! start: NEWLINE* ("venn-beta" | "venn") (NEWLINE | statement)* EOF
 //! statement: TITLE | "set" id label? (":" NUMERIC)? | "union" ids label? (":" NUMERIC)?
 //!          | "text" ids (IDENTIFIER | STRING | NUMERIC) label? | INDENT_TEXT text
 //!          | "style" ids field ("," field)*
@@ -12,6 +12,9 @@
 //!
 //! After a `set` or `union`, an indented `text` line (`INDENT_TEXT`)
 //! labels that subset; any other line start ends the indentation mode.
+//!
+//! Mermaid 13 also takes a bare `venn` as the header (D946); it is the
+//! header only there, an ordinary identifier after it.
 use super::Db;
 use crate::diagnostics::ParseFailure;
 use crate::parse::jison_lex::{Lexer, Rule, Token, line_len, run, spaces_len, word};
@@ -336,9 +339,14 @@ impl<'a> Parser<'a> {
         let db_error = |m: String| failure_at(t.at, m);
         match t.kind {
             K::Title => {
-                // `$1.substr(6)`: the keyword and one white space character.
-                let title: String = t.text.chars().skip(6).collect();
-                db.title = db.sanitize(&title).map_err(db_error)?;
+                // After the keyword and one white space character. A pair of
+                // quotes around the title is not text (Mermaid 13, D416); a
+                // Markdown string needs its quotes.
+                let mut title: String = t.text.chars().skip(6).collect();
+                if crate::diagrams::label::quoted_markdown(&title).is_none() {
+                    title = super::normalize_text(&title);
+                }
+                db.set_title(&title).map_err(db_error)?;
             }
             K::Set => {
                 let id = self.identifier()?;
@@ -394,7 +402,10 @@ pub(super) fn parse(input: &str, db: &mut Db) -> Result<(), ParseFailure> {
     while p.peek()?.kind == K::Newline {
         p.bump()?;
     }
-    p.expect(K::Venn, "`venn-beta`")?;
+    let head = p.bump()?;
+    if !(head.kind == K::Venn || head.kind == K::Identifier && head.text == "venn") {
+        return Err(p.expected(&head, "`venn` or `venn-beta`"));
+    }
     loop {
         match p.peek()?.kind {
             K::Newline => {

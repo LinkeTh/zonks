@@ -24,7 +24,7 @@ pub(crate) fn calculate_text_dimensions(book: &FontBook, text: &str, family: &st
         } else {
             family
         };
-        let font = book.font(family, weight, false, size)?;
+        let font = book.font_or_standard(family, weight, false, size)?;
         let (mut width, mut height, mut line_height) = (0.0_f64, 0.0_f64, 0.0_f64);
         for line in &lines {
             // Measured as shown: the line's entities decoded.
@@ -98,14 +98,23 @@ fn break_string(word: &str, max_width: f64, measure: &dyn Fn(&str) -> Result<f64
     Ok((lines, current))
 }
 
-/// `text.split(common.lineBreakRegex)` (`/<br\s*\/?>/gi`).
+/// `text.split(common.lineBreakRegex)` (`/<br\s*\/?>/gi`), and at every
+/// written `\n` outside `$$…$$` math (Mermaid 13 breaks there in every
+/// label, [`zonks_html::literal::written_breaks`]).
 pub(crate) fn split_line_breaks(text: &str) -> Vec<&str> {
+    let mut written = zonks_html::literal::written_breaks(text).into_iter().peekable();
     let mut lines = vec![];
     let mut at = 0;
     let mut i = 0;
-    while let Some(offset) = text[i..].find('<') {
+    while let Some(offset) = text[i..].find(['<', '\\']) {
         let start = i + offset;
-        match line_break_len(&text[start..]) {
+        while written.next_if(|b| b.start < start).is_some() {}
+        let len = if text.as_bytes()[start] == b'<' {
+            line_break_len(&text[start..])
+        } else {
+            written.next_if(|b| b.start == start).map(|b| b.len())
+        };
+        match len {
             Some(len) => {
                 lines.push(&text[at..start]);
                 at = start + len;

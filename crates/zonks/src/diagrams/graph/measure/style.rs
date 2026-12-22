@@ -1,7 +1,7 @@
 //! Node and edge styles: `styles2String` and the label
 //! font settings read from styles.
 use crate::diagrams::graph::data::{LayoutEdge, LayoutNode};
-use anyhow::{Context, Result};
+use anyhow::Result;
 
 /// `isLabelStyle`.
 pub(crate) fn is_label_style(key: &str) -> bool {
@@ -170,22 +170,31 @@ pub(super) fn label_italic(node: &LayoutNode) -> bool {
 }
 
 /// The node's label-wide `font-size` (its span and `div` style), in pixels.
+/// Whole pixels are measured as given; fractional pixels (which need
+/// Blink's layout rounding of the line height) are measured rounded, other
+/// values (`50%`, `2em`) at the inherited size, each with an
+/// `unsupported-style` warning.
 pub(super) fn label_font_size(node: &LayoutNode) -> Result<Option<f64>> {
     let styles = label_style_map(node);
-    match styles.iter().find(|(k, _)| k == "font-size").map(|(_, v)| v.as_deref().unwrap_or("")) {
-        None => Ok(None),
-        Some(value) => {
-            // Whole pixels only: fractional sizes need Blink's layout
-            // rounding of the line height.
-            let size = value
-                .strip_suffix("px")
-                .and_then(|v| v.parse::<u32>().ok())
-                .filter(|v| (1..=1000).contains(v))
-                .map(f64::from)
-                .with_context(|| format!("font-size {value} is not implemented"))?;
-            Ok(Some(size))
-        }
+    let Some(value) = styles.iter().find(|(k, _)| k == "font-size").map(|(_, v)| v.as_deref().unwrap_or("")) else {
+        return Ok(None);
+    };
+    let px = value
+        .strip_suffix("px")
+        .and_then(|v| v.parse::<f64>().ok())
+        .filter(|v| (1.0..=1000.0).contains(v));
+    if let Some(whole) = px.filter(|v| v.fract() == 0.0) {
+        return Ok(Some(whole));
     }
+    let (size, how) = match px {
+        Some(v) => (Some(v.round()), format!("measured as {}px", v.round())),
+        None => (None, "measured at the inherited size".to_owned()),
+    };
+    crate::engine::warn(
+        crate::engine::WarningKind::UnsupportedStyle,
+        format!("node {}: label style `font-size: {value}` is {how}", node.id),
+    );
+    Ok(size)
 }
 
 /// Whether the node's own styles set `white-space: nowrap` (on the label

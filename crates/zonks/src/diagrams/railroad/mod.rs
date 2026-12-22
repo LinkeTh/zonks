@@ -1,12 +1,17 @@
 //! Mermaid's railroad diagrams (`diagrams/railroad`): the IR, ABNF, EBNF and
 //! PEG grammars into `railroadDb`'s rules (`parser.rs`), drawn as
 //! `railroadRenderer.ts` does.
+mod paint;
 mod parser;
 pub(crate) mod sanitize;
 
+use crate::diagrams::label::{self, LabelText};
 use crate::output::dom::{Dom, NodeId, num};
+use crate::output::svg_text::TextLabel;
 use crate::text::fonts::{Font, FontBook};
+use crate::text::inline::{Anchor, Baseline, LabelFont, Placed, append};
 use anyhow::Result;
+use paint::{BoxKind, Paints, Part};
 use parser::Ast;
 use serde_json::Value;
 
@@ -20,12 +25,14 @@ pub(crate) enum Dialect {
 }
 
 impl Dialect {
+    /// The dialect of a diagram head: the `-beta` keyword or Mermaid 13's
+    /// bare one (D946).
     pub(crate) fn of(head: &str) -> Option<Self> {
         Some(match head {
-            "railroad-beta" => Dialect::Ir,
-            "railroad-abnf-beta" => Dialect::Abnf,
-            "railroad-ebnf-beta" => Dialect::Ebnf,
-            "railroad-peg-beta" => Dialect::Peg,
+            "railroad-beta" | "railroad" => Dialect::Ir,
+            "railroad-abnf-beta" | "railroad-abnf" => Dialect::Abnf,
+            "railroad-ebnf-beta" | "railroad-ebnf" => Dialect::Ebnf,
+            "railroad-peg-beta" | "railroad-peg" => Dialect::Peg,
             _ => return None,
         })
     }
@@ -44,7 +51,11 @@ impl Dialect {
 struct El {
     tag: &'static str,
     attrs: Vec<(&'static str, String)>,
+    /// What the stylesheet painted it as.
+    part: Option<Part>,
     text: Option<String>,
+    /// A label laid out with its markup, drawn centred on a place.
+    label: Option<(TextLabel, (f64, f64))>,
     children: Vec<El>,
 }
 
@@ -53,21 +64,43 @@ impl El {
         El {
             tag,
             attrs,
+            part: None,
             text: None,
+            label: None,
             children: vec![],
         }
     }
-    fn write(self, dom: &mut Dom, parent: NodeId) {
+    fn painted(mut self, part: Part) -> Self {
+        self.part = Some(part);
+        self
+    }
+    fn write(self, dom: &mut Dom, parent: NodeId, paints: &Paints) -> Result<()> {
         let n = dom.append(parent, self.tag);
         for (k, v) in self.attrs {
             dom.attr(n, k, v);
         }
+        if let Some(part) = self.part {
+            paints.of(part).write(dom, n, None);
+        }
         if let Some(t) = self.text {
             dom.text(n, &t);
         }
-        for c in self.children {
-            c.write(dom, n);
+        if let Some((label, (x, y))) = &self.label {
+            let at = Placed {
+                x: *x,
+                y: *y,
+                anchor: Anchor::Middle,
+                baseline: Baseline::Middle,
+                color: Some(&paints.special_text),
+                ..Default::default()
+            };
+            let g = append(dom, n, label, &at)?;
+            crate::output::paint::label(dom, g, &Default::default());
         }
+        for c in self.children {
+            c.write(dom, n, paints)?;
+        }
+        Ok(())
     }
 }
 
@@ -91,6 +124,8 @@ struct Dim {
 struct Renderer<'a> {
     book: &'a FontBook<'a>,
     font: Font,
+    family: String,
+    size: f64,
     o: Opts,
 }
 
@@ -112,7 +147,7 @@ impl Path {
         self
     }
     fn el(self) -> El {
-        El::new("path", vec![("class", "railroad-line".into()), ("d", self.0.trim().to_owned())])
+        El::new("path", vec![("class", "railroad-line".into()), ("d", self.0.trim().to_owned())]).painted(Part::Line)
     }
 }
 
@@ -132,7 +167,49 @@ impl Renderer<'_> {
         })
     }
 
-    fn boxed(&self, class: &str, text: &str, rounded: bool) -> Result<(El, Dim)> {
+    /// A special, `? text ?`: as a token, or laid out with its markup.
+    fn special(&self, text: &LabelText) -> Result<(El, Dim)> {
+        let text = text.prefixed("? ").suffixed(" ?");
+        let font = LabelFont::new(&self.family, self.size);
+        let laid = if text.is_rich() {
+            // Mermaid 13 draws no icons here.
+            label::label(
+                self.book,
+                &crate::engine::IconPacks::new(Default::default()),
+                font,
+                &text,
+                Default::default(),
+            )?
+        } else {
+            None
+        };
+        let Some(laid) = laid else {
+            return self.boxed(BoxKind::Special, &text);
+        };
+        let (w, h) = (laid.width + self.o.padding * 2.0, laid.height + self.o.padding * 2.0);
+        let mut g = El::new("g", vec![("class", "railroad-special".to_owned())]);
+        let rect = vec![("x", "0".into()), ("y", "0".into()), ("width", num(w)), ("height", num(h))];
+        g.children.push(El::new("rect", rect).painted(Part::Rect(BoxKind::Special)));
+        let mut label = El::new("g", vec![]);
+        label.label = Some((laid, (w / 2.0, h / 2.0)));
+        g.children.push(label);
+        Ok((
+            g,
+            Dim {
+                width: w,
+                height: h,
+                up: h / 2.0,
+                down: h / 2.0,
+            },
+        ))
+    }
+
+    fn boxed(&self, kind: BoxKind, text: &str) -> Result<(El, Dim)> {
+        let (class, rounded) = match kind {
+            BoxKind::Terminal => ("railroad-terminal", true),
+            BoxKind::NonTerminal => ("railroad-nonterminal", false),
+            BoxKind::Special => ("railroad-special", false),
+        };
         let (tw, th) = self.measure(text)?;
         let (w, h) = (tw + self.o.padding * 2.0, th + self.o.padding * 2.0);
         let mut g = El::new("g", vec![("class", class.to_owned())]);
@@ -141,8 +218,8 @@ impl Renderer<'_> {
             rect.push(("rx", "10".into()));
             rect.push(("ry", "10".into()));
         }
-        g.children.push(El::new("rect", rect));
-        let mut t = El::new("text", vec![("x", num(w / 2.0)), ("y", num(h / 2.0))]);
+        g.children.push(El::new("rect", rect).painted(Part::Rect(kind)));
+        let mut t = El::new("text", vec![("x", num(w / 2.0)), ("y", num(h / 2.0))]).painted(Part::Text(kind));
         t.text = Some(text.to_owned());
         g.children.push(t);
         Ok((
@@ -158,9 +235,9 @@ impl Renderer<'_> {
 
     fn expr(&self, node: &Ast) -> Result<(El, Dim)> {
         match node {
-            Ast::Terminal(v) => self.boxed("railroad-terminal", v, true),
-            Ast::NonTerminal(n) => self.boxed("railroad-nonterminal", n, false),
-            Ast::Special(t) => self.boxed("railroad-special", &format!("? {t} ?"), false),
+            Ast::Terminal(v) => self.boxed(BoxKind::Terminal, v),
+            Ast::NonTerminal(n) => self.boxed(BoxKind::NonTerminal, n),
+            Ast::Special(t) => self.special(t),
             Ast::Sequence(items) => self.sequence(items),
             Ast::Choice(items) => self.choice(items),
             Ast::Optional(e) => self.optional(e),
@@ -350,7 +427,7 @@ impl Renderer<'_> {
         def_g.children.push(el);
         g.children.push(def_g);
         let mut name_g = El::new("g", vec![("class", "railroad-rule-name-group".into())]);
-        let mut t = El::new("text", vec![("class", "railroad-rule-name".into()), ("x", "0".into()), ("y", num(base))]);
+        let mut t = El::new("text", vec![("class", "railroad-rule-name".into()), ("x", "0".into()), ("y", num(base))]).painted(Part::RuleName);
         t.text = Some(rule_name);
         name_g.children.push(t);
         g.children.push(name_g);
@@ -358,7 +435,7 @@ impl Renderer<'_> {
         for (class, cx) in [("railroad-start", name_w), ("railroad-end", def_x + d.width + 10.0)] {
             let mut mg = El::new("g", vec![("class", class.into())]);
             mg.children
-                .push(El::new("circle", vec![("cx", num(cx)), ("cy", num(base)), ("r", num(m))]));
+                .push(El::new("circle", vec![("cx", num(cx)), ("cy", num(base)), ("r", num(m))]).painted(Part::Marker));
             g.children.push(mg);
         }
         g.children.push(Path::default().m(name_w + m, base).l(def_x, base).el());
@@ -405,18 +482,19 @@ pub(crate) fn render(
     let book = fonts.book()?;
     let font = book.font_or_standard(&family, 400, false, size)?;
 
-    let mut dom = crate::diagrams::document::svg_root(id, &config.stylesheet(id)?)?;
+    let theme = paint::Theme::of(cfg)?;
+    let paints = theme.paints();
+    let mut dom = crate::diagrams::document::painted_root(id)?;
     let svg = Dom::ROOT;
-    dom.attr(svg, "class", "railroad-diagram");
     let (width, height) = if rules.is_empty() {
         (200.0, 100.0)
     } else {
-        let r = Renderer { book, font, o };
+        let r = Renderer { book, font, family, size, o };
         let mut y = r.o.padding;
         let mut max_w = 0.0_f64;
         for (name, def) in &rules {
             let (el, h, w) = r.rule(name, def, y)?;
-            el.write(&mut dom, svg);
+            el.write(&mut dom, svg, &paints)?;
             y += h + r.o.vsep;
             max_w = max_w.max(w);
         }
@@ -425,6 +503,14 @@ pub(crate) fn render(
     crate::diagrams::document::configure_size(&mut dom, svg, use_max_width, width, height);
     dom.attr(svg, "viewBox", format!("0 0 {} {}", num(width), num(height)));
 
-    crate::diagrams::document::a11y(&mut dom, svg, id, lang, &common.acc_title, &common.acc_description);
-    Ok(crate::diagrams::document::finish(&dom, svg))
+    crate::diagrams::document::mermaid13_root(
+        &mut dom,
+        svg,
+        cfg,
+        (id, "mermaid mermaid-railroad railroad-diagram", lang),
+        &common.acc_title,
+        &common.acc_description,
+        Some(&crate::output::paint::Paint::default()),
+    )?;
+    Ok(dom.document(svg, true))
 }

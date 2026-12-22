@@ -58,6 +58,8 @@ pub(super) struct Draw<'a> {
     pub(super) id: &'a str,
     /// The element ids generated so far.
     pub(super) uid: usize,
+    /// The paint of each element kind.
+    pub(super) theme: &'a super::paint::Theme,
 }
 
 /// The node rectangles.
@@ -67,8 +69,11 @@ pub(super) fn draw_nodes(d: &mut Draw, nodes: &[Node]) -> Result<()> {
     for n in nodes {
         let g = d.dom.append(group, "g");
         d.dom.attr(g, "class", "node");
+        // Nothing refers to a node: its id is a `data-id`, without the
+        // diagram's id.
         let node_id = d.next_id("node");
-        d.dom.attr(g, "id", node_id);
+        let short = node_id.strip_prefix(d.id).and_then(|s| s.strip_prefix('-')).unwrap_or(&node_id);
+        crate::output::paint::data_id(&mut d.dom, g, short);
         d.dom.attr(g, "transform", format!("translate({},{})", num(n.x0), num(n.y0)));
         d.dom.attr_num(g, "x", n.x0);
         d.dom.attr_num(g, "y", n.y0);
@@ -80,24 +85,25 @@ pub(super) fn draw_nodes(d: &mut Draw, nodes: &[Node]) -> Result<()> {
         d.dom.attr_num(r, "height", h);
         d.dom.attr_num(r, "width", w);
         d.dom.attr(r, "fill", d.colors.get(&n.id)?);
+        d.theme.node_rect(&mut d.dom, r);
         d.boxes.leaf(r, Rect { x: 0.0, y: 0.0, w, h });
     }
     Ok(())
 }
 
-/// A node's label text: its id, and its value when values are shown (the
+/// A node's label text: its name, and its value when values are shown (the
 /// newline collapses to a space in SVG text).
 fn label_text(conf: &Conf, n: &Node) -> String {
     if conf.show_values {
         format!(
             "{}\n{}{}{}",
-            n.id,
+            n.label,
             conf.prefix,
             num(zonks_num::math::round(n.value * 100.0) / 100.0),
             conf.suffix
         )
     } else {
-        n.id.clone()
+        n.label.to_string()
     }
 }
 
@@ -125,22 +131,70 @@ fn label_edges(book: &crate::text::fonts::FontBook, font: crate::text::fonts::Fo
     crate::text::measure::svg_line_edges(book, font, line, 0.0)
 }
 
+/// A node's label with markup, formulas or icons in its name (the value
+/// stays text), or `None` when it has none.
+fn inline_label(
+    conf: &Conf,
+    n: &Node,
+    cfg: &Value,
+    book: &crate::text::fonts::FontBook,
+    icons: &crate::engine::IconPacks,
+) -> Result<Option<crate::output::svg_text::TextLabel>> {
+    use crate::text::inline;
+    let family = || cfg["themeVariables"]["fontFamily"].as_str().context("themeVariables.fontFamily");
+    if n.label.is_rich() {
+        let font = inline::LabelFont::new(family()?, 14.0);
+        // The value follows the name.
+        let value = label_text(conf, n)[n.label.len()..].replace('\n', " ");
+        return crate::diagrams::label::label(book, icons, font, &n.label.suffixed(&value), Default::default());
+    }
+    if !inline::has_boxes(&n.label) {
+        return Ok(None);
+    }
+    let text = label_text(conf, n).replace('\n', " ");
+    // A value (its prefix and suffix) that would read as a box itself
+    // keeps the label text.
+    if inline::has_boxes(&text[n.label.len()..])
+        || crate::math::row::split(&text).map(|(_, f)| f.len()) != crate::math::row::split(&n.label).map(|(_, f)| f.len())
+    {
+        return Ok(None);
+    }
+    inline::label(book, icons, inline::LabelFont::new(family()?, 14.0), &[&text], inline::Lines::default())
+}
+
 /// The measured width of each node's label.
-pub(super) fn label_widths(conf: &Conf, nodes: &[Node], cfg: &Value, fonts: &crate::fonts::RenderFonts) -> Result<Vec<f64>> {
+pub(super) fn label_widths(
+    conf: &Conf,
+    nodes: &[Node],
+    cfg: &Value,
+    fonts: &crate::fonts::RenderFonts,
+    icons: &crate::engine::IconPacks,
+) -> Result<Vec<f64>> {
     let book = fonts.book()?;
     let font = label_font(cfg, book)?;
     nodes
         .iter()
-        .map(|n| Ok(label_edges(book, font, &label_text(conf, n))?.map_or(0.0, |e| e.width)))
+        .map(|n| match inline_label(conf, n, cfg, book, icons)? {
+            Some(label) => Ok(label.width),
+            None => Ok(label_edges(book, font, &label_text(conf, n))?.map_or(0.0, |e| e.width)),
+        })
         .collect()
 }
 
 /// The node labels (with their values), twice for the outlined style.
-pub(super) fn draw_labels(d: &mut Draw, nodes: &[Node], central: usize, cfg: &Value, fonts: &crate::fonts::RenderFonts) -> Result<()> {
+pub(super) fn draw_labels(
+    d: &mut Draw,
+    nodes: &[Node],
+    central: usize,
+    cfg: &Value,
+    fonts: &crate::fonts::RenderFonts,
+    icons: &crate::engine::IconPacks,
+) -> Result<()> {
     let conf = d.conf;
     let labels = d.dom.append(Dom::ROOT, "g");
     d.dom.attr(labels, "class", "node-labels");
     d.dom.attr(labels, "font-size", "14");
+    d.theme.node_labels(&mut d.dom, labels);
     let book = fonts.book()?;
     let font = label_font(cfg, book)?;
     let classes: &[Option<&str>] = if conf.outlined {
@@ -148,8 +202,47 @@ pub(super) fn draw_labels(d: &mut Draw, nodes: &[Node], central: usize, cfg: &Va
     } else {
         &[None]
     };
+    let inline_labels = nodes
+        .iter()
+        .map(|n| inline_label(conf, n, cfg, book, icons))
+        .collect::<Result<Vec<_>>>()?;
     for class in classes {
-        for n in nodes {
+        for (n, inline_label) in nodes.iter().zip(&inline_labels) {
+            if let Some(label) = inline_label {
+                // The outline (`sankey-label-bg`) is the text's stroke,
+                // which the label's runs do not take: the label is drawn
+                // once, in the foreground's colour.
+                if *class == Some("sankey-label-bg") {
+                    continue;
+                }
+                use crate::text::inline;
+                let (x, anchor) = label_position(conf, n, central);
+                let y = (n.y1 + n.y0) / 2.0;
+                let at = inline::Placed {
+                    x,
+                    y,
+                    anchor: inline::Anchor::of(anchor),
+                    // `dy: 0.35em` centres a line on the node's middle;
+                    // with values the line's baseline is the middle.
+                    baseline: if conf.show_values {
+                        inline::Baseline::Alphabetic
+                    } else {
+                        inline::Baseline::Middle
+                    },
+                    class: class.unwrap_or_default(),
+                    text_class: "",
+                    color: if conf.outlined {
+                        cfg["themeVariables"]["textColor"].as_str()
+                    } else {
+                        None
+                    },
+                    transform: None,
+                };
+                let g = inline::append(&mut d.dom, labels, label, &at)?;
+                d.theme.label(&mut d.dom, g, *class);
+                d.boxes.leaf(g, at.bounds(label));
+                continue;
+            }
             let t = d.dom.append(labels, "text");
             if let Some(c) = class {
                 d.dom.attr(t, "class", *c);
@@ -162,6 +255,7 @@ pub(super) fn draw_labels(d: &mut Draw, nodes: &[Node], central: usize, cfg: &Va
             d.dom.attr(t, "text-anchor", anchor);
             let text = label_text(conf, n);
             d.dom.text(t, &text);
+            d.theme.label(&mut d.dom, t, *class);
             if let Some(e) = label_edges(book, font, &text)? {
                 let dy = if conf.show_values { 0.0 } else { 0.35_f64 * 14.0 };
                 d.boxes.leaf(t, e.bounds(x, y + dy, anchor));
@@ -184,6 +278,7 @@ pub(super) fn draw_links(d: &mut Draw, nodes: &[Node], links: &[Link]) -> Result
         d.dom.attr(g, "class", "link");
         let blend = if d.colors.theme.is_some() { "normal" } else { "multiply" };
         d.dom.style(g, "mix-blend-mode", Some(blend))?;
+        d.theme.link(&mut d.dom, g);
         let stroke = match conf.link_color.as_str() {
             "gradient" => {
                 let gid = d.next_id("linearGradient");

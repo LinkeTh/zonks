@@ -32,6 +32,18 @@ fn aligned_ports_follow_a_line_a_pixel_beyond_the_central_part() {
     assert!(!fits_at(5.5));
 }
 #[test]
+fn aligned_ports_keep_half_the_central_margin_of_a_short_side() {
+    // A 4-long side (a thin trapezoid's bottom): a pixel of slack would eat
+    // its whole central margin (0.15 of the side, 0.6 px), and its end
+    // could follow a line to the corner, past the outline's flat part.
+    // The slack gives way by half the margin at most: 0.075 to 0.925.
+    let side = |f: f64| f * 4.0;
+    let fits_at = |f: f64| fits(&[0.5], &[f], &[3.8], &[0], 8.0, (0.0, 1.0), false, &side);
+    assert!(fits_at(0.9));
+    assert!(!fits_at(0.97));
+    assert!(!fits_at(0.05));
+}
+#[test]
 fn aligned_ports_leave_shared_ports_alone() {
     // Interleaved roles share one port per role: [a, b, a, b].
     let side = |f: f64| f * 80.0;

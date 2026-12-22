@@ -415,6 +415,27 @@ pub(crate) fn load_yaml(text: &str) -> Result<serde_json::Value, String> {
     yaml_with(text, 1, options).map_err(|e| format!("invalid shape data: {e}"))
 }
 
+/// [`load_yaml`] for flowchart and agentflow shape data, which Mermaid 13
+/// reads with its own YAML reader: anchors and aliases (`&a`, `*a`) and
+/// tags (`!t`) are a parse error there, where js-yaml resolved them.
+pub(crate) fn load_shape_data_yaml(text: &str) -> Result<serde_json::Value, String> {
+    let mut options = frontmatter_options();
+    options.leading_zero_numbers_as_strings = false;
+    options.legacy_octal_numbers = false;
+    options.lowercase_radix_prefixes_only = true;
+    let mut budget = options.budget.clone().unwrap_or_default();
+    budget.max_anchors = 0;
+    budget.max_aliases = 0;
+    options.budget = Some(budget);
+    yaml_with(text, 1, options).map_err(|e| {
+        if load_yaml(text).is_ok() {
+            "invalid shape data: YAML anchors, aliases and tags are not supported".to_owned()
+        } else {
+            format!("invalid shape data: {e}")
+        }
+    })
+}
+
 /// Warns that `what`, a YAML number where Mermaid needs text, is drawn as its
 /// string where Mermaid fails.
 pub(crate) fn warn_non_text(what: &str) {

@@ -154,6 +154,12 @@ fn frozen(nests: &[Nest], fixed: &[bool], mut i: usize) -> bool {
 /// sweep state rebuilt from them.
 fn reset(nests: &mut [Nest], states: &mut [State], members: &[usize]) {
     set_ports(nests);
+    rebuild(nests, states, members);
+}
+
+/// Every member's scorer and sweep state rebuilt from the current orders
+/// and ports.
+fn rebuild(nests: &[Nest], states: &mut [State], members: &[usize]) {
     for &i in members {
         let State { scorer, st, .. } = &mut states[i];
         scorer.reshift(&nests[i].g);
@@ -244,12 +250,30 @@ fn fix_children(
     candidates.sort_by_key(|&c| std::cmp::Reverse(nests[c].g.nodes.len()));
     let vertices = members.iter().map(|&i| nests[i].g.nodes.len()).sum();
     let snapshot = |nests: &[Nest]| -> Vec<Layers> { members.iter().map(|&i| nests[i].g.layers.clone()).collect() };
-    reset(nests, states, members);
+    // The nests a trial may change: the frozen ones (inside an accepted
+    // block) keep their orders and so their children's ports, and their
+    // states stay valid; only the others are reset (their ports too: no
+    // nest outside the hierarchy moves here), charged as a sweep visits
+    // them.
+    let mut settled = vec![false; nests.len()];
+    for &i in members {
+        settled[i] = frozen(nests, fixed, i);
+    }
+    let open = |settled: &[bool]| -> Vec<usize> { members.iter().copied().filter(|&i| !settled[i]).collect() };
+    let charged_reset = |nests: &mut [Nest], states: &mut [State], open: &[usize]| -> Result<(), LayoutError> {
+        let units = crate::meter::count_units(open.iter().flat_map(|&i| [nests[i].g.nodes.len(), nests[i].g.links.len()]));
+        crate::meter::charge(units, crate::meter::Stage::Ordering)?;
+        set_ports_of(nests, open.iter().copied());
+        rebuild(nests, states, open);
+        Ok(())
+    };
+    charged_reset(nests, states, &open(&settled))?;
     let mut current = summed(nests, states, members);
     for c in candidates {
         if frozen(nests, fixed, c) {
             continue;
         }
+        let open = open(&settled);
         let kept = snapshot(nests);
         let parent = nests[c].parent.take();
         let sub = subtree(nests, c);
@@ -259,13 +283,16 @@ fn fix_children(
             restore(nests, &sub, layers);
         }
         fixed[c] = true;
-        reset(nests, states, members);
+        charged_reset(nests, states, &open)?;
         let (_, layers) = sweeps(nests, states, members[0], members, vertices, fixed, budget)?;
         restore(nests, members, layers);
-        reset(nests, states, members);
+        charged_reset(nests, states, &open)?;
         let score = summed(nests, states, members);
         if score < current {
             current = score;
+            for &i in &sub {
+                settled[i] = true;
+            }
         } else {
             fixed[c] = false;
             restore(nests, members, kept);
@@ -543,7 +570,12 @@ fn child_ports(nests: &mut [Nest], states: &[State], i: usize, children: &[(usiz
 /// Every link at a closed child's border port placed by the child's
 /// current order.
 fn set_ports(nests: &mut [Nest]) {
-    for c in 0..nests.len() {
+    set_ports_of(nests, 0..nests.len());
+}
+
+/// `set_ports` for the links at the ports of the nests `of`.
+fn set_ports_of(nests: &mut [Nest], of: impl IntoIterator<Item = usize>) {
+    for c in of {
         let Some(p) = nests[c].parent else {
             continue;
         };

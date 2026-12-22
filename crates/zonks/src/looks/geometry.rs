@@ -1,5 +1,6 @@
 //! The geometry of the looks' rules: path data flattened to point lists,
 //! corners filleted, outlines stepped on a grid, points slanted.
+use zonks_flow::meter::{self, WorkLimit};
 use zonks_num::math::{acos, cos, hypot, round, sin, tan};
 
 /// A flattened subpath.
@@ -144,8 +145,8 @@ pub(crate) fn fillet(subpaths: &[Subpath], cut: f64) -> String {
 
 /// Closed outlines become the boundary of the `grid` cells whose centres
 /// they enclose (even-odd); open strokes step between their vertices
-/// snapped to the grid.
-pub(crate) fn pixel(subpaths: &[Subpath], grid: f64) -> String {
+/// snapped to the grid. Fails once the render's work budget is spent.
+pub(crate) fn pixel(subpaths: &[Subpath], grid: f64) -> Result<String, WorkLimit> {
     let mut out = String::new();
     let snap = |v: f64| round(v / grid) * grid;
     for Subpath { points, .. } in subpaths.iter().filter(|s| !s.closed) {
@@ -190,85 +191,153 @@ pub(crate) fn pixel(subpaths: &[Subpath], grid: f64) -> String {
         .filter(|s| s.closed && s.points.len() > 2 && !small(&s.points))
         .map(|s| s.points.as_slice())
         .collect();
-    if rings.is_empty() {
-        return out;
-    }
-    let all = rings.iter().flat_map(|r| r.iter());
-    let (mut x0, mut y0, mut x1, mut y1) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
-    for &(x, y) in all {
-        (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
-    }
-    // Cell (i, j) spans [i, i + 1] × [j, j + 1] grid units.
-    let (i0, i1) = ((x0 / grid).floor() as i64 - 1, (x1 / grid).ceil() as i64 + 1);
-    let (j0, j1) = ((y0 / grid).floor() as i64 - 1, (y1 / grid).ceil() as i64 + 1);
-    let inside = |px: f64, py: f64| {
-        let mut odd = false;
-        for ring in &rings {
-            let mut b = ring.len() - 1;
-            for a in 0..ring.len() {
-                let ((xa, ya), (xb, yb)) = (ring[a], ring[b]);
-                if (ya > py) != (yb > py) && px < xa + (py - ya) * (xb - xa) / (yb - ya) {
-                    odd = !odd;
-                }
-                b = a;
-            }
+    trace_cells(&mut out, &rings, grid)?;
+    Ok(out)
+}
+
+/// Edge tests of the cell rows that one unit of work stands for.
+const EDGE_TESTS_PER_UNIT: u64 = 16;
+
+/// A way out of a corner of the filled cells' boundary.
+#[derive(Clone, Copy)]
+enum Heading {
+    Left,
+    Down,
+    Up,
+    Right,
+}
+
+/// A corner of the filled cells' boundary, in grid units, with the edges
+/// that leave it: one, or two where filled cells touch diagonally.
+struct Corner {
+    at: (i64, i64),
+    out: [Option<Heading>; 2],
+}
+
+/// Writes the boundary of the `grid` cells whose centres `rings` enclose
+/// (even-odd). Cell (i, j) spans [i, i + 1] × [j, j + 1] grid units.
+///
+/// Rows that cross the same upright edges are filled alike and computed
+/// once, so a rectangle costs the same whatever its size (deeply nested
+/// blocks); the rows of slanted edges are charged to the render's work
+/// budget before they are computed.
+fn trace_cells(out: &mut String, rings: &[&[(f64, f64)]], grid: f64) -> Result<(), WorkLimit> {
+    // The first cell whose centre is not before `v`; the guess is off by
+    // at most one cell.
+    let first = |v: f64| -> i64 {
+        let before = |i: i64| (i as f64 + 0.5) * grid < v;
+        let i = (v / grid - 0.5).ceil() as i64;
+        if before(i) {
+            i.saturating_add(1)
+        } else if !before(i.saturating_sub(1)) {
+            i.saturating_sub(1)
+        } else {
+            i
         }
-        odd
     };
-    let filled = |i: i64, j: i64| i >= i0 && i <= i1 && j >= j0 && j <= j1 && inside((i as f64 + 0.5) * grid, (j as f64 + 0.5) * grid);
-    let cells: std::collections::BTreeSet<(i64, i64)> = (i0..=i1)
-        .flat_map(|i| (j0..=j1).map(move |j| (i, j)))
-        .filter(|&(i, j)| filled(i, j))
+    let edges: Vec<[(f64, f64); 2]> = rings
+        .iter()
+        .flat_map(|ring| (0..ring.len()).map(|a| [ring[a], ring[(a + ring.len() - 1) % ring.len()]]))
         .collect();
-    // Directed boundary edges, clockwise around the filled cells (holes run
-    // the other way), chained into loops in a fixed order.
-    let mut next: std::collections::BTreeMap<(i64, i64), Vec<(i64, i64)>> = std::collections::BTreeMap::new();
-    for &(i, j) in &cells {
-        let empty = |di: i64, dj: i64| !cells.contains(&(i + di, j + dj));
-        let mut edge = |a: (i64, i64), b: (i64, i64)| next.entry(a).or_default().push(b);
-        if empty(0, -1) {
-            edge((i, j), (i + 1, j));
-        }
-        if empty(1, 0) {
-            edge((i + 1, j), (i + 1, j + 1));
-        }
-        if empty(0, 1) {
-            edge((i + 1, j + 1), (i, j + 1));
-        }
-        if empty(-1, 0) {
-            edge((i, j + 1), (i, j));
+    // Between two of these rows every row crosses the same edges.
+    let mut starts: Vec<i64> = edges.iter().map(|[a, _]| first(a.1)).collect();
+    starts.sort_unstable();
+    starts.dedup();
+    let mut corners: Vec<Corner> = vec![];
+    // The cells at which the row above and this one change between empty and filled.
+    let (mut above, mut row): (Vec<i64>, Vec<i64>) = (vec![], vec![]);
+    for (k, &start) in starts.iter().enumerate() {
+        let centre = |j: i64| (j as f64 + 0.5) * grid;
+        let py = centre(start);
+        let crossed: Vec<[(f64, f64); 2]> = edges.iter().filter(|[a, b]| (a.1 > py) != (b.1 > py)).copied().collect();
+        let rows = match starts.get(k + 1) {
+            Some(&end) if crossed.iter().any(|[a, b]| a.0 != b.0) => end.saturating_sub(start),
+            _ => 1,
+        };
+        let tests = (rows as u64).saturating_mul(crossed.len() as u64 + 1).saturating_add(edges.len() as u64);
+        meter::charge(tests.div_ceil(EDGE_TESTS_PER_UNIT), meter::Stage::Output)?;
+        for j in start..start.saturating_add(rows) {
+            let py = centre(j);
+            row.clear();
+            row.extend(crossed.iter().map(|&[(xa, ya), (xb, yb)]| first(xa + (py - ya) * (xb - xa) / (yb - ya))));
+            row.sort_unstable();
+            row_corners(&mut corners, j, &above, &row);
+            std::mem::swap(&mut above, &mut row);
         }
     }
-    let starts: Vec<(i64, i64)> = next.keys().copied().collect();
-    for start in starts {
-        while next.get(&start).is_some_and(|v| !v.is_empty()) {
-            let mut ring = vec![start];
-            let mut at = start;
-            while let Some(to) = next.get_mut(&at).and_then(Vec::pop) {
-                if to == start {
-                    break;
-                }
-                ring.push(to);
+    trace_corners(out, &corners, grid);
+    Ok(())
+}
+
+/// Adds the boundary's corners on the line above cell row `j`, left to
+/// right. `above` and `below` hold, sorted, the cells at which the rows on
+/// either side change between empty and filled (a cell named twice does not).
+fn row_corners(corners: &mut Vec<Corner>, j: i64, mut above: &[i64], mut below: &[i64]) {
+    // Whether the row changes at `i`, which is left behind.
+    fn changes(row: &mut &[i64], i: i64) -> bool {
+        let n = row.iter().take_while(|&&x| x == i).count();
+        *row = &row[n..];
+        n % 2 == 1
+    }
+    let (mut top, mut bottom) = (false, false);
+    while let Some(i) = above.first().into_iter().chain(below.first()).min().copied() {
+        let (top_left, bottom_left) = (top, bottom);
+        top ^= changes(&mut above, i);
+        bottom ^= changes(&mut below, i);
+        if (top_left, top) == (bottom_left, bottom) || (top_left, bottom_left) == (top, bottom) {
+            continue;
+        }
+        // Clockwise around the filled cells (holes run the other way), in
+        // the order of the cells whose sides they are.
+        let mut ways = [
+            (top_left && !bottom_left).then_some(Heading::Left),
+            (bottom_left && !bottom).then_some(Heading::Down),
+            (top && !top_left).then_some(Heading::Up),
+            (bottom && !top).then_some(Heading::Right),
+        ]
+        .into_iter()
+        .flatten();
+        corners.push(Corner {
+            at: (i, j),
+            out: [ways.next(), ways.next()],
+        });
+    }
+}
+
+/// Chains the corners (in reading order) into loops and writes them, each
+/// from its leftmost, then topmost corner; where two edges leave a corner,
+/// the later one is taken first.
+fn trace_corners(out: &mut String, corners: &[Corner], grid: f64) {
+    // By column: the next corner up or down is the neighbour here, the
+    // next one left or right the neighbour in `corners`.
+    let mut columns: Vec<usize> = (0..corners.len()).collect();
+    columns.sort_unstable_by_key(|&k| corners[k].at);
+    let mut rank = vec![0; corners.len()];
+    for (r, &k) in columns.iter().enumerate() {
+        rank[k] = r;
+    }
+    let mut left: Vec<[Option<Heading>; 2]> = corners.iter().map(|c| c.out).collect();
+    let mut leave = |k: usize| -> Option<usize> {
+        let [first, second] = &mut left[k];
+        Some(match second.take().or_else(|| first.take())? {
+            Heading::Left => k - 1,
+            Heading::Right => k + 1,
+            Heading::Up => columns[rank[k] - 1],
+            Heading::Down => columns[rank[k] + 1],
+        })
+    };
+    for &start in &columns {
+        while let Some(mut at) = leave(start) {
+            let point = |k: usize| (corners[k].at.0 as f64 * grid, corners[k].at.1 as f64 * grid);
+            push_point(out, 'M', point(start));
+            while at != start {
+                push_point(out, 'L', point(at));
+                let Some(to) = leave(at) else { break };
                 at = to;
             }
-            // The staircase's corners only.
-            let m = ring.len();
-            let corners: Vec<(i64, i64)> = (0..m)
-                .filter(|&k| {
-                    let (a, p, b) = (ring[(k + m - 1) % m], ring[k], ring[(k + 1) % m]);
-                    (p.0 - a.0) * (b.1 - p.1) != (p.1 - a.1) * (b.0 - p.0)
-                })
-                .map(|k| ring[k])
-                .collect();
-            if corners.len() > 2 {
-                for (k, &(i, j)) in corners.iter().enumerate() {
-                    push_point(&mut out, if k == 0 { 'M' } else { 'L' }, (i as f64 * grid, j as f64 * grid));
-                }
-                out.push('Z');
-            }
+            out.push('Z');
         }
     }
-    out
 }
 
 /// The point turned by `rotate` degrees about the origin, then sheared by

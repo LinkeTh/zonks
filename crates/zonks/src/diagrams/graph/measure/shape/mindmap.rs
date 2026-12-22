@@ -6,6 +6,34 @@ use crate::output::dom::Fragment;
 use crate::svg::common::number as n;
 use anyhow::{Context, Result};
 
+/// A mindmap `::icon(…)`'s slot beside (or above) the label (Mermaid 13's
+/// `MINDMAP_METRICS.icon.slot`).
+pub(super) const ICON_SLOT: f64 = 50.0;
+/// The icon's square inside its slot (`MINDMAP_METRICS.icon.glyph`).
+pub(super) const ICON_GLYPH: f64 = 40.0;
+
+/// The Font Awesome prefixes (`fa`, Mermaid 13's `fa[bdklrs]?`).
+fn font_awesome(pack: &str) -> bool {
+    matches!(pack, "fa" | "fab" | "fad" | "fak" | "fal" | "far" | "fas")
+}
+
+/// An `::icon(…)` reference as Mermaid 13 reads it (`normalizeIconName`):
+/// `pack:name`, or `pack pack-name` (`mdi mdi-fire`) and a Font Awesome
+/// class (`fa fa-book`, `fab fa-github`), as `(pack, name)`. `None`: the
+/// reference is shown as written.
+pub(crate) fn icon_reference(raw: &str) -> Option<(&str, &str)> {
+    let text = raw.trim_matches(crate::parse::js_space);
+    let word = |s: &str| !s.is_empty() && !s.contains(crate::parse::js_space);
+    if let Some((pack, name)) = text.split_once(':') {
+        return (word(pack) && word(name) && !name.contains(':')).then_some((pack, name));
+    }
+    let (pack, rest) = text.split_once([' ', '\t'])?;
+    let class = rest.trim_start_matches([' ', '\t']);
+    let (prefix, name) = class.split_once('-')?;
+    (word(pack) && word(class) && !prefix.is_empty() && !name.is_empty() && (prefix == pack || prefix == "fa" && font_awesome(pack)))
+        .then_some((pack, name))
+}
+
 impl Measure<'_> {
     /// `mindmapCircle`.
     pub(super) fn mindmap_circle(&self, input: &ShapeInput<'_>, state: &mut ShapeState) -> Result<(Outline, Painted)> {
@@ -155,5 +183,102 @@ impl Measure<'_> {
             after: Fragment::new(),
         };
         Ok((Outline::Rect, painted))
+    }
+
+    /// A mindmap node's `::icon(…)` centred at `centre`: the glyph from the
+    /// registered packs ([`crate::icons::label::lookup`]: a Font Awesome
+    /// reference falls back to the Font Awesome Free packs, as in labels),
+    /// [`ICON_GLYPH`] square in the node's label colour (`.node-icon-<n>`);
+    /// else the reference as written, made smaller to fit the square, with
+    /// a `missing-icon` warning (Mermaid 13's `ICON_NOT_RENDERED`). Also the
+    /// drawn box.
+    pub(in super::super) fn mindmap_icon(
+        &self,
+        node: &crate::diagrams::graph::data::LayoutNode,
+        reference: &str,
+        (cx, cy): (f64, f64),
+    ) -> Result<(Fragment, crate::svg::Bounds)> {
+        let half = ICON_GLYPH / 2.0;
+        let glyph = crate::svg::Bounds {
+            x: cx - half,
+            y: cy - half,
+            w: ICON_GLYPH,
+            h: ICON_GLYPH,
+        };
+        let mut fragment = Fragment::new();
+        let found = match icon_reference(reference) {
+            Some((pack, name)) => {
+                // `fa:fa-book` names the class; the packs hold `book`.
+                let name = match name.strip_prefix("fa-") {
+                    Some(bare) if font_awesome(pack) && !self.icons.get(pack).is_some_and(|p| p.icons.contains_key(name)) => bare,
+                    _ => name,
+                };
+                match crate::icons::label::lookup(self.icons, pack, name) {
+                    Ok(icon) => Ok(icon),
+                    Err(e) if e.is::<crate::icons::label::MissingIcon>() => Err(format!("no registered icon pack holds `{pack}:{name}`")),
+                    Err(e) => return Err(e),
+                }
+            }
+            None => Err("it is neither `pack:name` nor `pack pack-name`".to_owned()),
+        };
+        let text = reference.trim_matches(crate::parse::js_space);
+        match found {
+            Ok(icon) => {
+                icon.charge()?;
+                // `.node-icon-<section>` gives the label's colour.
+                let section = node
+                    .css_classes
+                    .split(' ')
+                    .filter_map(|c| c.strip_prefix("section-"))
+                    .rfind(|s| *s != "root");
+                let class = match section {
+                    Some(s) => format!("mindmap-icon node-icon-{s}"),
+                    None => "mindmap-icon".to_owned(),
+                };
+                let g = fragment.append_with(
+                    Fragment::ROOT,
+                    "g",
+                    &[("class", &class), ("transform", &format!("translate({}, {})", n(glyph.x), n(glyph.y)))],
+                );
+                let (left, top, vw, vh) = icon.view_box;
+                let svg = fragment.append_with(
+                    g,
+                    "svg",
+                    &[
+                        ("width", &n(ICON_GLYPH)),
+                        ("height", &n(ICON_GLYPH)),
+                        ("viewBox", &format!("{left} {top} {vw} {vh}")),
+                        ("overflow", "visible"),
+                    ],
+                );
+                fragment.append_fragment(svg, &icon.paths.nodes);
+                Ok((fragment, glyph))
+            }
+            Err(why) => {
+                crate::engine::warn(
+                    crate::engine::WarningKind::MissingIcon,
+                    format!("the mindmap icon `{text}` is shown as written: {why}"),
+                );
+                // The theme's font, smaller where the text would not fit.
+                let font = self.label_font()?;
+                let full = crate::text::measure::svg_text_box_at(self.fonts, &[(font, text.to_owned())], 0.0)?;
+                let fit = (ICON_GLYPH / full.width.max(1.0)).min(ICON_GLYPH / full.height.max(1.0)).min(1.0);
+                let size = font.size * fit;
+                let t = fragment.append_with(
+                    Fragment::ROOT,
+                    "text",
+                    &[
+                        ("class", "mindmap-icon"),
+                        ("x", &n(cx)),
+                        ("y", &n(cy)),
+                        ("text-anchor", "middle"),
+                        ("dominant-baseline", "central"),
+                        ("style", &format!("font-size: {}px;", n(size))),
+                    ],
+                );
+                fragment.append_text(t, text);
+                Ok((fragment, glyph))
+            }
+        }
     }
 }

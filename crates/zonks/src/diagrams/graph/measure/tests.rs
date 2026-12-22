@@ -138,9 +138,16 @@ fn svg_lines_follow_mermaids_line_splitting() {
     // Intraword `_` and shortcut references without definitions are
     // literal (marked 16).
     assert_eq!(markdown_to_html("**a_b** [c, d]", true).unwrap(), "<p><strong>a_b</strong> [c, d]</p>");
-    assert_eq!(markdown_to_html("- x", true).unwrap(), "- x");
-    // A list's raw text is one word.
-    assert_eq!(words(&svg_markdown_lines("- x").unwrap()), [vec![("- x".into(), false, false)]]);
+    // Mermaid 13's bullets.
+    assert_eq!(markdown_to_html("- x", true).unwrap(), "<p>\u{2022} x</p>");
+    assert_eq!(
+        markdown_to_html("- x\n  - y\n+ z", true).unwrap(),
+        "<p>\u{2022} x<br/>&nbsp;&nbsp;\u{25e6} y</p>+ z"
+    );
+    assert_eq!(
+        words(&svg_markdown_lines("- x").unwrap()),
+        [vec![("\u{2022}".into(), false, false), ("x".into(), false, false)]]
+    );
     assert_eq!(decode_html_entities("&amp;lt; &quot; &gt;"), "&lt; &quot; >");
     assert_eq!(replace_br_tags("a<br >b<BR>", false, "|"), "a|b<BR>");
 }
@@ -226,9 +233,10 @@ fn rejects_inputs_outside_the_measured_subset() {
     for html in ["<p><span>a<br></span>b</p>", "<p>a b<span></span></p>"] {
         assert!(test_lines(html, &config).is_ok(), "{html}");
     }
-    // A comment could hide a declaration from the split.
+    // A comment could hide a declaration from the split: the style is
+    // dropped.
     let hidden = "<p><span style=\"/*;color:*/font-size:100px\">a</span></p>";
-    assert!(test_lines(hidden, &config).is_err());
+    assert!(test_lines(hidden, &config).is_ok());
     // A final `<br>` and an empty paragraph take no line box; paragraphs
     // are blocks of their own.
     for html in ["<p>a<br></p><p>b</p>", "<p>a</p><p></p><p>b</p>"] {
@@ -239,7 +247,8 @@ fn rejects_inputs_outside_the_measured_subset() {
     // Spaces after a final `<br>` collapse away.
     let blocks = test_blocks("<p>a<br>   </p><p>x</p>", &config).unwrap();
     assert_eq!(line_boxes(&blocks), 2);
-    assert!(test_lines("<p><span style=\"font-size: 20px\">a</span></p>", &config).is_err());
+    // A font size is outside the label styles: dropped.
+    assert!(test_lines("<p><span style=\"font-size: 20px\">a</span></p>", &config).is_ok());
     let (_, lines) = test_lines("<p>a   b</p>", &config).unwrap();
     assert_eq!(lines[0].text(), "a b");
     // `font-weight: bolder` steps 400 -> 700 -> 900, also from a bold
@@ -281,11 +290,15 @@ fn rejects_inputs_outside_the_measured_subset() {
     assert_eq!(markdown_to_html("int[] id", true).unwrap(), "<p>int[] id</p>");
     assert_eq!(markdown_to_html("a _ b", true).unwrap(), "<p>a _ b</p>");
     // Tokens other than paragraphs, text and emphasis are raw text.
-    assert_eq!(markdown_to_html("- \\+x", true).unwrap(), "- \\+x");
+    assert_eq!(markdown_to_html("- \\+x", true).unwrap(), "<p>\u{2022} +x</p>");
     assert_eq!(markdown_to_html("___", true).unwrap(), "___");
     assert_eq!(markdown_to_html("# a", true).unwrap(), "# a");
     assert_eq!(markdown_to_html("~a~", true).unwrap(), "<p>~a~</p>");
-    assert_eq!(markdown_to_html("a `c` [l](u)", true).unwrap(), "<p>a `c` [l](u)</p>");
+    // Code spans and links (Mermaid 13).
+    assert_eq!(
+        markdown_to_html("a `c` [l](u)", true).unwrap(),
+        "<p>a <code>c</code> <a href=\"u\">l</a></p>"
+    );
     assert_eq!(markdown_to_html("#int a", true).unwrap(), "<p>#int a</p>");
     assert_eq!(markdown_to_html("**bold**", true).unwrap(), "<p><strong>bold</strong></p>");
     assert_eq!(markdown_to_html("**bold**", false).unwrap(), "<p><strong>bold</strong></p>");

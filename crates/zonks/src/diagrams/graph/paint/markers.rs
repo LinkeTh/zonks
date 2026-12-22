@@ -2,7 +2,6 @@
 //! clones `addEdgeMarker` appends. The assets (`marker_shapes.rs`) stay SVG
 //! source; each is parsed once per process, its placeholders filled per
 //! render.
-use super::edges::ColoredMarker;
 use crate::cache::{TextMemo, per_text};
 use crate::output::dom::{Dom, Fragment, NodeId};
 use crate::svg::common::number as n;
@@ -131,37 +130,4 @@ fn append_asset_node(dom: &mut Dom, parent: NodeId, node: &AssetNode, theme: &[(
     for child in &node.children {
         append_asset_node(dom, element, child, theme, id, diagram_type);
     }
-}
-
-/// The clone of `markers`' marker `m.original` (the first marker with that
-/// id): the new id, then `stroke` (and `fill` for filled markers) after the
-/// attributes of its `path`, `circle` and `line` elements, the colour
-/// trimmed (the id keeps the space).
-pub(super) fn clone_marker(markers: &Fragment, m: &ColoredMarker) -> Result<Fragment> {
-    let original = markers
-        .descendants(Fragment::ROOT)
-        .into_iter()
-        .find(|&node| {
-            markers.tag(node) == Some("marker")
-                && markers.attr_index(node, "id") == Some(0)
-                && markers.get_attr(node, "id") == Some(m.original.as_str())
-        })
-        .with_context(|| format!("marker {} is not defined", m.original))?;
-    let mut clone = Fragment::new();
-    let marker = clone.append_copy(Fragment::ROOT, markers, original);
-    clone.attr(marker, "id", m.id.as_str());
-    let color = m.color.trim_matches(crate::parse::js_space);
-    for node in clone.descendants(marker) {
-        if !matches!(clone.tag(node), Some("path" | "circle" | "line")) {
-            continue;
-        }
-        for name in ["stroke", "fill"].iter().take(if m.fill { 2 } else { 1 }) {
-            ensure!(
-                clone.get_attr(node, name).is_none(),
-                "coloured markers whose shapes set their own {name} are not implemented"
-            );
-            clone.attr(node, name, color);
-        }
-    }
-    Ok(clone)
 }

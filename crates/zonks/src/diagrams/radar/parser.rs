@@ -1,7 +1,7 @@
 //! The radar grammar (`radar.langium`) and `radarDb`:
 //!
 //! ```text
-//! Radar: NEWLINE* ("radar-beta" | "radar-beta:" | "radar-beta" ":") NEWLINE*
+//! Radar: NEWLINE* ("radar-beta" | "radar-beta:" | ("radar-beta" | "radar") ":"?) NEWLINE*
 //!        (TitleAndAccessibilities | "axis" Axis ("," Axis)* | "curve" Curve ("," Curve)*
 //!         | Option ("," Option)* | NEWLINE)*
 //! Axis: ID ("[" STRING "]")?
@@ -12,7 +12,10 @@
 //!
 //! The lexer applies the tokens in Langium's order (keywords give way to a
 //! longer `ID`), so `axis circleX` is `circle` and `X`, as in Mermaid.
+//! Mermaid 13 also takes a bare `radar` (followed by a blank, `:`, `%%` or
+//! the end) as the header, only before any other token (D946).
 use crate::diagnostics::ParseFailure;
+use crate::diagrams::label::{LabelText, Reader};
 use crate::parse::common::{self, CommonDb, Statements};
 use crate::parse::{convert_string, failure_at, found, keyword_end, string_len};
 use anyhow::{Result, bail, ensure};
@@ -97,6 +100,11 @@ fn lex(input: &str) -> Result<Vec<Token<'_>>, ParseFailure> {
             (Kind::HeaderColon, 11)
         } else if rest.starts_with("radar-beta") && keyword_end(&rest[10..]) && id <= 10 {
             (Kind::Header, 10)
+        } else if out.iter().all(|t: &Token<'_>| t.kind == Kind::Newline)
+            && let Some(after) = rest.strip_prefix("radar")
+            && (after.starts_with(':') || keyword_end(after))
+        {
+            (Kind::Header, 5)
         } else if let Some(kw) = KEYWORDS.into_iter().find(|kw| rest.starts_with(kw) && id <= kw.len()) {
             (Kind::Keyword(kw), kw.len())
         } else if let Some(c) = rest.chars().next().filter(|c| ":,[]{}".contains(*c)) {
@@ -140,13 +148,13 @@ fn lex(input: &str) -> Result<Vec<Token<'_>>, ParseFailure> {
 #[cfg_attr(test, derive(Serialize))]
 pub(crate) struct Axis {
     pub(crate) name: String,
-    pub(crate) label: String,
+    pub(crate) label: LabelText,
 }
 
 #[derive(Debug, Serialize)]
 pub(crate) struct Curve {
     pub(crate) name: String,
-    pub(crate) label: String,
+    pub(crate) label: LabelText,
     pub(crate) entries: Vec<f64>,
 }
 
@@ -315,7 +323,7 @@ pub(crate) fn parse(input: &str) -> Result<Ast, ParseFailure> {
             p.i += 1;
             p.eat(Kind::Punct(':'));
         }
-        _ => return Err(p.expected("`radar-beta`")),
+        _ => return Err(p.expected("`radar` or `radar-beta`")),
     }
     p.newlines();
     while let Some(kind) = p.peek() {
@@ -372,15 +380,19 @@ pub(crate) fn parse(input: &str) -> Result<Ast, ParseFailure> {
 /// `populate`: `setAxes`, `setCurves` (`computeCurveEntries`) and
 /// `setOptions` (the last option of each name wins).
 pub(crate) fn db(ast: Ast, frontmatter_title: Option<&str>, config: &Value) -> Result<Db> {
-    let common = common::populate(&ast.common, frontmatter_title, config)?;
-    let axes: Vec<Axis> = ast
+    let common = common::populate(&ast.common, frontmatter_title, Some(Reader::new(config, "radar")))?;
+    let labels = Reader::new(config, "radar");
+    let read = |label: &str| labels.quoted(label);
+    let axes = ast
         .axes
         .into_iter()
-        .map(|(name, label)| Axis {
-            label: crate::text::sanitize::text_value(label.as_ref().unwrap_or(&name)),
-            name,
+        .map(|(name, label)| {
+            Ok(Axis {
+                label: read(label.as_ref().unwrap_or(&name))?,
+                name,
+            })
         })
-        .collect();
+        .collect::<Result<Vec<_>>>()?;
     let mut curves = vec![];
     for c in ast.curves {
         let entries = match c.entries.first() {
@@ -408,16 +420,26 @@ pub(crate) fn db(ast: Ast, frontmatter_title: Option<&str>, config: &Value) -> R
                 .collect(),
         };
         curves.push(Curve {
-            label: crate::text::sanitize::text_value(c.label.as_ref().unwrap_or(&c.name)),
+            label: read(c.label.as_ref().unwrap_or(&c.name))?,
             name: c.name,
             entries,
         });
     }
     let option = |name: &str| ast.options.iter().rev().find(|(n, _)| *n == name).map(|(_, v)| v);
     let number = |name: &str| option(name).and_then(Value::as_f64);
+    let ticks = number("ticks").unwrap_or(5.0);
+    if ticks > MAX_TICKS {
+        crate::engine::warn(
+            crate::engine::WarningKind::OutOfRangeSetting,
+            format!(
+                "`ticks {}` is more than {MAX_TICKS}: the chart draws {MAX_TICKS} rings.",
+                crate::svg::common::number(ticks)
+            ),
+        );
+    }
     let options = Options {
         show_legend: option("showLegend").and_then(Value::as_bool).unwrap_or(true),
-        ticks: number("ticks").unwrap_or(5.0).min(MAX_TICKS),
+        ticks: ticks.min(MAX_TICKS),
         max: number("max"),
         min: number("min").unwrap_or(0.0),
         graticule: option("graticule").and_then(Value::as_str).unwrap_or("circle").to_owned(),

@@ -18,12 +18,16 @@
 //! ```
 //!
 //! Each grammar starts with its header and `(title | accTitle | accDescr)*`.
+//! The header is `<bare>-beta`, or (Mermaid 13, D946) the bare word
+//! (`railroad`, `railroad-ebnf`, …) before any other token.
 //! White space and line breaks are hidden.
 use super::Dialect;
 use crate::diagnostics::ParseFailure;
+use crate::diagrams::label::{LabelText, Reader};
 use crate::parse::common::{self, CommonDb, Statements};
 use crate::parse::tokens::{Token, Tokens, unexpected};
 use crate::parse::{js_space, keyword_end, string_len};
+use crate::text::sanitize::text_value;
 use anyhow::Result;
 #[cfg(test)]
 use serde::Serialize;
@@ -32,7 +36,7 @@ use serde::ser::SerializeMap;
 use serde_json::Value;
 
 /// How deep groups may nest (deeper input fails explicitly): the parser
-/// and the tree's walks (sanitizing, drawing, dropping) recurse on them. A
+/// and the tree's walks (reading, drawing, dropping) recurse on them. A
 /// 1 MiB stack (the WebAssembly module's) holds about 74 levels of groups
 /// with choices in debug builds and over 126 in release builds
 /// (`tests/deep_nesting.rs`).
@@ -41,7 +45,7 @@ const MAX_DEPTH: usize = 48;
 /// How tall an EBNF term's tree may grow by its postfixes (`?`, `*`, `+`)
 /// and exceptions (`-`), which wrap a term without nesting a group: as
 /// tall as [`MAX_DEPTH`] groups of any dialect make it (a choice, a sequence
-/// and a wrapper each), so the tree's walks (sanitizing, drawing, dropping)
+/// and a wrapper each), so the tree's walks (reading, drawing, dropping)
 /// stay as deep as for nested groups.
 const MAX_HEIGHT: usize = 3 * MAX_DEPTH;
 
@@ -53,7 +57,7 @@ const LIMIT_STAGE: &str = "railroad parsing";
 pub(crate) enum Ast {
     Terminal(String),
     NonTerminal(String),
-    Special(String),
+    Special(LabelText),
     Sequence(Vec<Ast>),
     Choice(Vec<Ast>),
     Optional(Box<Ast>),
@@ -136,6 +140,7 @@ enum Kind {
 }
 
 impl Dialect {
+    /// The `-beta` header keyword.
     fn header(self) -> &'static str {
         match self {
             Dialect::Ir => "railroad-beta",
@@ -143,6 +148,12 @@ impl Dialect {
             Dialect::Ebnf => "railroad-ebnf-beta",
             Dialect::Peg => "railroad-peg-beta",
         }
+    }
+
+    /// Mermaid 13's bare header keyword (D946).
+    fn bare_header(self) -> &'static str {
+        let header = self.header();
+        &header[..header.len() - "-beta".len()]
     }
 
     /// The keyword tokens in the lexer's order.
@@ -238,11 +249,13 @@ enum Lexed {
 
 /// The token (or hidden token) at the start of `rest`, in the dialect
 /// lexer's order.
-fn next(rest: &str, d: Dialect) -> Option<Lexed> {
-    let header = d.header();
+/// `seen`: a token came before (the bare header is only the first one).
+fn next(rest: &str, d: Dialect, seen: bool) -> Option<Lexed> {
     let id = d.id_len(rest);
-    if rest.starts_with(header) && keyword_end(&rest[header.len()..]) && id <= header.len() {
-        return Some(Lexed::Token(Kind::Header, header.len()));
+    for header in [Some(d.header()), (!seen).then(|| d.bare_header())].into_iter().flatten() {
+        if rest.starts_with(header) && keyword_end(&rest[header.len()..]) && id <= header.len() {
+            return Some(Lexed::Token(Kind::Header, header.len()));
+        }
     }
     // Alphabetic keywords give way to a longer identifier.
     let keyword = d
@@ -319,7 +332,7 @@ fn lex(input: &str, d: Dialect) -> Result<Vec<Token<'_, Kind>>, ParseFailure> {
     let mut at = 0;
     while at < input.len() {
         let rest = &input[at..];
-        match next(rest, d) {
+        match next(rest, d, !out.is_empty()) {
             Some(Lexed::Token(kind, len)) => {
                 out.push(Token {
                     kind,
@@ -449,7 +462,7 @@ impl Parser<'_> {
             "zeroOrMore" => repetition(self.ir()?, 0.0),
             "terminal" => Ast::Terminal(self.string()?),
             "nonterminal" => Ast::NonTerminal(self.string()?),
-            "special" => Ast::Special(self.string()?),
+            "special" => Ast::Special(self.string()?.into()),
             _ => return Err(self.p.expected("an expression")),
         };
         self.keyword(")")?;
@@ -559,7 +572,7 @@ impl Parser<'_> {
             Some(Kind::Special) => {
                 let t = self.p.bump().text;
                 let text = t[1..t.len() - 1].trim_matches(js_space).to_owned();
-                (Ast::Special(text), 1)
+                (Ast::Special(text.into()), 1)
             }
             Some(Kind::Id) => (Ast::NonTerminal(self.p.bump().text.to_owned()), 1),
             _ => {
@@ -667,10 +680,10 @@ impl Parser<'_> {
                 let label = match &inner {
                     Ast::Terminal(v) => format!("\"{v}\""),
                     Ast::NonTerminal(n) => n.clone(),
-                    Ast::Special(t) => t.clone(),
+                    Ast::Special(t) => t.to_string(),
                     _ => "(...)".into(),
                 };
-                Ast::Special(format!("{op}{label}"))
+                Ast::Special(format!("{op}{label}").into())
             }
         })
     }
@@ -710,7 +723,7 @@ pub(crate) fn parse(input: &str, d: Dialect) -> Result<Parsed, ParseFailure> {
         depth: 0,
     };
     let mut parsed = Parsed::default();
-    parser.p.expect(Kind::Header, &format!("`{}`", d.header()))?;
+    parser.p.expect(Kind::Header, &format!("`{}` or `{}`", d.bare_header(), d.header()))?;
     while let Some(Kind::Common(k)) = parser.p.peek() {
         let text = parser.p.bump().text;
         let mut value = common::value(k, text);
@@ -736,23 +749,24 @@ pub(crate) fn parse(input: &str, d: Dialect) -> Result<Parsed, ParseFailure> {
     Ok(parsed)
 }
 
-/// `sanitizeAstNode`, the entities decoded.
-fn sanitize(node: Ast, cfg: &Value) -> Result<Ast> {
-    let st = |t: String| {
-        crate::text::sanitize::sanitize_text(&t, cfg)
-            .map(|t| crate::text::sanitize::text_value(&t))
-            .map_err(anyhow::Error::new)
-    };
-    let all = |v: Vec<Ast>| v.into_iter().map(|n| sanitize(n, cfg)).collect::<Result<Vec<_>>>();
+/// `node` with its texts as they are drawn: a terminal, a nonterminal (and
+/// a rule's name) as written, each `#name;` code its character, a tag or an
+/// `&name;` text (Mermaid 13's `written`, D710); a special's text
+/// (`specials`) is a label.
+fn drawn(node: Ast, specials: Option<Reader>) -> Result<Ast> {
+    let all = |v: Vec<Ast>| v.into_iter().map(|n| drawn(n, specials)).collect::<Result<Vec<_>>>();
     Ok(match node {
-        Ast::Terminal(v) => Ast::Terminal(st(v)?),
-        Ast::NonTerminal(n) => Ast::NonTerminal(st(n)?),
-        Ast::Special(t) => Ast::Special(st(t)?),
+        Ast::Terminal(v) => Ast::Terminal(text_value(&v)),
+        Ast::NonTerminal(n) => Ast::NonTerminal(text_value(&n)),
+        Ast::Special(t) => Ast::Special(match specials {
+            Some(labels) => labels.label(&t)?,
+            None => text_value(&t).into(),
+        }),
         Ast::Sequence(e) => Ast::Sequence(all(e)?),
         Ast::Choice(a) => Ast::Choice(all(a)?),
-        Ast::Optional(e) => Ast::Optional(Box::new(sanitize(*e, cfg)?)),
+        Ast::Optional(e) => Ast::Optional(Box::new(drawn(*e, specials)?)),
         Ast::Repetition { element, min, max } => Ast::Repetition {
-            element: Box::new(sanitize(*element, cfg)?),
+            element: Box::new(drawn(*element, specials)?),
             min,
             max,
         },
@@ -760,16 +774,18 @@ fn sanitize(node: Ast, cfg: &Value) -> Result<Ast> {
 }
 
 /// `populateDb`: `db.clear()` first (the front matter title is dropped),
-/// the common statements, then `addRule` for each rule (sanitized).
-pub(crate) fn db(parsed: Parsed, config: &Value) -> Result<Db> {
-    let common = common::populate(&parsed.common, None, config)?;
+/// the common statements, then `addRule` for each rule.
+pub(crate) fn db(parsed: Parsed, d: Dialect, config: &Value) -> Result<Db> {
+    // PEG's specials (`&X`, `!X`, `.`) are tokens, drawn as written.
+    let specials = (d != Dialect::Peg).then(|| Reader::new(config, "railroad"));
+    let common = common::populate(&parsed.common, None, None)?;
     let rules = parsed
         .rules
         .into_iter()
         .map(|r| {
             Ok(Rule {
-                name: crate::text::sanitize::text_value(&crate::text::sanitize::sanitize_text(&r.name, config).map_err(anyhow::Error::new)?),
-                definition: sanitize(r.definition, config)?,
+                name: text_value(&r.name),
+                definition: drawn(r.definition, specials)?,
             })
         })
         .collect::<Result<Vec<_>>>()?;
@@ -779,7 +795,7 @@ pub(crate) fn db(parsed: Parsed, config: &Value) -> Result<Db> {
 /// The database of a railroad source in dialect `d`.
 pub(crate) fn parse_db_with(code: &crate::config::Preprocessed, d: Dialect, config: &Value) -> Result<Db> {
     let (parsed, _) = crate::parse::langium_input_with(code, config, |input| parse(input, d))?;
-    db(parsed, config)
+    db(parsed, d, config)
 }
 
 #[cfg(test)]

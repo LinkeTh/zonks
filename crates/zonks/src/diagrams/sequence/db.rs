@@ -1,7 +1,6 @@
 //! Mermaid's `SequenceDB` (`sequenceDb.ts`): actors, boxes, messages and
 //! notes, applied from the grammar's statement objects (`apply`).
 use super::statement::{BoxData, NoteActors, Text};
-use crate::parse::common::collapse_newline_space;
 use crate::parse::js_space;
 use crate::text::sanitize::sanitize_text;
 use serde_json::{Map, Value};
@@ -189,7 +188,7 @@ pub(crate) struct Note {
 
 pub(crate) struct SequenceDb {
     /// The render's configuration, shared.
-    config: std::sync::Arc<Value>,
+    pub(super) config: std::sync::Arc<Value>,
     prev_actor: Option<String>,
     /// `actors` (a `Map`: insertion order).
     pub(crate) actors: Vec<(String, Actor)>,
@@ -198,6 +197,9 @@ pub(crate) struct SequenceDb {
     pub(crate) boxes: Vec<SeqBox>,
     pub(crate) messages: Vec<Message>,
     pub(crate) notes: Vec<Note>,
+    /// What ZenUML text still being typed lacks, each at its input offset
+    /// (the diagram is drawn without it, with a warning).
+    pub(super) unfinished: Vec<(usize, &'static str)>,
     /// `autoWrap()`: `wrap` when set, else `sequence.wrap` (the
     /// configuration does not change while the diagram is parsed).
     auto_wrap: bool,
@@ -206,6 +208,7 @@ pub(crate) struct SequenceDb {
     last_destroyed: Option<String>,
     pub(crate) acc_title: String,
     pub(crate) acc_description: String,
+    /// The title as sanitized markup (its entity placeholders not decoded).
     pub(crate) diagram_title: String,
 }
 
@@ -223,6 +226,7 @@ impl SequenceDb {
             boxes: vec![],
             messages: vec![],
             notes: vec![],
+            unfinished: vec![],
             auto_wrap,
             current_box: None,
             last_created: None,
@@ -237,30 +241,65 @@ impl SequenceDb {
     /// (`sequenceDiagram` or ZenUML).
     pub(crate) fn from_input(input: &str, title: Option<&str>, config: std::sync::Arc<Value>) -> Result<Self, crate::diagnostics::ParseFailure> {
         let mut db = Self::new(config);
-        if let Some(title) = title.filter(|t| !t.is_empty()) {
-            db.diagram_title = crate::text::sanitize::text_value(&sanitize_text(title, &db.config).map_err(String::from)?);
+        let title = title.filter(|t| !t.is_empty());
+        if crate::config::detect_type(input) == Some("zenuml") {
+            if let Some(title) = title {
+                db.set_diagram_title(&super::zenuml::decoded(title))?;
+            }
+            super::zenuml::parse(input, &mut db)?;
+        } else {
+            if let Some(title) = title {
+                db.set_diagram_title(title)?;
+            }
+            super::parser::parse(input, &mut db)?;
         }
-        match crate::config::detect_type(input) {
-            Some("zenuml") => super::zenuml::parse(input, &mut db)?,
-            _ => super::parser::parse(input, &mut db)?,
-        }
+        db.drop_unknown_activations();
         Ok(db)
     }
 
+    /// Mermaid 13 leaves out an `activate`/`deactivate` of a participant
+    /// nothing declares, with a warning (12.4.1's renderer failed on it).
+    /// The create/destroy indices move with the messages after it.
+    fn drop_unknown_activations(&mut self) {
+        let unknown = |db: &Self, m: &Message| {
+            matches!(m.kind, LineType::ActiveStart | LineType::ActiveEnd) && m.from.as_deref().is_some_and(|a| db.actor(a).is_none())
+        };
+        let dropped: Vec<usize> = (0..self.messages.len()).filter(|&i| unknown(self, &self.messages[i])).collect();
+        if dropped.is_empty() {
+            return;
+        }
+        let mut names: Vec<&str> = dropped.iter().filter_map(|&i| self.messages[i].from.as_deref()).collect();
+        names.sort_unstable();
+        names.dedup();
+        crate::engine::warn(
+            crate::engine::WarningKind::UnknownTarget,
+            format!("left out the activations of undeclared sequence participants: {}", names.join(", ")),
+        );
+        let shift = |index: usize| index - dropped.iter().filter(|&&d| d < index).count();
+        for (_, index) in self.created_actors.iter_mut().chain(self.destroyed_actors.iter_mut()) {
+            *index = shift(*index);
+        }
+        let mut i = 0;
+        self.messages.retain(|_| {
+            i += 1;
+            !dropped.contains(&(i - 1))
+        });
+    }
+
+    /// The title as written: the renderer reads its markup and character
+    /// references when it draws it.
     pub(super) fn set_diagram_title(&mut self, text: &str) -> Res<()> {
-        self.diagram_title = crate::text::sanitize::text_value(&sanitize_text(text, &self.config)?);
+        self.diagram_title = text.to_owned();
         Ok(())
     }
 
     pub(super) fn set_acc_title(&mut self, text: &str) -> Res<()> {
-        let text = crate::text::sanitize::text_value(&sanitize_text(text, &self.config)?);
-        self.acc_title = text.trim_start_matches(js_space).to_owned();
+        self.acc_title = crate::parse::common::acc_title(text);
         Ok(())
     }
 
     pub(super) fn set_acc_description(&mut self, text: &str) -> Res<()> {
-        let text = crate::text::sanitize::text_value(&sanitize_text(text, &self.config)?);
-        self.acc_description = collapse_newline_space(&text);
+        self.acc_description = crate::parse::common::acc_description(text);
         Ok(())
     }
 
@@ -291,11 +330,6 @@ impl SequenceDb {
 
     /// `addActor(id, name, description, type, metadata)`.
     fn add_actor(&mut self, id: &str, name: &str, description: Option<&Text>, kind: Option<&str>, metadata: Option<&str>) -> Res<()> {
-        // The renderer keys plain objects by actor id, where `__proto__`
-        // behaves differently.
-        if id == "__proto__" {
-            return Err("the participant id __proto__ is not implemented".into());
-        }
         let mut assigned_box = self.current_box;
         let mut doc = Value::Null;
         if let Some(metadata) = metadata {
@@ -321,7 +355,14 @@ impl SequenceDb {
                 crate::parse::warn_non_text(&format!("participant alias {}", crate::config::js::string(a)));
                 Some(crate::config::js::string(a))
             }
-            Some(a) => return Err(format!("participant alias {a} that is not text is not implemented")),
+            // Mermaid 13 ignores an alias that is not text (12.4.1 failed).
+            Some(a) => {
+                crate::engine::warn(
+                    crate::engine::WarningKind::NonTextValue,
+                    format!("the sequence participant alias {a} is not text; it is ignored"),
+                );
+                None
+            }
         };
         // An alias in the metadata when no other description is given.
         if let Some(alias) = alias
@@ -490,11 +531,20 @@ impl SequenceDb {
         let Ok(parsed) = serde_json::from_str::<Value>(&sanitized) else {
             return Ok(());
         };
-        if !parsed.is_object() {
-            return Err("actor links and properties that are not objects".into());
-        }
-        // The same text again, in `JSON.parse`'s key order.
-        let Links(entries) = serde_json::from_str(&sanitized).map_err(|e| e.to_string())?;
+        // The value's `for … in` keys (Mermaid 13 as 12.4.1's merge): an
+        // array merges by index, a string by character, other scalars
+        // merge nothing (12.4.1 merged them the same; zonks failed).
+        let entries = match parsed {
+            // The same text again, in `JSON.parse`'s key order.
+            Value::Object(_) => serde_json::from_str::<Links>(&sanitized).map_err(|e| e.to_string())?.0,
+            Value::Array(items) => items.into_iter().enumerate().map(|(i, v)| (i.to_string(), v)).collect(),
+            Value::String(text) => text
+                .encode_utf16()
+                .enumerate()
+                .map(|(i, u)| (i.to_string(), Value::String(String::from_utf16_lossy(&[u]))))
+                .collect(),
+            _ => Vec::new(),
+        };
         let a = self.actor_mut(actor).ok_or_else(|| format!("no actor {actor}"))?;
         for (k, v) in entries {
             // `actor.links[key] = links[key]` on a plain object.

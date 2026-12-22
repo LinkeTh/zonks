@@ -62,12 +62,9 @@ impl<'a> Renderer<'a> {
         };
         let path = self.dom.append(g, "path");
         self.dom.attr(path, "d", line_def);
-        let color = color.context("arrow colour")?;
-        self.dom.attr(
-            path,
-            "class",
-            format!("arrow arrow{}", color_index(color, THEME_COLOR_LIMIT, color_theme(&self.theme))),
-        );
+        let color = color_index(color.context("arrow colour")?, THEME_COLOR_LIMIT, color_theme(&self.theme));
+        self.dom.attr(path, "class", format!("arrow arrow{color}"));
+        crate::diagrams::git::paint::put(&mut self.dom, path, &self.paint.slot(color).arrow);
         Ok(())
     }
 

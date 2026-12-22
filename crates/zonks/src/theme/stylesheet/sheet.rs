@@ -186,6 +186,7 @@ impl Sheet {
         Ok(())
     }
 
+    #[cfg(test)]
     pub(crate) fn finish(self) -> String {
         self.out
     }

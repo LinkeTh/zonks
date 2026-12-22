@@ -45,7 +45,7 @@ use super::dom::escape_attribute;
 use crate::engine::{WarningKind, warn};
 use crate::fonts::RenderFonts;
 
-mod css;
+pub(super) mod css;
 pub(crate) mod faces;
 pub(crate) mod inline;
 mod subset;

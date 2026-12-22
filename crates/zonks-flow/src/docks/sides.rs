@@ -548,11 +548,15 @@ impl FitState {
 /// (what neighbouring lines keep apart, `FitState::pair_fits`), but at
 /// least a clearance from the span's ends (a rounded or sketched outline
 /// leaves its box there), and never narrower than the side's ends already
-/// are (`range`); each bound gives way by `SLACK`.
+/// are (`range`); each bound gives way by `SLACK`, but by half its
+/// margin at most: on a side a few pixels long the slack would otherwise
+/// take the whole margin, and an end could follow a line onto the side's
+/// corner (past a slanted outline's flat part, fuzz lane seed 1885).
 fn usable(range: (f64, f64), width: f64, clearance: f64, (start, end): (f64, f64), length: f64) -> (f64, f64) {
     let reach = ((width + clearance) / 2.0).max(clearance);
     let length = length.max(EPSILON);
-    let margin = (end - start) * ((reach / length).min(0.15) - SLACK * clearance / length).max(0.0);
+    let base = (reach / length).min(0.15);
+    let margin = (end - start) * (base - (SLACK * clearance / length).min(base / 2.0));
     (range.0.min(start + margin), range.1.max(end - margin))
 }
 

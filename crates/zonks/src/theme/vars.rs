@@ -65,14 +65,6 @@ impl Default for ThemeVars {
 }
 
 impl ThemeVars {
-    /// The variables of a JSON object (its keys as names).
-    pub(crate) fn from_json(map: &Map<String, Value>) -> Self {
-        let mut vars = Self::default();
-        for (name, value) in map {
-            vars.set(Key::name(name), Some(value.clone()));
-        }
-        vars
-    }
     pub(crate) fn get(&self, key: Key) -> V {
         match key.0 {
             Slot::Known(index) => self.known[index as usize].clone(),
@@ -260,9 +252,10 @@ pub(crate) fn upto(limit: f64) -> std::ops::Range<usize> {
     0..end
 }
 
+/// The colour in `value`; a stylesheet option may carry its `!important`.
 fn color(value: &V) -> Res<&str> {
     match value {
-        Some(Value::String(s)) => Ok(s),
+        Some(Value::String(s)) => Ok(s.strip_suffix(" !important").unwrap_or(s)),
         other => Err(format!("unsupported color value {}", to_string(other))),
     }
 }

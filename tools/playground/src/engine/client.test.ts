@@ -31,7 +31,7 @@ class FakeWorker {
   ready() {
     this.reply({
       type: 'ready',
-      version: { zonks: '0', mermaidSyntax: '12.4.1', bundledFonts: false, fallbackFonts: false, noto: false },
+      version: { zonks: '0', mermaidSyntax: '13.0.0', bundledFonts: false, fallbackFonts: false, noto: false },
       themes: ['zonks', 'default'],
       looks: ['default', 'cutwork'],
       wasmBytes: 1,

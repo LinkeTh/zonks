@@ -3,6 +3,7 @@
 //! `sankeyRenderer.ts` does.
 mod draw;
 mod layout;
+mod paint;
 pub(crate) mod parser;
 
 use crate::config::zonks_defaults::{SANKEY_LABEL_OFFSET, sankey_height, sankey_node_padding, sankey_width};
@@ -24,6 +25,7 @@ enum Align {
 
 struct Node {
     id: String,
+    label: crate::diagrams::label::LabelText,
     source_links: Vec<usize>,
     target_links: Vec<usize>,
     value: f64,
@@ -67,6 +69,7 @@ fn graph(db: parser::Db) -> Result<(Vec<Node>, Vec<Link>)> {
         .into_iter()
         .map(|n| Node {
             id: n.id,
+            label: n.label,
             source_links: vec![],
             target_links: vec![],
             value: 0.0,
@@ -193,9 +196,11 @@ pub(crate) fn render(
     id: &str,
     config: &crate::config::RenderConfig,
     fonts: &crate::fonts::RenderFonts,
+    icons: &crate::engine::IconPacks,
 ) -> Result<crate::output::Rendered> {
     let cfg = &config.resolved.config;
     let db = parser::parse_db_with(&*config.code_for(source)?, cfg)?;
+    let title = db.common.title.one_line();
     let (nodes, links) = graph(db)?;
     let mut conf = Conf::new(&cfg["sankey"])?;
     let pad = conf.node_padding + if conf.show_values { 15.0 } else { 0.0 };
@@ -234,11 +239,12 @@ pub(crate) fn render(
         }
     }
     if !config.explicit().contains("sankey.width") {
-        let widths = draw::label_widths(&conf, &nodes, cfg, fonts)?;
+        let widths = draw::label_widths(&conf, &nodes, cfg, fonts, icons)?;
         widen(&mut conf, &mut nodes, &widths, central);
     }
+    let theme = paint::Theme::new(cfg)?;
     let mut d = Draw {
-        dom: crate::diagrams::document::svg_root(id, &config.stylesheet(id)?)?,
+        dom: crate::diagrams::document::painted_root(id)?,
         boxes: Boxes::default(),
         conf: &conf,
         colors: Colors {
@@ -248,10 +254,11 @@ pub(crate) fn render(
         },
         id,
         uid: 0,
+        theme: &theme,
     };
     let root = Dom::ROOT;
     draw_nodes(&mut d, &nodes)?;
-    draw_labels(&mut d, &nodes, central, cfg, fonts)?;
+    draw_labels(&mut d, &nodes, central, cfg, fonts, icons)?;
     draw_links(&mut d, &nodes, &links)?;
 
     // `setupGraphViewbox(undefined, svg, 0, useMaxWidth)`.
@@ -265,8 +272,16 @@ pub(crate) fn render(
     crate::diagrams::document::configure_size(&mut d.dom, root, conf.use_max_width, bw, bh);
     d.dom.attr(root, "viewBox", format!("{} {} {} {}", num(bx), num(by), num(bw), num(bh)));
 
-    // The grammar has no accessibility statements.
-    d.dom.attr(root, "role", "graphics-document document");
-    d.dom.attr(root, "aria-roledescription", "sankey");
-    Ok(crate::diagrams::document::finish(&d.dom, root))
+    // The grammar has no accessibility statements: the front matter title,
+    // which is not drawn, names the drawing (Mermaid 13).
+    crate::diagrams::document::mermaid13_root(
+        &mut d.dom,
+        root,
+        cfg,
+        (id, "mermaid mermaid-sankey", "sankey"),
+        &title,
+        "",
+        Some(&crate::output::paint::Paint::default()),
+    )?;
+    Ok(d.dom.document(root, true))
 }

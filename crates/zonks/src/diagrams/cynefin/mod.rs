@@ -2,10 +2,13 @@
 //! (`parser.rs`), drawn as `cynefinRenderer.ts` does with the
 //! boundaries of `cynefinBoundaries.ts`.
 use crate::config::zonks_defaults::{cynefin_item_height, cynefin_stack_pitch};
-use crate::output::dom::{Dom, num};
+use crate::diagrams::label::{self, LabelText};
+use crate::output::dom::{Dom, NodeId, num};
+use crate::output::paint::Paint;
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 
+mod paint;
 mod parser;
 
 const QUADRANTS: [&str; 4] = ["complex", "complicated", "chaotic", "clear"];
@@ -128,16 +131,17 @@ pub(crate) fn render(
     id: &str,
     config: &crate::config::RenderConfig,
     fonts: &crate::fonts::RenderFonts,
+    icons: &crate::engine::IconPacks,
 ) -> Result<crate::output::Rendered> {
     let cfg = &config.resolved.config;
     let db = parser::parse_db_with(&*config.code_for(source)?, cfg)?;
     let common = db.common;
-    let domains: Vec<(String, Vec<String>)> = db
+    let domains: Vec<(String, Vec<LabelText>)> = db
         .domains
         .into_iter()
         .map(|d| (d.name, d.items.into_iter().map(|i| i.label).collect()))
         .collect();
-    let transitions: Vec<(String, String, Option<String>)> = db.transitions.into_iter().map(|t| (t.from, t.to, t.label)).collect();
+    let transitions: Vec<(String, String, Option<LabelText>)> = db.transitions.into_iter().map(|t| (t.from, t.to, t.label)).collect();
 
     let cc = &cfg["cynefin"];
     // A value that is not a number is the default.
@@ -158,16 +162,33 @@ pub(crate) fn render(
     };
     let tv = &cfg["themeVariables"];
     // `themeVariables.cynefin.<key>` over the default theme's, as the
-    // stylesheet reads it: Neo and Redux define no `cynefin` block.
-    let default = crate::theme::variables("default", None)
-        .context("default theme")?
-        .map_err(anyhow::Error::msg)?;
-    let theme = |key: &str| tv["cynefin"].get(key).filter(|v| !v.is_null()).or_else(|| default["cynefin"].get(key));
+    // rules read it: Neo and Redux define no `cynefin` block.
+    let shared = config.resolved.shared("cynefin", "", &[], crate::config::SHARED_THEME_BYTES, || {
+        let typed = paint::Theme::of(cfg)?;
+        let paints = paint::Paints::of(&typed)?;
+        Ok((typed, paints))
+    })?;
+    let (typed, paints) = (&shared.0, &shared.1);
+    let svg_paint = crate::theme::stylesheet::nested_svg_paint(cfg).map_err(anyhow::Error::msg)?;
+    let theme = |key: &str| typed.get(key);
     let bg = |domain: &str| theme(&format!("{domain}Bg")).map(crate::config::js::string).unwrap_or_default();
     let item_size = crate::config::number_or(theme("itemFontSize"), 12.0);
     let family = tv["fontFamily"].as_str().context("themeVariables.fontFamily")?;
     let book = fonts.book()?;
     let item_font = book.font_or_standard(family, 400, false, item_size)?;
+    // The item badges, transition labels and the title are labels with
+    // markup, formulas and icons (Mermaid 13); the domain names and
+    // subtitles are plain text.
+    use crate::text::inline;
+    let color = |key: &str| theme(key).and_then(Value::as_str).map(str::to_owned);
+    let (text_color, label_color) = (color("textColor"), color("labelColor"));
+    let laid = |text: &LabelText, size: f64, weight: u16| {
+        let font = inline::LabelFont {
+            weight,
+            ..inline::LabelFont::new(family, size)
+        };
+        label::label(book, icons, font, text, Default::default())
+    };
     // Mermaid's `ITEM_HEIGHT` 26, grown to the item font's line.
     let item_height = cynefin_item_height(crate::text::measure::normal_line_spacing(book, item_font)?);
     // The stacked texts of a domain: its bold label, the italic subtitles
@@ -194,28 +215,29 @@ pub(crate) fn render(
 
     let total_width = width + padding * 2.0;
     let total_height = height + padding * 2.0;
-    let mut dom = crate::diagrams::document::svg_root(id, &config.stylesheet(id)?)?;
+    // Mermaid 13's structure: the painters write the rules' paint.
+    let mut dom = crate::diagrams::document::painted_root(id)?;
     let root = Dom::ROOT;
     crate::diagrams::document::configure_size(&mut dom, root, use_max_width, total_width, total_height);
     dom.attr(root, "viewBox", format!("0 0 {} {}", num(total_width), num(total_height)));
-    if !common.acc_title.is_empty() {
-        let t = dom.append(root, "title");
-        dom.text(t, &common.acc_title);
-    }
-    if !common.acc_description.is_empty() {
-        let d = dom.append(root, "desc");
-        dom.text(d, &common.acc_description);
-    }
     let g = dom.append(root, "g");
     dom.attr(g, "transform", format!("translate({}, {})", num(padding), num(padding)));
-    let text = |dom: &mut Dom, parent, class: &str, x: f64, y: f64, value: &str| {
+    let text = |dom: &mut Dom, parent, class: &str, paint: &Paint, x: f64, y: f64, value: &str| {
         let t = dom.append(parent, "text");
         dom.attr(t, "class", class);
         dom.attr_num(t, "x", x);
         dom.attr_num(t, "y", y);
         dom.attr(t, "text-anchor", "middle");
         dom.attr(t, "dominant-baseline", "middle");
+        paint.write(dom, t, None);
         dom.text(t, value);
+    };
+    // A label laid out with inline boxes, painted as its class's rule.
+    let boxed_label = |dom: &mut Dom, parent, boxed: &crate::output::svg_text::TextLabel, at: &inline::Placed, paint: &Paint| -> Result<()> {
+        let g = inline::append(dom, parent, boxed, at)?;
+        paint.write(dom, g, None);
+        crate::output::paint::label(dom, g, &svg_paint);
+        Ok(())
     };
     // 1. Backgrounds.
     let backgrounds = dom.append(g, "g");
@@ -235,19 +257,25 @@ pub(crate) fn render(
         ] {
             dom.attr(r, k, v);
         }
+        paints.domain.write(&mut dom, r, None);
     }
     // 2–3. Boundaries and the cliff.
     let boundaries = dom.append(g, "g");
     dom.attr(boundaries, "class", "cynefin-boundaries");
-    for (class, d) in [
-        ("cynefinBoundary", boundary(width, height, seed, amplitude, false)),
-        ("cynefinBoundary", boundary(width, height, seed + 100.0, amplitude, true)),
-        ("cynefinCliff", cliff(width, height)),
+    for (class, d, paint) in [
+        ("cynefinBoundary", boundary(width, height, seed, amplitude, false), &paints.boundary),
+        (
+            "cynefinBoundary",
+            boundary(width, height, seed + 100.0, amplitude, true),
+            &paints.boundary,
+        ),
+        ("cynefinCliff", cliff(width, height), &paints.cliff),
     ] {
         let p = dom.append(boundaries, "path");
         dom.attr(p, "class", class);
         dom.attr(p, "d", d);
         dom.attr(p, "fill", "none");
+        paint.write(&mut dom, p, None);
     }
     // 4. The confusion ellipse.
     let p = dom.append(g, "path");
@@ -255,6 +283,7 @@ pub(crate) fn render(
     dom.attr(p, "d", confusion(width / 2.0, height / 2.0, width * 0.15, height * 0.15));
     dom.attr(p, "fill", bg("confusion"));
     dom.attr(p, "fill-opacity", "0.5");
+    paints.confusion.write(&mut dom, p, None);
     // 5. Labels.
     let labels = dom.append(g, "g");
     dom.attr(labels, "class", "cynefin-labels");
@@ -263,10 +292,10 @@ pub(crate) fn render(
         let mut name = d.to_owned();
         name[..1].make_ascii_uppercase();
         let y = cy + label_y;
-        text(&mut dom, labels, "cynefinDomainLabel", cx, y, &name);
+        text(&mut dom, labels, "cynefinDomainLabel", &paints.domain_label, cx, y, &name);
     }
     let y = height / 2.0 + confusion_label_y;
-    text(&mut dom, labels, "cynefinDomainLabel", width / 2.0, y, "Confusion");
+    text(&mut dom, labels, "cynefinDomainLabel", &paints.domain_label, width / 2.0, y, "Confusion");
     // 6. Subtitles.
     if descriptions {
         let subtitles = dom.append(g, "g");
@@ -274,13 +303,14 @@ pub(crate) fn render(
         for d in QUADRANTS {
             let (cx, cy, ..) = layout(d, width, height);
             let (model, practice) = meta(d);
-            text(&mut dom, subtitles, "cynefinSubtitle", cx, cy + model_y, model);
-            text(&mut dom, subtitles, "cynefinSubtitle", cx, cy + practice_y, practice);
+            text(&mut dom, subtitles, "cynefinSubtitle", &paints.subtitle, cx, cy + model_y, model);
+            text(&mut dom, subtitles, "cynefinSubtitle", &paints.subtitle, cx, cy + practice_y, practice);
         }
         text(
             &mut dom,
             subtitles,
             "cynefinSubtitle",
+            &paints.subtitle,
             width / 2.0,
             height / 2.0 + confusion_subtitle_y,
             meta("confusion").1,
@@ -289,12 +319,20 @@ pub(crate) fn render(
     // 7. Items.
     let items_g = dom.append(g, "g");
     dom.attr(items_g, "class", "cynefin-items");
-    let badge = |dom: &mut Dom, label: &str, cx: f64, y: f64, class: &str, fill: &str, opacity: &str| -> Result<()> {
+    // Draws a badge and returns its height, more for a label broken into
+    // lines.
+    let badge = |dom: &mut Dom, label: &LabelText, cx: f64, y: f64, class: &str, fill: &str, opacity: &str| -> Result<f64> {
         let item = dom.append(items_g, "g");
+        // An item with inline boxes (the overflow badge has none).
+        let boxed = if class == "cynefinItem" { laid(label, item_size, 400)? } else { None };
+        let item_height = item_height + label::extra_height(boxed.as_ref());
         // `getBBox().width`, or `label.length * 7` when it is 0.
-        let measured = crate::text::measure::svg_collapse(&[label.to_owned()])?;
+        let measured = crate::text::measure::svg_collapse(&[label.to_string()])?;
         let line = measured.first().map(|(_, s)| s.as_str()).unwrap_or("");
-        let w = crate::text::measure::svg_line_edges(book, item_font, line, 0.0)?.map_or(0.0, |e| e.width);
+        let w = match &boxed {
+            Some(boxed) => boxed.width,
+            None => crate::text::measure::svg_line_edges(book, item_font, line, 0.0)?.map_or(0.0, |e| e.width),
+        };
         let measured_width = if w > 0.0 { w } else { label.encode_utf16().count() as f64 * 7.0 };
         let badge_width = measured_width + ITEM_PADDING_X * 2.0;
         let x = cx - badge_width / 2.0;
@@ -313,14 +351,35 @@ pub(crate) fn render(
         ] {
             dom.attr(r, k, v);
         }
+        let paint = if class == "cynefinItem" { &paints.item } else { &paints.item_overflow };
+        paint.write(dom, r, None);
+        if let Some(boxed) = &boxed {
+            boxed_label(
+                dom,
+                item,
+                boxed,
+                &inline::Placed {
+                    x: badge_width / 2.0,
+                    y: item_height / 2.0,
+                    anchor: inline::Anchor::Middle,
+                    baseline: inline::Baseline::Middle,
+                    class: "cynefinItemText",
+                    color: text_color.as_deref(),
+                    ..Default::default()
+                },
+                &paints.item_text,
+            )?;
+            return Ok(item_height);
+        }
         let t = dom.append(item, "text");
         dom.attr(t, "class", "cynefinItemText");
         dom.attr_num(t, "x", badge_width / 2.0);
         dom.attr_num(t, "y", item_height / 2.0);
         dom.attr(t, "text-anchor", "middle");
         dom.attr(t, "dominant-baseline", "central");
+        paints.item_text.write(dom, t, None);
         dom.text(t, label);
-        Ok(())
+        Ok(item_height)
     };
     for d in ALL {
         let Some((_, items)) = domains.iter().find(|x| x.0 == d) else {
@@ -338,35 +397,19 @@ pub(crate) fn render(
         };
         let start = cy + if is_confusion { confusion_items_y } else { items_y };
         let fill = bg(d);
+        let mut taller = 0.0;
         for (i, label) in shown.iter().enumerate() {
-            let y = start + i as f64 * (item_height + 4.0);
-            badge(&mut dom, label, cx, y, "cynefinItem", &fill, "0.95")?;
+            let y = start + i as f64 * (item_height + 4.0) + taller;
+            taller += badge(&mut dom, label, cx, y, "cynefinItem", &fill, "0.95")? - item_height;
         }
         if overflow > 0 {
-            let y = start + shown.len() as f64 * (item_height + 4.0);
-            let label = format!("+{overflow} more");
+            let y = start + shown.len() as f64 * (item_height + 4.0) + taller;
+            let label = format!("+{overflow} more").into();
             badge(&mut dom, &label, cx, y, "cynefinItemOverflow", &fill, "0.6")?;
         }
     }
     // 8. Transitions.
     if !transitions.is_empty() {
-        let defs = dom.append(root, "defs");
-        let marker_id = format!("cynefin-arrow-{id}");
-        let m = dom.append(defs, "marker");
-        for (k, v) in [
-            ("id", marker_id.as_str()),
-            ("viewBox", "0 0 10 10"),
-            ("refX", "9"),
-            ("refY", "5"),
-            ("markerWidth", "6"),
-            ("markerHeight", "6"),
-            ("orient", "auto-start-reverse"),
-        ] {
-            dom.attr(m, k, v);
-        }
-        let mp = dom.append(m, "path");
-        dom.attr(mp, "d", "M 0 0 L 10 5 L 0 10 z");
-        dom.attr(mp, "class", "cynefinArrowHead");
         let arrows = dom.append(g, "g");
         dom.attr(arrows, "class", "cynefin-arrows");
         for (from, to, label) in &transitions {
@@ -391,22 +434,109 @@ pub(crate) fn render(
                 format!("M{},{} Q{},{} {},{}", num(x1), num(y1), num(cpx), num(cpy), num(x2), num(y2)),
             );
             dom.attr(p, "fill", "none");
-            dom.attr(p, "marker-end", format!("url(#{marker_id})"));
-            if let Some(label) = label {
+            paints.arrow_line.write(&mut dom, p, None);
+            arrowhead(&mut dom, p, (cpx, cpy), (x2, y2), paints)?;
+            if let Some(boxed) = label.as_ref().map(|l| laid(l, item_size - 1.0, 400)).transpose()?.flatten() {
+                boxed_label(
+                    &mut dom,
+                    arrows,
+                    &boxed,
+                    &inline::Placed {
+                        x: cpx,
+                        y: cpy - 6.0,
+                        anchor: inline::Anchor::Middle,
+                        class: "cynefinArrowLabel",
+                        color: text_color.as_deref(),
+                        ..Default::default()
+                    },
+                    &paints.arrow_label,
+                )?;
+            } else if let Some(label) = label {
                 let t = dom.append(arrows, "text");
                 dom.attr(t, "class", "cynefinArrowLabel");
                 dom.attr_num(t, "x", cpx);
                 dom.attr_num(t, "y", cpy - 6.0);
                 dom.attr(t, "text-anchor", "middle");
                 dom.attr(t, "dominant-baseline", "auto");
+                paints.arrow_label.write(&mut dom, t, None);
                 dom.text(t, label);
             }
         }
     }
     if !common.title.is_empty() {
-        text(&mut dom, g, "cynefinTitle", width / 2.0, -padding / 2.0, &common.title);
+        // `domainFontSize + 2`, bold.
+        let title_size = crate::config::number_or(theme("domainFontSize"), 16.0) + 2.0;
+        match laid(&common.title, title_size, 700)? {
+            Some(boxed) => {
+                boxed_label(
+                    &mut dom,
+                    g,
+                    &boxed,
+                    &inline::Placed {
+                        x: width / 2.0,
+                        y: -padding / 2.0,
+                        anchor: inline::Anchor::Middle,
+                        baseline: inline::Baseline::Middle,
+                        class: "cynefinTitle",
+                        color: label_color.as_deref(),
+                        ..Default::default()
+                    },
+                    &paints.title,
+                )?;
+            }
+            None => text(&mut dom, g, "cynefinTitle", &paints.title, width / 2.0, -padding / 2.0, &common.title),
+        }
     }
 
-    crate::diagrams::document::a11y(&mut dom, root, id, "cynefin", &common.acc_title, &common.acc_description);
-    Ok(crate::diagrams::document::finish(&dom, root))
+    crate::diagrams::document::mermaid13_root(
+        &mut dom,
+        root,
+        cfg,
+        (id, "mermaid mermaid-cynefin", "cynefin"),
+        &common.acc_title,
+        &common.acc_description,
+        Some(&crate::output::paint::Paint::default()),
+    )?;
+    Ok(dom.document(root, true))
+}
+
+/// The arrowhead Mermaid's `<marker>` drew at a transition's end (`d="M 0
+/// 0 L 10 5 L 0 10 z"`, `viewBox="0 0 10 10"`, `refX` 9, `refY` 5,
+/// `6`×`6` in stroke widths, `orient="auto-start-reverse"`), drawn in
+/// place after the transition `path` whose curve leaves its control point
+/// `control` into `end`.
+fn arrowhead(dom: &mut Dom, path: NodeId, control: (f64, f64), end: (f64, f64), paints: &paint::Paints) -> Result<()> {
+    use crate::output::paint::{EdgeEnd, MarkerSpec, Orient};
+    const SPEC: MarkerSpec = MarkerSpec {
+        view_box: Some((0.0, 0.0, 10.0, 10.0)),
+        reference: (9.0, 5.0),
+        size: (6.0, 6.0),
+        stroke_units: true,
+        orient: Orient::AutoStartReverse,
+        aspect: None,
+        bounds: Some((0.0, 0.0, 10.0, 10.0)),
+    };
+    let stroke_width = paints.arrow_line.get("stroke-width").map_or(1.0, crate::output::paint::length);
+    ensure!(
+        stroke_width.is_finite(),
+        "a transition arrowhead at a stroke width that is not a length is not implemented"
+    );
+    let into = (end.0 - control.0, end.1 - control.1);
+    let angle = if into == (0.0, 0.0) {
+        0.0
+    } else {
+        zonks_num::math::atan2(into.1, into.0).to_degrees()
+    };
+    let at = EdgeEnd {
+        x: end.0,
+        y: end.1,
+        angle,
+        start: false,
+    };
+    let content = crate::output::paint::arrowhead(dom, path, "marker", &SPEC, at, stroke_width);
+    let head = dom.append(content, "path");
+    dom.attr(head, "d", "M 0 0 L 10 5 L 0 10 z");
+    dom.attr(head, "class", "cynefinArrowHead");
+    paints.arrow_head.write(dom, head, None);
+    Ok(())
 }

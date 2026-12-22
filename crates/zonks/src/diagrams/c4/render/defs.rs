@@ -1,8 +1,7 @@
-//! The icon symbols and the arrow markers.
+//! The icon symbols (the arrowheads are drawn in place, `paint::arrow`).
 
 use super::Renderer;
-use crate::output::dom::{Dom, NodeId};
-use anyhow::Result;
+use crate::output::dom::Dom;
 
 impl Renderer<'_> {
     /// `insertComputerIcon`, `insertDatabaseIcon`, `insertClockIcon`.
@@ -23,69 +22,6 @@ impl Renderer<'_> {
             self.dom.attr(path, "transform", "scale(.5)");
             self.dom.attr(path, "d", d);
         }
-    }
-
-    /// `insertArrowHead`, `insertArrowEnd`, `insertArrowCrossHead`,
-    /// `insertArrowFilledHead`: our own notched darts on Mermaid's ids, sizes
-    /// and reference points, so edge endpoints stay where they are.
-    pub(super) fn insert_markers(&mut self) -> Result<()> {
-        let common = [
-            ("markerUnits", "userSpaceOnUse"),
-            ("markerWidth", "12"),
-            ("markerHeight", "12"),
-            ("orient", "auto"),
-        ];
-        let head = self.marker("arrowhead", &[[("refX", "9"), ("refY", "5")].as_slice(), &common].concat());
-        let p = self.dom.append(head, "path");
-        self.dom.attr(p, "d", "M 0 0.5 L 10 5 L 0 9.5 L 2.5 5 z");
-        let end = self.marker("arrowend", &[[("refX", "1"), ("refY", "5")].as_slice(), &common].concat());
-        let p = self.dom.append(end, "path");
-        self.dom.attr(p, "d", "M 10 0.5 L 0 5 L 10 9.5 L 7.5 5 z");
-        let cross = self.marker(
-            "crosshead",
-            &[
-                ("markerWidth", "15"),
-                ("markerHeight", "8"),
-                ("orient", "auto"),
-                ("refX", "16"),
-                ("refY", "4"),
-            ],
-        );
-        for (fill, d) in [
-            ("black", "M 10,1.5 L 16,4 L 10,6.5 L 11.5,4 Z"),
-            ("none", "M 1,1.5 L 6,6.5 M 6,1.5 L 1,6.5"),
-        ] {
-            let p = self.dom.append(cross, "path");
-            self.dom.attr(p, "fill", fill);
-            self.dom.attr(p, "stroke", "#000000");
-            self.dom.style(p, "stroke-dasharray", Some("0, 0"))?;
-            self.dom.attr(p, "stroke-width", "1px");
-            self.dom.attr(p, "d", d);
-        }
-        let filled = self.marker(
-            "filled-head",
-            &[
-                ("refX", "18"),
-                ("refY", "7"),
-                ("markerWidth", "20"),
-                ("markerHeight", "28"),
-                ("orient", "auto"),
-            ],
-        );
-        let p = self.dom.append(filled, "path");
-        self.dom.attr(p, "d", "M 18,7 L 9,12.5 L 12,7 L 9,1.5 Z");
-        Ok(())
-    }
-
-    /// A `<marker>` in its own `<defs>`.
-    pub(super) fn marker(&mut self, name: &str, attrs: &[(&str, &str)]) -> NodeId {
-        let defs = self.dom.append(Dom::ROOT, "defs");
-        let m = self.dom.append(defs, "marker");
-        self.dom.attr(m, "id", format!("{}-{name}", self.id));
-        for (k, v) in attrs {
-            self.dom.attr(m, k, *v);
-        }
-        m
     }
 }
 

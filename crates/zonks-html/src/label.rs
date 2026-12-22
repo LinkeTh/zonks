@@ -1,5 +1,12 @@
 //! The label markup sanitizer: an explicit allowlist for the label subset.
 //!
+//! Labels reach it through Mermaid 13's tag reading
+//! ([`crate::literal::literal_markup`]), which has already made every tag
+//! outside the drawn set text: what remains are the drawn tags (and, from
+//! zonks's own markup, `p` and `code`). The checks below of other elements
+//! stay as a second line. Attribute values outside their rules are
+//! dropped, never a failure.
+//!
 //! Labels are drawn as native SVG text, never as HTML, so the sanitizer
 //! does not emulate a browser library: it parses the markup with html5ever
 //! ([`super::html_tree`]), checks every node against the subset and
@@ -24,7 +31,7 @@
 //!   numbers, lengths, identifiers, hash colours and colour functions
 //!   only), `dir` (`ltr`, `rtl`, `auto`), `lang` (a language tag),
 //!   `data-*` and `aria-*` (text);
-//! - on `a`: `href` (the link policy, [`super::sanitize::checked_link`];
+//! - on `a`: `href` (the link policy, [`super::sanitize::checked_link_under`];
 //!   a refused link is removed) and `target` (`_blank`, `_self`,
 //!   `_parent`, `_top`);
 //! - on `img`: `src` (the link policy, removed when refused), `alt`
@@ -44,13 +51,14 @@
 //! `MAX_NODES` nodes (misnested formatting elements are reconstructed
 //! in every later paragraph, so a tree can outgrow its source).
 use super::html_tree::{Ampersand, Kind, NodeId, Token, Tree, ampersand_contexts, tokens};
-use super::sanitize::SanitizeError;
+use super::sanitize::{LinkPolicy, SanitizeError};
 use super::style_attribute::{Component, declarations, functions_are_colours};
+use serde_json::Value;
 use zonks_num::string::trim as js_trim;
 
 /// The elements of the label subset.
 pub const ELEMENTS: &[&str] = &[
-    "b", "strong", "i", "em", "code", "u", "s", "del", "sup", "sub", "span", "br", "p", "a", "img",
+    "b", "strong", "i", "em", "code", "u", "ins", "s", "strike", "del", "sup", "sub", "span", "br", "p", "a", "img",
 ];
 
 /// The known element names (lower case, sorted): the WHATWG HTML
@@ -432,7 +440,8 @@ pub(crate) const MAX_NODES: usize = 4 * MAX_TAGS;
 /// (`innerHTML` of the parsed fragment). Text without `<` is returned as
 /// it is.
 /// Markup beyond a resource bound fails as [`SanitizeError::Bound`].
-pub(crate) fn sanitize_markup(dirty: &str) -> Result<String, SanitizeError> {
+/// `config` decides the link policy ([`LinkPolicy::of`]).
+pub(crate) fn sanitize_markup(dirty: &str, config: &Value) -> Result<String, SanitizeError> {
     if !dirty.contains('<') {
         return Ok(dirty.to_owned());
     }
@@ -458,12 +467,12 @@ pub(crate) fn sanitize_markup(dirty: &str) -> Result<String, SanitizeError> {
     // change it.
     let cached = MEMO.with(|memo| memo.borrow().as_ref().map(|m| m.entries.get(dirty).cloned()));
     let Some(cached) = cached else {
-        return parsed_markup(dirty);
+        return parsed_markup(dirty, config);
     };
     if let Some(result) = cached {
         return result;
     }
-    let result = parsed_markup(dirty);
+    let result = parsed_markup(dirty, config);
     MEMO.with(|memo| {
         if let Some(memo) = memo.borrow_mut().as_mut() {
             let size = dirty.len() + result.as_ref().map_or_else(|e| e.message().len(), String::len);
@@ -478,8 +487,8 @@ pub(crate) fn sanitize_markup(dirty: &str) -> Result<String, SanitizeError> {
 }
 
 /// Runs `f` with [`sanitize_markup`] keeping its results by input, and
-/// drops them afterwards (also when `f` panics): one render's labels share
-/// them, the next render starts afresh. Nested calls share the outer memo.
+/// drops them afterwards (also when `f` panics): one render's labels, which
+/// have one link policy, share them, the next render starts afresh. Nested calls share the outer memo.
 pub fn markup_memo<R>(f: impl FnOnce() -> R) -> R {
     struct Clear(bool);
     impl Drop for Clear {
@@ -514,7 +523,7 @@ thread_local! {
 }
 
 /// [`sanitize_markup`] through the parser.
-fn parsed_markup(dirty: &str) -> Result<String, SanitizeError> {
+fn parsed_markup(dirty: &str, config: &Value) -> Result<String, SanitizeError> {
     let fail = |why| failure(why, dirty);
     // Parsed as a document, as Mermaid's DOMPurify call parses it: a stray
     // `</p>` before any content is ignored there (a fragment would get an
@@ -535,7 +544,7 @@ fn parsed_markup(dirty: &str) -> Result<String, SanitizeError> {
     // The parse fails only at the node bound.
     let mut tree = parsed.map_err(|why| fail(SanitizeError::Bound(why)))?;
     let body = tree.body().ok_or_else(|| fail("a document without a body".to_owned().into()))?;
-    clean(&mut tree, body).map_err(|why| fail(why.into()))?;
+    clean(&mut tree, body, config).map_err(|why| fail(why.into()))?;
     Ok(format!("{}{}", &dirty[..leading], tree.inner_html(body)))
 }
 
@@ -679,7 +688,7 @@ fn gate_references(dirty: &str) -> Result<(), String> {
 /// here, before any recursive consumer walks the tree), unwraps elements
 /// of unknown names (their children take their place, at their depth) and
 /// replaces each remaining element's attributes by their checked values.
-fn clean(tree: &mut Tree, root: NodeId) -> Result<(), String> {
+fn clean(tree: &mut Tree, root: NodeId, config: &Value) -> Result<(), String> {
     let mut stack: Vec<(NodeId, usize)> = tree.nodes[root].children.iter().map(|&c| (c, 1)).collect();
     while let Some((id, depth)) = stack.pop() {
         let element = match &tree.nodes[id].kind {
@@ -704,9 +713,13 @@ fn clean(tree: &mut Tree, root: NodeId) -> Result<(), String> {
         }
         let tag = element.name.clone();
         let mut attrs = vec![];
+        // A value outside its rules is dropped, never a failure: Mermaid 13
+        // reads past a drawn tag's attributes.
         for (name, value) in &element.attrs {
-            xml_text(value)?;
-            if let Some(value) = attribute(&tag, name, js_trim(value))? {
+            if xml_text(value).is_err() {
+                continue;
+            }
+            if let Ok(Some(value)) = attribute(&tag, name, js_trim(value), config) {
                 attrs.push((name.clone(), value));
             }
         }
@@ -748,7 +761,7 @@ fn xml_text(text: &str) -> Result<(), String> {
 /// the attribute is removed (outside the subset, or a link the policy
 /// refuses); an error for a subset value outside its rules or a
 /// `PRESENTATIONAL` attribute.
-fn attribute(tag: &str, name: &str, value: &str) -> Result<Option<String>, String> {
+fn attribute(tag: &str, name: &str, value: &str, config: &Value) -> Result<Option<String>, String> {
     let keep = |ok: bool| {
         if ok {
             Ok(Some(value.to_owned()))
@@ -772,7 +785,9 @@ fn attribute(tag: &str, name: &str, value: &str) -> Result<Option<String>, Strin
         // reaches the output). Its value checks still apply, the link
         // policy does not.
         ("img", "src") if data_image(value) => super::sanitize::purified_attribute_value("src", value),
-        ("a", "href") | ("img", "src") => Ok(super::sanitize::checked_link(value)),
+        // `linkSchemes` is for links, not images.
+        ("a", "href") => Ok(super::sanitize::checked_link_under(value, LinkPolicy::of(config))),
+        ("img", "src") => Ok(super::sanitize::checked_link(value)),
         ("a", "target") => keep(["_blank", "_self", "_parent", "_top"].iter().any(|t| value.eq_ignore_ascii_case(t))),
         ("img", "alt") => keep(true),
         ("img", "width" | "height") => keep(dimension(value)),

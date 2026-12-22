@@ -19,7 +19,7 @@
 **Another Mermaid renderer. Sorry about that.**
 
 zonks renders [Mermaid](https://mermaid.js.org) diagrams to SVG in native Rust: no JavaScript, no browser, no network
-access and no host fonts. Syntax follows the pinned Mermaid 12.4.1. One engine serves the library, the
+access and no host fonts. Syntax follows the pinned Mermaid 13.0.0. One engine serves the library, the
 command line `zonks`, a WebAssembly build, the browser playground and the desktop app, and every graph family is laid
 out by zonks' own layout engine, [zonks-flow](https://github.com/LinkeTh/zonks/blob/main/crates/zonks-flow/README.md).
 
@@ -28,14 +28,14 @@ out by zonks' own layout engine, [zonks-flow](https://github.com/LinkeTh/zonks/b
 [IDE plugin](https://plugins.jetbrains.com/plugin/36656-zonks-mermaid) ·
 [Changelog](https://github.com/LinkeTh/zonks/blob/main/CHANGELOG.md)
 
-> **Alpha (0.3.1).** Expect bugs. Output, the library API and the command line may still change.
+> **Alpha (0.4.0).** Expect bugs. Output, the library API and the command line may still change.
 
 ## Install
 
 | For | Install |
 |---|---|
 | The command line `zonks` | `cargo install zonks-cli` |
-| Rust programs | `zonks = "0.3.1"` in `Cargo.toml` |
+| Rust programs | `zonks = "0.4.0"` in `Cargo.toml` |
 | JavaScript (browsers, Workers, Node) | `npm install @zonks/wasm` |
 | RustRover, IntelliJ IDEA and other JetBrains IDEs | [zonks Mermaid](https://plugins.jetbrains.com/plugin/36656-zonks-mermaid) from the Marketplace |
 
@@ -68,7 +68,7 @@ let options = zonks::Options {
 let svg = zonks::render_with("pie title Pets\n\"Dogs\": 3\n\"Cats\": 2", &options)?;
 ```
 
-For many renders, keep a `zonks::EngineSession`: it caches shaped text and stylesheets across renders. See the
+For many renders, keep a `zonks::EngineSession`: it caches shaped text and theme values across renders. See the
 [library docs](https://docs.rs/zonks) for sessions, warnings, errors, fonts and diagram detection.
 
 ## WebAssembly
@@ -134,8 +134,8 @@ with a `-dark` variant; Mermaid's own themes work too. The `look` setting change
 Text is measured and drawn with bundled fonts, never with the fonts of the machine it runs on, so a diagram lays out
 the same everywhere:
 
-- **Default set:** Noto Sans, Noto Serif and Noto Sans Mono (Latin, Greek, Cyrillic). `Arial`, `Helvetica`, `Times`,
-  `Courier` and the generic families map to them.
+- **Default set:** Noto Sans, Noto Serif and Noto Sans Mono (Latin, Greek, Cyrillic). `Arial`, `Helvetica`, `Arimo`,
+  `Liberation Sans`, `Times`, `Courier` and the generic families map to them.
 - **Fallbacks:** Noto Sans Math, Noto Emoji, Noto Sans Symbols, Arabic, Devanagari, Hebrew, Coptic and a CJK subset,
   for the characters the default set lacks. They are on by default (cargo feature `fallback-fonts`, 3.7 MiB);
   `cargo install zonks-cli --no-default-features --features png` builds a smaller command line without them.
@@ -150,7 +150,7 @@ laid out. `--no-embed-fonts`, `Options::embed_fonts` and the WebAssembly `embedF
   drawing. Where a setting has a reasonable default (a mistyped number, `securityLevel: sandbox`), the render uses
   it and reports a warning.
 - **Safe output.** Labels are checked against an allowlist and links against a scheme policy under every
-  `securityLevel`; labels are SVG text, never `<foreignObject>` HTML.
+  `securityLevel` (`stricter` keeps relative links only, `linkSchemes` replaces the allowed schemes); labels are SVG text, never `<foreignObject>` HTML.
 - **Self-contained.** Fonts are bundled or passed in, and the SVG embeds the subset faces it uses; nothing is read
   from the host or the network.
 - **Bounded work.** Every render has a deterministic work budget, so hostile or huge inputs fail instead of running

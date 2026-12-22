@@ -133,23 +133,59 @@ fn missing_packs_and_icons_fail_naming_them() {
 }
 
 #[test]
-fn icon_bodies_are_paths_only_and_re_serialized() {
+fn icon_bodies_are_rebuilt_to_the_drawable_shapes() {
     let ok = paths("<path d=\"M0 0A5 5 0 0 1 10 10z\"/>\n<path d=\"M1 1h2\" fill=\"#abc\"/>").unwrap();
     assert_eq!(
         ok.nodes.markup(),
         "<path d=\"M0 0A5 5 0 0 1 10 10z\" style=\"fill: currentColor; stroke: none;\"></path><path d=\"M1 1h2\" style=\"fill: #abc; stroke: none;\"></path>"
     );
-    for body in [
-        "<rect width=\"24\" height=\"24\"/>",
-        "<path d=\"M0 0h1\" onclick=\"x()\"/>",
-        "<path d=\"M0 0h1\" fill=\"url(#x)\"/>",
-        "<path d=\"M1e2 0h1\"/>",
-        "<path d=\"M0 0h1\"><title>x</title></path>",
-        "<path d=\"M0 0\">",
-        "",
+    assert!(!ok.simplified);
+    let rebuilt = |body: &str| {
+        let p = paths(body).unwrap();
+        (p.nodes.markup(), p.simplified)
+    };
+    // Shapes, groups and their paint (inherited, `style` winning) are kept;
+    // transforms become one matrix; ids, classes and handlers draw nothing.
+    assert_eq!(
+        rebuilt("<g fill=\"none\" stroke=\"red\" transform=\"translate(2 3) scale(2)\" id=\"a\"><rect width=\"24\" height=\"24\" class=\"c\" onclick=\"x()\" style=\"stroke: #00f; stroke-width: 2\"/><circle cx=\"1\" cy=\"1\" r=\"1\"/></g>"),
+        (
+            "<g transform=\"matrix(2 0 0 2 2 3)\"><rect width=\"24\" height=\"24\" stroke-width=\"2\" style=\"fill: none; stroke: #00f;\"></rect><circle cx=\"1\" cy=\"1\" r=\"1\" style=\"fill: none; stroke: #ff0000;\"></circle></g>".to_owned(),
+            false
+        )
+    );
+    // Titles and descriptions draw nothing: dropped silently.
+    assert_eq!(
+        rebuilt("<path d=\"M0 0h1\"><title>x</title></path>"),
+        ("<path d=\"M0 0h1\" style=\"fill: currentColor; stroke: none;\"></path>".to_owned(), false)
+    );
+    // What draws differently is dropped or repainted, and reported.
+    for (body, markup) in [
+        (
+            "<path d=\"M0 0h1\" fill=\"url(#x)\"/>",
+            "<path d=\"M0 0h1\" style=\"fill: currentColor; stroke: none;\"></path>",
+        ),
+        ("<defs><path id=\"p\" d=\"M0 0h1\"/></defs><use href=\"#p\"/>", ""),
+        (
+            "<image href=\"x.png\"/><circle r=\"2\"/>",
+            "<circle r=\"2\" style=\"fill: currentColor; stroke: none;\"></circle>",
+        ),
+        ("<text x=\"1\">A</text>", ""),
+        ("<path d=\"M1e2 0h1\"/>", ""),
+        ("<circle r=\"-4\"/>", "<circle style=\"fill: currentColor; stroke: none;\"></circle>"),
+        (
+            "<rect width=\"4\" clip-path=\"url(#c)\"/>",
+            "<rect width=\"4\" style=\"fill: currentColor; stroke: none;\"></rect>",
+        ),
+        ("<path d=\"M0 0\">", ""),
     ] {
-        assert!(paths(body).is_err(), "{body}");
+        assert_eq!(rebuilt(body), (markup.to_owned(), true), "{body}");
     }
+    // `display: none` draws nothing; an empty body draws an empty icon.
+    assert_eq!(rebuilt("<circle r=\"2\" display=\"none\"/>"), (String::new(), false));
+    assert_eq!(rebuilt(""), (String::new(), false));
+    // Deep nesting is cut off.
+    let deep = format!("{}<circle r=\"1\"/>{}", "<g>".repeat(40), "</g>".repeat(40));
+    assert!(paths(&deep).unwrap().simplified);
 }
 
 #[test]

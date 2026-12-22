@@ -1,7 +1,7 @@
 //! The Cynefin grammar (`cynefin.langium`) and `cynefinDb`:
 //!
 //! ```text
-//! Cynefin: NEWLINE* ("cynefin-beta" | "cynefin-beta:") NEWLINE*
+//! Cynefin: NEWLINE* ("cynefin-beta" | "cynefin-beta:" | "cynefin" | "cynefin:") NEWLINE*
 //!          (TitleAndAccessibilities | DomainBlock | Transition | NEWLINE)*
 //! DomainBlock: domain=DOMAIN_NAME NEWLINE* (label=STRING NEWLINE*)*
 //! Transition: from=DOMAIN_NAME "-->" to=DOMAIN_NAME (":" label=STRING)? EOL
@@ -9,7 +9,9 @@
 //!
 //! `DOMAIN_NAME` (`complex|complicated|clear|chaotic|confusion`) matches
 //! inside longer words too, as in Mermaid (the rest then fails to lex).
+//! The bare `cynefin` headers are Mermaid 13's (D946).
 use crate::diagnostics::ParseFailure;
+use crate::diagrams::label::{LabelText, Reader};
 use crate::parse::common::{self, CommonDb, Statements};
 use crate::parse::tokens::{Token, Tokens, hidden_len, unexpected};
 use crate::parse::{convert_string, keyword_end, string_len};
@@ -41,6 +43,10 @@ fn lex(input: &str) -> Result<Vec<Token<'_, Kind>>, ParseFailure> {
             (Kind::Header, 13)
         } else if rest.starts_with("cynefin-beta") && keyword_end(&rest[12..]) {
             (Kind::Header, 12)
+        } else if rest.starts_with("cynefin:") {
+            (Kind::Header, 8)
+        } else if rest.starts_with("cynefin") && keyword_end(&rest[7..]) {
+            (Kind::Header, 7)
         } else if rest.starts_with("-->") {
             (Kind::Arrow, 3)
         } else if rest.starts_with(':') {
@@ -78,7 +84,7 @@ fn lex(input: &str) -> Result<Vec<Token<'_, Kind>>, ParseFailure> {
 #[derive(Clone, Debug)]
 #[cfg_attr(test, derive(Serialize))]
 pub(crate) struct Item {
-    pub(crate) label: String,
+    pub(crate) label: LabelText,
 }
 
 /// `CynefinDomain`.
@@ -96,7 +102,7 @@ pub(crate) struct Transition {
     pub(crate) from: String,
     pub(crate) to: String,
     #[cfg_attr(test, serde(skip_serializing_if = "Option::is_none"))]
-    pub(crate) label: Option<String>,
+    pub(crate) label: Option<LabelText>,
 }
 
 /// `cynefinDb` after the parse.
@@ -131,7 +137,7 @@ pub(crate) fn parse(input: &str) -> Result<Ast, ParseFailure> {
     let mut p = Tokens::new(lex(input)?, input);
     let mut ast = Ast::default();
     p.skip(Kind::Newline);
-    p.expect(Kind::Header, "`cynefin-beta`")?;
+    p.expect(Kind::Header, "`cynefin` or `cynefin-beta`")?;
     while let Some(kind) = p.peek() {
         match kind {
             Kind::Newline => {
@@ -147,9 +153,7 @@ pub(crate) fn parse(input: &str) -> Result<Ast, ParseFailure> {
                 p.bump();
                 let to = p.expect(Kind::Domain, "a domain name")?.text.to_owned();
                 let label = match p.eat(Kind::Colon) {
-                    Some(_) => Some(crate::text::sanitize::text_value(&convert_string(
-                        p.expect(Kind::String, "a quoted label")?.text,
-                    ))),
+                    Some(_) => Some(convert_string(p.expect(Kind::String, "a quoted label")?.text).into()),
                     None => None,
                 };
                 eol(&mut p)?;
@@ -161,7 +165,7 @@ pub(crate) fn parse(input: &str) -> Result<Ast, ParseFailure> {
                 p.skip(Kind::Newline);
                 while let Some(t) = p.eat(Kind::String) {
                     items.push(Item {
-                        label: crate::text::sanitize::text_value(&convert_string(t.text)),
+                        label: convert_string(t.text).into(),
                     });
                     p.skip(Kind::Newline);
                 }
@@ -177,9 +181,14 @@ pub(crate) fn parse(input: &str) -> Result<Ast, ParseFailure> {
 /// earlier one in its place) and `setTransitions` (self-loops dropped,
 /// empty labels unset).
 pub(crate) fn db(ast: Ast, frontmatter_title: Option<&str>, config: &Value) -> Result<Db> {
-    let common = common::populate(&ast.common, frontmatter_title, config)?;
+    let common = common::populate(&ast.common, frontmatter_title, Some(Reader::new(config, "cynefin")))?;
+    let labels = Reader::new(config, "cynefin");
+    let read = |label: &LabelText| labels.quoted(label);
     let mut domains: Vec<Domain> = vec![];
-    for block in ast.domains {
+    for mut block in ast.domains {
+        for item in &mut block.items {
+            item.label = read(&item.label)?;
+        }
         match domains.iter_mut().find(|d| d.name == block.name) {
             Some(d) => d.items = block.items,
             None => domains.push(block),
@@ -189,11 +198,13 @@ pub(crate) fn db(ast: Ast, frontmatter_title: Option<&str>, config: &Value) -> R
         .transitions
         .into_iter()
         .filter(|t| t.from != t.to)
-        .map(|t| Transition {
-            label: t.label.filter(|l| !l.is_empty()),
-            ..t
+        .map(|t| {
+            Ok(Transition {
+                label: t.label.as_ref().filter(|l| !l.is_empty()).map(read).transpose()?,
+                ..t
+            })
         })
-        .collect();
+        .collect::<Result<_>>()?;
     Ok(Db {
         common,
         domains,

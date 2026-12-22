@@ -4,6 +4,7 @@
 pub(crate) mod db;
 mod draw;
 mod horizontal;
+mod paint;
 mod parser;
 mod vertical;
 
@@ -40,6 +41,17 @@ struct Draw<'a> {
     /// [`Draw::measured`]'s memo: per text and width (bits), the fonts'
     /// lines and boxes.
     measured: Measured,
+    /// The render's icon packs (label icons).
+    icons: &'a crate::engine::IconPacks,
+    /// The colour of text without one of its own.
+    text_color: Option<&'a str>,
+    /// How the labels are read.
+    labels: crate::diagrams::label::Reader<'a>,
+    /// The theme's values the painters write.
+    paint: crate::theme::stylesheet::families::timeline::Theme,
+    /// The lines that end in an arrowhead, drawn once the drawing is
+    /// measured.
+    arrows: Vec<NodeId>,
 }
 
 type Measured = rustc_hash::FxHashMap<(String, u64), Vec<(Font, std::rc::Rc<[String]>, Option<Rect>)>>;
@@ -56,9 +68,10 @@ struct Node {
 /// The database of a timeline source.
 pub(crate) fn parse_db_with<'c>(code: &crate::config::Preprocessed, cfg: &'c Value) -> Result<Db<'c>> {
     let mut db = Db::new(cfg);
-    // `db.setDiagramTitle?.(title)`: the timeline db has none, so a
-    // frontmatter title is ignored.
-    crate::parse::langium_input_with(code, cfg, |input| parser::parse(input, &mut db))?;
+    let ((), title) = crate::parse::langium_input_with(code, cfg, |input| parser::parse(input, &mut db))?;
+    if let Some(title) = title.filter(|_| db.title.is_empty()) {
+        db.set_title(&title).map_err(anyhow::Error::msg)?;
+    }
     Ok(db)
 }
 
@@ -67,6 +80,7 @@ pub(crate) fn render(
     id: &str,
     config: &crate::config::RenderConfig,
     fonts: &crate::fonts::RenderFonts,
+    icons: &crate::engine::IconPacks,
 ) -> Result<crate::output::Rendered> {
     let cfg = &config.resolved.config;
     let db = parse_db_with(&*config.code_for(source)?, cfg)?;
@@ -85,8 +99,10 @@ pub(crate) fn render(
     let font = book.font_or_standard(&family, weight, false, css_size)?;
     let max_sections = theme_color_limit(tv);
     let vertical = db.direction == "TD";
+    let options = crate::theme::stylesheet::Options::of(cfg, id);
+    let paint = crate::theme::stylesheet::families::timeline::theme(&options).map_err(anyhow::Error::msg)?;
     let mut d = Draw {
-        dom: crate::diagrams::document::svg_root(id, &config.stylesheet(id)?)?,
+        dom: crate::diagrams::document::painted_root(id)?,
         boxes: Boxes::default(),
         book,
         font,
@@ -104,6 +120,11 @@ pub(crate) fn render(
         defs: 0,
         drop_shadow: false,
         measured: Measured::default(),
+        icons,
+        text_color: cfg["themeVariables"]["textColor"].as_str(),
+        labels: crate::diagrams::label::Reader::new(cfg, "timeline"),
+        paint,
+        arrows: vec![],
     };
     let root = Dom::ROOT;
     d.dom.append(root, "g");
@@ -116,7 +137,7 @@ pub(crate) fn render(
     if vertical {
         vertical_layout(&mut d, &tasks, &sections, left_margin, multicolor, &db.title)?;
     } else {
-        horizontal(&mut d, &tasks, &sections, left_margin, multicolor, &db.title, id)?;
+        horizontal(&mut d, &tasks, &sections, left_margin, multicolor, &db.title)?;
     }
     // Only the horizontal renderer adds the gradient.
     if !vertical && tv.get("useGradient").is_some_and(crate::config::js::truthy) && theme != "neutral" {
@@ -124,11 +145,23 @@ pub(crate) fn render(
     }
     // `setupGraphViewbox(undefined, svg, padding, useMaxWidth)`.
     setup_viewbox(&mut d, cfg)?;
-    d.dom.attr(root, "role", "graphics-document document");
-    d.dom.attr(root, "aria-roledescription", "timeline");
-    // `timelineDb` has no `getAccTitle`/`getAccDescription` (they live on
-    // `getCommonDb()`): no accessibility markup.
-    Ok(crate::diagrams::document::finish(&d.dom, root))
+    let none = crate::output::paint::Paint::default();
+    crate::diagrams::document::mermaid13_root(
+        &mut d.dom,
+        root,
+        cfg,
+        (id, "mermaid mermaid-timeline", "timeline"),
+        &db.acc_title,
+        &db.acc_description,
+        Some(&none),
+    )?;
+    for line in std::mem::take(&mut d.arrows) {
+        paint::arrowhead_at_end(&mut d.dom, line);
+    }
+    if d.dom.children(defs).is_empty() {
+        d.dom.remove(defs);
+    }
+    Ok(d.dom.document(root, true))
 }
 
 /// The section texts' weight: the redux themes' `fontWeight` (an
@@ -169,24 +202,11 @@ fn theme_color_limit(tv: &Value) -> i64 {
     .unwrap_or(12)
 }
 
-/// `initGraphics(svg, id)`: the arrowhead marker in the `<defs>`.
+/// `initGraphics(svg, id)`: the `<defs>` (the arrowhead marker it
+/// defines is drawn in place, [`paint::arrowhead_at_end`]).
 fn init_graphics(d: &mut Draw) -> NodeId {
     let defs = d.dom.append(Dom::ROOT, "defs");
     d.defs = defs;
-    let marker = d.dom.append(defs, "marker");
-    let marker_id = format!("{}-arrowhead", d.id);
-    for (k, v) in [
-        ("id", marker_id.as_str()),
-        ("refX", "5"),
-        ("refY", "2"),
-        ("markerWidth", "6"),
-        ("markerHeight", "4"),
-        ("orient", "auto"),
-    ] {
-        d.dom.attr(marker, k, v);
-    }
-    let mp = d.dom.append(marker, "path");
-    d.dom.attr(mp, "d", "M 0,0 V 4 L6,2 Z");
     defs
 }
 

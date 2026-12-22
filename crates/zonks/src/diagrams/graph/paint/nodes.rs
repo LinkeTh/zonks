@@ -1,7 +1,6 @@
 //! Nodes (`insertNode`): the shape markup with its label, gradients and
 //! block nodes.
 use super::Painting;
-use super::edges::ColoredMarker;
 use super::labels::append_html_label;
 use crate::diagrams::graph::data::LayoutNode;
 use crate::diagrams::graph::measure::{MeasuredNode, Painted, RoughKind};
@@ -28,14 +27,12 @@ pub(crate) fn color_slot(config: &Value, color_index: Option<usize>) -> String {
 
 /// [`color_slot`]'s `data-color-id` value.
 pub(crate) fn color_slot_id(config: &Value, color_index: Option<usize>) -> Option<String> {
-    let theme = config.get("theme").and_then(Value::as_str);
-    let palette = config.pointer("/themeVariables/borderColorArray");
-    match (color_index, palette.and_then(Value::as_array)) {
-        (Some(c), Some(palette)) if matches!(theme, Some("redux-color" | "redux-dark-color")) && !palette.is_empty() => {
-            Some(format!("color-{}", c % palette.len()))
-        }
-        _ => None,
+    let index = color_index?;
+    if !matches!(config.get("theme").and_then(Value::as_str), Some("redux-color" | "redux-dark-color")) {
+        return None;
     }
+    let palette = config.pointer("/themeVariables/borderColorArray")?.as_array()?;
+    (!palette.is_empty()).then(|| format!("color-{}", index % palette.len()))
 }
 
 /// The number of container colours when `containerColors` is on and the
@@ -154,10 +151,11 @@ pub(crate) fn paint_node(
         None => paint_shape(dom, g, config, id, node, measured, dom_id)?,
     }
     if let Some(look) = look {
-        super::look::apply(dom, g, from, look, &face(), node.c4.is_none());
+        super::look::apply(dom, g, from, look, &face(), node.c4.is_none())?;
     }
     let (lx, ly) = measured.label_translate;
     if !measured.labelled {
+        unnest_links(dom, element);
         return Ok(element);
     }
     let group = dom.append_with(
@@ -178,14 +176,30 @@ pub(crate) fn paint_node(
     } else {
         append_html_label(dom, group, label, "nodeLabel", measured.label_background, &measured.label_styles)?;
     }
+    if let Some(ornament) = &measured.ornament {
+        dom.append_fragment(g, ornament);
+    }
     if let Painted::Split { after, .. } = &measured.painted {
         let from = dom.children(g).len();
         dom.append_fragment(g, after);
         if let Some(look) = look {
-            super::look::apply(dom, g, from, look, &face(), node.c4.is_none());
+            super::look::apply(dom, g, from, look, &face(), node.c4.is_none())?;
         }
     }
+    unnest_links(dom, element);
     Ok(element)
+}
+
+/// Links do not nest: in a linked node (`element` an `<a>` with a target)
+/// the links of its labels are drawn as their text, with a warning (Mermaid
+/// 13's `NESTED_LINK`). A diagram embedded in it keeps its own.
+fn unnest_links(dom: &mut Dom, element: NodeId) {
+    if dom.get_attr(element, "xlink:href").is_some() && dom.unwrap_links(element) {
+        crate::engine::warn(
+            crate::engine::WarningKind::UnsupportedMarkup,
+            "a link in the label of a linked node is drawn as its text: links do not nest",
+        );
+    }
 }
 
 /// A node's face colour: its own `fill` style, else the theme's `mainBkg`.
@@ -248,6 +262,16 @@ fn paint_grown_shape(
     dom_id: &str,
     (sx, sy): (f64, f64),
 ) -> Result<()> {
+    // A block's frame grows; its diagram keeps its natural size.
+    if let Painted::Embed(e) = &measured.painted {
+        let mut grown = measured.clone();
+        grown.painted = Painted::Embed(Box::new(crate::diagrams::graph::measure::EmbedPaint {
+            w: e.w * sx,
+            h: e.h * sy,
+            ..(**e).clone()
+        }));
+        return paint_shape(dom, g, config, id, node, &grown, dom_id);
+    }
     if let Painted::Rect { w, h, rx, dash, class } = &measured.painted {
         let mut grown = measured.clone();
         grown.painted = Painted::Rect {
@@ -410,6 +434,7 @@ fn paint_shape(dom: &mut Dom, g: NodeId, config: &Value, id: &str, node: &Layout
     let styles = measured.node_styles.as_str();
     match &measured.painted {
         Painted::LabelRect => unreachable!("painted above"),
+        Painted::Embed(e) => super::embed::paint(dom, g, styles, e)?,
         Painted::Sketch { svg } => {
             dom.append_fragment(g, svg);
         }
@@ -559,15 +584,8 @@ fn paint_shape(dom: &mut Dom, g: NodeId, config: &Value, id: &str, node: &Layout
                 (paint.fill, paint.stroke) = (fill.clone(), stroke.clone());
             }
             let (fill, stroke) = (paint.fill.as_str(), paint.stroke.as_str());
-            // roughjs omits a path whose paint is `none`.
-            ensure!(
-                stroke != "none"
-                    // `generator.path` omits `none` and `transparent`
-                    // fills, `generator.polygon` neither.
-                    && (!["none", "transparent"].contains(&fill)
-                        || paths.iter().all(|p| !p.filled)),
-                "roughjs shapes without fill or stroke are not painted yet"
-            );
+            // A fill or stroke of `none` is written like any other, as in
+            // Mermaid 13 (roughjs left the path out: the same drawing).
             // `cssStyles` (an array, so truthy even when empty) lands on
             // the paths as its `toString()`, the node styles after it.
             let style = if *kind == RoughKind::ShadedPolygon {
@@ -696,25 +714,20 @@ pub(super) fn gradient_defs(dom: &mut Dom, parent: NodeId, config: &Value, id: &
 
 /// `blockRenderer.draw`'s document: `insertLookDefs`, `insertMarkers` and the
 /// `block` group straight in the root, sized from the group's `getBBox()`.
-pub(super) fn paint_block(p: &Painting, dom: &mut Dom, content: &[NodeId], bbox: Option<Rect>, clones: &[ColoredMarker]) -> Result<()> {
+pub(super) fn paint_block(p: &Painting, dom: &mut Dom, content: &[NodeId], bbox: Option<Rect>) -> Result<()> {
     let id = p.id;
     ensure!(
-        p.title.is_empty() && p.acc_title.is_empty() && p.acc_description.is_empty(),
+        p.title.is_none() && p.acc_title.is_empty() && p.acc_description.is_empty(),
         "block titles are not implemented"
     );
-    let markers = super::markers::marker_assets(super::marker_shapes::BLOCK, p.config, id, None)?;
-    let colored = clones
-        .iter()
-        .map(|c| super::markers::clone_marker(&markers, c))
-        .collect::<Result<Vec<_>>>()?;
-    let b = bbox.context("an empty block diagram")?;
-    let (x, y, w, h) = (b.x, b.y, b.w, b.h);
-    ensure!(
-        w.is_finite() && h.is_finite() && h != 0.0,
-        "block diagrams without height are not implemented"
-    );
+    // A diagram without blocks (`block` alone, or only `classDef`, `class`
+    // and `style` statements) draws an empty document, one whose only block
+    // is a composite without blocks or label (`block:a`, `columns 1`,
+    // `end`) a box without extent, as Mermaid 13 does.
+    let (x, y, w, h) = bbox.map_or((0.0, 0.0, 0.0, 0.0), |b| (b.x, b.y, b.w, b.h));
+    ensure!(w.is_finite() && h.is_finite(), "block diagrams without finite bounds are not implemented");
     // `Math.max(1, Math.round(0.125 * (width / height)))`.
-    let magic = (0.125 * (w / h) + 0.5).floor().max(1.0);
+    let magic = if h == 0.0 { 1.0 } else { (0.125 * (w / h) + 0.5).floor().max(1.0) };
     let (height, width) = (h + magic + 10.0, w + 10.0);
     let use_max_width = match p.config.pointer("/block/useMaxWidth") {
         None | Some(Value::Null) => false,
@@ -743,17 +756,27 @@ pub(super) fn paint_block(p: &Painting, dom: &mut Dom, content: &[NodeId], bbox:
             ("aria-roledescription", "block"),
         ],
     );
-    let style = dom.append(root, "style");
-    dom.text(style, p.stylesheet);
+    let keyframes = p.style.keyframes();
+    if !keyframes.is_empty() {
+        let style = dom.append(root, "style");
+        dom.text(style, &keyframes);
+    }
     dom.append(root, "g");
-    super::drop_shadows(dom, root, id, p.config);
+    super::drop_shadows(dom, root, id, p.config, p.style);
     gradient_defs(dom, root, p.config, id)?;
-    dom.append_fragment(root, &markers);
     for &c in content {
         dom.adopt(root, c);
     }
-    for clone in &colored {
-        dom.append_fragment(root, clone);
-    }
+    let (name, kind) = crate::diagrams::document::v13_names("block");
+    let scoped = crate::diagrams::document::scoped_without_default_id(id, p.config);
+    crate::diagrams::document::mermaid13_root(
+        dom,
+        root,
+        p.config,
+        (id, &format!("mermaid mermaid-{name}"), &kind),
+        "",
+        "",
+        scoped.then(crate::output::paint::Paint::default).as_ref(),
+    )?;
     Ok(())
 }

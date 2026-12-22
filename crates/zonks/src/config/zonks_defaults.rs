@@ -600,11 +600,10 @@ pub(crate) fn graph_wrap_cap(mermaid: f64, font_size: f64) -> f64 {
 pub(crate) const QUADRANT_TEXT_GAP: f64 = 5.0;
 
 /// The quadrant chart's view box margin on one side, beyond Mermaid's
-/// `chartWidth` × `chartHeight` (500 × 500), when the user did not set that
-/// side's size (`chart`: the chart width for the left and right margins,
-/// the height for top and bottom).
+/// `chartWidth` × `chartHeight` (500 × 500; `chart`: the chart width for
+/// the left and right margins, the height for top and bottom).
 ///
-/// Mermaid measures no quadrant text and its view box is the chart, so a
+/// Mermaid 12 measures no quadrant text and its view box is the chart, so a
 /// title, an axis label or a point label near an edge that is wider than
 /// Mermaid's Arial left room for is clipped. zonks keeps the whole chart
 /// geometry (quadrants, labels and points stay where Mermaid puts them)
@@ -612,8 +611,8 @@ pub(crate) const QUADRANT_TEXT_GAP: f64 = 5.0;
 /// `overflow`, how far it passes, plus [`QUADRANT_TEXT_GAP`], rounded up
 /// to whole pixels (see [`grown`]), at most a quarter of `chart` per side
 /// so the view box grows to [`GROW_CAP`] × the chart at most; text beyond
-/// that is clipped as in Mermaid. Text inside the chart adds nothing. A
-/// chart size the user set keeps Mermaid's view box on that axis.
+/// that is clipped. Text inside the chart adds nothing. As in Mermaid 13, a
+/// chart size the user set is the chart's, not the view box's.
 pub(crate) fn quadrant_margin(chart: f64, overflow: f64) -> f64 {
     if overflow > 0.0 {
         (overflow + QUADRANT_TEXT_GAP).min(chart * (GROW_CAP - 1.0) / 2.0).ceil()

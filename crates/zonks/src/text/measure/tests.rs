@@ -321,6 +321,10 @@ fn line_breaks_split_on_javascript_white_space() {
     );
     assert_eq!(split_line_breaks(""), [""]);
     assert_eq!(split_line_breaks("<br>"), ["", ""]);
+    // Written `\n`s break too (Mermaid 13), but not in `$$…$$` math.
+    assert_eq!(split_line_breaks("a\\nb<br>c\\Nd"), ["a", "b", "c", "d"]);
+    assert_eq!(split_line_breaks("$$\\neq$$\\nx"), ["$$\\neq$$", "x"]);
+    assert_eq!(split_line_breaks("a\\tb\\"), ["a\\tb\\"]);
 }
 
 /// Noto Sans with DejaVu Sans as the face for Hebrew and Arabic.

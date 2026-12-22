@@ -3,15 +3,20 @@
 //! margins grow with the measured axis labels, legend and title
 //! ([`crate::config::zonks_defaults::radar_margin`]).
 use crate::config::zonks_defaults::radar_margin;
+use crate::diagrams::label::{self, LabelText};
 use crate::output::dom::{Dom, NodeId, num};
+use crate::output::svg_text::TextLabel;
 use crate::svg::Bounds;
 use crate::text::fonts::FontBook;
-use anyhow::{Context, Result, ensure};
+use crate::text::inline;
+use anyhow::Result;
 use serde_json::Value;
 use std::f64::consts::PI;
 
+mod paint;
 mod parser;
 
+use paint::Theme;
 use parser::{Axis, Curve};
 
 /// `RadarOptions`.
@@ -75,6 +80,11 @@ fn options(o: &parser::Options) -> Options {
 /// `relativeRadius`.
 fn relative_radius(value: f64, min: f64, max: f64, radius: f64) -> f64 {
     use zonks_num::math::{max as js_max, min as js_min};
+    // `max = min`: every curve at the centre (Mermaid 13, D356; 12.4.1
+    // wrote NaN).
+    if max == min {
+        return 0.0;
+    }
     let clipped = js_min(js_max(value, min), max);
     (radius * (clipped - min)) / (max - min)
 }
@@ -120,7 +130,7 @@ fn sin(a: f64) -> f64 {
     zonks_num::math::sin(a)
 }
 
-fn draw_graticule(dom: &mut Dom, g: NodeId, count: usize, radius: f64, o: &Options) {
+fn draw_graticule(dom: &mut Dom, g: NodeId, count: usize, radius: f64, o: &Options, theme: &Theme) {
     // Without axes Mermaid writes polygons with `points=""`: draw none.
     if o.polygon && count == 0 {
         return;
@@ -139,10 +149,12 @@ fn draw_graticule(dom: &mut Dom, g: NodeId, count: usize, radius: f64, o: &Optio
             let p = dom.append(g, "polygon");
             dom.attr(p, "points", points);
             dom.attr(p, "class", "radarGraticule");
+            theme.graticule(dom, p);
         } else {
             let c = dom.append(g, "circle");
             dom.attr_num(c, "r", r);
             dom.attr(c, "class", "radarGraticule");
+            theme.graticule(dom, c);
         }
         i += 1.0;
     }
@@ -154,6 +166,71 @@ struct AxisLabel {
     y: f64,
     anchor: &'static str,
     baseline: &'static str,
+}
+
+impl AxisLabel {
+    /// Where a label with inline boxes goes in place of the `<text>`.
+    fn placed<'a>(&self, color: Option<&'a str>) -> inline::Placed<'a> {
+        inline::Placed {
+            x: self.x,
+            y: self.y,
+            anchor: inline::Anchor::of(self.anchor),
+            baseline: inline::Baseline::of(self.baseline),
+            class: "radarAxisLabel",
+            text_class: "",
+            color,
+            transform: None,
+        }
+    }
+}
+
+/// The labels with markup, formulas or icons, laid out; `None` for a plain label, which
+/// keeps its `<text>`. The text's colour is the root's `textColor`.
+struct Boxed<'a> {
+    axes: Vec<Option<TextLabel>>,
+    legend: Vec<Option<TextLabel>>,
+    title: Option<TextLabel>,
+    color: Option<&'a str>,
+}
+
+impl Boxed<'_> {
+    /// The rows of the legend's entries: 20px each, more for a label broken
+    /// into lines.
+    fn legend_rows(&self) -> Vec<f64> {
+        let mut y = 0.0;
+        self.legend
+            .iter()
+            .map(|laid| {
+                let row = y;
+                y += 20.0 + label::extra_height(laid.as_ref());
+                row
+            })
+            .collect()
+    }
+}
+
+/// A legend entry's place (its text's `x`, `y` in the item).
+fn legend_placed(color: Option<&str>) -> inline::Placed<'_> {
+    inline::Placed {
+        x: 16.0,
+        anchor: inline::Anchor::Start,
+        baseline: inline::Baseline::Top,
+        class: "radarLegendText",
+        color,
+        ..Default::default()
+    }
+}
+
+/// The place of the title `laid`: its last line where a title of one is.
+fn title_placed<'a>(c: &Config, laid: &TextLabel, color: Option<&'a str>) -> inline::Placed<'a> {
+    inline::Placed {
+        y: -c.height / 2.0 - c.margin_top - label::extra_height(Some(laid)),
+        anchor: inline::Anchor::Middle,
+        baseline: inline::Baseline::Top,
+        class: "radarTitle",
+        color,
+        ..Default::default()
+    }
 }
 
 fn axis_label(i: usize, count: usize, radius: f64, c: &Config) -> AxisLabel {
@@ -182,7 +259,7 @@ fn axis_label(i: usize, count: usize, radius: f64, c: &Config) -> AxisLabel {
     }
 }
 
-fn draw_axes(dom: &mut Dom, g: NodeId, axes: &[Axis], radius: f64, c: &Config) {
+fn draw_axes(dom: &mut Dom, g: NodeId, axes: &[Axis], radius: f64, c: &Config, boxed: &Boxed, theme: &Theme) -> Result<()> {
     let count = axes.len();
     for (i, axis) in axes.iter().enumerate() {
         let a = angle_of(i, count);
@@ -193,7 +270,13 @@ fn draw_axes(dom: &mut Dom, g: NodeId, axes: &[Axis], radius: f64, c: &Config) {
         dom.attr_num(l, "x2", radius * c.axis_scale_factor * cos_a);
         dom.attr_num(l, "y2", radius * c.axis_scale_factor * sin_a);
         dom.attr(l, "class", "radarAxisLine");
+        theme.axis_line(dom, l);
         let label = axis_label(i, count, radius, c);
+        if let Some(laid) = &boxed.axes[i] {
+            let lg = inline::append(dom, g, laid, &label.placed(boxed.color))?;
+            theme.axis_label(dom, lg);
+            continue;
+        }
         let t = dom.append(g, "text");
         dom.text(t, &axis.label);
         dom.attr_num(t, "x", label.x);
@@ -201,16 +284,21 @@ fn draw_axes(dom: &mut Dom, g: NodeId, axes: &[Axis], radius: f64, c: &Config) {
         dom.attr(t, "text-anchor", label.anchor);
         dom.attr(t, "dominant-baseline", label.baseline);
         dom.attr(t, "class", "radarAxisLabel");
+        theme.axis_label(dom, t);
     }
+    Ok(())
 }
 
 #[expect(clippy::too_many_arguments)]
-fn draw_curves(dom: &mut Dom, g: NodeId, count: usize, curves: &[Curve], min: f64, max: f64, polygon: bool, c: &Config) {
+fn draw_curves(dom: &mut Dom, g: NodeId, count: usize, curves: &[Curve], (min, max): (f64, f64), polygon: bool, c: &Config, theme: &Theme) {
     let radius = c.width.min(c.height) / 2.0;
     for (index, curve) in curves.iter().enumerate() {
         if curve.entries.len() != count {
             continue;
         }
+        // Twelve colour slots: the 13th curve takes the first's (Mermaid
+        // 13, D353; 12.4.1 had no rule for it and filled it black).
+        let index = index % 12;
         let points: Vec<(f64, f64)> = curve
             .entries
             .iter()
@@ -229,10 +317,12 @@ fn draw_curves(dom: &mut Dom, g: NodeId, count: usize, curves: &[Curve], min: f6
                 points.iter().map(|p| format!("{},{}", num(p.0), num(p.1))).collect::<Vec<_>>().join(" "),
             );
             dom.attr(p, "class", format!("radarCurve-{index}"));
+            theme.curve(dom, p, index);
         } else {
             let p = dom.append(g, "path");
             dom.attr(p, "d", closed_round_curve(&points, c.curve_tension));
             dom.attr(p, "class", format!("radarCurve-{index}"));
+            theme.curve(dom, p, index);
         }
     }
 }
@@ -246,24 +336,32 @@ fn legend_origin(c: &Config) -> (f64, f64) {
     )
 }
 
-fn draw_legend(dom: &mut Dom, g: NodeId, curves: &[Curve], show: bool, c: &Config) {
+fn draw_legend(dom: &mut Dom, g: NodeId, curves: &[Curve], show: bool, c: &Config, boxed: &Boxed, theme: &Theme) -> Result<()> {
     if !show {
-        return;
+        return Ok(());
     }
     let (x, y) = legend_origin(c);
-    for (index, curve) in curves.iter().enumerate() {
+    for ((index, curve), row) in curves.iter().enumerate().zip(boxed.legend_rows()) {
         let item = dom.append(g, "g");
-        dom.attr(item, "transform", format!("translate({}, {})", num(x), num(y + index as f64 * 20.0)));
+        dom.attr(item, "transform", format!("translate({}, {})", num(x), num(y + row)));
         let r = dom.append(item, "rect");
         dom.attr(r, "width", "12");
         dom.attr(r, "height", "12");
-        dom.attr(r, "class", format!("radarLegendBox-{index}"));
+        dom.attr(r, "class", format!("radarLegendBox-{}", index % 12));
+        theme.legend_box(dom, r, index % 12);
+        if let Some(laid) = &boxed.legend[index] {
+            let lg = inline::append(dom, item, laid, &legend_placed(boxed.color))?;
+            theme.legend_text(dom, lg);
+            continue;
+        }
         let t = dom.append(item, "text");
         dom.attr(t, "x", "16");
         dom.attr(t, "y", "0");
         dom.attr(t, "class", "radarLegendText");
         dom.text(t, &curve.label);
+        theme.legend_text(dom, t);
     }
+    Ok(())
 }
 
 /// The margins the frame uses: Mermaid's, or for each one the user did not
@@ -278,10 +376,20 @@ struct Margins {
 /// The box of everything drawn, in the chart group's coordinates (origin
 /// at the centre): graticule (its outermost ring lies beyond the radius
 /// for a fractional tick count), axes, axis labels, the `legend` (the
-/// curves, or none when it is hidden) and title, measured in `font`'s
-/// book and family.
-fn content_bounds(font: (&FontBook, &str), cfg: &Value, axes: &[Axis], legend: &[Curve], ticks: f64, title: &str, c: &Config) -> Result<Bounds> {
-    let (book, family) = font;
+/// curves, or none when it is hidden) and title, measured in `book` with
+/// the theme's family and sizes.
+#[expect(clippy::too_many_arguments)]
+fn content_bounds(
+    book: &FontBook,
+    theme: &Theme,
+    axes: &[Axis],
+    legend: &[Curve],
+    ticks: f64,
+    title: &str,
+    c: &Config,
+    boxed: &Boxed,
+) -> Result<Bounds> {
+    let family = theme.family.as_str();
     let radius = c.width.min(c.height) / 2.0;
     let rings = if ticks > 0.0 { radius * ticks.ceil() / ticks } else { 0.0 };
     let reach = (radius * c.axis_scale_factor.max(1.0)).max(rings);
@@ -291,33 +399,52 @@ fn content_bounds(font: (&FontBook, &str), cfg: &Value, axes: &[Axis], legend: &
         w: 2.0 * reach,
         h: 2.0 * reach,
     };
-    let radar = &cfg["themeVariables"]["radar"];
-    let size = |key: &str| crate::config::number_or(radar.get(key), 12.0);
-    let mut text = |text: &str, size: f64, x: f64, y: f64, anchor: &str, baseline: &str| -> Result<()> {
+    let text = |text: &str, size: f64, x: f64, y: f64, anchor: &str, baseline: &str| -> Result<Option<Bounds>> {
         let font = book.font_or_standard(family, 400, false, size)?;
         let shift = crate::text::measure::dominant_baseline_shift(book, font, baseline)?;
-        if let Some(edges) = crate::text::measure::svg_line_edges(book, font, text, shift)? {
-            bounds.union(edges.bounds(x, y, anchor));
-        }
-        Ok(())
+        Ok(crate::text::measure::svg_line_edges(book, font, text, shift)?.map(|edges| edges.bounds(x, y, anchor)))
     };
     for (i, axis) in axes.iter().enumerate() {
         let label = axis_label(i, axes.len(), radius, c);
-        text(&axis.label, size("axisLabelFontSize"), label.x, label.y, label.anchor, label.baseline)?;
+        match &boxed.axes[i] {
+            Some(laid) => bounds.union(label.placed(None).bounds(laid)),
+            None => {
+                if let Some(b) = text(&axis.label, theme.axis_label_size, label.x, label.y, label.anchor, label.baseline)? {
+                    bounds.union(b);
+                }
+            }
+        }
     }
     let (lx, ly) = legend_origin(c);
-    for (index, curve) in legend.iter().enumerate() {
-        let y = ly + index as f64 * 20.0;
-        text(&curve.label, size("legendFontSize"), lx + 16.0, y, "start", "hanging")?;
+    for ((index, curve), row) in legend.iter().enumerate().zip(boxed.legend_rows()) {
+        let y = ly + row;
+        match &boxed.legend[index] {
+            Some(laid) => {
+                let mut b = legend_placed(None).bounds(laid);
+                (b.x, b.y) = (b.x + lx, b.y + y);
+                bounds.union(b);
+            }
+            None => {
+                if let Some(b) = text(&curve.label, theme.legend_size, lx + 16.0, y, "start", "hanging")? {
+                    bounds.union(b);
+                }
+            }
+        }
     }
-    let title_size = crate::config::js::parse_font_size(&cfg["themeVariables"]["fontSize"]).unwrap_or(16.0);
-    text(title, title_size, 0.0, -c.height / 2.0 - c.margin_top, "middle", "hanging")?;
+    match &boxed.title {
+        Some(laid) => bounds.union(title_placed(c, laid, None).bounds(laid)),
+        None => {
+            if let Some(b) = text(title, theme.title_size, 0.0, -c.height / 2.0 - c.margin_top, "middle", "hanging")? {
+                bounds.union(b);
+            }
+        }
+    }
     if !legend.is_empty() {
         bounds.union(Bounds {
             x: lx,
             y: ly,
             w: 12.0,
-            h: 12.0 + (legend.len() - 1) as f64 * 20.0,
+            h: 12.0 + boxed.legend_rows().get(legend.len() - 1).copied().unwrap_or(0.0),
         });
     }
     Ok(bounds)
@@ -328,12 +455,26 @@ pub(crate) fn render(
     id: &str,
     config: &crate::config::RenderConfig,
     fonts: &crate::fonts::RenderFonts,
+    icons: &crate::engine::IconPacks,
 ) -> Result<crate::output::Rendered> {
     let cfg = &config.resolved.config;
     let db = parser::parse_db_with(&*config.code_for(source)?, cfg)?;
     let (common, axes, curves) = (db.common, db.axes, db.curves);
     let options = options(&db.options);
     let c = Config::new(&cfg["radar"])?;
+    let theme = config
+        .resolved
+        .shared("radar", "", &[], crate::config::SHARED_THEME_BYTES, || Theme::new(cfg))?;
+    let boxed = {
+        let book = fonts.book()?;
+        let lay = |text: &LabelText, size: f64| label::label(book, icons, inline::LabelFont::new(&theme.family, size), text, Default::default());
+        Boxed {
+            axes: axes.iter().map(|a| lay(&a.label, theme.axis_label_size)).collect::<Result<_>>()?,
+            legend: curves.iter().map(|c| lay(&c.label, theme.legend_size)).collect::<Result<_>>()?,
+            title: lay(&common.title, theme.title_size)?,
+            color: theme.text_color.as_deref(),
+        }
+    };
 
     // Mermaid's margins where the user set them; else grown to the text.
     let set = |key: &str| config.explicit().contains(&format!("radar.{key}"));
@@ -345,9 +486,8 @@ pub(crate) fn render(
             left: c.margin_left,
         }
     } else {
-        let family = cfg["themeVariables"]["fontFamily"].as_str().context("themeVariables.fontFamily")?;
         let legend = if options.show_legend { &curves[..] } else { &[] };
-        let b = content_bounds((fonts.book()?, family), cfg, &axes, legend, options.ticks, &common.title, &c)?;
+        let b = content_bounds(fonts.book()?, &theme, &axes, legend, options.ticks, &common.title, &c, &boxed)?;
         let grown = |key: &str, mermaid: f64, needed: f64| if set(key) { mermaid } else { radar_margin(mermaid, needed) };
         Margins {
             top: grown("marginTop", c.margin_top, -b.y - c.height / 2.0),
@@ -357,7 +497,7 @@ pub(crate) fn render(
         }
     };
 
-    let mut dom = crate::diagrams::document::svg_root(id, &config.stylesheet(id)?)?;
+    let mut dom = crate::diagrams::document::painted_root(id)?;
     let root = Dom::ROOT;
     // `drawFrame`.
     let total_width = c.width + margins.left + margins.right;
@@ -376,24 +516,69 @@ pub(crate) fn render(
         Some(m) => m,
         None => zonks_num::math::max_of(curves.iter().map(|c| zonks_num::math::max_of(c.entries.iter().copied()))),
     };
-    ensure!(
-        // draw_curves skips curves whose entry count differs from the axis count
-        max != min || !curves.iter().any(|c| !c.entries.is_empty() && c.entries.len() == axes.len()),
-        "a radar whose max equals its min ({}) (where Mermaid writes NaN) is not implemented",
-        num(max)
-    );
+    // Mermaid 13 (D356): curves whose entry count is not the axis count
+    // are not drawn, and `max = min` draws the curves at the centre, each
+    // with a warning.
+    let count = axes.len();
+    let skipped: Vec<&Curve> = curves.iter().filter(|c| c.entries.len() != count).collect();
+    if let Some(first) = skipped.first() {
+        let values = |n: usize| format!("{n} {}", if n == 1 { "value" } else { "values" });
+        let k = skipped.len() - 1;
+        let more = match k {
+            0 => String::new(),
+            1 => " (and 1 more curve)".to_owned(),
+            k => format!(" (and {k} more curves)"),
+        };
+        let has = values(first.entries.len());
+        let message = if count > 0 {
+            let axes = if count == 1 { "axis" } else { "axes" };
+            format!(
+                "The curve `{}` has {has} for {count} {axes}{more}: it is not drawn. Give it one value per axis.",
+                first.name
+            )
+        } else {
+            format!(
+                "The curve `{}` has {has} and there is no axis{more}: it is not drawn. Declare the axes with `axis`.",
+                first.name
+            )
+        };
+        crate::engine::warn(crate::engine::WarningKind::InvalidValue, message);
+    }
+    if max == min && curves.iter().any(|c| count > 0 && c.entries.len() == count) {
+        crate::engine::warn(
+            crate::engine::WarningKind::InvalidValue,
+            format!(
+                "max and min are the same value ({}), so the chart has no range: every curve is drawn at the centre.",
+                num(max)
+            ),
+        );
+    }
     let radius = c.width.min(c.height) / 2.0;
-    draw_graticule(&mut dom, g, axes.len(), radius, &options);
-    draw_axes(&mut dom, g, &axes, radius, &c);
-    draw_curves(&mut dom, g, axes.len(), &curves, min, max, options.polygon, &c);
-    draw_legend(&mut dom, g, &curves, options.show_legend, &c);
-    let t = dom.append(g, "text");
-    dom.attr(t, "class", "radarTitle");
-    dom.text(t, &common.title);
-    dom.attr(t, "x", "0");
-    dom.attr_num(t, "y", -c.height / 2.0 - c.margin_top);
+    draw_graticule(&mut dom, g, axes.len(), radius, &options, &theme);
+    draw_axes(&mut dom, g, &axes, radius, &c, &boxed, &theme)?;
+    draw_curves(&mut dom, g, axes.len(), &curves, (min, max), options.polygon, &c, &theme);
+    draw_legend(&mut dom, g, &curves, options.show_legend, &c, &boxed, &theme)?;
+    if let Some(laid) = &boxed.title {
+        let tg = inline::append(&mut dom, g, laid, &title_placed(&c, laid, boxed.color))?;
+        theme.title(&mut dom, tg);
+    } else {
+        let t = dom.append(g, "text");
+        dom.attr(t, "class", "radarTitle");
+        dom.text(t, &common.title);
+        dom.attr(t, "x", "0");
+        dom.attr_num(t, "y", -c.height / 2.0 - c.margin_top);
+        theme.title(&mut dom, t);
+    }
 
     // `setA11yDiagramInfo`, `addSVGa11yTitleDescription`.
-    crate::diagrams::document::a11y(&mut dom, root, id, "radar", &common.acc_title, &common.acc_description);
-    Ok(crate::diagrams::document::finish(&dom, root))
+    crate::diagrams::document::mermaid13_root(
+        &mut dom,
+        root,
+        cfg,
+        (id, "mermaid mermaid-radar", "radar"),
+        &common.acc_title,
+        &common.acc_description,
+        Some(&crate::output::paint::Paint::default()),
+    )?;
+    Ok(dom.document(root, true))
 }

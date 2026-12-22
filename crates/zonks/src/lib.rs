@@ -43,8 +43,9 @@
 //!
 //! # Many renders: keep a session
 //!
-//! A long-lived [`EngineSession`] caches shaped text, stylesheets and theme
-//! variables across renders; its output equals a fresh session's.
+//! A long-lived [`EngineSession`] caches shaped text, theme variables and
+//! the paint derived from them across renders; its output equals a fresh
+//! session's.
 //!
 //! ```
 //! use zonks::{EngineSession, fonts};
@@ -117,7 +118,7 @@ pub use output::{InlineStylesError, inline_styles};
 pub(crate) use zonks_svg as svg;
 
 /// The Mermaid release whose diagram syntax zonks follows.
-pub const MERMAID_SYNTAX_VERSION: &str = "12.4.1";
+pub const MERMAID_SYNTAX_VERSION: &str = "13.0.0";
 
 /// The built-in theme names `config.theme` accepts, the native ones
 /// (`zonks`, `zonks-dark`, …) first, then Mermaid's.

@@ -1,0 +1,262 @@
+{
+ "semantic": {
+  "nodes": [
+   {
+    "id": 0,
+    "parent": 100,
+    "label": "",
+    "source": null
+   },
+   {
+    "id": 2,
+    "parent": 100,
+    "label": "",
+    "source": null
+   },
+   {
+    "id": 3,
+    "parent": null,
+    "label": "",
+    "source": null
+   },
+   {
+    "id": 4,
+    "parent": 100,
+    "label": "",
+    "source": null
+   }
+  ],
+  "groups": [
+   {
+    "id": 100,
+    "parent": null,
+    "label": "",
+    "direction": null,
+    "source": null
+   }
+  ],
+  "edges": [
+   {
+    "id": 1,
+    "source": {
+     "Node": 4
+    },
+    "target": {
+     "Node": 3
+    },
+    "min_span": 1,
+    "weight": 1,
+    "visible": true,
+    "label": null,
+    "source_span": null
+   },
+   {
+    "id": 4,
+    "source": {
+     "Node": 2
+    },
+    "target": {
+     "Node": 4
+    },
+    "min_span": 1,
+    "weight": 1,
+    "visible": true,
+    "label": null,
+    "source_span": null,
+    "source_side": "Bottom",
+    "target_side": "Right"
+   },
+   {
+    "id": 11,
+    "source": {
+     "Node": 4
+    },
+    "target": {
+     "Group": 100
+    },
+    "min_span": 1,
+    "weight": 1,
+    "visible": true,
+    "label": "label",
+    "source_span": null
+   },
+   {
+    "id": 12,
+    "source": {
+     "Group": 100
+    },
+    "target": {
+     "Node": 3
+    },
+    "min_span": 1,
+    "weight": 1,
+    "visible": true,
+    "label": "label",
+    "source_span": null
+   }
+  ],
+  "rank_constraints": [],
+  "order_constraints": []
+ },
+ "nodes": [
+  {
+   "id": 0,
+   "size": {
+    "width": 60.0,
+    "height": 30.0
+   },
+   "shape": "Rectangle",
+   "margins": {
+    "top": 0.0,
+    "right": 0.0,
+    "bottom": 0.0,
+    "left": 0.0
+   },
+   "fixed_size": false
+  },
+  {
+   "id": 2,
+   "size": {
+    "width": 60.0,
+    "height": 30.0
+   },
+   "shape": "Rectangle",
+   "margins": {
+    "top": 0.0,
+    "right": 0.0,
+    "bottom": 0.0,
+    "left": 0.0
+   },
+   "fixed_size": false
+  },
+  {
+   "id": 3,
+   "size": {
+    "width": 129.810113,
+    "height": 10.012822
+   },
+   "shape": {
+    "Polygon": [
+     {
+      "x": 0.2,
+      "y": 0.0
+     },
+     {
+      "x": 1.0,
+      "y": 0.0
+     },
+     {
+      "x": 0.8,
+      "y": 1.0
+     },
+     {
+      "x": 0.0,
+      "y": 1.0
+     }
+    ]
+   },
+   "margins": {
+    "top": 0.0,
+    "right": 0.0,
+    "bottom": 0.0,
+    "left": 0.0
+   },
+   "fixed_size": false
+  },
+  {
+   "id": 4,
+   "size": {
+    "width": 145.78324600000002,
+    "height": 35.188343
+   },
+   "shape": {
+    "Cylinder": {
+     "depth": 0.1973368
+    }
+   },
+   "margins": {
+    "top": 0.0,
+    "right": 0.0,
+    "bottom": 0.0,
+    "left": 0.0
+   },
+   "fixed_size": false
+  }
+ ],
+ "groups": [
+  {
+   "id": 100,
+   "title": null,
+   "padding": {
+    "top": 20.0,
+    "right": 20.0,
+    "bottom": 20.0,
+    "left": 20.0
+   }
+  }
+ ],
+ "edges": [
+  {
+   "id": 1,
+   "label": null,
+   "source_marker": {
+    "length": 6.451845,
+    "width": 1.6637879999999998,
+    "stacks": true
+   },
+   "target_marker": {
+    "length": 1.817175,
+    "width": 11.966508000000001,
+    "stacks": true
+   }
+  },
+  {
+   "id": 4,
+   "label": null,
+   "source_marker": {
+    "length": 0.0,
+    "width": 0.0,
+    "stacks": false
+   },
+   "target_marker": {
+    "length": 0.0,
+    "width": 0.0,
+    "stacks": false
+   }
+  },
+  {
+   "id": 11,
+   "label": {
+    "width": 138.22426000000002,
+    "height": 37.54398
+   },
+   "source_marker": {
+    "length": 8.584995,
+    "width": 9.096708,
+    "stacks": true
+   },
+   "target_marker": {
+    "length": 0.5573400000000001,
+    "width": 0.020652,
+    "stacks": true
+   }
+  },
+  {
+   "id": 12,
+   "label": {
+    "width": 147.44597,
+    "height": 26.855575
+   },
+   "source_marker": {
+    "length": 0.0,
+    "width": 0.0,
+    "stacks": false
+   },
+   "target_marker": {
+    "length": 0.0,
+    "width": 0.0,
+    "stacks": false
+   }
+  }
+ ]
+}

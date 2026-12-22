@@ -187,7 +187,9 @@ impl ClassDb<'_> {
             });
         }
         for (n, relation) in self.relations.iter().enumerate() {
-            edges.push(relation_edge(relation, n + 1, &look));
+            let mut edge = relation_edge(relation, n + 1, &look);
+            edge.label_type = crate::config::label_type(crate::config::markdown_always_on(&self.config, "class"));
+            edges.push(edge);
         }
         Ok(LayoutData { nodes, edges })
     }
@@ -218,7 +220,7 @@ impl ClassDb<'_> {
             ]),
             look: look.clone(),
             parent_id,
-            label_type: "markdown".into(),
+            label_type: crate::config::label_type(crate::config::markdown_always_on(&self.config, "class")),
             ..LayoutNode::default()
         }
     }

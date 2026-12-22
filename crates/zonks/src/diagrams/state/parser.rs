@@ -71,6 +71,11 @@ enum K {
     Arrow,
     Concurrent,
     StyleSeparator,
+    /// An embedded diagram block, its body blanked: from `mermaid` to its
+    /// closing `}` (Mermaid 13, ADR-15).
+    Embed,
+    /// `id@{ … }` folding a block.
+    Fold,
     /// A token no production reads (`INVALID`, `DEFAULT_CLASSDEF_ID`), or
     /// the error a rule throws.
     Invalid,
@@ -226,7 +231,45 @@ fn ids(rest: &str, in_struct: bool) -> Rule<K> {
     rest.starts_with(":::").then_some((3, Some(K::StyleSeparator)))
 }
 
+/// Whether the lexer is first on its line (blanks before it).
+fn line_start(lx: &Lx<'_>) -> bool {
+    let start = lx.text[..lx.pos].rfind('\n').map_or(0, |i| i + 1);
+    lx.text[start..lx.pos].chars().all(|c| c == ' ' || c == '\t')
+}
+
+/// An embedded diagram block (its body blanked by
+/// `graph::embed::extract`): from its `mermaid` to its closing `}`; or a
+/// fold, `id@{…}` up to the first `}` on the line (or its end).
+fn embedded(lx: &Lx<'_>, rest: &str) -> Rule<K> {
+    if !line_start(lx) {
+        return None;
+    }
+    let line = &rest[..line_len(rest)];
+    if rest.starts_with("mermaid") && crate::diagrams::graph::embed::opener(line).is_some() {
+        let mut at = line.len();
+        while at < rest.len() {
+            let next = &rest[at + 1..];
+            let len = line_len(next);
+            if next[..len].trim_start().starts_with('}') {
+                return Some((at + 1 + (len - next[..len].trim_start().len()) + 1, Some(K::Embed)));
+            }
+            at += 1 + len;
+        }
+        return Some((rest.len(), Some(K::Embed)));
+    }
+    let id = run(rest, |c| !matches!(c, '@' | '{' | '}' | ':' | '\n') && !js_space(c));
+    if id > 0 && rest[id..].starts_with("@{") {
+        let data = &line[id..];
+        let len = data.find('}').map_or(data.len(), |i| i + 1);
+        return Some((id + len, Some(K::Fold)));
+    }
+    None
+}
+
 fn initial(lx: &mut Lx<'_>, rest: &str) -> Rule<K> {
+    if let Some(r) = embedded(lx, rest) {
+        return Some(r);
+    }
     if rest.is_empty() {
         // `$`: a line break.
         return Some((0, Some(K::Nl)));
@@ -304,6 +347,9 @@ fn initial(lx: &mut Lx<'_>, rest: &str) -> Rule<K> {
 }
 
 fn in_struct(lx: &mut Lx<'_>, rest: &str) -> Rule<K> {
+    if let Some(r) = embedded(lx, rest) {
+        return Some(r);
+    }
     if let Some(len) = skipped(rest, true) {
         return Some((len, None));
     }
@@ -811,6 +857,42 @@ impl<'a> Parser<'a> {
                     }
                     _ => return Err(self.error(&next, "`left of`, `right of` or a note text")),
                 }
+            }
+            K::Embed => {
+                let line = &t.text[..line_len(t.text)];
+                let Some(id) = crate::diagrams::graph::embed::opener(line) else {
+                    return Err(self.error(&t, "an embedded diagram block"));
+                };
+                if db.embeds.iter().any(|(e, _)| e == id) {
+                    return Err(fail(format!(
+                        "Duplicate block id `{id}`: another `mermaid {id}` block has it. Give each block its own id."
+                    )));
+                }
+                let title = crate::diagrams::graph::embed::opener_title(line).filter(|t| !t.is_empty());
+                db.embeds.push((id.to_owned(), title));
+                Stmt::State(StateStmt {
+                    description: Some(Description::One(String::new())),
+                    ..state(id.to_owned(), "default")
+                })
+            }
+            K::Fold => {
+                let (id, data) = t.text.split_once("@{").expect("a fold token");
+                let collapsed = data
+                    .strip_suffix('}')
+                    .and_then(|d| d.trim().strip_prefix("view"))
+                    .and_then(|d| d.trim_start().strip_prefix(':'))
+                    .map(|v| v.trim().trim_matches(['"', '\'']))
+                    == Some("collapsed");
+                if !data.ends_with('}') {
+                    return Err(fail("Unclosed `@{`: add `}` at the end of the line to close it.".into()));
+                }
+                if !collapsed {
+                    return Err(fail(
+                        "`@{ … }` in a state diagram takes only `view: collapsed`, which folds a `mermaid` block.".into(),
+                    ));
+                }
+                db.folds.push((id.to_owned(), t.at));
+                Stmt::Other(t.text.to_owned())
             }
             K::Direction(dir) => Stmt::Dir(dir.to_owned()),
             K::AccTitle | K::AccDescr | K::AccDescrMultiline => {

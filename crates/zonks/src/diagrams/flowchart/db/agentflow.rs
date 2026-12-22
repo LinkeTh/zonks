@@ -4,11 +4,10 @@
 //! (`addGlobal`, `addConnector`) are ported here. The editor mappings and
 //! diagnostics have no layout data; `updateLinkInterpolate`'s bounds check
 //! is for numeric positions, which the grammar never passes.
-use super::{FlowDb, Map, Res, SubGraph, Value, Vertex, metadata_string, sanitize_label_type, strip_quotes, trim};
+use super::{FlowDb, Map, Res, SubGraph, Value, Vertex, metadata_string, sanitize_label_type, shape_data_label, strip_quotes, trim};
 use crate::config::js;
 use crate::diagrams::flowchart::parser::{FlowText, Link, LinkInfo, Member, Position, Sink};
 use crate::diagrams::graph::data::{LayoutData, LayoutEdge, LayoutNode};
-use crate::parse::load_yaml;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
@@ -93,11 +92,87 @@ fn strip_prototype_keys(value: Value) -> Value {
     }
 }
 
+/// `stripLineTrailingCommas`: a multi-line `@{ … }` body without the
+/// commas that end its lines. Commas inside quoted scalars, flow
+/// collections and block scalar content stay; a comma right before a
+/// line-trailing `#` comment counts as trailing.
+fn strip_line_trailing_commas(body: &str) -> String {
+    let (mut single, mut double, mut flow_depth) = (false, false, 0usize);
+    let mut block_scalar_indent: Option<usize> = None;
+    let indent = |line: &str| line.len() - line.trim_start().len();
+    let mut out: Vec<String> = vec![];
+    for line in body.split('\n') {
+        if let Some(block) = block_scalar_indent {
+            if line.trim().is_empty() || indent(line) > block {
+                out.push(line.to_owned());
+                continue;
+            }
+            block_scalar_indent = None;
+        }
+        // Scan the line, noting where a `#` comment starts.
+        let mut comment_start = None;
+        let bytes = line.as_bytes();
+        let mut i = 0;
+        while i < bytes.len() {
+            let ch = bytes[i];
+            if double {
+                if ch == b'\\' {
+                    i += 1;
+                } else if ch == b'"' {
+                    double = false;
+                }
+            } else if single {
+                if ch == b'\'' {
+                    single = false;
+                }
+            } else if ch == b'"' {
+                double = true;
+            } else if ch == b'\'' {
+                single = true;
+            } else if ch == b'#' && (i == 0 || matches!(bytes[i - 1], b' ' | b'\t')) {
+                comment_start = Some(i);
+                break;
+            } else if matches!(ch, b'[' | b'{') {
+                flow_depth += 1;
+            } else if matches!(ch, b']' | b'}') {
+                flow_depth = flow_depth.saturating_sub(1);
+            }
+            i += 1;
+        }
+        if single || double || flow_depth > 0 {
+            out.push(line.to_owned());
+            continue;
+        }
+        let (code, comment) = line.split_at(comment_start.unwrap_or(line.len()));
+        if opens_block_scalar(code) {
+            block_scalar_indent = Some(indent(line));
+            out.push(line.to_owned());
+            continue;
+        }
+        let kept = code.trim_end_matches([' ', '\t']);
+        let code = match kept.strip_suffix(',') {
+            Some(before) => format!("{before}{}", &code[kept.len()..]),
+            None => code.to_owned(),
+        };
+        out.push(code + comment);
+    }
+    out.join("\n")
+}
+
+/// `/:\s*[>|][\d+-]*\s*$/`: `key: |` or `key: >` opens a block scalar.
+fn opens_block_scalar(code: &str) -> bool {
+    let code = code.trim_end();
+    let code = code.trim_end_matches(|c: char| c.is_ascii_digit() || c == '+' || c == '-');
+    code.strip_suffix(['>', '|']).is_some_and(|rest| rest.trim_end().ends_with(':'))
+}
+
 pub(crate) struct AgentflowDb<'c> {
     pub(crate) flow: FlowDb<'c>,
     globals: Vec<String>,
     /// Connector ids (`connectors`), in declaration order.
     connectors: Vec<String>,
+    /// Whether the reserved id `connectors` was written as a node.
+    reserved_mentioned: bool,
 }
 
 impl<'c> AgentflowDb<'c> {
@@ -106,6 +181,7 @@ impl<'c> AgentflowDb<'c> {
             flow: FlowDb::new(config),
             globals: vec![],
             connectors: vec![],
+            reserved_mentioned: false,
         }
     }
 
@@ -129,9 +205,16 @@ impl<'c> AgentflowDb<'c> {
             None => None,
             Some(m) => {
                 let yaml = if m.contains('\n') { format!("{m}\n") } else { format!("{{\n{m}\n}}") };
-                // `yaml.load(...) ?? {}`; the trailing-comma retry is not
-                // ported.
-                let loaded = load_yaml(&yaml).map_err(|e| format!("{e} (the trailing-comma retry is not implemented)"))?;
+                // `yaml.load(...) ?? {}`, retried once without the commas
+                // that end a multi-line body's lines (D464); a retry that
+                // fails reports the first error.
+                let loaded = crate::parse::load_shape_data_yaml(&yaml).or_else(|e| {
+                    let stripped = strip_line_trailing_commas(m);
+                    if !m.contains('\n') || stripped == m {
+                        return Err(e);
+                    }
+                    crate::parse::load_shape_data_yaml(&format!("{stripped}\n")).map_err(|_| e)
+                })?;
                 let loaded = if loaded.is_null() { Value::Object(Map::new()) } else { loaded };
                 Some(strip_prototype_keys(loaded))
             }
@@ -171,6 +254,7 @@ impl<'c> AgentflowDb<'c> {
             return Ok(());
         }
         if id == "connectors" {
+            self.reserved_mentioned = true;
             return Ok(());
         }
         if let Some(edge) = f.edges.iter_mut().find(|e| e.id == id) {
@@ -240,10 +324,11 @@ impl<'c> AgentflowDb<'c> {
         }
         if js::truthy_opt(doc.get("label")) {
             let label = metadata_string(&doc, "label")?.unwrap_or_default();
+            let (label, kind) = shape_data_label(label, doc.get("labelType"));
             let label = sanitize_text(&label, &f.config)?;
             let vertex = &mut f.vertices[index];
             vertex.text = Some(label);
-            vertex.label_type = sanitize_label_type(doc.get("labelType").and_then(Value::as_str));
+            vertex.label_type = kind;
         }
         Ok(())
     }
@@ -727,6 +812,19 @@ impl<'c> AgentflowDb<'c> {
                 let classes = format!("{} af-kind-{kind}", node.css_classes);
                 node.css_classes = classes.split_whitespace().collect::<Vec<_>>().join(" ");
             }
+        }
+        // The reserved `connectors` id makes no node, so its edges have no
+        // end there (Mermaid 12.4.1 and 13, `AGENTFLOW_RESERVED_ID`): they
+        // are left out where the layout would fail.
+        let ids: HashSet<&str> = nodes.iter().map(|n| n.id.as_str()).collect();
+        let before = edges.len();
+        edges.retain(|e: &LayoutEdge| ids.contains(e.start.as_str()) && ids.contains(e.end.as_str()));
+        let claimed = f.sub_graph_lookup.contains_key("connectors") || self.connectors.iter().any(|c| c == "connectors");
+        if (self.reserved_mentioned && !claimed) || edges.len() < before {
+            crate::engine::warn(
+                crate::engine::WarningKind::IgnoredStatement,
+                "`connectors` is a reserved id: the node is left out of the diagram, and so are its edges; use another id",
+            );
         }
         Ok(LayoutData { nodes, edges })
     }

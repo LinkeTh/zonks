@@ -39,17 +39,19 @@ Rebuild the package after library changes, then reload the page.
   within 8192 px per side and 16 Mpx.
 - Fonts: the module bundles none; the Worker passes the package's default Noto
   files in (`Renderer.setFonts`), with the Noto fallbacks after them unless Settings →
-  Fallback fonts is off (it saves 3.7 MiB; a missing-glyph error points to it;
+  Fallback fonts is off (it saves 3.7 MiB; characters only they cover then warn `missing-glyph`;
   switching restarts the Worker). The page registers the default files under the CSS
-  names the engine resolves to them (`src/fonts.ts`: Arial, Helvetica,
-  Trebuchet MS, Verdana → Noto Sans; Times → Noto Serif; Courier → Noto Sans Mono), so
+  names the engine resolves to them (`src/fonts.ts`: Arial, Helvetica, Arimo,
+  Liberation Sans, Trebuchet MS, Verdana → Noto Sans; Times → Noto Serif; Courier → Noto Sans Mono), so
   the preview draws text as measured. Exports embed the fonts.
 - Editor: line wrapping is on by default; the wrap button in the Source
   header or Alt+Z (where the layout
   still reads Alt+Z as z; not on macOS's Option+Z) switches it (kept in the session; undo history stays).
 - Completion (`src/completion.ts`, `@codemirror/autocomplete`): diagram
-  headers, the family's keywords, directions, shape names in `@{ shape: … }`
-  and the ids already in the document; not in strings, comments or
+  headers (`src/diagram-types.ts`; a unit test checks them against the
+  engine's `detect`), the family's keywords, directions, shape names in
+  `@{ shape: … }` and the ids already in the diagram; in an embedded
+  `mermaid id {` block, those of the block's own diagram; not in strings, comments or
   frontmatter or labels (ids only up to 256 KiB of source); Ctrl+Space
   anywhere. Tab accepts, Enter always starts a new line (most lines end in
   an id the list would otherwise replace).
@@ -70,7 +72,8 @@ Rebuild the package after library changes, then reload the page.
   `maxEdges` 1,000,000; Mermaid takes them from the
   site configuration only, not from front matter; the engine's own limit of
   1 MiB of source stays);
-  Font Awesome Free icons (on by default: `@iconify-json/fa7-solid`,
+  Font Awesome Free icons (a missing icon is shown as written with a warning,
+  which names this setting when it is off; on by default: `@iconify-json/fa7-solid`,
   `fa7-regular` and `fa7-brands`, CC BY 4.0, registered as the engine looks
   `fa:`/`fas:`, `far:` and `fab:` up; registered with the Worker's
   `Renderer` once, so they cost nothing per render);

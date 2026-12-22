@@ -91,7 +91,7 @@ impl Measure<'_> {
         let (label_styles, node_styles) = crate::diagrams::graph::measure::styles_to_strings(node);
         // `calculateTextWidth(label) + 2 * padding < minEntityWidth`: the
         // node takes the minimum width, which `labelHelper` wraps at.
-        let min_entity = num("minEntityWidth").context("er.minEntityWidth")?;
+        let min_entity = crate::config::number_or_default(er.and_then(|c| c.get("minEntityWidth")), "er.minEntityWidth");
         let width = (self.calculate_text_width(label)? + padding * 2.0 < min_entity).then_some(min_entity);
         let mut named = node.clone();
         named.label = label.to_owned();
@@ -142,6 +142,7 @@ impl Measure<'_> {
             labelled: true,
             label_styles,
             node_styles,
+            ornament: None,
         })
     }
 
@@ -176,7 +177,8 @@ impl Measure<'_> {
             });
         }
         let sanitized = self.resolve_label(&text)?;
-        let mut label = self.create_styled_text(&sanitized, true, true, width, 0.0, crate::text::measure::TextStyle::default(), None)?;
+        let markdown = crate::config::markdown_always_on(self.config, "er");
+        let mut label = self.create_styled_text(&sanitized, markdown, true, width, 0.0, crate::text::measure::TextStyle::default(), None)?;
         // `div.style.textAlign = "start"`.
         if let Some(html) = label.html.as_mut() {
             html.text.align = crate::output::svg_text::Align::Start;
@@ -434,6 +436,7 @@ impl Measure<'_> {
             labelled: false,
             label_styles,
             node_styles,
+            ornament: None,
         })
     }
 }

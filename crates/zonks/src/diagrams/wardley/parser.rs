@@ -1,7 +1,7 @@
 //! The Wardley map grammar (`wardley.langium`):
 //!
 //! ```text
-//! Wardley: NEWLINE* "wardley-beta" (NEWLINE | TitleAndAccessibilities | Statement)*
+//! Wardley: NEWLINE* ("wardley-beta" | "wardley") (NEWLINE | TitleAndAccessibilities | Statement)*
 //! Size: "size" "[" INT "," INT "]" EOL
 //! Evolution: "evolution" Stage ("->" Stage)+ EOL
 //! Stage: Name ("@" WARDLEY_NUMBER)? ("/" Name)?
@@ -20,6 +20,8 @@
 //!
 //! The keywords are terminals matched before names, so they split words
 //! that start with them (`notebook` is `note` and `book`), as in Mermaid.
+//! Mermaid 13 also takes a bare `wardley` (no word character or `-` after
+//! it) as the header before any other token (D946); later it is a name.
 use crate::diagnostics::ParseFailure;
 use crate::parse::common::{self, Statements};
 use crate::parse::tokens::{Token, Tokens, unexpected};
@@ -200,6 +202,12 @@ fn lex(input: &str) -> Result<Vec<Token<'_, Kind>>, ParseFailure> {
             (Kind::Strategy, s.len())
         } else if let Some(kw) = KEYWORDS.iter().find(|kw| rest.starts_with(**kw)) {
             (Kind::Keyword(kw), kw.len())
+        } else if out.iter().all(|t: &Token<'_, Kind>| t.kind == Kind::Newline)
+            && rest
+                .strip_prefix("wardley")
+                .is_some_and(|r| !r.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-'))
+        {
+            (Kind::Keyword("wardley-beta"), 7)
         } else if let Some(len) = name_len(rest) {
             (Kind::Name, len)
         } else if first == ' ' || first == '\t' {
@@ -511,7 +519,7 @@ pub(super) fn parse(input: &str) -> Result<Ast, ParseFailure> {
     let mut ast = Ast::default();
     p.skip(Kind::Newline);
     if !keyword(&mut p, "wardley-beta") {
-        return Err(p.expected("`wardley-beta`"));
+        return Err(p.expected("`wardley` or `wardley-beta`"));
     }
     while let Some(kind) = p.peek() {
         match kind {

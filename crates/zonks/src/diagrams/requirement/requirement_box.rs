@@ -70,7 +70,7 @@ impl Measure<'_> {
         let sanitized = self.resolve_label(text)?;
         let mut label = self.create_styled_text(
             &sanitized,
-            true,
+            crate::config::markdown_always_on(self.config, "requirement"),
             true,
             width,
             0.0,
@@ -294,6 +294,7 @@ impl Measure<'_> {
             labelled: false,
             label_styles,
             node_styles,
+            ornament: None,
         })
     }
 }

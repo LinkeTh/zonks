@@ -6,8 +6,8 @@ use rustc_hash::FxHashMap;
 use serde_json::Value;
 
 /// A bag value: `{ text }` (the text fields), a plain string, a number
-/// (`parseInt` offsets), or the `{ key: value }` object of a `$key=value`
-/// pair in a slot Mermaid stores as given (an alias, a label).
+/// (`parseInt` offsets), or an object: only the top level's root boundary
+/// ([`ROOT`]) has one as its alias, which no name a diagram writes equals.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Val {
     Text(String),
@@ -27,6 +27,32 @@ impl Default for Val {
 
 /// `String({ key: value })`.
 pub(crate) const OBJECT: &str = "[object Object]";
+
+/// The alias of the root boundary that holds the top level. Mermaid 13
+/// reads `Boundary(global, …)` as an ordinary alias (D454), where Mermaid
+/// 12 merged it into its root boundary of that name.
+pub(crate) const ROOT: Val = Val::Obj(0);
+
+/// A `direction` statement's fill order (Mermaid 13, #730).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Direction {
+    TB,
+    BT,
+    LR,
+    RL,
+}
+
+impl Direction {
+    pub(crate) fn parse(s: &str) -> Option<Self> {
+        Some(match s {
+            "TB" => Self::TB,
+            "BT" => Self::BT,
+            "LR" => Self::LR,
+            "RL" => Self::RL,
+            _ => return None,
+        })
+    }
+}
 
 /// An `alias` or `parentBoundary` as Mermaid compares them (`===`): a name,
 /// or an object that equals only itself.
@@ -110,6 +136,10 @@ impl Bag {
     pub(crate) fn key(&self, key: &str) -> Option<Key<'_>> {
         self.get(key).and_then(Val::key)
     }
+    /// Whether this is the root boundary that holds the top level ([`ROOT`]).
+    pub(crate) fn is_root(&self) -> bool {
+        self.get("alias") == Some(&ROOT)
+    }
     /// A property that is set and truthy as JavaScript reads it.
     pub(crate) fn truthy(&self, key: &str) -> bool {
         match self.get(key) {
@@ -151,8 +181,12 @@ pub(crate) struct C4Db {
     boundary_stack: Vec<Val>,
     current_boundary: Val,
     parent_boundary: Val,
-    pub(crate) title: String,
+    pub(crate) title: crate::diagrams::label::LabelText,
+    pub(crate) acc_title: String,
     pub(crate) acc_description: String,
+    /// The `direction` statements by the alias of the boundary whose braces
+    /// hold them ([`ROOT`]: the top level's); the last of each wins.
+    pub(crate) directions: Vec<(Val, Direction)>,
     /// `setWrap(config.wrap)` (`init`): the root `wrap`.
     wrap: Option<bool>,
     pub(crate) shape_in_row: i64,
@@ -167,8 +201,8 @@ pub(crate) struct C4Db {
     /// A `$alias=...` pair may have rewritten a bag's alias: the indexes no
     /// longer tell the first bag of an alias, so lookups scan as Mermaid's.
     aliases_rewritten: bool,
-    /// The objects made so far, which numbers the next.
-    objects: u32,
+    /// A `c4-beta` diagram's own parts; none for legacy C4.
+    pub(crate) beta: Option<Box<super::beta::Beta>>,
 }
 
 /// The bags of each parent boundary, in creation order: `getC4ShapeArray`
@@ -210,7 +244,7 @@ impl C4Db {
     /// `clear()`, then `init`'s `setWrap(wrap)`.
     pub(crate) fn new(config: std::sync::Arc<Value>) -> Self {
         let mut global = Bag::default();
-        global.set("alias", Val::Str("global".into()));
+        global.set("alias", ROOT);
         global.set("label", Val::Text("global".into()));
         global.set("type", Val::Text("global".into()));
         global.set("parentBoundary", Val::Str(String::new()));
@@ -218,9 +252,8 @@ impl C4Db {
         let wrap = config.get("wrap").map(crate::config::js::truthy);
         Self {
             boundaries: vec![global],
-            boundary_index: FxHashMap::from_iter([("global".to_owned(), 0)]),
             boundary_stack: vec![Val::Str(String::new())],
-            current_boundary: Val::Str("global".into()),
+            current_boundary: ROOT,
             parent_boundary: Val::Str(String::new()),
             wrap,
             shape_in_row: 4,
@@ -236,36 +269,48 @@ impl C4Db {
             .map_err(anyhow::Error::new)
     }
 
+    /// The render's configuration.
+    pub(crate) fn config(&self) -> &std::sync::Arc<Value> {
+        &self.config
+    }
+
     /// `autoWrap()`: `undefined` when the root `wrap` is unset.
-    fn auto_wrap(&self) -> Val {
+    pub(crate) fn auto_wrap(&self) -> Val {
         match self.wrap {
             Some(true) => Val::Str("true".into()),
             _ => Val::Str(String::new()),
         }
     }
 
+    /// The visible title: trimmed (Mermaid 13, D453; Mermaid 12 kept the
+    /// blanks of `title  x`).
     pub(crate) fn set_title(&mut self, text: &str) -> Result<()> {
-        self.title = self.sanitize(text)?;
+        let text = crate::parse::trim(text);
+        self.title = crate::diagrams::label::Reader::new(&self.config, "c4").label(text)?;
         Ok(())
     }
 
-    /// `setAccDescription`: sanitized, `/\n\s+/g` to `\n`.
-    pub(crate) fn set_acc_description(&mut self, text: &str) -> Result<()> {
-        let s = self.sanitize(text)?;
-        let mut out = String::new();
-        let mut chars = s.chars().peekable();
-        while let Some(c) = chars.next() {
-            if c == '\n' && chars.peek().is_some_and(|&n| crate::parse::js_space(n)) {
-                while chars.peek().is_some_and(|&n| crate::parse::js_space(n)) {
-                    chars.next();
-                }
-                out.push('\n');
-            } else {
-                out.push(c);
-            }
-        }
-        self.acc_description = out;
-        Ok(())
+    /// `accTitle:` sets the accessible title only (Mermaid 13, D453; Mermaid
+    /// 12 drew it as the visible title).
+    pub(crate) fn set_acc_title(&mut self, text: &str) {
+        self.acc_title = crate::parse::common::acc_title(crate::parse::trim(text));
+    }
+
+    /// A `direction` statement in the current boundary's braces (or at the
+    /// top level).
+    pub(crate) fn set_direction(&mut self, direction: Direction) {
+        let at = self.current_boundary.clone();
+        self.directions.retain(|(b, _)| *b != at);
+        self.directions.push((at, direction));
+    }
+
+    /// The `direction` of the boundary with alias `alias`, if one was set.
+    pub(crate) fn direction(&self, alias: Key<'_>) -> Option<Direction> {
+        self.directions.iter().find(|(b, _)| b.key() == Some(alias)).map(|(_, d)| *d)
+    }
+
+    pub(crate) fn set_acc_description(&mut self, text: &str) {
+        self.acc_description = crate::parse::common::acc_description(text);
     }
 
     pub(crate) fn set_c4_type(&mut self, text: &str) -> Result<()> {
@@ -296,22 +341,28 @@ impl C4Db {
         }
     }
 
-    fn object(&mut self) -> Val {
-        self.objects += 1;
-        Val::Obj(self.objects)
-    }
-
-    /// A positional slot Mermaid stores as given: a `$key=value` pair there
-    /// stays the object `{ key: value }` (`c4Db` moves no argument).
-    fn raw(&mut self, value: Option<&Attr>) -> Option<Val> {
+    /// An alias slot: a `$key=value` pair there sets the field it names
+    /// (applied by [`C4Db::moved`]) and leaves the alias empty (Mermaid 13,
+    /// D452; Mermaid 12 stored the object `{ key: value }` as the alias).
+    fn raw(value: Option<&Attr>) -> Option<Val> {
         match value? {
             Attr::Str(s) => Some(Val::Str(s.clone())),
-            Attr::Kv(..) => Some(self.object()),
+            Attr::Kv(..) => Some(Val::Str(String::new())),
+        }
+    }
+
+    /// The `$key=value` pairs among the alias and label slots `slots` of
+    /// `a`, set on `bag` as their keys name (Mermaid 13, D452).
+    fn moved(bag: &mut Bag, a: &[Attr], slots: &[usize]) {
+        for &i in slots {
+            if let Some(Attr::Kv(k, v)) = a.get(i) {
+                bag.set(k, wrap(k, v));
+            }
         }
     }
 
     /// The name a lookup slot (`updateElStyle`'s element, `updateRelStyle`'s
-    /// ends) compares: an object there matches nothing.
+    /// ends) compares: a `$key=value` pair there matches nothing.
     fn name(value: Option<&Attr>) -> Option<&str> {
         match value? {
             Attr::Str(s) => Some(s),
@@ -319,12 +370,12 @@ impl C4Db {
         }
     }
 
-    /// `{ text: label }`: a missing label is empty, an object stays one.
-    fn label(&mut self, value: Option<&Attr>) -> Val {
-        match self.raw(value) {
-            None => Val::Text(String::new()),
-            Some(Val::Str(s)) => Val::Text(s),
-            Some(v) => v,
+    /// `{ text: label }`: a missing label, or a `$key=value` pair in its
+    /// slot ([`C4Db::moved`]), is empty.
+    fn label(value: Option<&Attr>) -> Val {
+        match value {
+            Some(Attr::Str(s)) => Val::Text(s.clone()),
+            _ => Val::Text(String::new()),
         }
     }
 
@@ -333,14 +384,14 @@ impl C4Db {
         let (Some(from), Some(to), Some(_)) = (a.first(), a.get(1), a.get(2)) else {
             return Ok(());
         };
-        // An object end is a new relationship whose end no element or
-        // boundary is: Mermaid's `drawRels` throws for it.
+        // A `$key=value` end is empty (Mermaid 13, D452), which no element
+        // or boundary is: the relationship's end is unknown.
         let (Some(from), Some(to)) = (Self::name(Some(from)), Self::name(Some(to))) else {
-            let end = |v: &Attr| Self::name(Some(v)).unwrap_or(OBJECT).to_owned();
+            let end = |v: &Attr| Self::name(Some(v)).unwrap_or_default().to_owned();
             bail!("C4 rel \"{}\" -> \"{}\" references an unknown shape or boundary", end(from), end(to))
         };
         let (from, to) = (from.to_owned(), to.to_owned());
-        let label = self.label(a.get(2));
+        let label = Self::label(a.get(2));
         let index = match self
             .rels
             .iter()
@@ -358,6 +409,7 @@ impl C4Db {
         rel.set("from", Val::Str(from));
         rel.set("to", Val::Str(to));
         rel.set("label", label);
+        Self::moved(rel, a, &[2]);
         Self::text_slot(rel, "techn", a.get(3));
         Self::text_slot(rel, "descr", a.get(4));
         Self::assign(rel, "sprite", a.get(5), false);
@@ -396,15 +448,16 @@ impl C4Db {
 
     /// `addPersonOrSystem(type, alias, label, descr, sprite, tags, link)`.
     pub(crate) fn add_person_or_system(&mut self, kind: &str, a: &[Attr]) -> Result<()> {
-        let Some(alias) = self.raw(a.first()) else {
+        let Some(alias) = Self::raw(a.first()) else {
             bail!("C4 elements without an alias are not implemented");
         };
-        let label = self.label(a.get(1));
+        let label = Self::label(a.get(1));
         let i = self.element(&alias);
         self.note_alias_pairs(a);
         let (wrap, parent) = (self.auto_wrap(), self.current_boundary.clone());
         let bag = &mut self.shapes[i];
         bag.set("label", label);
+        Self::moved(bag, a, &[0, 1]);
         Self::text_slot(bag, "descr", a.get(2));
         Self::assign(bag, "sprite", a.get(3), false);
         Self::assign(bag, "tags", a.get(4), false);
@@ -418,15 +471,16 @@ impl C4Db {
     /// `addContainer` and `addComponent(type, alias, label, techn, descr,
     /// sprite, tags, link)`.
     pub(crate) fn add_container(&mut self, kind: &str, a: &[Attr]) -> Result<()> {
-        let Some(alias) = self.raw(a.first()) else {
+        let Some(alias) = Self::raw(a.first()) else {
             bail!("C4 elements without an alias are not implemented");
         };
-        let label = self.label(a.get(1));
+        let label = Self::label(a.get(1));
         let i = self.element(&alias);
         self.note_alias_pairs(a);
         let (wrap, parent) = (self.auto_wrap(), self.current_boundary.clone());
         let bag = &mut self.shapes[i];
         bag.set("label", label);
+        Self::moved(bag, a, &[0, 1]);
         Self::text_slot(bag, "techn", a.get(2));
         Self::text_slot(bag, "descr", a.get(3));
         Self::assign(bag, "sprite", a.get(4), false);
@@ -467,15 +521,16 @@ impl C4Db {
     /// `addPersonOrSystemBoundary` / `addContainerBoundary(alias, label,
     /// type, tags, link)`.
     pub(crate) fn add_boundary(&mut self, default_type: &str, a: &[Attr]) -> Result<()> {
-        let Some(alias) = self.raw(a.first()) else {
+        let Some(alias) = Self::raw(a.first()) else {
             bail!("C4 boundaries without an alias are not implemented");
         };
-        let label = self.label(a.get(1));
+        let label = Self::label(a.get(1));
         let i = self.boundary(&alias);
         self.note_alias_pairs(a);
         let (wrap, parent) = (self.auto_wrap(), self.current_boundary.clone());
         let bag = &mut self.boundaries[i];
         bag.set("label", label);
+        Self::moved(bag, a, &[0, 1]);
         match a.get(2) {
             None => bag.set("type", Val::Text(default_type.into())),
             v => Self::assign(bag, "type", v, true),
@@ -491,15 +546,16 @@ impl C4Db {
     /// `addDeploymentNode(nodeType, alias, label, type, descr, sprite, tags,
     /// link)`: the sprite is not kept.
     pub(crate) fn add_deployment_node(&mut self, node_type: &str, a: &[Attr]) -> Result<()> {
-        let Some(alias) = self.raw(a.first()) else {
+        let Some(alias) = Self::raw(a.first()) else {
             bail!("C4 deployment nodes without an alias are not implemented");
         };
-        let label = self.label(a.get(1));
+        let label = Self::label(a.get(1));
         let i = self.boundary(&alias);
         self.note_alias_pairs(a);
         let (wrap, parent) = (self.auto_wrap(), self.current_boundary.clone());
         let bag = &mut self.boundaries[i];
         bag.set("label", label);
+        Self::moved(bag, a, &[0, 1]);
         match a.get(2) {
             None => bag.set("type", Val::Text("node".into())),
             v => Self::assign(bag, "type", v, true),
@@ -562,7 +618,10 @@ impl C4Db {
     }
 
     /// `updateRelStyle(type, from, to, textColor, lineColor, offsetX,
-    /// offsetY)`: the offsets are `parseInt`ed.
+    /// offsetY)`: the offsets are `parseInt`ed. A `$key=value` pair in any
+    /// slot sets the field it names, an offset only when it names one
+    /// (Mermaid 13, D808; Mermaid 12 `parseInt`ed every pair in an offset
+    /// slot under its own name).
     pub(crate) fn update_rel_style(&mut self, a: &[Attr]) -> Result<()> {
         let (Some(from), Some(to)) = (Self::name(a.first()), Self::name(a.get(1))) else {
             return Ok(());
@@ -570,16 +629,27 @@ impl C4Db {
         let Some(rel) = self.rels.iter_mut().find(|r| r.str("from") == Some(from) && r.str("to") == Some(to)) else {
             return Ok(());
         };
-        for (i, (field, int)) in [("textColor", false), ("lineColor", false), ("offsetX", true), ("offsetY", true)]
-            .into_iter()
-            .enumerate()
-        {
-            let Some(value) = a.get(i + 2) else { continue };
+        const SLOTS: [&str; 4] = ["textColor", "lineColor", "offsetX", "offsetY"];
+        for (i, value) in a.iter().enumerate().skip(2) {
             let (key, v) = match value {
                 Attr::Kv(k, v) => (k.as_str(), v.as_str()),
-                Attr::Str(s) => (field, s.as_str()),
+                Attr::Str(s) => match SLOTS.get(i - 2) {
+                    Some(field) => (*field, s.as_str()),
+                    None => continue,
+                },
             };
-            rel.set(key, if int { Val::Num(parse_int(v, None)) } else { Val::Str(v.to_owned()) });
+            if matches!(key, "offsetX" | "offsetY") {
+                let n = parse_int(v, None);
+                if n.is_nan() {
+                    crate::engine::warn(
+                        crate::engine::WarningKind::InvalidSetting,
+                        format!("C4 `{key}` takes a whole number of pixels; `{v}` counts as 0"),
+                    );
+                }
+                rel.set(key, Val::Num(if n.is_nan() { 0.0 } else { n }));
+            } else {
+                rel.set(key, Val::Str(v.to_owned()));
+            }
         }
         Ok(())
     }

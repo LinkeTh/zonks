@@ -1,10 +1,15 @@
 //! Mermaid's tree view (`diagrams/treeView`): the parse into `db.addNode`'s
 //! tree (`parser.rs`), drawn as `renderer.ts` does.
+use crate::diagrams::label::{self, LabelText};
 use crate::output::dom::{Dom, NodeId, num};
+use crate::output::svg_text::TextLabel;
 use crate::text::fonts::{Font, FontBook};
-use anyhow::{Context, Result, bail, ensure};
+use crate::text::inline::{Baseline, LabelFont, Placed, append};
+use anyhow::{Context, Result, bail};
 use serde_json::Value;
 
+mod paint;
+use paint::Classes;
 mod parser;
 
 const ICON_SIZE: f64 = 14.0;
@@ -16,7 +21,7 @@ const FOLDER: &str =
 const FILE: &str = "<path fill=\"currentColor\" fill-rule=\"evenodd\" d=\"M6 2a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8.83a2 2 0 0 0-.59-1.42l-4.82-4.82A2 2 0 0 0 13.17 2H6Zm7.5 1.9l4.6 4.6h-3.6a1 1 0 0 1-1-1V3.9Z\" clip-rule=\"evenodd\"></path>";
 
 struct Node {
-    name: String,
+    name: LabelText,
     dir: bool,
     icon: Option<String>,
     class: Option<String>,
@@ -61,7 +66,7 @@ fn node_icon(n: &Node, c: &Config) -> Result<Option<String>> {
         // (`?.[ext] ?? ?.[ext.slice(1)]`); a truthy non-string throws in
         // `qualifyIcon`.
         let truthy = crate::config::js::truthy;
-        let mut detected = c.filename_icons.get(&n.name).filter(|v| truthy(v)).cloned();
+        let mut detected = c.filename_icons.get(n.name.as_str()).filter(|v| truthy(v)).cloned();
         if detected.is_none()
             && let Some(dot) = n.name.rfind('.').filter(|&d| d > 0)
         {
@@ -95,6 +100,7 @@ struct Draw<'a> {
     shift: (f64, f64, f64, f64),
     c: Config,
     icons: &'a crate::engine::IconPacks,
+    theme: paint::Theme,
 }
 
 impl Draw<'_> {
@@ -109,6 +115,36 @@ impl Draw<'_> {
         })
     }
 
+    /// `text` laid out in the family and size `font`; `None` for text
+    /// without markup, whose formulas and icons stay as written.
+    fn laid(&self, text: &LabelText, (family, size): (&str, f64), bold: bool, italic: bool) -> Result<Option<TextLabel>> {
+        if !text.is_rich() {
+            return Ok(None);
+        }
+        let font = LabelFont {
+            weight: if bold { 700 } else { 400 },
+            italic,
+            ..LabelFont::new(family, size)
+        };
+        label::label(self.book, self.icons, font, text, Default::default())
+    }
+
+    /// Appends the label `laid` to `parent`, starting at `x` and centred on
+    /// `y`, with the class attribute `class` and the colour of `classes`.
+    fn append_laid(&mut self, parent: NodeId, laid: &TextLabel, (x, y): (f64, f64), class: &str, classes: Classes) -> Result<()> {
+        let at = Placed {
+            x,
+            y,
+            baseline: Baseline::Middle,
+            class,
+            color: self.theme.text_color(classes),
+            ..Default::default()
+        };
+        let g = append(&mut self.dom, parent, laid, &at)?;
+        crate::output::paint::label(&mut self.dom, g, &self.theme.nested_svg);
+        Ok(())
+    }
+
     /// `getIconSVG(icon, {height: 14, width: 14})`.
     fn icon_svg(&self, icon: &str) -> Result<String> {
         let (prefix, name) = icon.split_once(':').unwrap_or(("", icon));
@@ -119,14 +155,24 @@ impl Draw<'_> {
                 Some((svg, _)) => {
                     let mut f = crate::output::dom::Fragment::new();
                     crate::diagrams::graph::measure::append_icon_svg(&mut f, crate::output::dom::Fragment::ROOT, "14", Some(svg));
-                    return Ok(f.markup());
+                    return Ok(self.nested_svg(f.markup()));
                 }
                 None => (crate::icons::builtin::unknown_icon_small(), 80),
             },
         };
-        Ok(format!(
+        Ok(self.nested_svg(format!(
             "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"14\" height=\"14\" viewBox=\"0 0 {size} {size}\">{body}</svg>"
-        ))
+        )))
+    }
+
+    /// `markup` with the theme's `svg` rule on its outer `<svg>` (the
+    /// diagram's font, `#id svg{…}`).
+    fn nested_svg(&self, mut markup: String) -> String {
+        if let Some(rest) = markup.strip_prefix("<svg") {
+            let end = rest.find('>').map_or(0, |at| at - usize::from(rest[..at].ends_with('/')));
+            markup.insert_str("<svg".len() + end, &self.theme.nested_svg.markup());
+        }
+        markup
     }
 }
 
@@ -192,7 +238,7 @@ pub(crate) fn render(
     let bold_italic = book.font_or_standard(family, 700, true, size)?;
     let shift_of = |f: Font| crate::text::measure::dominant_baseline_shift(book, f, "middle");
     let mut d = Draw {
-        dom: crate::diagrams::document::svg_root(id, &config.stylesheet(id)?)?,
+        dom: crate::diagrams::document::painted_root(id)?,
         book,
         regular,
         bold,
@@ -201,6 +247,7 @@ pub(crate) fn render(
         shift: (shift_of(regular)?, shift_of(bold)?, shift_of(italic)?, shift_of(bold_italic)?),
         c,
         icons,
+        theme: paint::Theme::new(cfg, id).map_err(anyhow::Error::msg)?,
     };
     let svg = Dom::ROOT;
     let tree = d.dom.append(svg, "g");
@@ -238,23 +285,16 @@ pub(crate) fn render(
         if let Some(icon) = &icon {
             let ig = d.dom.append(g, "g");
             d.dom.attr(ig, "class", "treeView-node-icon");
+            d.theme.write(&mut d.dom, ig, Classes::ICON);
             d.dom.attr(
                 ig,
                 "transform",
                 format!("translate({}, {})", num(indent + d.c.padding_x), num(y + d.c.padding_y)),
             );
-            ensure!(
-                cfg.get("dompurifyConfig")
-                    .is_none_or(|v| v.as_object().is_some_and(serde_json::Map::is_empty)),
-                "tree view icons under a custom dompurifyConfig are not implemented"
-            );
             let markup = d.icon_svg(icon)?;
             d.dom.append_raw(ig, markup);
         }
-        let label = d.dom.append(g, "text");
-        d.dom.text(label, &nodes[i].name);
-        d.dom.attr(label, "dominant-baseline", "middle");
-        d.dom.attr(label, "class", classes);
+        let label_classes = Classes::label(nodes[i].dir, nodes[i].class.as_deref());
         // The classes' CSS decides the face: `.treeView-node-dir` is bold,
         // `.treeView-node-description` italic (annotations can add them).
         let has = |c: &str| {
@@ -274,11 +314,24 @@ pub(crate) fn render(
         } else {
             (d.regular, d.shift.0)
         };
-        let (lw, lh) = d.bbox(font, shift, &nodes[i].name)?;
+        let laid = d.laid(&nodes[i].name, (family, size), bold, italic)?;
+        let (lw, lh) = match &laid {
+            Some(laid) => (laid.width, laid.height),
+            None => d.bbox(font, shift, &nodes[i].name)?,
+        };
         let height = lh + d.c.padding_y * 2.0;
         let label_x = indent + d.c.padding_x + if icon.is_some() { offset } else { 0.0 };
-        d.dom.attr_num(label, "x", label_x);
-        d.dom.attr_num(label, "y", y + height / 2.0);
+        if let Some(laid) = &laid {
+            d.append_laid(g, laid, (label_x, y + height / 2.0), &classes, label_classes)?;
+        } else {
+            let label = d.dom.append(g, "text");
+            d.dom.text(label, &nodes[i].name);
+            d.dom.attr(label, "dominant-baseline", "middle");
+            d.theme.write(&mut d.dom, label, label_classes);
+            d.dom.attr(label, "class", classes);
+            d.dom.attr_num(label, "x", label_x);
+            d.dom.attr_num(label, "y", y + height / 2.0);
+        }
         let width = lw + d.c.padding_x * 2.0 + if icon.is_some() { offset } else { 0.0 };
         nodes[i].bbox = (indent, y, width, height);
         let highlight = nodes[i]
@@ -293,6 +346,7 @@ pub(crate) fn render(
             d.dom.attr_num(r, "height", height - 2.0);
             d.dom.attr(r, "rx", "3");
             d.dom.attr(r, "class", "treeView-highlight-bg");
+            d.theme.write(&mut d.dom, r, Classes::HIGHLIGHT);
         }
         infos.push((i, g, label_x + lw, y + height / 2.0));
         // The connector from the parent's line; Mermaid also draws one left
@@ -320,6 +374,7 @@ pub(crate) fn render(
             d.dom.text(t, desc);
             d.dom.attr(t, "dominant-baseline", "middle");
             d.dom.attr(t, "class", "treeView-node-description");
+            d.theme.write(&mut d.dom, t, Classes::DESCRIPTION);
             d.dom.attr_num(t, "x", desc_x);
             d.dom.attr_num(t, "y", cy);
             let (w, _) = d.bbox(d.italic, d.shift.2, desc)?;
@@ -345,8 +400,16 @@ pub(crate) fn render(
         format!("-{} 0 {} {}", num(d.c.line_thickness / 2.0), num(total_w), num(total_h)),
     );
     crate::diagrams::document::configure_size(&mut d.dom, svg, use_max_width, total_w, total_h);
-    crate::diagrams::document::a11y(&mut d.dom, svg, id, "treeView", &common.acc_title, &common.acc_description);
-    Ok(crate::diagrams::document::finish(&d.dom, svg))
+    crate::diagrams::document::mermaid13_root(
+        &mut d.dom,
+        svg,
+        cfg,
+        (id, "mermaid mermaid-treeView", "treeView"),
+        &common.acc_title,
+        &common.acc_description,
+        Some(&crate::output::paint::Paint::default()),
+    )?;
+    Ok(d.dom.document(svg, true))
 }
 
 /// `positionLine`.
@@ -362,4 +425,5 @@ fn line(d: &mut Draw, parent: NodeId, x1: f64, y1: f64, x2: f64, y2: f64) {
     ] {
         d.dom.attr(l, k, v);
     }
+    d.theme.write(&mut d.dom, l, Classes::LINE);
 }

@@ -305,8 +305,7 @@ fn setting(db: &mut Db, s: Setting, text: &str) -> Result<(), String> {
     match s {
         Setting::DateFormat => db.date_format = text.to_owned(),
         Setting::InclusiveEndDates => db.inclusive_end_dates = true,
-        // `yy.TopAxis()`: ganttDb has no such function.
-        Setting::TopAxis => return Err("yy.TopAxis is not a function".into()),
+        Setting::TopAxis => db.top_axis = true,
         Setting::AxisFormat => db.axis_format = text.to_owned(),
         Setting::TickInterval => db.tick_interval = Some(text.to_owned()),
         Setting::Includes => db.includes = merge_tokens(&db.includes, text),
@@ -329,13 +328,10 @@ fn click(p: &mut P<'_>, db: &mut Db, id: &str) -> Result<(), ParseFailure> {
             if p.peek()?.kind == K::CallbackArgs {
                 p.bump()?;
             }
-            let href = p.peek()?.kind == K::Href;
-            if href {
-                p.bump()?;
-            }
+            let href = if p.peek()?.kind == K::Href { Some(p.bump()?.text) } else { None };
             db.set_click_event(id);
-            if href {
-                db.set_link(id);
+            if let Some(url) = href {
+                db.set_link(id, url);
             }
         }
         K::Href => {
@@ -347,7 +343,7 @@ fn click(p: &mut P<'_>, db: &mut Db, id: &str) -> Result<(), ParseFailure> {
                 }
                 db.set_click_event(id);
             }
-            db.set_link(id);
+            db.set_link(id, t.text);
         }
         _ => return Err(p.expected(&t, "`href` or `call`")),
     }

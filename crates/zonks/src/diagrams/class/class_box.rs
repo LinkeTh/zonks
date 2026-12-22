@@ -75,9 +75,16 @@ impl Measure<'_> {
             italic: styles.contains(&"font-style:italic;"),
             ..TextStyle::default()
         };
+        let markdown = crate::config::markdown_always_on(self.config, "class");
+        // A plain member (Mermaid 13's default) draws its visibility
+        // without the backslash Markdown needed (`\-String id`).
+        let text = match text.strip_prefix('\\') {
+            Some(rest) if !markdown && rest.starts_with(['#', '+', '~', '-']) => rest,
+            _ => text,
+        };
         let width = self.calculate_text_width(text)? + 50.0;
         let sanitized = self.resolve_label(text)?;
-        let mut label = self.create_styled_text(&sanitized, true, true, width, 0.0, base, None)?;
+        let mut label = self.create_styled_text(&sanitized, markdown, true, width, 0.0, base, None)?;
         let markup = label.html.as_mut().context("HTML class label")?;
         markup.classes = "markdown-node-label";
         // `div.innerHTML.split("<br>").length`.
@@ -328,6 +335,7 @@ impl Measure<'_> {
             labelled: false,
             label_styles: String::new(),
             node_styles: String::new(),
+            ornament: None,
         })
     }
 }

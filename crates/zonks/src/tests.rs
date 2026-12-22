@@ -4,6 +4,12 @@ use super::*;
 /// out again when they grow) and the small pseudo-state symbols (which keep
 /// their measured size under a crowd of connectors, `fixed_size`) are never
 /// painted scaled: no text stretches and the start state keeps its disc.
+/// The value of the inherited property `name` at `node` as the SVG states
+/// it: its own attribute or its nearest ancestor's.
+pub(crate) fn effective<'a>(node: roxmltree::Node<'a, '_>, name: &str) -> Option<&'a str> {
+    node.ancestors().find_map(|n| n.attribute(name))
+}
+
 #[test]
 fn boxes_with_their_own_text_and_symbols_are_never_scaled() {
     let lines = |head: &str, line: &str| {
@@ -32,13 +38,21 @@ fn numbers(value: &str) -> Vec<f64> {
         .collect()
 }
 
+/// The node group whose `data-id` starts with `prefix`.
+fn node_group<'a, 'i>(doc: &'a roxmltree::Document<'i>, prefix: &str) -> roxmltree::Node<'a, 'i> {
+    doc.descendants()
+        .find(|n| {
+            n.has_tag_name("g")
+                && n.attribute("class").is_some_and(|c| c.split(' ').any(|c| c == "node"))
+                && n.attribute("data-id").is_some_and(|id| id.starts_with(prefix))
+        })
+        .unwrap_or_else(|| panic!("node {prefix}"))
+}
+
 /// The node group's translation and its first path's box `(x0, y0, x1, y1)`
 /// (the outline of a box drawn as a fragment), in the node's coordinates.
 fn node_outline(doc: &roxmltree::Document, id_part: &str) -> ((f64, f64), (f64, f64, f64, f64)) {
-    let g = doc
-        .descendants()
-        .find(|n| n.has_tag_name("g") && n.attribute("id").is_some_and(|id| id.contains(id_part)))
-        .unwrap_or_else(|| panic!("node {id_part}"));
+    let g = node_group(doc, id_part);
     let t = numbers(g.attribute("transform").unwrap());
     let d = numbers(g.descendants().find(|n| n.has_tag_name("path")).unwrap().attribute("d").unwrap());
     let (xs, ys) = (d.iter().step_by(2), d.iter().skip(1).step_by(2));
@@ -66,7 +80,7 @@ fn crowded_text_boxes_grow_and_keep_their_ports_apart() {
         (
             "requirementDiagram\nrequirement r {\nid: 1\ntext: t\n}",
             "element e{i} {\ntype: s\n}\ne{i} - satisfies -> r",
-            "grow-r",
+            "r",
         ),
     ];
     for (head, line, id) in cases {
@@ -109,10 +123,7 @@ fn grown_class_boxes_lay_out_their_compartments_at_the_grown_size() {
     let svg = render(&source, "grow").unwrap();
     let doc = roxmltree::Document::parse(&svg).unwrap();
     let (_, (x0, _, x1, _)) = node_outline(&doc, "classId-A-");
-    let a = doc
-        .descendants()
-        .find(|n| n.attribute("id").is_some_and(|id| id.contains("classId-A-")))
-        .unwrap();
+    let a = node_group(&doc, "classId-A-");
     let dividers: Vec<_> = a
         .descendants()
         .filter(|n| n.attribute("class").is_some_and(|c| c.starts_with("divider")))
@@ -158,10 +169,7 @@ fn crowded_usecase_shapes_grow_without_scaling() {
             let svg = render(&source, "grow").unwrap();
             assert!(!svg.contains("scale("), "{id}");
             let doc = roxmltree::Document::parse(&svg).unwrap();
-            let g = doc
-                .descendants()
-                .find(|n| n.has_tag_name("g") && n.attribute("id").is_some_and(|i| i.ends_with(id)))
-                .unwrap();
+            let g = node_group(&doc, id);
             let size: f64 = g
                 .descendants()
                 .find(|n| n.has_tag_name(tag))
@@ -209,7 +217,7 @@ fn detects_diagram_types_without_rendering() {
     assert_eq!(detect("railroad-ebnf-beta\nx = \"a\";").unwrap().family, "railroadEbnf");
     assert_eq!(detect("stateDiagram-v2\n[*] --> A").unwrap().family, "stateDiagram");
     assert!(detect("nonsense\n").is_none());
-    assert_eq!(MERMAID_SYNTAX_VERSION, "12.4.1");
+    assert_eq!(MERMAID_SYNTAX_VERSION, "13.0.0");
 }
 #[test]
 fn default_widths_are_gantt_1200_and_c4_1440() {
@@ -442,7 +450,11 @@ fn theme_color_limits_are_bounded() {
     };
     let pie = "pie\n \"A\": 1";
     let svg = render_with(pie, &options(json!(MAX))).unwrap();
-    assert!(svg.contains(".pieCircle"), "{svg}");
+    // The pie's theme paint on its slice.
+    assert!(
+        svg.contains(r#"class="pieCircle" stroke="black" stroke-width="2px" opacity="0.7""#),
+        "{svg}"
+    );
     let refused = format!("themeVariables.THEME_COLOR_LIMIT {} exceeds the maximum of {MAX}", MAX + 1);
     let error = render_with(pie, &options(json!(MAX + 1))).unwrap_err();
     assert_eq!(error.category, ErrorCategory::Configuration);
@@ -474,7 +486,7 @@ fn blank_subgraph_titles_paint_an_empty_cluster_label() {
     // `subgraph S[" "]` trims to an empty title, which Mermaid still paints.
     let body = "flowchart LR\n subgraph S[\" \"]\n  a --> b\n end\n c --> a";
     let svg = render(body, "blank").unwrap();
-    assert!(svg.contains(r#"<g class="cluster" id="blank-S""#), "{svg}");
+    assert!(svg.contains(r#"<g class="cluster" data-id="S""#), "{svg}");
     let label = svg.split(r#"<g class="cluster-label" transform=""#).nth(1).expect("cluster label");
     assert!(label.split_once('>').is_some_and(|(_, rest)| rest.starts_with("</g>")), "{svg}");
 }
@@ -491,7 +503,7 @@ fn nowrap_class_notes_draw_the_lines_they_are_measured_with() {
         },
     )
     .unwrap();
-    let note = svg.split(r#"id="mermaid-note0""#).nth(1).expect("the note");
+    let note = svg.split(r#"data-id="note0""#).nth(1).expect("the note");
     let text = &note[..note.find("</text>").expect("its text")];
     assert_eq!(text.matches("<tspan").count(), 1, "{text}");
     assert!(text.contains(">This is a outer note for C1</tspan>"), "{text}");
@@ -502,7 +514,7 @@ fn a_left_text_align_style_starts_every_line_at_the_label_start() {
     // Probed in Mermaid 12.2.0: plain and markdown (class note) labels alike.
     let xs = |source: &str, id: &str| {
         let svg = render(source, "align").unwrap();
-        let at = svg.find(&format!(r#"id="align-{id}"#)).expect("the node");
+        let at = svg.find(&format!(r#"data-id="{id}"#)).expect("the node");
         let text = &svg[at..at + svg[at..].find("</text>").expect("its text")];
         text.split("<tspan x=\"")
             .skip(1)
@@ -528,7 +540,7 @@ fn text_align_styles_take_the_last_value_and_warn_on_unsupported_ones() {
     let flow = |shape: &str, style: &str| {
         let mut engine = EngineSession::new(crate::fonts::default());
         let svg = engine.render_svg(&format!("flowchart TB\n B{shape}\n style B {style}"), "align").unwrap();
-        let at = svg.find(r#"id="align-flowchart-B"#).expect("the node");
+        let at = svg.find(r#"data-id="flowchart-B-"#).expect("the node");
         let text = &svg[at..at + svg[at..].find("</text>").expect("its text")];
         let xs: Vec<f64> = text
             .split("<tspan x=\"")
@@ -611,7 +623,7 @@ fn kanban_items_start_below_the_section_title_and_its_margin() {
     };
     let label = &svg[svg.find("class=\"cluster-label\"").unwrap()..];
     let title_y = number(&label[label.find("translate(").unwrap()..], ", ");
-    let item = &svg[svg.find("id=\"kanban-a\"").unwrap()..];
+    let item = &svg[svg.find("data-id=\"a\"").unwrap()..];
     let item_top = number(&item[item.find("translate(").unwrap()..], ", ") + number(item, " y=\"");
     // The title's line (24 px with these fonts) ends above the item.
     assert!(title_y + 24.0 <= item_top, "title at {title_y}, item at {item_top}");
@@ -656,24 +668,47 @@ fn sequence_actor_menus_write_a_numeric_font_size_in_pixels() {
     let menu = svg.split(r#"class="actorPopupMenu""#).nth(1).expect("the menu");
     let text = &menu[menu.find("<text").expect("a menu item")..];
     let style = &text[..text.find('>').unwrap()];
-    assert!(style.contains("font-size: 16px;"), "{style}");
+    assert!(style.contains(r#"font-size="16px""#), "{style}");
 }
 
 #[test]
-fn code_in_a_label_is_set_in_the_monospace_family() {
-    // Chromium's `code { font-family: monospace }`; the size stays inherited
-    // (probed in Mermaid 12.2.0: 18 characters of 0.6 em at 14 px).
-    let svg = render("classDiagram\n class T\n note for T \"<code>note about mermaid</code>\"", "code").unwrap();
+fn sequence_per_key_font_sizes_beat_the_top_level_one() {
+    // Mermaid 13 (D132/D620): a set `actorFontSize`/`messageFontSize`
+    // wins over the top-level `fontSize`; an unset key follows it.
+    let svg = render(
+        "%%{init: {\"fontSize\": 18, \"sequence\": {\"messageFontSize\": 12, \"actorFontFamily\": \"serif\"}}}%%\nsequenceDiagram\n A->>B: hi",
+        "fonts",
+    )
+    .unwrap();
+    let style_of = |class: &str| {
+        let at = svg.find(&format!("class=\"{class}\"")).unwrap_or_else(|| panic!("no {class} in {svg}"));
+        let text = &svg[at..];
+        text[..text.find('>').unwrap()].to_owned()
+    };
+    assert!(style_of("messageText").contains(r#"font-size="12px""#), "{}", style_of("messageText"));
+    let actor = style_of("actor actor-box");
     assert!(
-        svg.contains(r#"<tspan style="font-family: monospace;">note about mermaid</tspan>"#),
-        "{svg}"
+        actor.contains(r#"font-size="18px""#) && actor.contains(r#"font-family="serif""#),
+        "{actor}"
     );
-    let note = svg.split(r#"id="code-note0""#).nth(1).expect("the note");
-    assert!(note.contains("M-81.60000000000002 "), "{}", &note[..400]);
+}
+
+#[test]
+fn a_written_code_tag_is_text() {
+    // Mermaid 13 draws `<code>` as written (only Markdown code spans are
+    // monospace).
+    let svg = render("classDiagram\n class T\n note for T \"<code>note about mermaid</code>\"", "code").unwrap();
+    assert!(svg.contains("&lt;code&gt;note about mermaid&lt;/code&gt;"), "{svg}");
+    assert!(!svg.contains("font-family: monospace;"), "{svg}");
 }
 
 #[test]
 fn label_images_without_a_usable_source_or_size_take_a_placeholder() {
+    let render = |source: &str, id: &str| {
+        let mut s = EngineSession::new(crate::fonts::default());
+        s.initialize(Some(&serde_json::json!({"imageLabels": true})));
+        s.render_svg(source, id)
+    };
     let image = |label: &str| {
         let svg = render(&format!("flowchart LR\n A[\"{label}\"]"), "img").unwrap();
         svg.find("<image ").map(|at| svg[at..at + svg[at..].find('>').unwrap()].to_owned())
@@ -692,9 +727,10 @@ fn label_images_without_a_usable_source_or_size_take_a_placeholder() {
     // A missing image inside a link writes no link, title or alt text.
     let svg = render("flowchart LR\n A[\"<a href='https://e.com' title='T'><img alt='Alt'></a>\"]", "img").unwrap();
     assert!(!svg.contains("<a ") && !svg.contains("Alt") && !svg.contains(">T<"), "{svg}");
-    // Sizes are not probed: an open side is 20 px.
+    // Sizes are not probed: open sides are five times the font size (14 px here)
+    // (Mermaid 13).
     let open = image("text <img src='https://example.com/a.png'>").expect("the linked image");
-    assert!(open.contains(r#"width="20""#) && open.contains(r#"height="20""#), "{open}");
+    assert!(open.contains(r#"width="70""#) && open.contains(r#"height="70""#), "{open}");
 }
 
 #[test]
@@ -703,12 +739,24 @@ fn padding_and_italic_node_styles_render_as_mermaid_draws_them() {
     // Mermaid 12.2.0): the node keeps its size.
     let with = render("flowchart TB\n A((User))\n style A padding:40", "pad").unwrap();
     let without = render("flowchart TB\n A((User))", "pad").unwrap();
-    assert!(with.contains(r#"style="padding:40 !important""#), "{with}");
+    // `padding` is no SVG property: the shipped SVG drops it.
+    assert!(!with.contains("padding"), "{with}");
     let viewbox = |svg: &str| svg[svg.find("viewBox=").unwrap()..][..40].to_owned();
     assert_eq!(viewbox(&with), viewbox(&without));
     // A class's `font-style: italic` reaches the state's label.
     let svg = render("stateDiagram-v2\n classDef moving font-style:italic;\n A --> B\n class A moving", "ital").unwrap();
-    assert!(svg.contains("font-style: italic;"), "{svg}");
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let label_style = |name: &str| {
+        doc.descendants()
+            .find(|n| {
+                n.has_tag_name("text")
+                    && n.attribute("class").is_some_and(|c| c.contains("nodeLabel"))
+                    && n.descendants().any(|t| t.text() == Some(name))
+            })
+            .map(|n| effective(n, "font-style"))
+            .unwrap_or_else(|| panic!("label {name}"))
+    };
+    assert_eq!((label_style("A"), label_style("B")), (Some("italic"), Some("normal")), "{svg}");
 }
 
 #[test]
@@ -754,7 +802,7 @@ fn use_case_shapes_measure_their_font_size_style() {
     let actors = rects("usecase-actor-outline");
     assert!(near(&actors, [-56.0703125, -65.0, 112.140625, 130.0]), "{actors:?}");
     assert!(near(&actors, [-71.65625, -84.0, 143.3125, 168.0]), "{actors:?}");
-    assert!(svg.contains("font-size: 20px;") && svg.contains("font-size: 22px;"), "{svg}");
+    assert!(svg.contains(r#"font-size="20px""#) && svg.contains(r#"font-size="22px""#), "{svg}");
     // Ellipses: ry 38 and 39 at the default 12 px.
     assert!(svg.contains(r#"rx="80" ry="47""#), "{svg}");
     assert!(svg.contains(r#"rx="80" ry="34.5""#), "{svg}");
@@ -764,8 +812,8 @@ fn use_case_shapes_measure_their_font_size_style() {
     let keys = rects("usecase-json-cell usecase-json-key-cell");
     assert_eq!(keys.len(), 2, "{keys:?}");
     assert!(keys.iter().all(|k| near(&[*k], [-73.484375, 0.0, 64.609375, 33.5])), "{keys:?}");
-    // An unmeasurable size still fails.
-    assert!(render("usecase-beta\n A(Alpha)\n style A font-size:1.5em", "ucfs").is_err());
+    // An unmeasurable size is measured at the inherited size, with a warning.
+    assert!(render("usecase-beta\n A(Alpha)\n style A font-size:1.5em", "ucfs").is_ok());
 }
 
 #[test]
@@ -793,13 +841,31 @@ fn use_case_json_table_borders_take_parse_float_of_the_stroke_width() {
         .unwrap_or_else(|e| panic!("{value}: {e}"));
         let n = crate::svg::common::number;
         let expected = format!(
-            r#"<rect class="label-container usecase-json-border" x="{}" y="{}" width="{}" height="{}" style="stroke-width:{value} !important">"#,
+            r##"<rect class="label-container usecase-json-border" x="{}" y="{}" width="{}" height="{}""##,
             n(-68.0 - border),
             n(-29.0 - border),
             n(136.0 + border * 2.0),
-            n(58.0 + border * 2.0)
+            n(58.0 + border * 2.0),
         );
         assert!(svg.contains(&expected), "{value}: {expected}\n{svg}");
+        let doc = roxmltree::Document::parse(&svg).unwrap();
+        let rect = doc
+            .descendants()
+            .find(|n| n.attribute("class") == Some("label-container usecase-json-border"))
+            .unwrap();
+        assert_eq!(
+            (effective(rect, "fill"), rect.attribute("filter"), effective(rect, "stroke")),
+            (Some("#ffffff"), Some("url(#ucsw-drop-shadow)"), Some("#28253D")),
+            "{value}: {svg}"
+        );
+        // The renderer writes a value with `!important` with a second one,
+        // which CSS drops as invalid, and so does the shipped output: only
+        // the geometry is checked for it.
+        assert_eq!(
+            effective(rect, "stroke-width") == Some(value),
+            !value.contains("!important"),
+            "{value}: {svg}"
+        );
     }
 }
 
@@ -824,13 +890,14 @@ fn html_labels_false_renders_like_the_default() {
 }
 
 #[test]
-fn use_case_stereotypes_are_markdown_without_the_label_classes() {
-    // `insertLabel` calls `createText` with its default `markdown: true` and
-    // no classes, whatever the node's label type.
+fn use_case_stereotypes_are_drawn_as_written_without_the_label_classes() {
     let svg = render("usecase-beta\n actor A(\"`Sales`\") <<*Core*>>", "stmd").unwrap();
     let stereotype = &svg[svg.find(r#"<g class="label usecase-stereotype""#).unwrap()..];
     let stereotype = &stereotype[..stereotype.find("</g>").unwrap()];
-    assert!(stereotype.contains("font-style: italic;") && !stereotype.contains('*'), "{stereotype}");
+    assert!(
+        stereotype.contains("\u{ab}*Core*\u{bb}") && !stereotype.contains("italic"),
+        "{stereotype}"
+    );
     assert!(!stereotype.contains("markdown-node-label"), "{stereotype}");
 }
 
@@ -860,8 +927,6 @@ fn device_shapes_and_composites_render_in_flowcharts() {
         svg.contains(r#"<rect class="basic cluster composite label-container" x="-67.5" y="-18" width="135" height="36""#),
         "{svg}"
     );
-    let e = render("flowchart LR\n a@{ shape: state }", "st").unwrap_err();
-    assert!(format!("{e:#}").contains("NaN"), "{e:#}");
 }
 
 /// A C4 label line left empty (`nonMarkdownToLines` of two `<br/>` in a
@@ -881,10 +946,14 @@ fn empty_c4_label_lines_keep_their_index() {
 
 #[test]
 fn fonts_that_cannot_be_embedded_leave_the_svg_as_rendered() {
-    // A font weight the CSS cascade of the embedding cannot resolve.
+    // OS/2 fsType 0x0002: restricted license embedding.
+    let mut font = crate::fonts::default().bytes().next().unwrap().to_vec();
+    let record = font.windows(4).position(|tag| tag == b"OS/2").unwrap();
+    let table = u32::from_be_bytes(font[record + 8..record + 12].try_into().unwrap()) as usize;
+    font[table + 8..table + 10].copy_from_slice(&2u16.to_be_bytes());
     let source = "gitGraph\n  commit\n";
     let options = |embed_fonts| Options {
-        config: serde_json::json!({"fontFamily": "courier", "theme": "redux", "themeVariables": {"noteFontWeight": "heavy"}}),
+        fonts: crate::fonts::FontSet::new(vec![font.clone()]),
         embed_fonts,
         ..Options::default()
     };
@@ -892,7 +961,7 @@ fn fonts_that_cannot_be_embedded_leave_the_svg_as_rendered() {
     assert_eq!(embedded.unwrap(), render_with(source, &options(false)).unwrap());
     let kinds: Vec<_> = warnings.iter().map(|w| w.kind).collect();
     assert_eq!(kinds, [crate::engine::WarningKind::FontsNotEmbedded], "{warnings:?}");
-    assert!(warnings[0].message.contains("heavy"), "{}", warnings[0].message);
+    assert!(warnings[0].message.contains("restricted license"), "{}", warnings[0].message);
 }
 
 /// The `data-color-id` slots of an SVG's elements of `class`.
@@ -902,6 +971,18 @@ fn color_slots(svg: &str, class: &str) -> Vec<String> {
         .filter(|n| n.attribute("class").is_some_and(|c| c.split(' ').any(|c| c == class)))
         .filter_map(|n| n.attribute("data-color-id").map(str::to_owned))
         .collect()
+}
+
+/// The `stroke` and `fill` of the first rect of the (first) element of
+/// `class` in colour slot `slot`.
+fn slot_paint(svg: &str, class: &str, slot: &str) -> [String; 2] {
+    let doc = roxmltree::Document::parse(svg).unwrap();
+    let rect = doc
+        .descendants()
+        .find(|n| n.attribute("data-color-id") == Some(slot) && n.attribute("class").is_some_and(|c| c.split(' ').any(|c| c == class)))
+        .and_then(|n| n.descendants().find(|r| r.has_tag_name("rect")))
+        .unwrap_or_else(|| panic!("no {class} rect in {slot}"));
+    ["stroke", "fill"].map(|k| rect.attribute(k).unwrap_or_default().to_owned())
 }
 
 #[test]
@@ -925,22 +1006,16 @@ fn container_colors_colour_the_containers_of_native_themes() {
     slots.sort();
     assert_eq!(slots, ["color-0", "color-1"]);
     assert!(color_slots(&svg, "node").is_empty());
-    assert!(
-        svg.contains(r#"color-0&quot;].cluster:not(.swimlane) rect{stroke:#506e92;fill:#d9e0e8;}"#),
-        "{svg}"
-    );
+    assert_eq!(slot_paint(&svg, "cluster", "color-0"), ["#506e92", "#d9e0e8"], "{svg}");
     let dark = render_with(flow, &options(json!({"theme": "nord-dark", "containerColors": true}))).unwrap();
-    assert!(
-        dark.contains(r#"color-0&quot;].cluster:not(.swimlane) rect{stroke:#88c0d0;fill:#425360;}"#),
-        "{dark}"
-    );
+    assert_eq!(slot_paint(&dark, "cluster", "color-0"), ["#88c0d0", "#425360"], "{dark}");
     // Front matter turns it on too (the key passes directive sanitizing).
     let front = format!("---\nconfig:\n  theme: nord\n  containerColors: true\n---\n{flow}");
     assert_eq!(render_with(&front, &options(json!({}))).unwrap(), svg);
     // Overridden borders: the fills follow them.
     let own = json!({"theme": "zonks", "containerColors": true, "themeVariables": {"containerBorderColors": ["#ff0000"]}});
     let own = render_with(flow, &options(own)).unwrap();
-    assert!(own.contains("rect{stroke:#ff0000;fill:#f6d3ca;}"), "{own}");
+    assert_eq!(slot_paint(&own, "cluster", "color-0"), ["#ff0000", "#f6d3ca"], "{own}");
     assert_eq!(color_slots(&own, "cluster"), ["color-0", "color-0"]);
     // The colour themes colour containers anyway: the setting changes nothing.
     let redux = |extra: bool| render_with(flow, &options(json!({"theme": "redux-color", "containerColors": extra}))).unwrap();
@@ -957,10 +1032,7 @@ fn container_colors_colour_composites_lanes_and_boundaries_only() {
     };
     let state = render_with("stateDiagram-v2\n state Outer {\n  A --> B\n }\n C --> Outer", &options).unwrap();
     assert_eq!(color_slots(&state, "statediagram-cluster"), ["color-0"]);
-    assert!(
-        state.contains(r#"color-0&quot;].statediagram-cluster rect.outer{stroke:#8839ef;"#),
-        "{state}"
-    );
+    assert_eq!(slot_paint(&state, "statediagram-cluster", "color-0")[0], "#8839ef", "{state}");
     let block = render_with("block-beta\n block:group\n  a b\n end\n c", &options).unwrap();
     assert_eq!(color_slots(&block, "node"), ["color-0"]);
     // Use case: the system boundary, not the actors and use cases (which
@@ -1035,7 +1107,8 @@ fn container_colors_warn_where_they_cannot_apply() {
     let own = json!({"theme": "default", "containerColors": true, "themeVariables": {"containerBorderColors": ["#123456"]}});
     let (svg, found) = warnings(own);
     assert!(found.is_empty(), "{found:?}");
-    assert!(svg.unwrap().contains("rect{stroke:#123456;}"));
+    // Only the border: the fill stays the theme's cluster background.
+    assert_eq!(slot_paint(&svg.unwrap(), "cluster", "color-0"), ["#123456", "#ffffde"]);
 }
 
 #[test]
@@ -1194,36 +1267,24 @@ fn clusters_their_base_face_cannot_shape_whole_render() {
     }
 }
 
-/// A colour variable that is no string reaches its attribute as d3's
-/// `attr` writes it, JavaScript's `String(value)`, as Mermaid 12.4.1
-/// does: `[null]` empty, an array joined, an object `[object Object]`
-/// (jdi #461). The gitGraph and timeline gradients are Mermaid's under
-/// `look: neo`, zonks' `default` look.
+/// A colour variable that is no string is dropped with a warning, as
+/// Mermaid 13 does (jdi #461 wrote it as JavaScript's `String(value)`).
 #[test]
-fn colour_variables_of_other_types_are_written_as_javascript_strings() {
+fn colour_variables_of_other_types_are_dropped() {
     use serde_json::json;
     let render = |source: &str, theme: &str, vars: serde_json::Value| {
         let options = Options {
             config: json!({"theme": theme, "themeVariables": vars}),
             ..Options::default()
         };
-        render_with(source, &options).unwrap_or_else(|e| panic!("{source}: {e}"))
+        let (svg, warnings) = options.render_with_warnings(source);
+        (svg.unwrap_or_else(|e| panic!("{source}: {e}")), warnings.len())
     };
-    let gradient = json!({"useGradient": true, "gradientStart": [null], "gradientStop": ["#ff0000", "#00ff00"]});
     for source in ["flowchart LR\n  A --> B\n", "gitGraph\n  commit\n", "timeline\n  2024 : a\n  2025 : b\n"] {
-        let svg = render(source, "base", gradient.clone());
-        assert!(svg.contains(r#"<stop offset="0%" stop-color="" stop-opacity="1">"#), "{source}: {svg}");
-        assert!(
-            svg.contains(r##"<stop offset="100%" stop-color="#ff0000,#00ff00" stop-opacity="1">"##),
-            "{source}: {svg}"
-        );
+        let (plain, _) = render(source, "base", json!({"useGradient": true}));
+        for [start, stop] in [[json!([null]), json!(["#ff0000", "#00ff00"])], [json!(true), json!({"a": 1})]] {
+            let vars = json!({"useGradient": true, "gradientStart": start, "gradientStop": stop});
+            assert_eq!(render(source, "base", vars), (plain.clone(), 2), "{source}");
+        }
     }
-    let objects = json!({"useGradient": true, "gradientStart": true, "gradientStop": {"a": 1}});
-    let svg = render("flowchart LR\n  A --> B\n", "base", objects);
-    assert!(
-        svg.contains(r#"stop-color="true""#) && svg.contains(r#"stop-color="[object Object]""#),
-        "{svg}"
-    );
-    let svg = render("gitGraph\n  commit\n", "redux", json!({"filterColor": [null]}));
-    assert!(svg.contains(r#"flood-opacity="0.06" flood-color="">"#), "{svg}");
 }

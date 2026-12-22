@@ -1,5 +1,7 @@
 //! Mermaid's `blockDB.ts`: the parsed statements become a tree of blocks
-//! (`populateBlockDatabase`), edges, class definitions and styles.
+//! (`populateBlockDatabase`), edges, class definitions and styles, with
+//! Mermaid 13's model fixes (D442, D443: chains, `class` on later ids,
+//! `root` as an ordinary id, reopened blocks, deferred `style`).
 //!
 //! JavaScript keeps each block object once and shares it between the
 //! database map and its parent's `children`; here blocks live in an arena
@@ -30,6 +32,9 @@ pub(crate) struct Raw {
     pub(crate) css: Option<String>,
     pub(crate) style_class: Option<String>,
     pub(crate) styles_str: Option<String>,
+    /// A composite header's chain after its first block (`block:a --> b`):
+    /// the edges and blocks, at the composite's own level.
+    pub(crate) header_rest: Vec<Raw>,
 }
 
 /// A composite statement's `document`. Statements nest in it; dropping
@@ -124,6 +129,11 @@ pub(crate) struct BlockDb<'c> {
     pub(crate) edges: Vec<Edge>,
     edge_count: HashMap<String, usize>,
     pub(crate) classes: Vec<(String, ClassDef)>,
+    /// Classes named for ids not declared yet (D442).
+    pending_classes: HashMap<String, Vec<String>>,
+    /// The `style` statements (trimmed ids, styles), applied after every
+    /// statement (D443).
+    styles: Vec<(Vec<String>, String)>,
     next_color_index: usize,
     config: &'c Value,
 }
@@ -141,10 +151,14 @@ impl<'c> BlockDb<'c> {
         };
         Self {
             blocks: vec![root],
-            by_id: HashMap::from([("root".to_owned(), ROOT)]),
+            // `root` is an ordinary id (Mermaid 13, D442): the top level is
+            // no block of the map.
+            by_id: HashMap::new(),
             edges: vec![],
             edge_count: HashMap::new(),
             classes: vec![],
+            pending_classes: HashMap::new(),
+            styles: vec![],
             next_color_index: 0,
             config,
         }
@@ -179,7 +193,8 @@ impl<'c> BlockDb<'c> {
             self.classes.push((id.to_owned(), ClassDef::default()));
         }
         let class = &mut self.classes.iter_mut().find(|(k, _)| k == id).expect("class just added").1;
-        for attrib in attributes.split(',') {
+        // Mermaid 13 joins the pieces of a value the split cut (D706).
+        for attrib in crate::theme::classes::join_valid_style(attributes.split(','), &format!("class {id}")) {
             // `attrib.replace(/([^;]*);/, '$1').trim()`: the first `;` goes.
             let fixed = match attrib.find(';') {
                 Some(i) => format!("{}{}", &attrib[..i], &attrib[i + 1..]),
@@ -194,226 +209,208 @@ impl<'c> BlockDb<'c> {
         }
     }
 
-    /// `addStyle2Node(id, styles)`.
-    fn add_style_to_node(&mut self, id: &str, styles: &str) -> Result<()> {
-        // `blockDatabase.get(id)!`: an unknown id throws.
-        let &i = self
-            .by_id
-            .get(id)
-            .with_context(|| format!("Cannot set properties of undefined (setting 'styles') for {id}"))?;
-        self.blocks[i].styles = Some(styles.split(',').map(str::to_owned).collect());
-        Ok(())
-    }
-
-    /// `setCssClass(itemIds, cssClassName)`.
-    fn set_css_class(&mut self, ids: &str, class: &str) -> Result<()> {
-        for id in ids.split(',') {
-            let i = match self.by_id.get(id) {
-                Some(&i) => i,
-                None => {
-                    let trimmed = id.trim_matches(crate::parse::js_space).to_owned();
-                    // A padded id (`class a, b c`) is looked up as is; its
-                    // trimmed form names a new block even where that id
-                    // exists. The block it replaces stays in the tree
-                    // without the class.
-                    self.set(Block {
-                        id: trimmed,
-                        kind: "na".into(),
-                        ..Block::default()
-                    })
-                }
-            };
-            self.blocks[i].classes.get_or_insert_with(Vec::new).push(class.to_owned());
+    /// `class ids name` for one trimmed id, declared now or later (Mermaid
+    /// 13, D442; Mermaid 12 made a hidden block for an id not declared yet,
+    /// and looked a padded id up as written).
+    fn add_class(&mut self, id: &str, class: &str) {
+        match self.by_id.get(id) {
+            Some(&i) => self.blocks[i].classes.get_or_insert_with(Vec::new).push(class.to_owned()),
+            None => self.pending_classes.entry(id.to_owned()).or_default().push(class.to_owned()),
         }
-        Ok(())
     }
 
-    /// `setHierarchy(blocks)`.
+    /// The classes named before `id` was declared.
+    fn take_classes(&mut self, id: &str) -> Option<Vec<String>> {
+        self.pending_classes.remove(id)
+    }
+
+    /// The statements, then every `style` statement (Mermaid 13 applies
+    /// them after all statements, D443).
     pub(crate) fn set_hierarchy(&mut self, document: Vec<Item>) -> Result<()> {
-        self.populate(document, ROOT)
-    }
-
-    /// `populateBlockDatabase(blockList, parent)`. Its recursion into a
-    /// composite's statements runs on an explicit stack of levels (each with
-    /// its statements left, its children so far and the statement whose
-    /// statements it is populating), in the same order, so nesting depth is
-    /// not bounded by the call stack.
-    fn populate(&mut self, list: Vec<Item>, parent: usize) -> Result<()> {
-        /// A statement whose nested statements are being populated: what
-        /// remains of it once they are.
-        struct Rest {
-            index: Option<usize>,
-            id: String,
-            space: bool,
-            width: i64,
-        }
-        struct Level {
-            list: std::vec::IntoIter<Raw>,
-            parent: usize,
-            children: Vec<usize>,
-            rest: Option<Rest>,
-        }
-        // `.flat()`: one level.
-        let flat = |list: Vec<Item>| {
-            list.into_iter()
-                .flat_map(|item| match item {
-                    Item::One(raw) => vec![raw],
-                    Item::Many(raws) => raws,
-                })
-                .collect::<Vec<Raw>>()
-                .into_iter()
-        };
-        let mut levels = vec![Level {
-            list: flat(list),
-            parent,
-            children: vec![],
-            rest: None,
-        }];
-        loop {
-            let level = levels.last_mut().expect("a level");
-            let Some(mut raw) = level.list.next() else {
-                let done = levels.pop().expect("a level");
-                self.blocks[done.parent].children = done.children;
-                let Some(level) = levels.last_mut() else {
-                    return Ok(());
-                };
-                let rest = level.rest.take().expect("the populated statement");
-                self.finish_statement(rest.index, &rest.id, rest.space, rest.width, &mut level.children)?;
-                continue;
-            };
-            if let Some(label) = &raw.label
-                && !label.is_empty()
-            {
-                raw.label = Some(self.sanitize(label)?);
-            }
-            let id = || raw.id.clone().context("block without an id");
-            match raw.kind.as_str() {
-                "classDef" => {
-                    self.add_style_class(&id()?, raw.css.as_deref().unwrap_or(""));
-                    continue;
-                }
-                "applyClass" => {
-                    self.set_css_class(&id()?, raw.style_class.as_deref().unwrap_or(""))?;
-                    continue;
-                }
-                "applyStyles" => {
-                    if let Some(styles) = raw.styles_str.as_deref().filter(|s| !s.is_empty()) {
-                        self.add_style_to_node(&id()?, styles)?;
-                    }
-                    continue;
-                }
-                "column-setting" => {
-                    self.blocks[level.parent].columns = Some(raw.columns.unwrap_or(-1));
-                    continue;
-                }
-                "edge" => {
-                    let base = id()?;
-                    let count = self.edge_count.get(&base).copied().unwrap_or(0) + 1;
-                    self.edge_count.insert(base.clone(), count);
-                    // A chained edge starts at `undefined`: never drawn.
-                    let Some(start) = raw.start.clone() else {
-                        continue;
-                    };
-                    self.edges.push(Edge {
-                        id: format!("{count}-{base}"),
-                        start,
-                        end: raw.end.clone().context("edge end")?,
-                        label: raw.label.clone().unwrap_or_default(),
-                        thickness: raw.thickness.clone().unwrap_or_default(),
-                        pattern: raw.pattern.clone().unwrap_or_default(),
-                        arrow_type_end: raw.arrow_type_end.clone().unwrap_or_default(),
-                        arrow_type_start: raw.arrow_type_start.clone().unwrap_or_default(),
-                    });
-                    continue;
-                }
-                _ => {}
-            }
-            // `undefined`: the head of a chained edge or an edge header.
-            let id = raw.id.clone().unwrap_or_else(|| "undefined".into());
-            if raw.label.as_deref().is_none_or(str::is_empty) {
-                raw.label = Some(if raw.kind == "composite" || raw.id.is_none() {
-                    String::new()
-                } else {
-                    id.clone()
-                });
-            }
-            let existing = self.by_id.get(&id).copied();
-            let index = match existing {
-                None => {
-                    let color_index = (raw.kind == "composite").then(|| {
-                        self.next_color_index += 1;
-                        self.next_color_index - 1
-                    });
-                    Some(self.set(Block {
-                        id: id.clone(),
-                        label: raw.label.clone(),
-                        kind: raw.kind.clone(),
-                        directions: raw.directions.clone(),
-                        width_in_columns: raw.width_in_columns,
-                        columns: raw.columns,
-                        color_index,
-                        ..Block::default()
-                    }))
-                }
-                Some(i) => {
-                    if raw.kind != "na" {
-                        self.blocks[i].kind = raw.kind.clone();
-                    }
-                    if raw.label.as_deref() != Some(id.as_str()) {
-                        self.blocks[i].label = raw.label.clone();
-                    }
-                    None
-                }
-            };
-            let space = raw.kind == "space";
-            let width = raw.width.unwrap_or(1);
-            if let Some(nested) = raw.children.take() {
-                // The statement object is the parent of its statements
-                // (`populateBlockDatabase(block.children, block)`). A
-                // redeclared block keeps its first children: the statement
-                // object of the redeclaration, its `columns` and children
-                // stay out of the tree, though new ids among them still
-                // name blocks.
-                let target = index.unwrap_or_else(|| {
-                    self.blocks.push(Block {
-                        id: id.clone(),
-                        label: raw.label.clone(),
-                        kind: raw.kind.clone(),
-                        columns: raw.columns,
-                        ..Block::default()
-                    });
-                    self.blocks.len() - 1
-                });
-                level.rest = Some(Rest { index, id, space, width });
-                levels.push(Level {
-                    list: flat(nested.into_inner()),
-                    parent: target,
-                    children: vec![],
-                    rest: None,
-                });
-                continue;
-            }
-            self.finish_statement(index, &id, space, width, &mut level.children)?;
-        }
-    }
-
-    /// The end of a populated statement: its block, or a space's copies,
-    /// joins its parent's children.
-    fn finish_statement(&mut self, index: Option<usize>, id: &str, space: bool, width: i64, children: &mut Vec<usize>) -> Result<()> {
-        if space {
-            let index = index.context("redeclared space blocks are not implemented")?;
-            // The space statement itself stays in the map (its id is a
-            // fresh `generateId`), its copies are the children.
-            for j in 0..width {
-                let mut copy = self.blocks[index].clone();
-                copy.id = format!("{id}-{j}");
-                copy.children = vec![];
-                let c = self.set(copy);
-                children.push(c);
-            }
-        } else if let Some(i) = index {
-            children.push(i);
-        }
+        self.populate(document, ROOT)?;
+        self.apply_styles();
         Ok(())
     }
+
+    /// Each `style` in order replaces its blocks' styles with its text split
+    /// at `,` and joined back where that cut a value (`addStyle2Node`, D706); ids no statement declares are skipped with
+    /// one warning listing them, where Mermaid 12 threw a `TypeError`.
+    fn apply_styles(&mut self) {
+        let mut unknown: Vec<String> = vec![];
+        for (ids, styles) in std::mem::take(&mut self.styles) {
+            for id in ids {
+                match self.by_id.get(&id) {
+                    Some(&i) if !styles.is_empty() => {
+                        // Mermaid 13 joins the pieces of a value the split cut (D706).
+                        let joined = crate::theme::classes::join_valid_style(styles.split(','), &format!("style {id}"));
+                        self.blocks[i].styles = Some(joined);
+                    }
+                    Some(_) => {}
+                    None if !unknown.contains(&id) => unknown.push(id),
+                    None => {}
+                }
+            }
+        }
+        if !unknown.is_empty() {
+            crate::engine::warn(
+                crate::engine::WarningKind::UnknownTarget,
+                format!("`style` names ids no block declares: {}; they are not styled", unknown.join(", ")),
+            );
+        }
+    }
+
+    /// `populateBlockDatabase` with Mermaid 13's model fixes (D442): every
+    /// block sits where its id first appears and a later mention merges
+    /// into it; a later `block:id … end` makes it a composite and appends
+    /// its children. The recursion into a composite's statements runs on an
+    /// explicit stack, so nesting depth is not bounded by the call stack.
+    fn populate(&mut self, list: Vec<Item>, parent: usize) -> Result<()> {
+        let mut stack = vec![(flat(list), parent)];
+        loop {
+            let Some((statements, parent)) = stack.last_mut() else {
+                return Ok(());
+            };
+            let parent = *parent;
+            let Some(raw) = statements.next() else {
+                stack.pop();
+                continue;
+            };
+            if let Some((target, nested)) = self.statement(raw, parent)? {
+                stack.push((flat(nested), target));
+            }
+        }
+    }
+
+    /// One statement at the level of block `parent`: the composite block
+    /// and its statements when it opens one.
+    fn statement(&mut self, mut raw: Raw, parent: usize) -> Result<Option<(usize, Vec<Item>)>> {
+        if let Some(label) = &raw.label
+            && !label.is_empty()
+        {
+            raw.label = Some(self.sanitize(label)?);
+        }
+        let id = raw.id.clone().context("block without an id");
+        match raw.kind.as_str() {
+            "classDef" => {
+                self.add_style_class(&id?, raw.css.as_deref().unwrap_or(""));
+                return Ok(None);
+            }
+            "applyClass" => {
+                let class = raw.style_class.as_deref().unwrap_or("");
+                for one in id?.split(',').map(|s| s.trim_matches(crate::parse::js_space)).filter(|s| !s.is_empty()) {
+                    self.add_class(one, class);
+                }
+                return Ok(None);
+            }
+            "applyStyles" => {
+                let ids = id?
+                    .split(',')
+                    .map(|s| s.trim_matches(crate::parse::js_space))
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+                    .collect();
+                self.styles.push((ids, raw.styles_str.unwrap_or_default()));
+                return Ok(None);
+            }
+            "column-setting" => {
+                self.blocks[parent].columns = Some(raw.columns.unwrap_or(-1));
+                return Ok(None);
+            }
+            "edge" => {
+                let base = id?;
+                let count = self.edge_count.get(&base).copied().unwrap_or(0) + 1;
+                self.edge_count.insert(base.clone(), count);
+                self.edges.push(Edge {
+                    id: format!("{count}-{base}"),
+                    start: raw.start.context("edge start")?,
+                    end: raw.end.context("edge end")?,
+                    label: raw.label.unwrap_or_default(),
+                    thickness: raw.thickness.unwrap_or_default(),
+                    pattern: raw.pattern.unwrap_or_default(),
+                    arrow_type_end: raw.arrow_type_end.unwrap_or_default(),
+                    arrow_type_start: raw.arrow_type_start.unwrap_or_default(),
+                });
+                return Ok(None);
+            }
+            "space" => {
+                // The space statement stays in the map under its generated
+                // id; its copies, one per cell, are the children.
+                let id = id?;
+                let index = self.set(Block {
+                    id: id.clone(),
+                    label: raw.label,
+                    kind: raw.kind,
+                    ..Block::default()
+                });
+                for j in 0..raw.width.unwrap_or(1) {
+                    let mut copy = self.blocks[index].clone();
+                    copy.id = format!("{id}-{j}");
+                    let c = self.set(copy);
+                    self.blocks[parent].children.push(c);
+                }
+                return Ok(None);
+            }
+            _ => {}
+        }
+        let id = id?;
+        let composite = raw.kind == "composite";
+        if raw.label.as_deref().is_none_or(str::is_empty) {
+            raw.label = Some(if composite { String::new() } else { id.clone() });
+        }
+        let index = match self.by_id.get(&id).copied() {
+            None => {
+                let color_index = composite.then(|| self.next_color());
+                let classes = self.take_classes(&id);
+                let i = self.set(Block {
+                    id: id.clone(),
+                    label: raw.label.clone(),
+                    kind: raw.kind.clone(),
+                    directions: raw.directions.clone(),
+                    width_in_columns: raw.width_in_columns,
+                    columns: raw.columns,
+                    color_index,
+                    classes,
+                    ..Block::default()
+                });
+                self.blocks[parent].children.push(i);
+                i
+            }
+            Some(i) => {
+                // A later type other than `na` and a label other than the
+                // id win; span and directions stay the first's.
+                if raw.kind != "na" {
+                    self.blocks[i].kind = raw.kind.clone();
+                }
+                if raw.label.as_deref() != Some(id.as_str()) {
+                    self.blocks[i].label = raw.label.clone();
+                }
+                if composite && self.blocks[i].color_index.is_none() {
+                    self.blocks[i].color_index = Some(self.next_color());
+                }
+                i
+            }
+        };
+        // The rest of a composite header's chain (`block:a --> b`) stands
+        // at this level, before the composite's statements.
+        for rest in std::mem::take(&mut raw.header_rest) {
+            self.statement(rest, parent)?;
+        }
+        Ok(raw.children.take().map(|nested| (index, nested.into_inner())))
+    }
+
+    fn next_color(&mut self) -> usize {
+        self.next_color_index += 1;
+        self.next_color_index - 1
+    }
+}
+
+/// `.flat()`: one level.
+fn flat(list: Vec<Item>) -> std::vec::IntoIter<Raw> {
+    list.into_iter()
+        .flat_map(|item| match item {
+            Item::One(raw) => vec![raw],
+            Item::Many(raws) => raws,
+        })
+        .collect::<Vec<Raw>>()
+        .into_iter()
 }

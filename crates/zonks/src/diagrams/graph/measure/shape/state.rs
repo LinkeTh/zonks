@@ -7,7 +7,7 @@ use super::super::{Measure, Outline, Painted};
 use super::{ShapeInput, ShapeState};
 use crate::output::dom::{Dom, Fragment, NodeId};
 use crate::svg::common::number as n;
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 
 impl Measure<'_> {
     /// `filledCircle`.
@@ -49,10 +49,6 @@ impl Measure<'_> {
         // inserted into its group.
         const R: f64 = 30.0;
         let paint = self.rough_paint(node)?;
-        ensure!(
-            !["none", "transparent", ""].contains(&paint.fill.as_str()) && paint.stroke != "none",
-            "crossed circles without fill or stroke are not implemented"
-        );
         let (circle, circle_box) = circle(R * 2.0, &paint)?;
         let (c, s) = (
             zonks_num::math::cos(std::f64::consts::PI / 4.0),

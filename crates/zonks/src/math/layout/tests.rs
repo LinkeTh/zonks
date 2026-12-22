@@ -755,3 +755,105 @@ fn script_levels_set_the_math_depth() {
     assert!((script("x") - width("<math><msup><mi>x</mi><mstyle><mi>a</mi></mstyle></msup></math>")).abs() < 1e-9);
     assert!(width("<math><mstyle scriptlevel=\"1\"><mi>a</mi></mstyle></math>") < a);
 }
+
+#[test]
+fn negative_spaces_keep_their_tex_meaning() {
+    let bytes = crate::math::fixture_fonts();
+    let faces = crate::text::fonts::FaceSet::new(&bytes).unwrap();
+    let book = crate::text::fonts::FontBook::new(&faces, None);
+    let fonts = MathFonts::new(&book).unwrap();
+    // jdi #586 (deliberate deviation, maintainer 2026-12-20): a negative `mspace` keeps TeX's meaning and moves what
+    // follows left (Chromium clamps it to 0). KaTeX writes every form as `width="-1em"` (`\kern-10pt`: 10pt is 1em).
+    const EM: f64 = 14.0;
+    let width = |tex: &str| measure(tex, &fonts).unwrap().width;
+    let (a, b) = (width("a"), width("b"));
+    for space in [
+        r"\kern-1em",
+        r"\hspace{-1em}",
+        r"\mkern-18mu",
+        r"\mskip-18mu",
+        r"\hskip-1em",
+        r"\kern-10pt",
+    ] {
+        let tex = format!("{space} a");
+        let formula = measure(&tex, &fonts).unwrap();
+        assert!((formula.width - (a - EM)).abs() < 1e-9, "{tex}: {}", formula.width);
+        let (x, _, _) = find(&formula, "mi", 0.0, 0.0).unwrap();
+        assert!((x + EM).abs() < 1e-9, "{tex}: {x}");
+        // The drawing holds `a`, moved left by 1em, and starts at its ink.
+        let drawing = draw(&tex, &fonts, EM).unwrap();
+        assert!((drawing.width - a).abs() < 1e-9 && leftmost(&drawing).abs() < 1e-9, "{tex}: {drawing:?}");
+    }
+    // `b` overlaps `a` (the formula is 1em narrower than `ab`): the drawing reaches from `b` to `a`'s right edge.
+    assert!((width(r"a\kern-1em b") - (a + b - EM)).abs() < 1e-9);
+    let drawing = draw(r"a\kern-1em b", &fonts, EM).unwrap();
+    assert!((drawing.width - ((a - EM + b).max(a) - (a - EM).min(0.0))).abs() < 1e-9, "{drawing:?}");
+    assert!(leftmost(&drawing).abs() < 1e-9);
+    // A trailing negative space leaves `a` past the formula's (negative) right edge: the drawing still holds it, and
+    // a lone negative space draws nothing in no room.
+    assert!(width(r"a\kern-2em") < 0.0);
+    assert!((draw(r"a\kern-2em", &fonts, EM).unwrap().width - a).abs() < 1e-9);
+    assert_eq!(draw(r"\kern-1em", &fonts, EM).unwrap().width, 0.0);
+    // In a script: the subscript reaches left of the formula, the drawing widens by that much.
+    let drawing = draw(r"x_{\kern-1em a}", &fonts, EM).unwrap();
+    let formula = measure(r"x_{\kern-1em a}", &fonts).unwrap();
+    assert!(drawing.width > formula.width && leftmost(&drawing) >= 0.0, "{drawing:?}");
+}
+
+#[test]
+fn negative_space_macros_keep_their_tex_meaning() {
+    let bytes = crate::math::fixture_fonts();
+    let faces = crate::text::fonts::FaceSet::new(&bytes).unwrap();
+    let book = crate::text::fonts::FontBook::new(&faces, None);
+    let fonts = MathFonts::new(&book).unwrap();
+    // jdi #597 (deliberate deviation, maintainer 2026-12-21): KaTeX writes these as an `mtext` of a space and U+2063,
+    // which Chromium draws as a positive space; zonks gives them their TeX widths in mu (18mu = 1em in text style).
+    const EM: f64 = 14.0;
+    let width = |tex: &str| measure(tex, &fonts).unwrap().width;
+    let (a, b) = (width("a"), width("b"));
+    for (space, mu) in [
+        (r"\!", 3.0),
+        (r"\negthinspace", 3.0),
+        (r"\negmedspace", 4.0),
+        (r"\negthickspace", 5.0),
+        (r"\mkern-1mu", 1.0),
+        (r"\mkern-3mu", 3.0),
+        (r"\mskip-4mu", 4.0),
+        (r"\mkern-5mu", 5.0),
+        ("\u{2009}\u{2063}", 3.0),
+    ] {
+        let space_em = -mu / 18.0;
+        let tex = format!("a{space}{{}}b");
+        assert!((width(&tex) - (a + b + space_em * EM)).abs() < 1e-9, "{tex}: {}", width(&tex));
+        // Leading: `a` moves left of the formula, the drawing holds it and starts at its ink.
+        let tex = format!("{space}{{}}a");
+        let formula = measure(&tex, &fonts).unwrap();
+        assert!((formula.width - (a + space_em * EM)).abs() < 1e-9, "{tex}: {}", formula.width);
+        let (x, _, _) = find(&formula, "mi", 0.0, 0.0).unwrap();
+        assert!((x - space_em * EM).abs() < 1e-9, "{tex}: {x}");
+        let drawing = draw(&tex, &fonts, EM).unwrap();
+        assert!((drawing.width - a).abs() < 1e-9 && leftmost(&drawing).abs() < 1e-9, "{tex}: {drawing:?}");
+        // The space draws nothing.
+        assert!(drawing.marks.len() == draw("a", &fonts, EM).unwrap().marks.len(), "{tex}: {drawing:?}");
+    }
+    // Repeated: `\!\!\!a` is three thin spaces narrower than `a` (Chromium: wider); the label still holds `a`.
+    let formula = measure(r"\!\!\!a", &fonts).unwrap();
+    assert!((formula.width - (a - 9.0 / 18.0 * EM)).abs() < 1e-9, "{}", formula.width);
+    let drawing = draw(r"\!\!\!a", &fonts, EM).unwrap();
+    assert!((drawing.width - a).abs() < 1e-9 && leftmost(&drawing).abs() < 1e-9, "{drawing:?}");
+    // Trailing: `a` stays inside the drawing past the formula's right edge.
+    assert!((draw(r"a\negthickspace", &fonts, EM).unwrap().width - a).abs() < 1e-9);
+    // `\!` cancels `\,` (within the font's thin space advance, 2.324 px against 3mu = 2.333 px).
+    assert!((width(r"a\,\!b") - (a + b)).abs() < 0.05, "{}", width(r"a\,\!b"));
+    // Positive spaces keep their glyphs' widths in the fixture fonts (KaTeX's characters, not TeX's mu: `\:` and
+    // `\>` are U+2005, a quarter em), `\quad` its `mspace`.
+    for (space, px) in [(r"\,", 2.324), (r"\:", 3.5), (r"\>", 3.5), (r"\;", 4.9), (r"\quad", EM)] {
+        let tex = format!("a{space}{{}}b");
+        let gap = width(&tex) - a - b;
+        assert!((gap - px).abs() < 1e-9, "{tex}: {gap}");
+    }
+    // `\ ` (U+00A0) and a lone U+2009 are positive.
+    assert!(width(r"a\ b") > a + b && width("a\u{2009}b") > a + b);
+    // A user's U+2009 U+2063 among other text is one `mtext` and keeps its glyphs.
+    assert!(width("\\text{a\u{2009}\u{2063}b}") > width(r"\text{ab}"));
+}

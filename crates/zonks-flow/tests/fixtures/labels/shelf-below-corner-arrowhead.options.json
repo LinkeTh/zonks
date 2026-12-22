@@ -1,0 +1,10 @@
+{
+ "direction": "Down",
+ "node_spacing": 3.36095,
+ "rank_spacing": 1.614225,
+ "edge_clearance": 0.88262694,
+ "component_spacing": 15.0,
+ "lanes": false,
+ "wrap_isolated": false,
+ "placement": "Grid"
+}

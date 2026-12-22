@@ -21,6 +21,12 @@ describe("formatMermaid", () => {
     ));
   });
 
+  test("bare Mermaid 13 headers format as their -beta forms", () => {
+    for (const header of ["architecture", "architecture-beta", "radar", "radar-beta"]) {
+      expect(formatMermaid(`${header}\ntitle x`)).toBe(lines(header, "    title x"));
+    }
+  });
+
   test("flowchart braces are shapes, not blocks", () => {
     expect(formatMermaid("graph TD\nA{Decide} --> B@{ shape: rect }\nB --> C")).toBe(lines(
       "graph TD", "    A{Decide} --> B@{ shape: rect }", "    B --> C",

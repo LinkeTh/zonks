@@ -14,12 +14,16 @@ pub enum WarningKind {
     /// default is used.
     InvalidSetting,
     /// A setting value zonks does not reproduce; a stand-in is used
-    /// (`securityLevel: sandbox` renders as `strict`).
+    /// (`securityLevel: sandbox` renders as `strict`; a font family nobody
+    /// supplied, without a generic one after it, as `serif`).
     UnsupportedSetting,
-    /// Label markup drawn as its raw text (KaTeX in sequence diagrams) or a
-    /// label attribute the layout ignores (`dir="rtl"`, `lang`). Also a
+    /// Label markup drawn as its raw text (tags outside Mermaid 13's subset,
+    /// Markdown in a label that is no Markdown string and has no
+    /// `markdownAlwaysOn`, in sequence diagrams formulas with markup beside
+    /// them) or a label attribute the layout ignores (`dir="rtl"`, `lang`). Also a
     /// registered icon whose body is outside the drawable allow-list, drawn
-    /// as the unknown icon.
+    /// as the unknown icon (an icon shape) or simplified (a label icon), and
+    /// Font Awesome icons a family keeps as text (sequence labels).
     UnsupportedMarkup,
     /// A label style property the layout does not measure (`letter-spacing`);
     /// the label is laid out without it. Also a venn style value CSSOM
@@ -27,8 +31,9 @@ pub enum WarningKind {
     /// a colour form whose CSSOM re-serialization zonks does not port
     /// (`oklch()` in a treemap label style Mermaid re-writes), kept as written.
     /// Also a class style Mermaid splits at a comma inside its value
-    /// (`fill:rgb(11, 222, 33)` in treemap, state, block and class
-    /// diagrams), dropped as the browser drops it.
+    /// (`fill:rgb(11, 222, 33)` in treemap diagrams), dropped as the
+    /// browser drops it, and a state, class or block style declaration left
+    /// invalid once its comma pieces are joined (`fill:rgb(1, 2`).
     UnsupportedStyle,
     /// Text white space a family collapses or draws as spaces where
     /// Mermaid keeps it (git graph, pie, Ishikawa, timeline, tree view).
@@ -37,17 +42,22 @@ pub enum WarningKind {
     IgnoredTitle,
     /// A configuration key the layout does not read (`grid.*`).
     UnknownKey,
-    /// A placement for no element of the diagram (`grid.placements`).
+    /// A placement for no element of the diagram (`grid.placements`), or a
+    /// statement naming no declared element (a sequence `activate` of an
+    /// undeclared participant), left out. Also a gantt `after`, `until` or
+    /// `click` id no task has.
     UnknownTarget,
     /// More placement entries than the diagram has occurrences of the id.
     ExtraEntry,
     /// A YAML or JSON scalar where Mermaid needs text (a flowchart
     /// shape-data `label`, a sequence participant `alias`, a sequence actor
-    /// link); drawn as its string where Mermaid fails.
+    /// link); drawn as its string where Mermaid fails. A sequence alias
+    /// that is an array or object is ignored, as Mermaid 13 ignores it.
     NonTextValue,
     /// A number of the right type outside the range its setting takes (a
     /// negative size or spacing); the message says whether it is clamped
-    /// or used as given, as Mermaid uses it.
+    /// or used as given, as Mermaid uses it. Also a gantt `tickInterval`
+    /// that would draw more than 10,000 ticks (automatic ones are drawn).
     OutOfRangeSetting,
     /// A character no supplied font covers (without the `fallback-fonts` feature:
     /// emoji, CJK, many symbols, math glyphs), measured as the primary
@@ -55,7 +65,10 @@ pub enum WarningKind {
     MissingGlyph,
     /// A declared layout constraint that contradicts the earlier ones, the
     /// groups or the edge sides (an architecture `align` statement); the
-    /// layout leaves it out.
+    /// layout leaves it out. Also an architecture `{group}` edge end whose
+    /// service or junction is in no group, ignored, and gantt tasks whose
+    /// `after`/`until` ids wait for each other: they keep their row without
+    /// a bar.
     ConflictingConstraint,
     /// A font embedded whole instead of subset (`embed_fonts`): it cannot
     /// be subset (its OS/2 `fsType`, OpenType-SVG glyphs, AAT or Graphite
@@ -67,6 +80,37 @@ pub enum WarningKind {
     /// whose licence forbids embedding, more than 32 MiB of font data);
     /// the SVG is returned without embedded fonts.
     FontsNotEmbedded,
+    /// A `$$…$$` formula not drawn as math (TeX that does not parse, a
+    /// construct the math layout lacks, more than 32 formulas in a label,
+    /// or a diagram family that draws formulas as text): shown as written,
+    /// as Mermaid 13 does (`MATH_ERROR`, `INLINE_LIMIT`).
+    UnrenderedMath,
+    /// A Font Awesome label icon (`fa:fa-user`) or a mindmap `::icon(…)` no
+    /// registered pack holds: shown as written, as Mermaid 13 does
+    /// (`ICON_NOT_RENDERED`).
+    MissingIcon,
+    /// A data value in the diagram text that Mermaid 13 draws without: a
+    /// quadrant point coordinate that is no number (the point is left
+    /// out), a sankey flow that is no finite non-negative number (read as
+    /// 0), packet bits past its 10,000 rows (not drawn), a gantt task end
+    /// that is no date or duration (the task has none), a c4-beta field,
+    /// step or style entry Mermaid 13 drops; the message says which.
+    InvalidValue,
+    /// A statement that is accepted but draws nothing or has no effect (a
+    /// state `--` with no states after it, gantt `excludes` over a span
+    /// of six years or more); the diagram is drawn without it.
+    /// Also ZenUML text still being typed (a fragment without its body, an
+    /// unclosed block, `A -`), drawn as far as it goes, as Mermaid 13 does
+    /// (`ZENUML_INCOMPLETE`, `ZENUML_UNCLOSED_BLOCK`), and a ZenUML
+    /// `@Starter` a later one replaces.
+    IgnoredStatement,
+    /// A key repeated in one object of a JSON or YAML diagram; every row
+    /// is drawn, as in Mermaid 13 (`JSON_DUPLICATE_KEY`).
+    DuplicateKey,
+    /// A setting written where it cannot apply: an embedded diagram
+    /// block's own theme, look or other non-diagram setting, which comes
+    /// from its host (Mermaid 13's `EMBED_CONFIG_IGNORED`).
+    IgnoredSetting,
 }
 
 impl WarningKind {
@@ -75,7 +119,8 @@ impl WarningKind {
     /// `ignored-title`, `unknown-key`,
     /// `unknown-target`, `extra-entry`, `non-text-value`,
     /// `out-of-range-setting`, `missing-glyph`, `conflicting-constraint`,
-    /// `whole-font`, `fonts-not-embedded`).
+    /// `whole-font`, `fonts-not-embedded`, `unrendered-math`, `missing-icon`,
+    /// `invalid-value`, `ignored-statement`, `duplicate-key`, `ignored-setting`).
     pub fn as_str(self) -> &'static str {
         match self {
             WarningKind::InvalidSetting => "invalid-setting",
@@ -93,6 +138,12 @@ impl WarningKind {
             WarningKind::ConflictingConstraint => "conflicting-constraint",
             WarningKind::WholeFont => "whole-font",
             WarningKind::FontsNotEmbedded => "fonts-not-embedded",
+            WarningKind::UnrenderedMath => "unrendered-math",
+            WarningKind::MissingIcon => "missing-icon",
+            WarningKind::InvalidValue => "invalid-value",
+            WarningKind::IgnoredStatement => "ignored-statement",
+            WarningKind::DuplicateKey => "duplicate-key",
+            WarningKind::IgnoredSetting => "ignored-setting",
         }
     }
 }

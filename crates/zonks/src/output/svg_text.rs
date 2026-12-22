@@ -7,11 +7,16 @@
 //! filled with `currentColor` (a presentation attribute, so stylesheet
 //! rules on `text` still win), carries the classes Mermaid gives the
 //! label's `span`, and inherits `color` from the label groups. The font is
-//! written inline: the text is drawn with the font it was measured with.
+//! the element's own: the text is drawn with the font it was measured with.
+//!
+//! What an element states itself goes over the family's rules, so it is set
+//! as declarations ([`Dom::declare`]: name and value, no CSS text); the
+//! family's painter writes them as attributes with the rules that reach the
+//! element under them ([`crate::output::paint::inline_styles`]).
 use crate::output::dom::{Dom, NodeId};
 use crate::svg::common::number as n;
 use anyhow::{Result, ensure};
-use std::fmt::Write;
+use std::borrow::Cow;
 
 /// Paint-only properties of a run (or a paragraph): they never change the
 /// measured layout.
@@ -63,9 +68,27 @@ pub(crate) enum ImageSource {
     /// A registered icon (`fa:fa-user`), drawn as Mermaid's inlined
     /// `svg.label-icon` with its paths in `currentColor`.
     Icon(crate::icons::label::LabelIcon),
-    /// A formula beside text in a math label: its marks, from its box's
-    /// top left.
-    Formula(Vec<Mark>),
+    /// A formula beside text in a math label.
+    Formula(Formula),
+}
+
+/// A typeset formula: its TeX (white space collapsed), the drawing's
+/// accessible name, and its marks from its box's top left. It draws as a
+/// `<g role="math" aria-label="…">`, as Mermaid 13's math does.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Formula {
+    pub(crate) tex: String,
+    pub(crate) marks: Vec<Mark>,
+}
+
+impl Formula {
+    /// The formula moved by (`dx`, `dy`).
+    pub(crate) fn translated(&self, dx: f64, dy: f64) -> Formula {
+        Formula {
+            tex: self.tex.clone(),
+            marks: self.marks.iter().map(|m| m.translated(dx, dy)).collect(),
+        }
+    }
 }
 
 impl Paint {
@@ -205,9 +228,9 @@ pub(crate) struct TextLabel {
     pub(crate) inset: f64,
     pub(crate) lines: Vec<TextLine>,
     pub(crate) fills: Vec<BlockFill>,
-    /// Positioned glyphs and rules (a math label's), from the box's top
-    /// left.
-    pub(crate) marks: Vec<Mark>,
+    /// A math label's formulas (positioned glyphs and rules), from the
+    /// box's top left.
+    pub(crate) marks: Vec<Formula>,
 }
 
 impl TextLabel {
@@ -374,12 +397,55 @@ fn line_x(label: &TextLabel, line: f64) -> f64 {
     }
 }
 
+/// The declarations of the font `label`'s text is drawn with.
+pub(crate) fn font(label: &TextLabel) -> [(&'static str, Cow<'_, str>); 6] {
+    font_declarations(&label.family, label.size, label.weight, label.italic)
+}
+
+fn font_declarations(family: &str, size: f64, weight: u16, italic: bool) -> [(&'static str, Cow<'_, str>); 6] {
+    [
+        ("font-family", family.into()),
+        ("font-size", px(size).into()),
+        ("font-weight", weight_css(weight)),
+        ("font-style", style_css(italic).into()),
+        ("text-anchor", "start".into()),
+        ("dominant-baseline", "alphabetic".into()),
+    ]
+}
+
+fn px(value: f64) -> String {
+    let mut out = n(value);
+    out.push_str("px");
+    out
+}
+
+fn weight_css(weight: u16) -> Cow<'static, str> {
+    match weight {
+        400 => "400".into(),
+        700 => "700".into(),
+        other => other.to_string().into(),
+    }
+}
+
+fn style_css(italic: bool) -> &'static str {
+    if italic { "italic" } else { "normal" }
+}
+
+/// `declarations` with a value, set on `node`.
+fn declare(w: &mut Dom, node: NodeId, declarations: &[(&'static str, Option<&str>)]) {
+    for (name, value) in declarations {
+        if let Some(value) = value {
+            w.declare(node, name, value);
+        }
+    }
+}
+
 /// Appends `label` with its box at the origin to `parent`: the backgrounds,
 /// then one `<text>` with a `<tspan>` per line at its start and baseline and
 /// inner ones per run whose font or paint differs from the label's.
 pub(crate) fn append_label(w: &mut Dom, parent: NodeId, label: &TextLabel, look: &Look) -> Result<()> {
     let style = label_style(look.style)?;
-    let opacity = style.opacity.as_ref().map(|o| format!(" opacity: {o};")).unwrap_or_default();
+    let opacity = style.opacity.as_deref();
     let boxes: &[&str] = match look.background {
         Background::None => &[],
         Background::Rect => &["background"],
@@ -387,34 +453,17 @@ pub(crate) fn append_label(w: &mut Dom, parent: NodeId, label: &TextLabel, look:
         Background::Html { paragraph: true } => &["labelBkg", "labelP"],
     };
     for class in boxes {
-        w.append_with(
-            parent,
-            "rect",
-            &[
-                ("class", class),
-                ("x", "0"),
-                ("y", "0"),
-                ("width", &n(label.width)),
-                ("height", &n(label.height)),
-                ("fill", "none"),
-                ("style", "stroke: none;"),
-            ],
-        );
+        label_box(w, parent, class, 0.0, label.width, label.height);
     }
     let rect = |w: &mut Dom, x: f64, y: f64, width: f64, height: f64, fill: &str| {
-        // Inline: the stylesheet's rect rules (`.node rect`) must not
+        // Its own paint: the families' rect rules (`.node rect`) must not
         // restyle a text background.
-        w.append_with(
+        let rect = w.append_with(
             parent,
             "rect",
-            &[
-                ("x", &n(x)),
-                ("y", &n(y)),
-                ("width", &n(width)),
-                ("height", &n(height)),
-                ("style", &format!("fill: {fill}; stroke: none;{opacity}")),
-            ],
+            &[("x", &n(x)), ("y", &n(y)), ("width", &n(width)), ("height", &n(height))],
         );
+        declare(w, rect, &[("fill", Some(fill)), ("stroke", Some("none")), ("opacity", opacity)]);
     };
     if let Some(fill) = &style.background {
         rect(w, 0.0, 0.0, label.width, label.height, fill);
@@ -439,40 +488,25 @@ pub(crate) fn append_label(w: &mut Dom, parent: NodeId, label: &TextLabel, look:
         for run in &line.runs {
             if let Some(image) = &run.paint.image {
                 let color = run.paint.color.as_ref().or(style.color.as_ref());
-                append_image(w, parent, image, &run.paint, x + run.x, line.baseline, color, &opacity)?;
+                append_image(w, parent, image, &run.paint, x + run.x, line.baseline, color, opacity)?;
             }
         }
     }
-    append_marks(w, parent, &label.marks, style.color.as_ref(), &opacity);
+    for formula in &label.marks {
+        append_formula(w, parent, formula, style.color.as_ref(), opacity);
+    }
     let text = |r: &TextRun| !r.text.is_empty() && r.paint.image.is_none() && !is_tab_run(r);
     if label.lines.iter().all(|l| !l.runs.iter().any(text)) {
         return Ok(());
     }
-    let mut text_style = format!(
-        "font-family: {}; font-size: {}px; font-weight: {}; font-style: {}; text-anchor: start; dominant-baseline: alphabetic;",
-        label.family,
-        n(label.size),
-        label.weight,
-        if label.italic { "italic" } else { "normal" }
-    );
-    if let Some(color) = &style.color {
-        write!(text_style, " fill: {color};")?;
-    }
-    text_style.push_str(&opacity);
     let class = look.class.split_ascii_whitespace().collect::<Vec<_>>();
     let text_element = w.append(parent, "text");
     if !class.is_empty() {
         w.attr(text_element, "class", class.join(" "));
     }
-    w.attrs(
-        text_element,
-        &[
-            ("fill", "currentColor"),
-            ("stroke", "none"),
-            ("xml:space", "preserve"),
-            ("style", &text_style),
-        ],
-    );
+    w.attrs(text_element, &[("fill", "currentColor"), ("stroke", "none"), ("xml:space", "preserve")]);
+    declare(w, text_element, &font(label).each_ref().map(|(name, value)| (*name, Some(&**value))));
+    declare(w, text_element, &[("fill", style.color.as_deref()), ("opacity", opacity)]);
     for line in &label.lines {
         if !line.runs.iter().any(text) {
             continue;
@@ -501,32 +535,28 @@ pub(crate) fn append_label(w: &mut Dom, parent: NodeId, label: &TextLabel, look:
             }
             let into = open.map_or(row, |(_, a)| a);
             let x = std::mem::take(&mut place).then(|| n(start + run.x));
-            let mut css = String::new();
-            if let Some(size) = run.size {
-                write!(css, "font-size: {}px; ", n(size))?;
-            }
-            if run.weight != label.weight {
-                write!(css, "font-weight: {}; ", run.weight)?;
-            }
-            if run.italic != label.italic {
-                css.push_str(if run.italic { "font-style: italic; " } else { "font-style: normal; " });
-            }
-            if run.mono {
-                css.push_str("font-family: monospace; ");
-            }
-            if let Some(color) = &run.paint.color {
-                write!(css, "fill: {color}; ")?;
-            }
-            match (run.paint.underline, run.paint.strike) {
-                (true, true) => css.push_str("text-decoration: underline line-through; "),
-                (true, false) => css.push_str("text-decoration: underline; "),
-                (false, true) => css.push_str("text-decoration: line-through; "),
-                (false, false) => {}
-            }
+            let size = run.size.map(px);
+            let weight = (run.weight != label.weight).then(|| weight_css(run.weight));
+            let own = [
+                ("font-size", size.as_deref()),
+                ("font-weight", weight.as_deref()),
+                ("font-style", (run.italic != label.italic).then(|| style_css(run.italic))),
+                ("font-family", run.mono.then_some("monospace")),
+                ("fill", run.paint.color.as_deref()),
+                (
+                    "text-decoration",
+                    match (run.paint.underline, run.paint.strike) {
+                        (true, true) => Some("underline line-through"),
+                        (true, false) => Some("underline"),
+                        (false, true) => Some("line-through"),
+                        (false, false) => None,
+                    },
+                ),
+            ];
             let dy = (run.rise != risen).then(|| n(risen - run.rise));
             risen = run.rise;
             let title = run.paint.title.as_ref();
-            if css.is_empty() && title.is_none() && dy.is_none() && x.is_none() {
+            if own.iter().all(|(_, value)| value.is_none()) && title.is_none() && dy.is_none() && x.is_none() {
                 w.append_text(into, &run.text);
                 continue;
             }
@@ -537,9 +567,7 @@ pub(crate) fn append_label(w: &mut Dom, parent: NodeId, label: &TextLabel, look:
             if let Some(dy) = &dy {
                 w.attr(tspan, "dy", dy);
             }
-            if !css.is_empty() {
-                w.attr(tspan, "style", css.trim_end());
-            }
+            declare(w, tspan, &own);
             if let Some(title) = title {
                 let t = w.append(tspan, "title");
                 w.append_text(t, title);
@@ -548,6 +576,24 @@ pub(crate) fn append_label(w: &mut Dom, parent: NodeId, label: &TextLabel, look:
         }
     }
     Ok(())
+}
+
+/// A background box under a label (`rect` of class `class`), `width` wide
+/// from `x`: no fill unless a rule gives one, never a stroke.
+pub(crate) fn label_box(w: &mut Dom, parent: NodeId, class: &str, x: f64, width: f64, height: f64) {
+    let rect = w.append_with(
+        parent,
+        "rect",
+        &[
+            ("class", class),
+            ("x", &n(x)),
+            ("y", "0"),
+            ("width", &n(width)),
+            ("height", &n(height)),
+            ("fill", "none"),
+        ],
+    );
+    w.declare(rect, "stroke", "none");
 }
 
 /// A [`Fragment`] holding [`append_label`]'s output.
@@ -560,30 +606,28 @@ pub(crate) fn label_fragment(label: &TextLabel, look: &Look) -> Result<crate::ou
 
 /// A label's marks: the rules filled and the glyphs drawn with the text's
 /// colour, each glyph run as a `<text>` in its own face.
-fn append_marks(w: &mut Dom, parent: NodeId, marks: &[Mark], text_color: Option<&String>, opacity: &str) {
-    let fill = |own: &Option<String>| own.as_ref().or(text_color).map(|c| format!(" fill: {c};")).unwrap_or_default();
+fn append_formula(w: &mut Dom, parent: NodeId, formula: &Formula, text_color: Option<&String>, opacity: Option<&str>) {
+    let g = w.append(parent, "g");
+    if !formula.tex.is_empty() {
+        w.attr(g, "role", "math");
+        w.attr(g, "aria-label", formula.tex.as_str());
+    }
+    append_marks(w, g, &formula.marks, text_color, opacity);
+}
+
+fn append_marks(w: &mut Dom, parent: NodeId, marks: &[Mark], text_color: Option<&String>, opacity: Option<&str>) {
     for mark in marks {
         match mark {
             Mark::Rule { x, y, width, height, color } => {
-                w.append_with(
+                let rule = w.append_with(
                     parent,
                     "rect",
-                    &[
-                        ("x", &n(*x)),
-                        ("y", &n(*y)),
-                        ("width", &n(*width)),
-                        ("height", &n(*height)),
-                        // Inline: the stylesheet's rect rules (`.node
-                        // rect`) must not restyle a rule.
-                        (
-                            "style",
-                            &format!(
-                                "fill: {}; stroke: none;{opacity}",
-                                color.as_ref().or(text_color).map_or("currentColor", String::as_str)
-                            ),
-                        ),
-                    ],
+                    &[("x", &n(*x)), ("y", &n(*y)), ("width", &n(*width)), ("height", &n(*height))],
                 );
+                // Its own paint: the families' rect rules (`.node rect`)
+                // must not restyle a rule.
+                let fill = color.as_ref().or(text_color).map_or("currentColor", String::as_str);
+                declare(w, rule, &[("fill", Some(fill)), ("stroke", Some("none")), ("opacity", opacity)]);
             }
             Mark::Glyphs {
                 x,
@@ -606,24 +650,12 @@ fn append_marks(w: &mut Dom, parent: NodeId, marks: &[Mark], text_color: Option<
                         format!("translate({}, {}) scale({}, {})", n(*x), n(*y), n(scale.0), n(scale.1)),
                     );
                 }
-                w.attrs(
-                    glyphs,
-                    &[
-                        ("fill", "currentColor"),
-                        ("stroke", "none"),
-                        ("xml:space", "preserve"),
-                        (
-                            "style",
-                            &format!(
-                                "font-family: {}; font-size: {}px; font-weight: {weight}; font-style: {}; text-anchor: start; dominant-baseline: alphabetic;{}{opacity}",
-                                css_family(family),
-                                n(*size),
-                                if *italic { "italic" } else { "normal" },
-                                fill(color)
-                            ),
-                        ),
-                    ],
-                );
+                w.attrs(glyphs, &[("fill", "currentColor"), ("stroke", "none"), ("xml:space", "preserve")]);
+                let family = css_family(family);
+                let font = font_declarations(&family, *size, *weight, *italic);
+                declare(w, glyphs, &font.each_ref().map(|(name, value)| (*name, Some(&**value))));
+                let fill = color.as_ref().or(text_color).map(String::as_str);
+                declare(w, glyphs, &[("fill", fill), ("opacity", opacity)]);
                 w.append_text(glyphs, text);
             }
         }
@@ -636,12 +668,17 @@ fn css_family(name: &str) -> String {
 }
 
 /// A link around label content appended to `parent` (`xlink:href`, the
-/// sanitized target written without decoding it again).
+/// sanitized target written without decoding it again), with its
+/// `target` and `rel`.
 fn append_link(w: &mut Dom, parent: NodeId, link: &Link) -> NodeId {
     let a = w.append(parent, "a");
     w.attr(a, "xlink:href", link.href.as_str());
-    if let Some(target) = &link.target {
-        w.attr(a, "target", target);
+    // Mermaid 13: `_blank` unless the label names another target, and a
+    // `_blank` link never gives the opened page its opener.
+    let target = link.target.as_deref().unwrap_or("_blank");
+    w.attr(a, "target", target);
+    if target == "_blank" {
+        w.attr(a, "rel", "noopener noreferrer");
     }
     a
 }
@@ -660,16 +697,15 @@ fn append_image(
     x: f64,
     baseline: f64,
     color: Option<&String>,
-    opacity: &str,
+    opacity: Option<&str>,
 ) -> Result<()> {
     // Before the link: a missing image writes no `<a>`, title or alt.
     if image.source == ImageSource::Missing {
         return Ok(());
     }
-    if let ImageSource::Formula(marks) = &image.source {
+    if let ImageSource::Formula(formula) = &image.source {
         let top = baseline + image.drop - image.height;
-        let marks: Vec<Mark> = marks.iter().map(|m| m.translated(x, top)).collect();
-        append_marks(w, parent, &marks, color, opacity);
+        append_formula(w, parent, &formula.translated(x, top), color, opacity);
         return Ok(());
     }
     let parent = match &paint.link {
@@ -684,14 +720,6 @@ fn append_image(
             // The glyph centred in its box (`text-align: center` in a
             // Font Awesome stylesheet's fixed width).
             let glyph = icon.glyph_em() * image.height;
-            // The measured size inline: the stylesheet's `.label-icon {
-            // height: 1em }` would size it by the nested viewport's font
-            // size instead.
-            let mut css = format!("width: {}px; height: {}px;", n(glyph), n(image.height));
-            if let Some(color) = color {
-                write!(css, " color: {color};")?;
-            }
-            css.push_str(opacity);
             let (left, top, vw, vh) = icon.view_box;
             let view_box = format!("{left} {top} {vw} {vh}");
             let svg = w.append_with(
@@ -705,7 +733,19 @@ fn append_image(
                     ("height", &n(image.height)),
                     ("viewBox", &view_box),
                     ("overflow", "visible"),
-                    ("style", &css),
+                ],
+            );
+            // The measured size as its own: the `.label-icon { height: 1em }`
+            // rule would size it by the nested viewport's font size instead.
+            let (width, height) = (px(glyph), px(image.height));
+            declare(
+                w,
+                svg,
+                &[
+                    ("width", Some(&width)),
+                    ("height", Some(&height)),
+                    ("color", color.map(String::as_str)),
+                    ("opacity", opacity),
                 ],
             );
             if let Some(title) = &paint.title {
@@ -725,15 +765,13 @@ fn append_image(
             ("y", &n(baseline + image.drop - image.height)),
             ("width", &n(image.width)),
             ("height", &n(image.height)),
-            ("preserveAspectRatio", "none"),
+            ("preserveAspectRatio", "xMidYMid meet"),
         ],
     );
     if let Some(alt) = alt {
         w.attr(element, "aria-label", alt);
     }
-    if !opacity.is_empty() {
-        w.attr(element, "style", opacity.trim_start());
-    }
+    declare(w, element, &[("opacity", opacity)]);
     if let Some(title) = paint.title.as_ref().or(alt.as_ref()) {
         let t = w.append(element, "title");
         w.append_text(t, title);

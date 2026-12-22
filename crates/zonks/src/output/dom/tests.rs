@@ -428,3 +428,12 @@ fn the_writers_checks_decide_as_the_scan_of_the_written_document() {
     // Both ways are exercised.
     assert!(passed > 3_000 && scanned > 3_000, "{passed} passed, {scanned} scanned");
 }
+
+/// The names the writer marks `plain` (the known names without a prefix,
+/// but `xmlns`) are XML names the scan reads as written.
+#[test]
+fn known_names_are_plain_xml_names() {
+    for name in super::KNOWN_NAMES.iter().filter(|n| **n != "xmlns" && !n.contains(':')) {
+        assert!(crate::output::xml_name(name) && crate::output::simple_attribute_name(name), "{name}");
+    }
+}

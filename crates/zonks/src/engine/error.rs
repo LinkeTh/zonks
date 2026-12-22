@@ -239,6 +239,11 @@ pub(super) fn unsupported_context(mut error: EngineError, source: &str, configur
 /// invariant failure (zonks-flow's `LayoutError::Internal`: a bug, not
 /// a property of the input) as `Render`, whatever `category` says.
 pub(super) fn failure(category: ErrorCategory, e: &anyhow::Error) -> EngineError {
+    // An embedded block's failure is the block's own, as its render
+    // reported it.
+    if let Some(EmbeddedFailure(inner)) = e.chain().find_map(|link| link.downcast_ref::<EmbeddedFailure>()) {
+        return inner.clone();
+    }
     let mut d = crate::diagnostics::describe(e);
     // A limit of the input (its nesting depth or size) is the budget's
     // category, with the limit's own stage (not a stage a site around it
@@ -261,6 +266,43 @@ pub(super) fn failure(category: ErrorCategory, e: &anyhow::Error) -> EngineError
         location: d.location,
         sites: d.sites,
     }
+}
+
+/// The failure of an embedded diagram block's render, carried through its
+/// host's renderer unchanged ([`failure`] returns it).
+#[derive(Debug)]
+pub(super) struct EmbeddedFailure(pub(super) EngineError);
+
+impl std::fmt::Display for EmbeddedFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0.message)
+    }
+}
+
+impl std::error::Error for EmbeddedFailure {}
+
+/// `e`, a failure inside the block `origin`, placed in the host's source:
+/// its position moves to the author's line and column (the body's line,
+/// plus the indentation the block removed), and the message names the
+/// block.
+pub(super) fn in_block(mut e: EngineError, origin: &crate::diagrams::graph::embed::Origin) -> EngineError {
+    let moved = e.location.as_ref().zip(origin.line).map(|(at, first)| Location {
+        line: first + at.line - 1,
+        column: at.column + origin.indent,
+    });
+    let replace = |text: &str| match (&e.location, &moved) {
+        (Some(at), Some(to)) => text.replacen(
+            &format!("line {}, column {}", at.line, at.column),
+            &format!("line {}, column {}", to.line, to.column),
+            1,
+        ),
+        _ => text.to_owned(),
+    };
+    let block = format!(" (in the `mermaid {}` block)", origin.id);
+    e.message = replace(&e.message) + &block;
+    e.cause = replace(&e.cause) + &block;
+    e.location = moved;
+    e
 }
 
 /// Whether `e`'s chain holds an engine invariant failure: zonks-flow's

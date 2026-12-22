@@ -3,12 +3,9 @@ use super::markdown::replace_icons;
 use super::style::{ignored_style, inert_style};
 use crate::output::svg_text::{Image, ImageSource, Link, Paint, css_paint};
 use crate::text::measure::{HtmlBlock, HtmlLine, LineHeight, OBJECT, ObjectSize, Script, TextStyle};
-use anyhow::{Context, Result, bail, ensure};
+use crate::theme::stylesheet::Mentions;
+use anyhow::{Result, ensure};
 use serde_json::Value;
-
-/// The size of an image's side its attributes leave open (images are not
-/// fetched or probed).
-const IMAGE_PLACEHOLDER: f64 = 20.0;
 
 /// The lines of an HTML label as the `div` lays them out, given its markup
 /// after `markdownToHTML`/`nonMarkdownToHTML`, its entity placeholders
@@ -25,7 +22,7 @@ pub(super) fn html_lines(
     config: &Value,
     icons: &crate::engine::IconPacks,
     base: TextStyle,
-    stylesheet: Option<&str>,
+    mentions: Option<&Mentions>,
     size: f64,
     paragraph_padding: f64,
 ) -> Result<(String, Vec<HtmlBlock>)> {
@@ -36,7 +33,56 @@ pub(super) fn html_lines(
     let html = replace_icons(html);
     // A lone `$$` is text.
     ensure!(crate::math::row::split(&html).is_none(), "KaTeX labels are not implemented");
-    let sanitized = crate::text::sanitize::sanitize_text(&html, config).map_err(anyhow::Error::new)?;
+    let sanitized = crate::text::sanitize::sanitize_internal(&html, config).map_err(anyhow::Error::new)?;
+    sanitized_lines(sanitized, icons, base, mentions, size, paragraph_padding)
+}
+
+/// The markup of a label for [`sanitized_lines`]: the label as its source
+/// has it, read as Markdown or not (`resolve_label` and `createText`'s
+/// steps before `addHtmlSpan`), icon references as `<i>`, sanitized.
+pub(crate) fn label_markup(label: &str, markdown: bool, config: &Value) -> Result<String> {
+    use super::markdown::{decode_entities, markdown_to_html, non_markdown_to_html};
+    use crate::text::sanitize::{sanitize_internal, sanitize_text};
+    let resolved = sanitize_text(&decode_entities(label), config).map_err(anyhow::Error::new)?;
+    let html = if markdown {
+        let auto_wrap = config.get("markdownAutoWrap") != Some(&Value::Bool(false));
+        markdown_to_html(&resolved, auto_wrap)?
+    } else {
+        non_markdown_to_html(&resolved)
+    };
+    sanitize_internal(&replace_icons(&html), config).map_err(anyhow::Error::new)
+}
+
+/// The plain text of the resolved label `label` (sanitized markup), read as
+/// Markdown or not: its lines, without its tags, its character references
+/// decoded.
+pub(crate) fn label_text(label: &str, markdown: bool) -> Result<String> {
+    use super::markdown::{markdown_to_html, non_markdown_to_html};
+    Ok(markup_text(&if markdown {
+        markdown_to_html(label, true)?
+    } else {
+        non_markdown_to_html(label)
+    }))
+}
+
+/// The lines of text the label markup `html` holds.
+pub(crate) fn markup_text(html: &str) -> String {
+    let html = super::markdown::replace_br_tags(html, true, "\n").replace("</p>", "\n</p>");
+    let tree = crate::text::html_tree::Tree::parse_fragment(&html, "span");
+    let text = tree.text_content(tree.fragment_root());
+    let lines: Vec<&str> = text.trim().lines().map(str::trim).collect();
+    lines.join("\n")
+}
+
+/// [`html_lines`] of markup that is `sanitized` already.
+pub(crate) fn sanitized_lines(
+    sanitized: String,
+    icons: &crate::engine::IconPacks,
+    base: TextStyle,
+    mentions: Option<&Mentions>,
+    size: f64,
+    paragraph_padding: f64,
+) -> Result<(String, Vec<HtmlBlock>)> {
     if let Some(text) = zonks_html::label::plain_paragraph(&sanitized) {
         // With no attributes, inline objects or nested tags, the DOM walk
         // produces one paragraph with a single collapsed run, between two
@@ -80,28 +126,14 @@ pub(super) fn html_lines(
     // The label's DOM: the sanitized string assigned to `span.nodeLabel`'s
     // `innerHTML`.
     let tree = crate::text::html_tree::Tree::parse_fragment(&sanitized, "span");
-    // `labelHelper`: images in a label without text get a width of five
-    // times the configured font size.
-    let image_only = tree
-        .text_content(tree.fragment_root())
-        .trim_matches(|c: char| c.is_ascii_whitespace())
-        .is_empty();
-    let config_size = match &config["fontSize"] {
-        Value::Number(n) => n.as_f64(),
-        Value::String(s) => s.trim().trim_end_matches("px").parse::<f64>().ok(),
-        _ => None,
-    }
-    .filter(|v| v.is_finite() && *v > 0.0)
-    .unwrap_or(size);
     let mut walk = LineWalk {
         blocks: vec![BlockBuild::anonymous()],
         weight: base.weight,
         italic: u32::from(base.italic),
         mono: u32::from(base.mono),
         script: Script::default(),
-        default_image_width: image_only.then_some(config_size * 5.0),
         icons,
-        stylesheet,
+        mentions,
         size,
         palette: vec![Paint::default()],
         paint: 0,
@@ -261,14 +293,11 @@ struct LineWalk<'a> {
     mono: u32,
     /// The `sup`/`sub` in effect.
     script: Script,
-    /// The width of an image without a `width` attribute (only in a
-    /// label without text).
-    default_image_width: Option<f64>,
     /// The registered icon packs.
     icons: &'a crate::engine::IconPacks,
-    /// The diagram's stylesheet, against which retained `class` and `id`
-    /// attributes are checked (`None`: they are not supported).
-    stylesheet: Option<&'a str>,
+    /// What the diagram's rules name, against which retained `class` and
+    /// `id` attributes are checked (`None`: they are not supported).
+    mentions: Option<&'a Mentions<'a>>,
     /// The label's font size (em units).
     size: f64,
     /// The paints in use; `paint` is the current one.
@@ -300,9 +329,8 @@ impl LineWalk<'_> {
         }
     }
 
-    /// An image (`<img src width height alt>`): an inline box of its
-    /// attributes' size, an open side 20 px (no image is fetched or
-    /// probed), drawn as an SVG `<image>` with its source through the link
+    /// An image (`<img src width height alt>`, drawn with the integrator's
+    /// `imageLabels` only): an inline box of Mermaid 13's size, drawn as an SVG `<image>` with its source through the link
     /// policy; a missing or refused source draws nothing in its box.
     fn image(&mut self, e: &crate::text::html_tree::Element) -> Result<()> {
         let attr = |name: &str| e.attrs.iter().find(|(n, _)| n == name).map(|(_, v)| v);
@@ -310,28 +338,27 @@ impl LineWalk<'_> {
         // The sanitizer drops a `src` outside its URI policy, but keeps a
         // raster `data:image/…` one (`zonks_html::label::data_image`): an
         // image without a source keeps its box, empty.
-        let href = match attr("src") {
-            None => None,
-            Some(s) if zonks_html::label::data_image(s) => Some(s.trim_matches(|c: char| c.is_ascii_whitespace()).to_owned()),
-            Some(s) => crate::text::sanitize::checked_plain_link(s).filter(|h| !h.is_empty()),
-        };
-        let length = |name: &str| -> Result<Option<f64>> {
+        let href = attr("src").and_then(|s| crate::text::sanitize::checked_image_source(s));
+        // Mermaid 13's sizes (`image-label.ts`; images are not fetched or
+        // probed): a side of `\d+(\.\d+)?(px)?` above 0 and at most 4000,
+        // one given side for both, none five times the font size.
+        let length = |name: &str| {
             attr(name)
-                .map(|v| {
-                    let v = v.trim_matches(|c: char| c.is_ascii_whitespace());
-                    let v = v.strip_suffix("px").unwrap_or(v);
-                    v.parse::<f64>()
-                        .ok()
-                        .filter(|n| n.is_finite() && (0.0..=10_000.0).contains(n))
-                        .with_context(|| format!("the image {name} {v:?} in labels is not implemented"))
+                .map(|v| v.trim())
+                .map(|v| v.strip_suffix("px").or_else(|| v.strip_suffix("PX")).unwrap_or(v).trim_end())
+                .filter(|v| {
+                    !v.is_empty()
+                        && v.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+                        && !v.starts_with('.')
+                        && !v.ends_with('.')
+                        && v.matches('.').count() <= 1
                 })
-                .transpose()
+                .and_then(|v| v.parse::<f64>().ok())
+                .filter(|n| *n > 0.0 && *n <= 4000.0)
         };
-        // Images are not fetched or probed: a size the attributes leave
-        // open is a placeholder's (Mermaid's browser would load the image,
-        // or draw a broken one).
-        let width = length("width")?.or(self.default_image_width).unwrap_or(IMAGE_PLACEHOLDER);
-        let height = length("height")?.unwrap_or(IMAGE_PLACEHOLDER);
+        let (w, h) = (length("width"), length("height"));
+        let side = w.or(h).unwrap_or(5.0 * self.size);
+        let (width, height) = (w.unwrap_or(side), h.unwrap_or(side));
         let source = match href {
             Some(href) => ImageSource::Link {
                 href,
@@ -347,17 +374,31 @@ impl LineWalk<'_> {
     /// registered pack (`icons::label`): an inline box 1em high (the
     /// label's font size) with its bottom 0.125em below the baseline
     /// (`.label-icon`'s `vertical-align: -0.125em`, the Font Awesome font's
-    /// descent).
-    fn icon(&mut self, tree: &crate::text::html_tree::Tree, id: usize, e: &crate::text::html_tree::Element, class: &str) -> Result<()> {
-        let Some((prefix, name)) = crate::icons::label::reference(class) else {
-            bail!(
-                "element {} in HTML labels is not implemented (icons are Font Awesome references such as `fa fa-user`)",
-                crate::text::html_tree::start_tag(e)
-            );
+    /// descent). One no registered pack holds, or one in a superscript or
+    /// subscript, is shown as written (`fa:fa-user`) with a warning.
+    fn icon(&mut self, prefix: &str, name: &str) -> Result<()> {
+        // Shown as written: Mermaid 13's text for an icon it cannot draw.
+        let as_written = |walk: &mut Self| {
+            let style = walk.text_style(None);
+            walk.push(format!("{prefix}:fa-{name}").chars(), style);
         };
-        ensure!(tree.inner_html(id).is_empty(), "icon elements with content in labels are not implemented");
-        ensure!(self.script.is_baseline(), "icons in superscripts or subscripts are not implemented");
-        let icon = crate::icons::label::lookup(self.icons, prefix, name)?;
+        if !self.script.is_baseline() {
+            crate::engine::warn(
+                crate::engine::WarningKind::UnsupportedMarkup,
+                format!("the icon `{prefix}:fa-{name}` in a superscript or subscript is shown as written"),
+            );
+            as_written(self);
+            return Ok(());
+        }
+        let icon = match crate::icons::label::lookup(self.icons, prefix, name) {
+            Ok(icon) => icon,
+            Err(e) if e.is::<crate::icons::label::MissingIcon>() => {
+                crate::engine::warn(crate::engine::WarningKind::MissingIcon, format!("{e:#}; it is shown as written"));
+                as_written(self);
+                return Ok(());
+            }
+            Err(e) => return Err(e),
+        };
         let size = self.size;
         let width = icon.box_em * size;
         self.object(ImageSource::Icon(icon), width, size, 0.125 * size)
@@ -458,8 +499,8 @@ impl LineWalk<'_> {
     }
 
     /// Checks an element's attributes: `style` by `style_ok`, `dir="ltr"`,
-    /// `title`, `data-*`, `aria-*`, and `class`/`id` values no stylesheet
-    /// rule can match.
+    /// `title`, `data-*`, `aria-*`, and `class`/`id` values no rule can
+    /// match.
     fn check_attributes(&self, e: &crate::text::html_tree::Element, style_ok: &mut dyn FnMut(&str) -> Result<bool>) -> Result<bool> {
         // Every attribute is visited: `style` counts wherever it stands.
         let mut all = true;
@@ -469,12 +510,12 @@ impl LineWalk<'_> {
                 "dir" => value.eq_ignore_ascii_case("ltr"),
                 "title" => true,
                 n if n.starts_with("data-") || n.starts_with("aria-") => true,
-                "class" => self.stylesheet.is_some_and(|css| {
+                "class" => self.mentions.is_some_and(|rules| {
                     value
                         .split_ascii_whitespace()
-                        .all(|token| !token.starts_with("fa") && !token.starts_with("katex") && !selector_mentions(css, '.', token))
+                        .all(|token| !token.starts_with("fa") && !token.starts_with("katex") && !rules.class(token))
                 }),
-                "id" => self.stylesheet.is_some_and(|css| !selector_mentions(css, '#', value)),
+                "id" => self.mentions.is_some_and(|rules| !rules.id(value)),
                 _ => false,
             };
             if !ok && name != "style" {
@@ -527,12 +568,15 @@ impl LineWalk<'_> {
         } else {
             e
         };
-        // `replaceIconSubstring`'s empty icon element.
+        // `replaceIconSubstring`'s empty icon element. Any other `<i>` is
+        // italic text, whatever its class, as in Mermaid 13.
         if name == "i"
             && let [(n, class)] = e.attrs.as_slice()
             && n == "class"
+            && let Some((prefix, icon)) = crate::icons::label::reference(class)
+            && tree.inner_html(id).is_empty()
         {
-            return self.icon(tree, id, e, class);
+            return self.icon(prefix, icon);
         }
         // Only inline styles that cannot change the text's metrics paint;
         // other styles and attributes are ignored.
@@ -565,8 +609,8 @@ impl LineWalk<'_> {
             // underline paint only.
             "a" => paint.link = link,
             "sup" | "sub" => script = self.script.nested(name == "sup")?,
-            "u" => paint.underline = true,
-            "s" | "del" => paint.strike = true,
+            "u" | "ins" => paint.underline = true,
+            "s" | "strike" | "del" => paint.strike = true,
             // `span` and unknown elements: their children as text.
             _ => {}
         }
@@ -626,16 +670,6 @@ fn warn_inline_styles(style: &str) {
             ignored_style(&d.name);
         }
     }
-}
-
-/// Whether `css` has a selector part `{sigil}{name}` (a class or id
-/// selector naming `name`).
-fn selector_mentions(css: &str, sigil: char, name: &str) -> bool {
-    let pattern = format!("{sigil}{name}");
-    css.match_indices(&pattern).any(|(at, _)| {
-        let after = css[at + pattern.len()..].chars().next();
-        !after.is_some_and(|c| c.is_alphanumeric() || c == '-' || c == '_' || c == '\\')
-    })
 }
 
 /// A paragraph's computed `line-height` and vertical margins from its

@@ -93,6 +93,8 @@ pub(crate) enum K {
     Sqe,
     /// `direction_tb` … `direction_td`.
     Direction(&'static str),
+    /// `mermaid` opening an embedded diagram block (Mermaid 13, ADR-15).
+    Embed,
     /// Tokens no production uses (`SEP`, `QUOTE`).
     Unknown,
     /// `$end`.
@@ -131,6 +133,8 @@ enum R {
     AccDescrMultiline,
     AccDescrMultilineEnd,
     AccDescrMultilineValue,
+    /// Mermaid 13's embedded diagram block opener (`mermaid <id> … {`).
+    Embed,
     ShapeDataStart,
     ShapeDataStrStart,
     ShapeDataStrEnd,
@@ -161,6 +165,8 @@ enum R {
     ClickId,
     FlowchartElk,
     SwimlaneBeta,
+    /// Mermaid 13's bare `swimlane` header (D946).
+    Swimlane,
     GraphKw,
     FlowchartKw,
     AgentflowBeta,
@@ -213,6 +219,8 @@ enum R {
     AfLinkEnd,
     AfLinkStart,
     AfDottedLink,
+    /// agentflow's `LINK_ID`, which brackets do not end.
+    AfLinkId,
     InlineComment,
     Comment,
     EllipseEnd,
@@ -280,8 +288,17 @@ fn lex(text: &str, dialect: Dialect, look_ahead: bool) -> (Vec<Token<'_, K>>, Op
     let mut first_graph = true;
     let mut out = vec![];
     let mut ahead = DirectionAhead::new(text);
+    // Before agentflow's header a comment is skipped whatever it holds
+    // (Mermaid 13, D691): 12.4.1 tried `direction` and `LINK_ID` first.
+    let mut before_header = dialect == Dialect::Agentflow;
     loop {
         let next = lexer.next(|lx, rest| {
+            if before_header
+                && lx.state().is_none()
+                && let Some(t) = apply(R::Comment, lx, rest, &mut first_graph)
+            {
+                return Some(t);
+            }
             let rules = if look_ahead {
                 candidates(dialect, lx.state(), rest)
             } else {
@@ -298,7 +315,10 @@ fn lex(text: &str, dialect: Dialect, look_ahead: bool) -> (Vec<Token<'_, K>>, Op
                 .find_map(|&r| apply(r, lx, rest, &mut first_graph))
         });
         match next {
-            Ok(Some(t)) => out.push(t),
+            Ok(Some(t)) => {
+                before_header &= matches!(t.kind, K::Space | K::Newline | K::Comment);
+                out.push(t);
+            }
             Ok(None) => return (out, None),
             Err(at) => return (out, Some(at)),
         }
@@ -369,13 +389,14 @@ fn first(r: R) -> First {
     match r {
         R::AccTitle | R::AccDescr | R::AccDescrMultiline | R::AgentflowBeta | R::Agentflow => of("a"),
         R::AccDescrMultilineEnd | R::ShapeDataEnd | R::DiamondStop => of("}"),
+        R::Embed => of("m"),
         R::ShapeDataStart => of("@"),
         R::ShapeDataStrStart | R::ShapeDataStrEnd | R::MdStrStart | R::StrEnd | R::StrStart | R::Quote => of("\""),
         R::Call | R::ClassDef | R::Class | R::Click | R::Connector => of("c"),
         R::CallNoArgs | R::CallArgsStart | R::EllipseStart | R::StadiumStart | R::DoubleCircleStart | R::Ps => of("("),
         R::CallArgsEnd | R::CylinderEnd | R::DoubleCircleEnd | R::Pe => of(")"),
         R::MdStrEnd => of("`"),
-        R::Style | R::SwimlaneBeta | R::Subgraph => of("s"),
+        R::Style | R::SwimlaneBeta | R::Swimlane | R::Subgraph => of("s"),
         R::Default => of("d"),
         R::LinkStyle => of("l"),
         R::Interpolate => of("i"),
@@ -440,6 +461,7 @@ fn first(r: R) -> First {
         | R::DirectionLr
         | R::DirectionTd
         | R::LinkId
+        | R::AfLinkId
         | R::EdgeTextChar
         | R::ThickEdgeTextChar
         | R::DottedEdgeTextChar
@@ -537,8 +559,10 @@ fn agentflow_override(r: R) -> Option<&'static [R]> {
         // The diagram keyword, and `flow`, `connector` and `global` where
         // `subgraph` is.
         R::FlowchartElk => &[R::AgentflowBeta, R::Agentflow],
-        R::SwimlaneBeta | R::GraphKw | R::FlowchartKw => &[],
+        R::SwimlaneBeta | R::Swimlane | R::GraphKw | R::FlowchartKw => &[],
         R::Subgraph => &[R::Flow, R::Connector, R::Global],
+        // Agentflow hosts no embedded diagrams.
+        R::Embed => &[],
         R::End => &[R::EndLine],
         // Links: `--+[x>]`, `--` and `-.+-`; no thick, open dotted or
         // invisible links.
@@ -546,6 +570,7 @@ fn agentflow_override(r: R) -> Option<&'static [R]> {
         R::LinkStart => &[R::AfLinkStart],
         R::ThickLinkEnd | R::ThickLinkStart | R::DottedLinkStart | R::InvisibleLink => &[],
         R::DottedLinkEnd => &[R::AfDottedLink],
+        R::LinkId => &[R::AfLinkId],
         // Comments: a `COMMENT` token before node strings, skipped `%%`
         // comments inside ellipse, text and trapezoid text.
         R::NodeString => &[R::Comment, R::NodeString],
@@ -747,10 +772,12 @@ fn direction(rest: &str, value: &str) -> Option<usize> {
     None
 }
 
-/// `[^\s"]+@(?=[^\{"])`: the run's last `@` (after its first character)
-/// followed by a character other than `{` and `"`.
-fn link_id(rest: &str) -> Option<usize> {
-    let len = run(rest, |c| !js_space(c) && c != '"');
+/// `[^\s"\[\](){}|]+@(?=[^\{"])` (12.3.0's `flow.jison`; agentflow's
+/// `[^\s"]+@(?=[^\{"])` with `brackets` false): the run's last `@` (after
+/// its first character) followed by a character other than `{` and `"`.
+/// Brackets end the run, so `A[me@example.com]` is a node, not a link id.
+fn link_id(rest: &str, brackets: bool) -> Option<usize> {
+    let len = run(rest, |c| !js_space(c) && c != '"' && !(brackets && "[](){}|".contains(c)));
     let first = rest.chars().next()?.len_utf8();
     rest[..len]
         .match_indices('@')
@@ -780,15 +807,32 @@ fn comment(rest: &str, lead: usize) -> Option<usize> {
     (body.starts_with("%%") && !body[2..].starts_with('{')).then(|| lead + line_len(body))
 }
 
-/// The flowchart grammar's trapezoid text: `\/(?!\])|\\(?!\])|[^…]+`.
+/// The flowchart grammar's trapezoid text: `\/(?!\])|\\(?!\])|[^…]+`
+/// (agentflow, `percent`: `(?:[^…%]+|%(?!%))+`).
 fn trap_text(rest: &str, percent: bool) -> Option<usize> {
     if let Some(after) = rest.strip_prefix(['/', '\\']) {
         return (!after.starts_with(']')).then_some(1);
     }
-    let len = run(rest, |c| {
-        !(matches!(c, '\\' | '[' | ']' | '(' | ')' | '{' | '}' | '/') || percent && c == '%')
-    });
+    let stop = |c| matches!(c, '\\' | '[' | ']' | '(' | ')' | '{' | '}' | '/');
+    let len = if percent {
+        lone_percent_run(rest, stop)
+    } else {
+        run(rest, |c| !stop(c))
+    };
     (len > 0).then_some(len)
+}
+
+/// `(?:[^<stop>%]+|%(?!%))+`: the run of characters `stop` does not end,
+/// where a `%` ends it only before another `%` (agentflow's text; Mermaid 13,
+/// D463, where 12.4.1's `%(?!%)` compiled to a rule that never matched).
+fn lone_percent_run(rest: &str, stop: impl Fn(char) -> bool) -> usize {
+    let mut chars = rest.char_indices().peekable();
+    while let Some((at, c)) = chars.next() {
+        if stop(c) || c == '%' && chars.peek().is_some_and(|&(_, n)| n == '%') {
+            return at;
+        }
+    }
+    rest.len()
 }
 
 type Lx<'a> = Lexer<'a, S>;
@@ -820,6 +864,17 @@ fn apply(r: R, lx: &mut Lx<'_>, rest: &str, first_graph: &mut bool) -> Rule<K> {
         }
         R::AccDescrMultilineEnd => popped(lx, lit("}"), None),
         R::AccDescrMultilineValue => Some((run(rest, |c| c != '}'), Some(K::AccDescrMultilineValue))),
+        // First on its line, and the line opens a block (the body is
+        // blanked: `graph::embed::extract`).
+        R::Embed => {
+            let line_start = lx.text[..lx.pos].rfind(['\n', '\r']).map_or(0, |i| i + 1);
+            let first = lx.text[line_start..lx.pos].chars().all(|c| c == ' ' || c == '\t');
+            let line = &rest[..rest.find(['\n', '\r']).unwrap_or(rest.len())];
+            tok(
+                (first && crate::diagrams::graph::embed::opener(line).is_some()).then_some("mermaid".len()),
+                K::Embed,
+            )
+        }
         R::ShapeDataStart => pushed(lx, S::ShapeData, lit("@{"), Some(K::ShapeDataOpen)),
         R::ShapeDataStrStart => pushed(lx, S::ShapeDataStr, lit("\""), Some(K::ShapeData)),
         R::ShapeDataStrEnd => popped(lx, lit("\""), Some(K::ShapeData)),
@@ -895,6 +950,17 @@ fn apply(r: R, lx: &mut Lx<'_>, rest: &str, first_graph: &mut bool) -> Rule<K> {
             }
             Some((9, Some(K::NodeString)))
         }
+        // `swimlane(?=[\s;<>^]|$)`: the header keyword only as the first
+        // graph keyword, after that node text (Mermaid 13, D946).
+        R::Swimlane => {
+            let after = rest.strip_prefix("swimlane")?;
+            if !(after.is_empty() || after.starts_with(|c| js_space(c) || matches!(c, ';' | '<' | '>' | '^'))) || !*first_graph {
+                return None;
+            }
+            *first_graph = false;
+            lx.begin(S::Dir);
+            Some((8, Some(K::Graph)))
+        }
         R::Subgraph => tok(keyword(rest, "subgraph"), K::Subgraph),
         R::Flow => tok(keyword(rest, "flow"), K::Flow),
         R::Connector => tok(keyword(rest, "connector"), K::Connector),
@@ -921,7 +987,8 @@ fn apply(r: R, lx: &mut Lx<'_>, rest: &str, first_graph: &mut bool) -> Rule<K> {
         R::DirectionRl => tok(direction(rest, "RL"), K::Direction("RL")),
         R::DirectionLr => tok(direction(rest, "LR"), K::Direction("LR")),
         R::DirectionTd => tok(direction(rest, "TD"), K::Direction("TD")),
-        R::LinkId => tok(link_id(rest), K::LinkId),
+        R::LinkId => tok(link_id(rest, true), K::LinkId),
+        R::AfLinkId => tok(link_id(rest, false), K::LinkId),
         R::Num => tok(any(run(rest, |c| c.is_ascii_digit())), K::Num),
         R::Brkt => tok(lit("#"), K::Brkt),
         R::StyleSeparator => tok(lit(":::"), K::StyleSeparator),
@@ -996,7 +1063,7 @@ fn apply(r: R, lx: &mut Lx<'_>, rest: &str, first_graph: &mut bool) -> Rule<K> {
         R::DiamondStart => pushed(lx, S::Text, lit("{"), Some(K::DiamondStart)),
         R::TextRun => tok(any(run(rest, |c| !matches!(c, '[' | ']' | '(' | ')' | '{' | '}' | '|' | '"'))), K::Text),
         R::AfTextRun => tok(
-            any(run(rest, |c| !matches!(c, '[' | ']' | '(' | ')' | '{' | '}' | '|' | '"' | '%'))),
+            any(lone_percent_run(rest, |c| matches!(c, '[' | ']' | '(' | ')' | '{' | '}' | '|' | '"'))),
             K::Text,
         ),
         R::Quote => tok(lit("\""), K::Unknown),
@@ -1027,6 +1094,7 @@ const FLOW_INITIAL: &[R] = &[
     R::AccTitle,
     R::AccDescr,
     R::AccDescrMultiline,
+    R::Embed,
     R::ShapeDataStart,
     R::Call,
     R::MdStrStart,
@@ -1041,6 +1109,7 @@ const FLOW_INITIAL: &[R] = &[
     R::Click,
     R::FlowchartElk,
     R::SwimlaneBeta,
+    R::Swimlane,
     R::GraphKw,
     R::FlowchartKw,
     R::Subgraph,

@@ -11,6 +11,9 @@
 //! direction wrap into rows; the graphs are the plain fuzz's),
 //! `FUZZ_BASE=1` the base layout (`LayoutOptions::refinement` off; the graphs are the
 //! plain fuzz's),
+//! `FUZZ_MARGINS=1` asymmetric node margins: about half the nodes get a margin drawn
+//! per side, from a stream of their own (the graphs are the plain fuzz's otherwise;
+//! combinable with every mode but `FUZZ_GRID`),
 //! Every mode but lane mode lays out nested groups (lane mode keeps shared layers:
 //! a linked group joins its parent's layering; `in_one_lane` lays a seed's graph
 //! out so).
@@ -227,6 +230,9 @@ pub fn generate(seed: u64) -> (MeasuredGraph, LayoutOptions, WorkBudget) {
     }
     if std::env::var("FUZZ_SIDES").is_ok() {
         add_requested_sides(seed, &mut g);
+    }
+    if std::env::var("FUZZ_MARGINS").is_ok() {
+        add_asymmetric_margins(seed, &mut g);
     }
     if std::env::var("FUZZ_LANES").is_ok() {
         add_lanes(seed, &mut g, &mut o);
@@ -481,6 +487,24 @@ pub fn add_requested_sides(seed: u64, g: &mut MeasuredGraph) {
         }
         if matches!(e.target, Endpoint::Node(_)) && r.chance(33) {
             e.target_side = Some(SIDES[r.below(4) as usize]);
+        }
+    }
+}
+
+/// Asymmetric margins (`FUZZ_MARGINS`): half the nodes get margins drawn per
+/// side from a stream of their own, each side zero in a third of the draws and
+/// otherwise up to 20 (the plain fuzz's margins are uniform, up to 10).
+pub fn add_asymmetric_margins(seed: u64, g: &mut MeasuredGraph) {
+    let mut r = Rng(seed.wrapping_mul(0x8EBC_6AF0_9C88_C6E3) | 1);
+    for m in &mut g.nodes {
+        if r.chance(50) {
+            let mut side = || if r.chance(33) { 0.0 } else { r.f(0.0, 20.0) };
+            m.margins = Insets {
+                top: side(),
+                right: side(),
+                bottom: side(),
+                left: side(),
+            };
         }
     }
 }
@@ -1963,4 +1987,174 @@ fn derived_grid_group_ends_clear_their_markers() {
     request.budget = budget;
     let r = layout(request).expect("a layout");
     validate::scene(&g, &o, &r.scene).unwrap();
+}
+
+/// `FUZZ_DERIVED` seeds 549, 1361, 1859, 4586 and 9806, with `FUZZ_SIDES`
+/// 1859, 3659, 4160, 9806, 10707 and 11934, and `FUZZ_CELLS` seed 5417 (a
+/// grid scope whose label carriers met a loop, jdi #457, #131): labels were
+/// placed off the stubs the flow's sides predict, but a loop docks on a side
+/// of its own (seed 1859 shrunk: a loop on an ellipse's top side, an
+/// invisible connector's label above it, `route-label`), so carriers sat on
+/// its route or arrowheads, or blocked its stubs (`blocked-terminal`). The
+/// carriers keep off every end's planned side (`spacing::plan`).
+#[test]
+fn grid_label_carriers_keep_off_loop_sides() {
+    // The probe modes generate other graphs for these seeds.
+    if ["FUZZ_DERIVED", "FUZZ_CELLS", "FUZZ_SIDES"].iter().any(|v| std::env::var(v).is_ok()) {
+        return;
+    }
+    let derived = [549, 1361, 1859, 4586, 9806].map(|s| (s, false, false));
+    let sided = [1859, 3659, 4160, 9806, 10707, 11934].map(|s| (s, true, false));
+    for (seed, sides, cells) in derived.into_iter().chain(sided).chain([(5417, false, true)]) {
+        let (mut g, mut o, budget) = generate(seed);
+        if cells {
+            add_cells(seed, &mut g, &mut o);
+        } else {
+            drop_layered(&mut g);
+            o.placement = Placement::Grid;
+            if sides {
+                add_requested_sides(seed, &mut g);
+            }
+        }
+        let mut request = LayoutRequest::new(&g, &o);
+        request.budget = budget;
+        let r = layout(request).unwrap_or_else(|e| panic!("seed {seed}: {e:?}"));
+        validate::scene(&g, &o, &r.scene).unwrap_or_else(|e| panic!("seed {seed}: {e:?}"));
+    }
+}
+
+/// `FUZZ_CELLS` seeds 3185, 3819, 3831, 7443 and 9816 (authored cells
+/// closer than the clearance, jdi #456): a stub ran through the thin node
+/// beside its own or its clearance, or a dock on a group's border lay
+/// within a neighbouring node's clearance (`route-node`). `FUZZ_CELLS` 6883
+/// and 11435, `FUZZ_DERIVED` 3989, 6222 and 6883, `FUZZ_SIDES` 6883 (thin
+/// slanted nodes whose stubs ran through another end's arrowhead,
+/// `route-marker`). A grid end whose stub meets an obstacle besides its own
+/// item, or whose dock on its group's border lies in a neighbour's
+/// clearance, asks for room (`routing::assemble`).
+#[test]
+fn grid_routes_keep_off_neighbouring_items() {
+    // The probe modes generate other graphs for these seeds.
+    if ["FUZZ_DERIVED", "FUZZ_CELLS", "FUZZ_SIDES"].iter().any(|v| std::env::var(v).is_ok()) {
+        return;
+    }
+    // (seed, authored cells, requested sides)
+    let cells = [3185, 3819, 3831, 6883, 7443, 9816, 11435].map(|s| (s, true, false));
+    let derived = [3989, 6222, 6883].map(|s| (s, false, false));
+    for (seed, cells, sides) in cells.into_iter().chain(derived).chain([(6883, false, true)]) {
+        let (mut g, mut o, budget) = generate(seed);
+        if cells {
+            add_cells(seed, &mut g, &mut o);
+        } else {
+            drop_layered(&mut g);
+            o.placement = Placement::Grid;
+            if sides {
+                add_requested_sides(seed, &mut g);
+            }
+        }
+        let mut request = LayoutRequest::new(&g, &o);
+        request.budget = budget;
+        let r = layout(request).unwrap_or_else(|e| panic!("seed {seed}: {e:?}"));
+        validate::scene(&g, &o, &r.scene).unwrap_or_else(|e| panic!("seed {seed}: {e:?}"));
+    }
+}
+
+/// `FUZZ_CELLS` seeds 3949, 5889, 7881, 8147 and 11171 (authored cells,
+/// several edges ending on one group from one side, jdi #456): kept border
+/// places on an authored grid left two such ends closer than the arrowhead
+/// between them (`route-marker`) or no room for a stub (`blocked-terminal`).
+/// They clear those markers as on a derived grid (seed 737,
+/// `attach::keep_border_places`).
+#[test]
+fn authored_cells_group_ends_clear_their_markers() {
+    for seed in [3949, 5889, 7881, 8147, 11171] {
+        let (mut g, mut o, budget) = generate(seed);
+        if std::env::var("FUZZ_CELLS").is_err() {
+            add_cells(seed, &mut g, &mut o);
+        }
+        let mut request = LayoutRequest::new(&g, &o);
+        request.budget = budget;
+        let r = layout(request).unwrap_or_else(|e| panic!("seed {seed}: {e:?}"));
+        validate::scene(&g, &o, &r.scene).unwrap_or_else(|e| panic!("seed {seed}: {e:?}"));
+    }
+}
+
+/// `FUZZ_DERIVED` seeds 7684, 17853 and 18409, with `FUZZ_SIDES` 18409 (a
+/// derived grid, jdi #131): a loop's label sat above an 8-px cylinder,
+/// clear of the loop's side's arrowheads, but the 10-px arrowhead of an end
+/// on the cylinder's left side reached past its top corner into the label
+/// (`marker-label`, seed 7684). A loop label beside its item also clears
+/// the arrowheads of the sides across (`labels::place`).
+#[test]
+fn derived_grid_loop_labels_clear_arrowheads_past_the_corner() {
+    if ["FUZZ_CELLS", "FUZZ_SIDES", "FUZZ_DERIVED"].iter().any(|v| std::env::var(v).is_ok()) {
+        return;
+    }
+    for (seed, sides) in [(7684, false), (17853, false), (18409, false), (18409, true)] {
+        let (mut g, mut o, budget) = generate(seed);
+        drop_layered(&mut g);
+        o.placement = Placement::Grid;
+        if sides {
+            add_requested_sides(seed, &mut g);
+        }
+        let mut request = LayoutRequest::new(&g, &o);
+        request.budget = budget;
+        let r = layout(request).unwrap_or_else(|e| panic!("seed {seed}: {e:?}"));
+        validate::scene(&g, &o, &r.scene).unwrap_or_else(|e| panic!("seed {seed}: {e:?}"));
+    }
+}
+
+/// `FUZZ_CELLS` seeds 3153 and 19463 (authored cells, a 1.4-px cylinder
+/// holding a wide arrowhead beside another end): the stub check asks for
+/// room no repair gives, as both ends share one short side. The last round
+/// of the last attempt routes such stubs as they lie (`Repairs::loose_stubs`):
+/// the layout keeps the drawing it made before the check (an arrowhead
+/// touching a route) instead of failing. A debug build checks the scene and
+/// reports that drawing's defect.
+#[test]
+fn authored_cells_draw_stubs_no_repair_parts() {
+    for seed in [3153, 19463] {
+        let (mut g, mut o, budget) = generate(seed);
+        if std::env::var("FUZZ_CELLS").is_err() {
+            add_cells(seed, &mut g, &mut o);
+        }
+        let mut request = LayoutRequest::new(&g, &o);
+        request.budget = budget;
+        match layout(request) {
+            Ok(_) => {}
+            Err(LayoutError::InvalidGeometry(_)) if cfg!(debug_assertions) => {}
+            Err(e) => panic!("seed {seed}: {e:?}"),
+        }
+    }
+}
+
+/// `FUZZ_DERIVED` seeds 1150 and 13439, with `FUZZ_SIDES` 7592 and 13013
+/// (jdi #599): the carriers predicted on the ends' planned sides found no
+/// leg where the flow's sides had one (seed 13013 shrunk: a connector
+/// leaving an ellipse's left side for a group border level with it has its
+/// only leg in the stubs' gap), and the shelf carrier's detour blocked
+/// another route; a derived grid's passes run once more with flow-side
+/// carriers. `FUZZ_SIDES` seed 18116: a shelf label below a flat node met
+/// the arrowhead reaching past the node's corner; the shelf starts below
+/// it (which also lays out `FUZZ_DERIVED` seed 5417, `label-overlap`).
+#[test]
+fn derived_grid_carriers_fall_back_to_flow_sides() {
+    // The probe modes generate other graphs for these seeds.
+    if ["FUZZ_DERIVED", "FUZZ_CELLS", "FUZZ_SIDES"].iter().any(|v| std::env::var(v).is_ok()) {
+        return;
+    }
+    let derived = [1150, 5417, 13439].map(|s| (s, false));
+    let sided = [7592, 13013, 18116].map(|s| (s, true));
+    for (seed, sides) in derived.into_iter().chain(sided) {
+        let (mut g, mut o, budget) = generate(seed);
+        drop_layered(&mut g);
+        o.placement = Placement::Grid;
+        if sides {
+            add_requested_sides(seed, &mut g);
+        }
+        let mut request = LayoutRequest::new(&g, &o);
+        request.budget = budget;
+        let r = layout(request).unwrap_or_else(|e| panic!("seed {seed}: {e:?}"));
+        validate::scene(&g, &o, &r.scene).unwrap_or_else(|e| panic!("seed {seed}: {e:?}"));
+    }
 }

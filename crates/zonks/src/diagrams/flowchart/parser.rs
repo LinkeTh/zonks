@@ -114,6 +114,11 @@ pub(crate) trait Sink {
     fn add_global(&mut self, members: &[Member]) -> Res<()>;
     /// Agentflow's `addConnector(textObj, titleObj)`.
     fn add_connector(&mut self, text: &FlowText, title: &FlowText) -> Res<String>;
+    /// An embedded diagram block (Mermaid 13, flowcharts only).
+    fn add_embed(&mut self, id: &str, title: Option<&FlowText>) -> Res<()> {
+        let _ = title;
+        Err(format!("the `mermaid {id}` block: embedded diagrams are not supported here"))
+    }
 }
 
 /// Mermaid's `}\s*\n` → `}\n` rewrite (`flowParser.parse`), with
@@ -582,6 +587,7 @@ impl<'a, S: Sink> Parser<'a, '_, S> {
                 self.bump()?;
                 Ok(Some(Item::Dir(value)))
             }
+            K::Embed => self.embed().map(Some),
             K::AccTitle => {
                 self.bump()?;
                 let v = self.expect(K::AccTitleValue, "an accessible title")?;
@@ -602,6 +608,34 @@ impl<'a, S: Sink> Parser<'a, '_, S> {
             }
             _ => Err(self.fail(&t, "a statement")),
         }
+    }
+
+    /// `mermaid id["Title"] {` … `}`, an embedded diagram block (Mermaid
+    /// 13, ADR-15), its body blanked (`graph::embed::extract`): a node of
+    /// its subgraph.
+    fn embed(&mut self) -> Result<Item, ParseFailure> {
+        let start = self.bump()?.at;
+        self.spaces()?;
+        let id = self.id_string()?;
+        let title = if self.kind()? == K::Sqs {
+            self.bump()?;
+            let title = self.text()?;
+            self.expect(K::Sqe, "`]`")?;
+            Some(title)
+        } else {
+            None
+        };
+        while self.kind()? == K::Space {
+            self.bump()?;
+        }
+        self.expect(K::DiamondStart, "`{` at the end of the line")?;
+        while matches!(self.kind()?, K::Text | K::Space | K::Newline) {
+            self.bump()?;
+        }
+        self.expect(K::DiamondStop, "`}` on its own line, closing the block")?;
+        self.separator()?;
+        self.call(start, |s| s.add_embed(&id, title.as_ref()))?;
+        Ok(Item::Nodes(vec![id]))
     }
 
     /// The header of `subgraph …` (flowchart) or `flow …` (agentflow); its
@@ -808,11 +842,15 @@ impl<'a, S: Sink> Parser<'a, '_, S> {
             }
             self.spaces()?;
             if self.kind()? != K::Amp {
-                if data.is_some() {
-                    let t = self.peek()?;
-                    return Err(self.fail(&t, "`&`"));
+                // `withShape spaceList` (flowchart only, Mermaid 12.4.1,
+                // #7032; Mermaid 13's agentflow still rejects it).
+                match data {
+                    Some(_) if self.dialect == Dialect::Agentflow => {
+                        let t = self.peek()?;
+                        return Err(self.fail(&t, "`&`"));
+                    }
+                    data => return Ok((nodes, data.map_or(Ending::Spaces, Ending::ShapeData))),
                 }
-                return Ok((nodes, Ending::Spaces));
             }
             self.bump()?;
             self.spaces()?;

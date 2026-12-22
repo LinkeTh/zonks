@@ -1,6 +1,7 @@
 //! `ganttDb`: the tasks, their dates and the compact rows.
 use super::calendar::{self, MS_PER_DAY};
 use super::dateformat;
+use crate::diagrams::label::{LabelText, Reader};
 use anyhow::{Result, bail};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -29,8 +30,10 @@ pub(super) struct Task {
     pub(super) render_end_time: Option<i64>,
     raw_start: RawStart,
     raw_end: Option<String>,
-    pub(super) task: String,
+    pub(super) task: LabelText,
     pub(super) classes: Vec<String>,
+    /// The last `click … href` URL, as written (unchecked).
+    pub(super) link: Option<String>,
     pub(super) id: Option<String>,
     pub(super) active: bool,
     pub(super) done: bool,
@@ -53,7 +56,7 @@ pub(crate) struct Db<'c> {
     pub(super) today_marker: String,
     pub(super) includes: Vec<String>,
     pub(super) excludes: Vec<String>,
-    /// Task days `excludes` has checked in this compile pass, against `EXCLUDES_SPAN_LIMIT_DAYS`.
+    /// Task days `excludes` has checked in this compile, against `EXCLUDES_SPAN_LIMIT_DAYS`.
     excludes_checked_days: i64,
     /// [`Self::is_invalid_date`] by date: the settings it reads are fixed
     /// once the source is parsed, and tasks overlapping a day ask again.
@@ -61,10 +64,15 @@ pub(crate) struct Db<'c> {
     pub(super) sections: Vec<String>,
     pub(super) current_section: String,
     pub(super) inclusive_end_dates: bool,
+    /// The `topAxis` statement (Mermaid 13, D273): draws the top axis as
+    /// `gantt.topAxis` does.
+    pub(super) top_axis: bool,
+    /// The `weekday` statement's day; empty without one (`gantt.weekday`
+    /// applies then, Mermaid 13, D279).
     pub(super) weekday: String,
     pub(super) weekend: String,
     last_order: f64,
-    pub(super) title: String,
+    pub(super) title: LabelText,
     pub(super) acc_title: String,
     pub(super) acc_description: String,
     pub(super) tasks: Vec<Task>,
@@ -73,6 +81,28 @@ pub(crate) struct Db<'c> {
     /// `taskDb`: task id -> position. Mermaid never clears it, so its
     /// entries outlive a render; here it belongs to one render.
     task_db: HashMap<String, usize>,
+    /// What the statements name or write that no task or date gives.
+    unmet: Unmet,
+}
+
+/// The ids and end fields that resolved to a fallback, in the order found
+/// ([`Db::warn_unmet`]).
+#[derive(Debug, Default)]
+struct Unmet {
+    /// Ids no task has, named by `after`, `until` and (no task written
+    /// before it) `click`.
+    after: Vec<String>,
+    until: Vec<String>,
+    click: Vec<String>,
+    /// End fields that are neither a date nor a duration.
+    ends: Vec<String>,
+}
+
+/// Appends `text` unless `list` holds it.
+fn note(list: &mut Vec<String>, text: &str) {
+    if !list.iter().any(|t| t == text) {
+        list.push(text.to_owned());
+    }
 }
 
 /// `^(after|until)\s+(?<ids>[\d\w- ]+)`: the ids.
@@ -128,48 +158,38 @@ impl<'c> Db<'c> {
             sections: vec![],
             current_section: String::new(),
             inclusive_end_dates: false,
-            weekday: "sunday".into(),
+            top_axis: false,
+            weekday: String::new(),
             weekend: "saturday".into(),
             last_order: 0.0,
-            title: String::new(),
+            title: LabelText::default(),
             acc_title: String::new(),
             acc_description: String::new(),
             tasks: vec![],
             task_cnt: 0,
             last_task_id: None,
             task_db: HashMap::new(),
+            unmet: Unmet::default(),
         }
     }
 
-    pub(super) fn sanitize(&self, t: &str) -> Result<String, String> {
-        crate::text::sanitize::sanitize_text(t, self.config)
-            .map(|t| crate::text::sanitize::text_value(&t))
-            .map_err(String::from)
+    /// The label `source` as written.
+    fn label(&self, source: &str) -> Result<LabelText, String> {
+        Reader::new(self.config, "gantt").label(source).map_err(|e| format!("{e:#}"))
     }
 
     pub(super) fn set_title(&mut self, t: &str) -> Result<(), String> {
-        self.title = self.sanitize(t)?;
+        self.title = self.label(t)?;
         Ok(())
     }
 
     pub(super) fn set_acc_title(&mut self, t: &str) -> Result<(), String> {
-        self.acc_title = self.sanitize(t)?.trim_start_matches(crate::parse::js_space).to_owned();
+        self.acc_title = crate::parse::common::acc_title(t);
         Ok(())
     }
 
     pub(super) fn set_acc_description(&mut self, t: &str) -> Result<(), String> {
-        let t = self.sanitize(t)?;
-        let mut out = String::new();
-        let mut chars = t.chars().peekable();
-        while let Some(c) = chars.next() {
-            out.push(c);
-            if c == '\n' {
-                while chars.peek().is_some_and(|c| crate::parse::js_space(*c)) {
-                    chars.next();
-                }
-            }
-        }
-        self.acc_description = out;
+        self.acc_description = crate::parse::common::acc_description(t);
         Ok(())
     }
 
@@ -247,8 +267,9 @@ impl<'c> Db<'c> {
             render_end_time: None,
             raw_start,
             raw_end,
-            task: crate::text::sanitize::text_value(descr),
+            task: self.label(descr)?,
             classes: vec![],
+            link: None,
             id: id.clone(),
             active,
             done,
@@ -273,6 +294,8 @@ impl<'c> Db<'c> {
         for id in ids.split(',') {
             if let Some(pos) = self.find(Some(id)) {
                 self.tasks[pos].classes.push(class.to_owned());
+            } else {
+                note(&mut self.unmet.click, id);
             }
         }
     }
@@ -282,13 +305,19 @@ impl<'c> Db<'c> {
         self.set_class(ids, "clickable");
     }
 
-    /// `setLink(ids, link)`: links only matter in the sandbox iframe.
-    pub(super) fn set_link(&mut self, ids: &str) {
+    /// `setLink(ids, link)`: a link of the tasks written before it.
+    pub(super) fn set_link(&mut self, ids: &str, url: &str) {
         self.set_class(ids, "clickable");
+        for id in ids.split(',') {
+            if let Some(pos) = self.find(Some(id)) {
+                self.tasks[pos].link = Some(url.to_owned());
+            }
+        }
     }
 
-    /// `getStartDate(prevTime, dateFormat, str)`; `None` is `undefined`.
-    fn get_start_date(&self, text: &str) -> Result<Option<i64>> {
+    /// `getStartDate(prevTime, dateFormat, str)` as Mermaid 13 resolves it:
+    /// an `after` list waits for the end of every task it names.
+    fn get_start_date(&mut self, text: &str) -> Result<Resolved> {
         let text = js_trim(text);
         let format = js_trim(&self.date_format);
         if matches!(format, "x" | "X") && !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()) {
@@ -297,70 +326,43 @@ impl<'c> Db<'c> {
             let Some(t) = t else {
                 bail!("the gantt date {text} is outside the supported calendar range");
             };
-            return Ok(Some(t));
+            return Ok(Resolved::At(t));
         }
         if let Some(ids) = dependency("after", text) {
-            let mut latest: Option<usize> = None;
-            for id in ids.split(' ').filter(|i| !i.is_empty()) {
-                let Some(pos) = self.find(Some(id)) else {
-                    continue;
-                };
-                let later = match latest {
-                    None => true,
-                    Some(l) => gt(self.tasks[pos].end_time, self.tasks[l].end_time),
-                };
-                if later {
-                    latest = Some(pos);
-                }
-            }
-            return Ok(match latest {
-                Some(l) => self.tasks[l].end_time,
-                None => Some(self.today()),
-            });
+            return Ok(self.referenced(ids, Field::End));
         }
         if let Some(t) = self.parse_strict(text, format)? {
-            return Ok(Some(t));
+            return Ok(Resolved::At(t));
         }
         // Mermaid's `new Date(text)`: the format's fields without the
         // strict check, else an ISO date, else V8's legacy forms.
         if let Some(t) = dateformat::parse_lenient(text, format, self.now)? {
-            return Ok(Some(t));
+            return Ok(Resolved::At(t));
         }
         match calendar::parse_iso(text).or_else(|| calendar::parse_legacy(text)) {
-            Some(t) => Ok(Some(t)),
+            Some(t) => Ok(Resolved::At(t)),
             None => bail!("Invalid date:{text}"),
         }
     }
 
-    /// `getEndDate(prevTime, dateFormat, str, inclusive)`.
-    fn get_end_date(&self, prev: i64, text: &str) -> Result<Option<i64>> {
+    /// `getEndDate(prevTime, dateFormat, str, inclusive)` as Mermaid 13
+    /// resolves it: an `until` list waits for the start of every task it
+    /// names.
+    fn get_end_date(&mut self, prev: i64, text: &str) -> Result<Resolved> {
         let text = js_trim(text);
         if let Some(ids) = dependency("until", text) {
-            let mut earliest: Option<usize> = None;
-            for id in ids.split(' ').filter(|i| !i.is_empty()) {
-                let Some(pos) = self.find(Some(id)) else {
-                    continue;
-                };
-                let earlier = match earliest {
-                    None => true,
-                    Some(e) => lt(self.tasks[pos].start_time, self.tasks[e].start_time),
-                };
-                if earlier {
-                    earliest = Some(pos);
-                }
-            }
-            return Ok(match earliest {
-                Some(e) => self.tasks[e].start_time,
-                None => Some(self.today()),
-            });
+            return Ok(self.referenced(ids, Field::Start));
         }
         if let Some(t) = self.parse_strict(text, js_trim(&self.date_format))? {
-            return Ok(Some(if self.inclusive_end_dates { calendar::add(t, 1.0, "d")? } else { t }));
+            return Ok(Resolved::At(if self.inclusive_end_dates { calendar::add(t, 1.0, "d")? } else { t }));
         }
         // A duration after the start; anything else ends at the start.
-        Ok(Some(match parse_duration(text) {
+        Ok(Resolved::At(match parse_duration(text) {
             Some((value, unit)) => calendar::add(prev, value, unit)?,
-            None => prev,
+            None => {
+                note(&mut self.unmet.ends, text);
+                prev
+            }
         }))
     }
 
@@ -440,66 +442,201 @@ impl<'c> Db<'c> {
         Ok(())
     }
 
-    /// One `compileTask(pos)`.
-    fn compile_task(&mut self, pos: usize) -> Result<bool> {
-        match self.tasks[pos].raw_start.clone() {
-            RawStart::PrevTaskEnd { id } => {
-                let Some(prev) = self.find(id.as_deref()) else {
-                    bail!("Cannot read properties of undefined (reading 'endTime')");
-                };
-                self.tasks[pos].start_time = self.tasks[prev].end_time;
-            }
-            RawStart::StartDate(data) => {
-                if let Some(start) = self.get_start_date(&data)? {
-                    self.tasks[pos].start_time = Some(start);
-                }
-            }
-            RawStart::Missing => bail!("Cannot read properties of undefined (reading 'type')"),
-        }
-        if let Some(start) = self.tasks[pos].start_time {
-            let data = self.tasks[pos].raw_end.clone().unwrap_or_default();
-            let end = self.get_end_date(start, &data)?;
-            self.tasks[pos].end_time = end;
-            if end.is_some() {
-                self.tasks[pos].processed = true;
-                self.tasks[pos].manual_end_time = self.parse_strict(&data, "YYYY-MM-DD")?.is_some();
-                self.check_task_dates(pos)?;
+    /// The tasks an `after` (`Field::End`) or `until` (`Field::Start`) list
+    /// names (blank-separated; unknown ids are noted and skipped, none
+    /// known is today's midnight): the latest end or earliest start, or the
+    /// tasks still without one.
+    fn referenced(&mut self, ids: &str, which: Field) -> Resolved {
+        let mut refs: Vec<usize> = vec![];
+        for id in ids.split(' ').filter(|i| !i.is_empty()) {
+            match (self.find(Some(id)), which) {
+                (Some(at), _) => refs.push(at),
+                (None, Field::End) => note(&mut self.unmet.after, id),
+                (None, Field::Start) => note(&mut self.unmet.until, id),
             }
         }
-        Ok(self.tasks[pos].processed)
+        let field = |t: &Task| match which {
+            Field::Start => t.start_time,
+            Field::End => t.end_time,
+        };
+        if refs.is_empty() {
+            return Resolved::At(self.today());
+        }
+        let pending: Vec<usize> = refs.iter().copied().filter(|&at| field(&self.tasks[at]).is_none()).collect();
+        if !pending.is_empty() {
+            return Resolved::Wait(pending);
+        }
+        let dates = refs.iter().filter_map(|&at| field(&self.tasks[at]));
+        let best = match which {
+            Field::Start => dates.min(),
+            Field::End => dates.max(),
+        };
+        Resolved::At(best.expect("every referenced task has the field"))
     }
 
-    /// `getTasks()`: `compileTasks` until every task is processed (ten
-    /// retries at most).
-    pub(super) fn compile(&mut self) -> Result<()> {
-        let mut all = self.compile_all()?;
-        let mut iterations = 0;
-        while !all && iterations < 10 {
-            all = self.compile_all()?;
-            iterations += 1;
+    /// Warns for the ids and end fields that fell back ([`Unmet`]), as
+    /// Mermaid 13 does (D276, D727).
+    fn warn_unmet(&self) {
+        use crate::engine::{WarningKind, warn};
+        let quoted = |list: &[String]| list.iter().map(|t| format!("{t:?}")).collect::<Vec<_>>().join(", ");
+        let Unmet { after, until, click, ends } = &self.unmet;
+        for (list, by, effect) in [
+            (after, "`after`", "with no other task named, the task starts at midnight today"),
+            (until, "`until`", "with no other task named, the task ends at midnight today"),
+        ] {
+            if !list.is_empty() {
+                warn(
+                    WarningKind::UnknownTarget,
+                    format!("no gantt task has the id {} named by {by}; {effect}", quoted(list)),
+                );
+            }
         }
+        if !click.is_empty() {
+            warn(
+                WarningKind::UnknownTarget,
+                format!("no gantt task before the `click` has the id {}; the click has no effect", quoted(click)),
+            );
+        }
+        if !ends.is_empty() {
+            warn(
+                WarningKind::InvalidValue,
+                format!(
+                    "gantt task end {}: neither a date in the `dateFormat` nor a duration such as `3d`; the task has no duration",
+                    quoted(ends)
+                ),
+            );
+        }
+    }
+
+    /// `compileTask(pos)` as Mermaid 13 runs it: a start or end that waits
+    /// for other tasks registers the task with them and returns.
+    fn compile_task(&mut self, pos: usize, waits: &mut Waits) -> Result<()> {
+        if self.tasks[pos].processed {
+            return Ok(());
+        }
+        if self.tasks[pos].start_time.is_none() {
+            let start = match self.tasks[pos].raw_start.clone() {
+                RawStart::PrevTaskEnd { id } => {
+                    let Some(prev) = self.find(id.as_deref()) else {
+                        bail!("Cannot read properties of undefined (reading 'endTime')");
+                    };
+                    match self.tasks[prev].end_time {
+                        Some(end) => end,
+                        None => {
+                            waits.defer(pos, &[prev], Field::End);
+                            return Ok(());
+                        }
+                    }
+                }
+                RawStart::StartDate(data) => match self.get_start_date(&data)? {
+                    Resolved::At(start) => start,
+                    Resolved::Wait(deps) => {
+                        waits.defer(pos, &deps, Field::End);
+                        return Ok(());
+                    }
+                },
+                RawStart::Missing => bail!("Cannot read properties of undefined (reading 'type')"),
+            };
+            self.tasks[pos].start_time = Some(start);
+            waits.wake(pos, Field::Start);
+        }
+        let start = self.tasks[pos].start_time.expect("the start was just resolved");
+        let data = self.tasks[pos].raw_end.clone().unwrap_or_default();
+        let end = match self.get_end_date(start, &data)? {
+            Resolved::At(end) => end,
+            Resolved::Wait(deps) => {
+                waits.defer(pos, &deps, Field::Start);
+                return Ok(());
+            }
+        };
+        let manual = self.parse_strict(&data, "YYYY-MM-DD")?.is_some();
+        let task = &mut self.tasks[pos];
+        task.end_time = Some(end);
+        task.processed = true;
+        task.manual_end_time = manual;
+        self.check_task_dates(pos)?;
+        waits.wake(pos, Field::End);
         Ok(())
     }
 
-    fn compile_all(&mut self) -> Result<bool> {
-        let mut all = true;
-        // Each pass checks every task again, so the day bound holds per pass.
+    /// `getTasks()` as Mermaid 13 schedules (#4424): one pass in source
+    /// order, then the tasks that waited, in waves, until nothing is left
+    /// to wake (Mermaid 12.4.1 stopped after ten passes and took the
+    /// latest end of the referenced tasks found so far). A task in a cycle
+    /// keeps no start or no end.
+    pub(super) fn compile(&mut self) -> Result<()> {
         self.excludes_checked_days = 0;
+        let mut waits = Waits::default();
         for i in 0..self.tasks.len() {
-            self.compile_task(i)?;
-            all = all && self.tasks[i].processed;
+            self.compile_task(i, &mut waits)?;
         }
-        Ok(all)
+        while !waits.next.is_empty() {
+            let mut wave = std::mem::take(&mut waits.next);
+            wave.sort_unstable();
+            for i in wave {
+                self.compile_task(i, &mut waits)?;
+            }
+        }
+        self.warn_unmet();
+        Ok(())
     }
 }
 
-/// Date `>` with `undefined` (always false).
-pub(super) fn gt(a: Option<i64>, b: Option<i64>) -> bool {
-    matches!((a, b), (Some(a), Some(b)) if a > b)
+/// A start or end date, or the tasks it waits for.
+#[derive(Debug)]
+enum Resolved {
+    At(i64),
+    Wait(Vec<usize>),
 }
 
-pub(super) fn lt(a: Option<i64>, b: Option<i64>) -> bool {
-    matches!((a, b), (Some(a), Some(b)) if a < b)
+#[derive(Clone, Copy)]
+enum Field {
+    Start,
+    End,
+}
+
+/// The scheduler's queues: the tasks waiting for a task's start or end,
+/// how many dependencies each still waits for, and the next wave.
+#[derive(Default)]
+struct Waits {
+    start: HashMap<usize, Vec<usize>>,
+    end: HashMap<usize, Vec<usize>>,
+    remaining: HashMap<usize, usize>,
+    next: Vec<usize>,
+}
+
+impl Waits {
+    fn table(&mut self, field: Field) -> &mut HashMap<usize, Vec<usize>> {
+        match field {
+            Field::Start => &mut self.start,
+            Field::End => &mut self.end,
+        }
+    }
+
+    fn defer(&mut self, waiter: usize, deps: &[usize], field: Field) {
+        let mut unique = deps.to_vec();
+        unique.sort_unstable();
+        unique.dedup();
+        for &dep in &unique {
+            self.table(field).entry(dep).or_default().push(waiter);
+        }
+        self.remaining.insert(waiter, unique.len());
+    }
+
+    fn wake(&mut self, target: usize, field: Field) {
+        let Some(waiters) = self.table(field).remove(&target) else {
+            return;
+        };
+        for w in waiters {
+            let left = self.remaining.get(&w).map_or(0, |n| n.saturating_sub(1));
+            if left == 0 {
+                self.remaining.remove(&w);
+                self.next.push(w);
+            } else {
+                self.remaining.insert(w, left);
+            }
+        }
+    }
 }
 
 /// `getMaxIntersections(tasks, orderOffset)`: assigns compact rows.

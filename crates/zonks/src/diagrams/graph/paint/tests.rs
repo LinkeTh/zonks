@@ -23,32 +23,6 @@ fn marker_theme_placeholders_drop_values_a_browser_rejects() {
 }
 
 #[test]
-fn coloured_marker_clones_paint_their_shapes() {
-    let markers = r#"<marker id="d_x-pointEnd" class="marker x"><path d="M0"></path><g><circle r="1"></circle></g></marker><marker id="d_x-circleEnd"><circle fill="white" r="2"></circle></marker>"#;
-    let markers = super::markers::marker_assets(markers, &serde_json::json!({}), "d", None).unwrap();
-    let clone = |original: &str, fill| {
-        super::markers::clone_marker(
-            &markers,
-            &super::edges::ColoredMarker {
-                original: original.to_owned(),
-                id: format!("{original}_red"),
-                color: " red ".to_owned(),
-                fill,
-            },
-        )
-        .map(|f| f.markup())
-    };
-    assert_eq!(
-        clone("d_x-pointEnd", true).unwrap(),
-        r#"<marker id="d_x-pointEnd_red" class="marker x"><path d="M0" stroke="red" fill="red"></path><g><circle r="1" stroke="red" fill="red"></circle></g></marker>"#
-    );
-    assert!(clone("d_x-circleEnd", false).is_ok());
-    // A shape with its own fill cannot take the clone's.
-    assert!(clone("d_x-circleEnd", true).is_err());
-    assert!(clone("d_x-missing", true).is_err());
-}
-
-#[test]
 fn only_the_layouts_growth_scales_a_shape() {
     use super::nodes::grown_factor;
     // A grown outline scales by its growth; none, a sub-pixel difference

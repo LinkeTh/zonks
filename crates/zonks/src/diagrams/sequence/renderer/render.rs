@@ -34,16 +34,7 @@ impl Renderer<'_> {
         self.add_actor_rendering_data(&keys, 0.0)?;
         let mut messages = std::mem::take(&mut self.messages);
         let loop_widths = self.calculate_loop_bounds(&mut messages)?;
-        self.draw.insert_defs(&[
-            "arrowhead",
-            "crosshead",
-            "filled-head",
-            "sequencenumber",
-            "solidTopArrowHead",
-            "solidBottomArrowHead",
-            "stickTopArrowHead",
-            "stickBottomArrowHead",
-        ]);
+        // `insert*Head`: the arrow heads are drawn in place (Mermaid 13).
         self.draw.insert_drop_shadow();
         let (to_draw, backgrounds) = self.layout_messages(messages, c, &loop_widths, &index_map)?;
         self.draw_actors(&keys, false, &index_map)?;
@@ -60,7 +51,7 @@ impl Renderer<'_> {
             self.bump_vertical_pos(c.box_margin);
         }
         let (max_height, max_width) = self.draw_actors_popup(&keys)?;
-        self.configure_size(c, max_height, max_width, &open_lifelines);
+        self.configure_size(c, max_height, max_width, &open_lifelines)?;
         Ok(())
     }
 
@@ -113,25 +104,14 @@ impl Renderer<'_> {
                 self.new_loop(None, Some(rect_fill(c, &msg)));
                 self.bump_vertical_pos(adjust);
             } else if k == L::RectEnd {
+                self.span_empty_block(None)?;
                 let l = self.sequence_items.pop().context("rect end without a start")?;
                 let stopy = l.stopy.unwrap_or(f64::NAN);
                 backgrounds.push(l);
                 let vp = self.vertical_pos;
                 self.bump_vertical_pos(stopy - vp);
             } else if let Some(label) = k.end_label() {
-                // An empty ZenUML fragment has no bounds of its own: it
-                // spans its anchor's participant box (Mermaid's blocks have
-                // no anchor, and fail below when empty).
-                if let Some(starty) = self.sequence_items.last().filter(|l| l.startx.is_none()).map(|l| l.starty)
-                    && let Some(anchor) = msg.from.as_deref()
-                {
-                    let a = self.actor_req(Some(anchor))?;
-                    let (x, width) = (a.x, a.width);
-                    // Tall enough for `drawLoop`'s label box.
-                    let vp = self.vertical_pos;
-                    let bottom = get_max(&[vp, starty + c.label_box_height + 15.0 - bm]);
-                    self.insert(x, vp, x + width, bottom);
-                }
+                self.span_empty_block(msg.from.as_deref())?;
                 let mut l = self.sequence_items.pop().context("block end without a start")?;
                 self.draw.draw_loop(&mut l, label, &msg.id)?;
                 let stopy = l.stopy.unwrap_or(f64::NAN);
@@ -159,6 +139,40 @@ impl Renderer<'_> {
             }
         }
         Ok((to_draw, backgrounds))
+    }
+
+    /// A block without content has no bounds of its own: an empty ZenUML
+    /// fragment spans its `anchor`'s participant box, an empty Mermaid block
+    /// or `rect` the participants (Mermaid 13; 12.4.1 drew no frame and
+    /// zonks failed), tall enough for `drawLoop`'s label box.
+    fn span_empty_block(&mut self, anchor: Option<&str>) -> Result<()> {
+        let c = self.draw.conf;
+        let Some(starty) = self.sequence_items.last().filter(|l| l.startx.is_none()).map(|l| l.starty) else {
+            return Ok(());
+        };
+        let (left, right) = self.empty_block_span(anchor)?;
+        let vp = self.vertical_pos;
+        let bottom = get_max(&[vp, starty + c.label_box_height + 15.0 - c.box_margin]);
+        self.insert(left, vp, right, bottom);
+        Ok(())
+    }
+
+    /// The x span of a block without content: its ZenUML `anchor`'s
+    /// participant box, else every participant's (without any, from 0
+    /// to [`Self::bare_block_width`]).
+    pub(super) fn empty_block_span(&self, anchor: Option<&str>) -> Result<(f64, f64)> {
+        Ok(match anchor {
+            Some(anchor) => {
+                let a = self.actor_req(Some(anchor))?;
+                (a.x, a.x + a.width)
+            }
+            None => self
+                .actors
+                .iter()
+                .map(|(_, a)| (a.x, a.x + a.width))
+                .reduce(|(l, r), (x, e)| (l.min(x), r.max(e)))
+                .unwrap_or((0.0, self.bare_width)),
+        })
     }
 
     /// An `ACTIVE_END` message: ends the actor's activation and draws it.
@@ -219,7 +233,7 @@ impl Renderer<'_> {
         for key in keys {
             let a = self.actor_req(Some(key))?.clone();
             let Some(cnt) = a.actor_cnt else { continue };
-            let Some(node) = self.draw.dom.select_id(self.draw.root(), &self.draw.actor_id("actor", cnt)) else {
+            let Some(&node) = self.draw.lifelines.get(&cnt) else {
                 continue;
             };
             let stopy = a.stopy.filter(|v| *v != 0.0 && !v.is_nan());
@@ -280,9 +294,12 @@ impl Renderer<'_> {
     }
 
     /// The title, `configureSvgSize` and the `viewBox` from the bounds.
-    fn configure_size(&mut self, c: &Conf, max_height: f64, max_width: f64, open_lifelines: &[crate::output::dom::NodeId]) {
+    fn configure_size(&mut self, c: &Conf, max_height: f64, max_width: f64, open_lifelines: &[crate::output::dom::NodeId]) -> Result<()> {
         let startx = self.data.startx.unwrap_or(0.0);
-        let starty = self.data.starty.unwrap_or(0.0);
+        // The `viewBox` starts above 0, so the height counts from there:
+        // without participants the first bounds are a block's content, far
+        // below its frame's top.
+        let starty = self.data.starty.unwrap_or(0.0).min(0.0);
         let stopx = self.data.stopx.unwrap_or(0.0);
         let stopy = self.data.stopy.unwrap_or(0.0);
         let mut box_height = stopy - starty;
@@ -300,11 +317,21 @@ impl Renderer<'_> {
         let width = box_width + 2.0 * c.diagram_margin_x;
         let root = self.draw.root();
         if !self.title.is_empty() {
-            let t = self.draw.dom.append(root, "text");
-            let title = self.title.clone();
-            self.draw.dom.text(t, &title);
-            self.draw.dom.attr_num(t, "x", (stopx - startx) / 2.0 - 2.0 * c.diagram_margin_x);
-            self.draw.dom.attr(t, "y", "-25");
+            let x = (stopx - startx) / 2.0 - 2.0 * c.diagram_margin_x;
+            // A title with breaks or markup is laid out as a label.
+            let laid_out = self.draw.is_rich(&self.title) || crate::text::measure::split_line_breaks(&self.title).len() > 1;
+            if laid_out {
+                let label = self.draw.laid_out(&self.title, &c.title_font)?;
+                // The first baseline at the text's `y`.
+                let top = -25.0 - label.lines.first().map_or(0.0, |l| l.baseline);
+                self.draw.draw_rich(root, &label, x, top, crate::output::svg_text::Align::Start, "")?;
+            } else {
+                let t = self.draw.dom.append(root, "text");
+                let title = crate::diagrams::label::characters(&self.title);
+                self.draw.dom.text(t, &title);
+                self.draw.dom.attr_num(t, "x", x);
+                self.draw.dom.attr(t, "y", "-25");
+            }
         }
         // `configureSvgSize(diagram, height, width, useMaxWidth)`.
         if c.use_max_width {
@@ -333,6 +360,7 @@ impl Renderer<'_> {
                 num(height + extra_title + extra_actors)
             ),
         );
+        Ok(())
     }
 }
 

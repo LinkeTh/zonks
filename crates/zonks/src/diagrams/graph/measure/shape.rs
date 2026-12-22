@@ -14,6 +14,7 @@ mod basic;
 mod block;
 mod bpmn;
 mod device;
+mod embed;
 mod icon;
 pub(crate) use icon::append_icon_svg;
 mod mindmap;
@@ -108,6 +109,9 @@ impl Measure<'_> {
         if let Some((family, size)) = self.usecase_font(node) {
             return self.with_font(family, &size).shape(node, dir);
         }
+        if let Some(embed) = &node.embed {
+            return self.embed_node(node, embed);
+        }
         if node.shape == "labelRect" {
             return self.label_rect(node);
         }
@@ -127,7 +131,8 @@ impl Measure<'_> {
         // into its clear window and applies `minNodeWidth` and a set size to
         // the body itself (no handler's preset arithmetic).
         let look = crate::looks::of(self.config);
-        let symbol = look.symbol(handler);
+        // An image node keeps its image under every look.
+        let symbol = look.symbol(handler).filter(|_| handler != "imageSquare");
         let adjusted = match symbol {
             Some(_) => None,
             None => preset_label_node(node, handler, (pw, ph))?,
@@ -144,7 +149,16 @@ impl Measure<'_> {
             "lightningBolt" | "stateStart" | "stateEnd" | "filledCircle" | "crossedCircle" | "choice" | "forkJoin" | "anchor"
         );
         let label = self.shape_label(node, handler, circular || symbol.is_some())?;
-        let (bw, bh) = (label.width, label.height);
+        // A mindmap node's `::icon(…)` (Mermaid 13, D297): the shape grows
+        // around the label and the icon's slot, beside it (a circle's
+        // above it).
+        let mindmap_icon = node.node_type.and(node.icon.as_deref());
+        let icon_above = handler == "mindmapCircle";
+        let (bw, bh) = match mindmap_icon {
+            Some(_) if icon_above => (label.width, label.height + mindmap::ICON_SLOT),
+            Some(_) => (label.width + mindmap::ICON_SLOT, label.height.max(mindmap::ICON_GLYPH)),
+            None => (label.width, label.height),
+        };
         let mut bounds = Bounds::label(&label, node.center_label);
         // `c4LabelHelper` translates its label group itself.
         if let Some(c4) = &label.c4 {
@@ -182,7 +196,7 @@ impl Measure<'_> {
             group_class,
             rough_size,
         } = state;
-        let bbox = if labelled {
+        let mut bbox = if labelled {
             bounds.union()
         } else {
             bounds.shape.context("unlabelled shapes paint a shape")?
@@ -194,13 +208,37 @@ impl Measure<'_> {
         {
             label_translate = Some(c4.translate);
         }
-        let label_translate = label_translate.unwrap_or_else(|| {
+        let mut label_translate = label_translate.unwrap_or_else(|| {
             if label.svg && !node.center_label {
                 (0.0, -label.height / 2.0)
             } else {
                 (-label.width / 2.0, -label.height / 2.0)
             }
         });
+        // The label moves over by half the icon's slot, which takes the
+        // place before it.
+        let ornament = match mindmap_icon {
+            Some(reference) => {
+                let half = mindmap::ICON_SLOT / 2.0;
+                if icon_above {
+                    label_translate.1 += half;
+                } else {
+                    label_translate.0 += half;
+                }
+                let mut moved = Bounds::label(&label, node.center_label);
+                moved.label_at(&label, label_translate.0, label_translate.1);
+                let at = moved.label;
+                let centre = if icon_above {
+                    (at.x + at.w / 2.0, at.y - half)
+                } else {
+                    (at.x - half, at.y + at.h / 2.0)
+                };
+                let (icon, glyph) = self.mindmap_icon(node, reference, centre)?;
+                bbox = crate::svg::path::union(crate::svg::path::union(bbox, at), glyph);
+                Some(icon)
+            }
+            None => None,
+        };
         let (label_styles, node_styles) = match (handler, preset) {
             // These handlers do not call `styles2String`: the label takes
             // `node.labelStyle` and the rect `node.style`.
@@ -266,6 +304,7 @@ impl Measure<'_> {
             labelled,
             label_styles,
             node_styles,
+            ornament,
         })
     }
 
@@ -309,6 +348,7 @@ impl Measure<'_> {
             "cloud" | "bang" => self.cloud_or_bang(input, state)?,
             "defaultMindmapNode" => self.default_mindmap_node(input, state)?,
             "circle" | "doublecircle" => self.circle(input, state)?,
+            "ellipse" => self.ellipse(input, state)?,
             "stadium" => self.stadium(input, state)?,
             "rect_left_inv_arrow" => self.rect_left_inv_arrow(input, state)?,
             "shadedProcess" => self.shaded_process(input, state)?,
@@ -342,6 +382,7 @@ impl Measure<'_> {
             "forkJoin" => self.fork_join(input, state)?,
             "collapsedGroup" => self.collapsed_group(input, state)?,
             "icon" | "iconSquare" | "iconRounded" | "iconCircle" => self.icon(input, state)?,
+            "imageSquare" => self.image_square(input, state)?,
             "anchor" => self.anchor(input, state)?,
             "choice" => self.choice(input, state)?,
             "note" => self.note(input, state)?,
@@ -355,8 +396,6 @@ impl Measure<'_> {
             "bpmnAnnotation" => self.bpmn_annotation(input, state)?,
             "consoleWindow" | "browser" => self.device_window(input, state)?,
             "bucket" => self.bucket(input, state)?,
-            // `drawRect` without `labelPaddingX`/`labelPaddingY`.
-            "state" => bail!("the state shape outside state diagrams (where Mermaid writes NaN sizes) is not implemented"),
             shape => bail!("shape {shape} is not implemented"),
         })
     }
@@ -371,6 +410,8 @@ fn resolve_handler(node: &LayoutNode) -> Result<&'static str> {
     let handler = match node.shape.as_str() {
         "rect" if rounded => "roundedRect",
         "rect" => "squareRect",
+        // `(-…-)`'s type, no `@{ shape }` name (Mermaid 13 draws it).
+        "ellipse" => "ellipse",
         name => shape_handler(name).with_context(|| format!("No such shape: {name}. Please check your syntax."))?,
     };
     Ok(handler)
@@ -535,6 +576,7 @@ impl Measure<'_> {
             labelled: true,
             label_styles: String::new(),
             node_styles: String::new(),
+            ornament: None,
         })
     }
 
@@ -575,6 +617,7 @@ impl Measure<'_> {
             labelled: true,
             label_styles: String::new(),
             node_styles: String::new(),
+            ornament: None,
         })
     }
 }
@@ -583,7 +626,8 @@ pub(super) const FRAME_WIDTH: f64 = 8.0;
 
 /// `generateShapeMap()` entries (name, handler) in insertion order.
 const SHAPE_MAP: &[(&str, &str)] = &[
-    ("state", "state"),
+    // Mermaid 13 draws it as `rounded`.
+    ("state", "roundedRect"),
     ("choice", "choice"),
     ("note", "note"),
     ("composite", "composite"),

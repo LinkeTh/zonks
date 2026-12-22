@@ -14,7 +14,7 @@ use zonks_flow::{self as flow, Direction, Insets, Size};
 
 mod entry;
 mod grid;
-pub(crate) use grid::check_placements;
+pub(crate) use grid::{CURVES, check_placements};
 mod markers;
 
 /// A data node as the engine sees it.

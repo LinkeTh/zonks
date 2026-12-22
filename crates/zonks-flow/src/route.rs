@@ -33,6 +33,9 @@ pub(crate) enum Tag {
     Fixed,
     /// Every edge but this one (its own marker).
     Edge(EdgeId),
+    /// Every edge but this one: its stub's strip on a `shared-track` retry
+    /// (`routing::space`), which another stub may meet.
+    Stub(EdgeId),
     /// An open group's box: edges without an end inside the group.
     Open(GroupId),
     /// The space outside an open group: edges with both ends inside it.
@@ -125,7 +128,7 @@ impl RoutingSpace {
         match (self.tags[i], edge) {
             (Tag::Fixed, _) | (Tag::Open(_), None) => true,
             (Tag::Outside(_) | Tag::Border(_), None) | (Tag::Border(_) | Tag::Scope, _) => false,
-            (Tag::Edge(owner), edge) => edge != Some(owner),
+            (Tag::Edge(owner) | Tag::Stub(owner), edge) => edge != Some(owner),
             // Connectors may cross unrelated open groups (as ELK draws them).
             // An edge to the group itself docks on its border from outside
             // and never enters the box.
@@ -156,6 +159,25 @@ impl RoutingSpace {
             }
             *tests += 1;
             self.obstacles.rect(i).intersects_segment(a, b)
+        })
+    }
+    /// Whether an area obstacle other than `own` (an item's obstacle, as
+    /// `routing::space` inflates it) and the stub strips meets the run
+    /// `a`-`b` of `edge`.
+    pub fn blocked_beside(&self, edge: Option<EdgeId>, a: Point, b: Point, own: Rect) -> bool {
+        self.obstacles.query(segment_bounds(a, b), |i| {
+            !matches!(self.tags[i], Tag::Stub(_))
+                && self.border(i, edge).is_none()
+                && self.applies(i, edge)
+                && self.obstacles.rect(i) != own
+                && self.obstacles.rect(i).intersects_segment(a, b)
+        })
+    }
+    /// Whether `p` lies inside an obstacle that blocks every edge (an
+    /// item's clearance, a label, a title band) other than `own`.
+    pub fn fixed_beside(&self, p: Point, own: Rect) -> bool {
+        self.obstacles.query(Rect::new(p.x, p.y, 0.0, 0.0), |i| {
+            self.tags[i] == Tag::Fixed && self.obstacles.rect(i) != own && self.obstacles.rect(i).interior(p)
         })
     }
     /// The obstacles `blocked` may test for `edge` near `window`, in the

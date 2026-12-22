@@ -383,14 +383,9 @@ pub(super) fn update_colors(t: &mut ThemeVars) -> Res<()> {
     t.or_with(K::QUADRANT4_TEXT_FILL, |t| {
         adjust(&t.get(K::PRIMARY_TEXT_COLOR), &[('r', -15.0), ('g', -15.0), ('b', -15.0)])
     })?;
-    t.set(
-        K::QUADRANT_POINT_FILL,
-        if t.truthy(K::QUADRANT_POINT_FILL) || is_dark(&t.get(K::QUADRANT1_FILL))? {
-            lighten(&t.get(K::QUADRANT1_FILL), f64::NAN)?
-        } else {
-            darken(&t.get(K::QUADRANT1_FILL), f64::NAN)?
-        },
-    );
+    // Mermaid 13 (D231): honoured, `textColor` when unset (12.4.1's rule
+    // gave `hsl(…, NaN%)`).
+    t.or(K::QUADRANT_POINT_FILL, t.get(K::TEXT_COLOR));
     t.or(K::QUADRANT_POINT_TEXT_FILL, t.get(K::PRIMARY_TEXT_COLOR));
     t.or(K::QUADRANT_XAXIS_TEXT_FILL, t.get(K::PRIMARY_TEXT_COLOR));
     t.or(K::QUADRANT_YAXIS_TEXT_FILL, t.get(K::PRIMARY_TEXT_COLOR));
@@ -406,6 +401,11 @@ pub(super) fn update_colors(t: &mut ThemeVars) -> Res<()> {
                 or(member(&t.get(K::XY_CHART), "backgroundColor"), t.get(K::BACKGROUND)),
             ),
             ("titleColor", or(member(&t.get(K::XY_CHART), "titleColor"), t.get(K::PRIMARY_TEXT_COLOR))),
+            // Mermaid 12.4.1's theme has no such entry.
+            (
+                "dataLabelColor",
+                or(member(&t.get(K::XY_CHART), "dataLabelColor"), t.get(K::PRIMARY_TEXT_COLOR)),
+            ),
             (
                 "legendTextColor",
                 or(member(&t.get(K::XY_CHART), "legendTextColor"), t.get(K::PRIMARY_TEXT_COLOR)),

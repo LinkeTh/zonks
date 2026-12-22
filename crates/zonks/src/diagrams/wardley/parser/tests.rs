@@ -29,12 +29,19 @@ fn statements() {
 }
 
 #[test]
+fn bare_header() {
+    let ast = parse("wardley\ncomponent wardley [0.5, 0.5]\n").unwrap();
+    assert_eq!(ast.components[0].name, "wardley");
+}
+
+#[test]
 fn errors() {
     for (input, offset) in [
         ("wardley-beta\nanchor A [1, 2]\n", 23),
         ("wardley-beta\nsize [1.5, 2]\n", 19),
         ("wardley-beta\nevolution A\n", 24),
-        ("wardley\n", 0),
+        ("wardleyx\n", 0),
+        ("wardley-x\n", 0),
     ] {
         let e = parse(input).unwrap_err();
         assert_eq!(e.offset, Some(offset), "{input:?}: {}", e.message);

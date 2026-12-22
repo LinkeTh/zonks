@@ -2,8 +2,6 @@
 //! relationships, classes and styles, and `getData()`, the layout data the
 //! shared renderer draws.
 use crate::diagrams::graph::data::{LayoutData, LayoutEdge, LayoutNode, RequirementBox};
-use crate::parse::common::collapse_newline_space;
-use crate::parse::js_space;
 use crate::text::sanitize::sanitize_text;
 use serde_json::Value;
 use std::borrow::Cow;
@@ -89,14 +87,12 @@ impl<'c> RequirementDb<'c> {
     }
 
     pub(super) fn set_acc_title(&mut self, text: &str) -> Res<()> {
-        let text = sanitize_text(text, &self.config)?;
-        self.acc_title = text.trim_start_matches(js_space).to_owned();
+        self.acc_title = crate::parse::common::acc_title(text);
         Ok(())
     }
 
     pub(super) fn set_acc_description(&mut self, text: &str) -> Res<()> {
-        let text = sanitize_text(text, &self.config)?;
-        self.acc_description = collapse_newline_space(&text);
+        self.acc_description = crate::parse::common::acc_description(text);
         Ok(())
     }
 
@@ -234,12 +230,41 @@ impl<'c> RequirementDb<'c> {
         }
     }
 
+    /// Whether a requirement or an element is named `name`.
+    fn exists(&self, name: &str) -> bool {
+        self.requirements.iter().chain(&self.elements).any(|i| i.name == name)
+    }
+
+    /// The relationships whose source or target names no requirement or
+    /// element: each one's kind, ends and parser input offset. Mermaid 13
+    /// keeps them in the model and leaves them out of the drawing (D434),
+    /// where Mermaid 12 failed the render.
+    pub(crate) fn unknown_end_relations(&self) -> impl Iterator<Item = (&str, &str, &str, usize)> {
+        self.relations
+            .iter()
+            .filter(|(_, src, dst, _)| !self.exists(src) || !self.exists(dst))
+            .map(|(kind, src, dst, at)| (kind.as_str(), src.as_str(), dst.as_str(), *at))
+    }
+
     pub(crate) fn data(&self) -> LayoutData {
         let look = self.config.get("look").filter(|v| !v.is_null()).cloned();
         let mut nodes = vec![];
-        for item in self.requirements.iter().chain(&self.elements) {
+        let taken: std::collections::HashSet<&str> = self.requirements.iter().chain(&self.elements).map(|i| i.name.as_str()).collect();
+        for (k, item) in self.requirements.iter().chain(&self.elements).enumerate() {
+            // An element that shares a requirement's name is drawn as a box of
+            // its own (Mermaid 13, D434); relations, styles and classes
+            // naming it reach the requirement, as in Mermaid 12.
+            let shared = k >= self.requirements.len() && self.requirements.iter().any(|r| r.name == item.name);
+            let id = if shared {
+                (1..)
+                    .map(|n| format!("{}-element{}", item.name, if n == 1 { String::new() } else { n.to_string() }))
+                    .find(|id| !taken.contains(id.as_str()))
+                    .expect("a free id")
+            } else {
+                item.name.clone()
+            };
             nodes.push(LayoutNode {
-                id: item.name.clone(),
+                id,
                 label: item.name.clone(),
                 css_styles: Some(item.css_styles.clone()),
                 css_classes: item.classes.join(" "),
@@ -251,17 +276,18 @@ impl<'c> RequirementDb<'c> {
                 ..LayoutNode::default()
             });
         }
-        let exists = |name: &str| self.requirements.iter().chain(&self.elements).any(|i| i.name == name);
         let edges = self
             .relations
             .iter()
             .enumerate()
+            // A relationship to a name no box has is not drawn (D434).
+            .filter(|(_, (_, src, dst, _))| self.exists(src) && self.exists(dst))
             .map(|(counter, (kind, src, dst, _))| {
                 let contains = kind == "contains";
                 LayoutEdge {
                     id: relation_edge_id(src, dst, counter),
-                    start: if exists(src) { src.clone() } else { String::new() },
-                    end: if exists(dst) { dst.clone() } else { String::new() },
+                    start: src.clone(),
+                    end: dst.clone(),
                     label: format!("&lt;&lt;{kind}&gt;&gt;"),
                     classes: "relationshipLine".into(),
                     style: vec!["fill:none".into(), if contains { String::new() } else { "stroke-dasharray: 10,7".into() }],
@@ -271,7 +297,7 @@ impl<'c> RequirementDb<'c> {
                     arrow_type_start: if contains { "requirement_contains" } else { "" }.into(),
                     arrow_type_end: if contains { "" } else { "requirement_arrow" }.into(),
                     look: look.clone(),
-                    label_type: "markdown".into(),
+                    label_type: crate::config::label_type(crate::config::markdown_always_on(&self.config, "requirement")),
                     ..LayoutEdge::default()
                 }
             })

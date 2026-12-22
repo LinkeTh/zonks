@@ -43,7 +43,7 @@ pub(super) fn build(cx: &Inputs<'_>, markers: &[(EdgeId, Rect)]) -> BTreeMap<Sco
                             strip.x -= half;
                             strip.width += 2.0 * half;
                         }
-                        obstacles.push((strip, Tag::Edge(segment.edge)));
+                        obstacles.push((strip, Tag::Stub(segment.edge)));
                     }
                 }
             }
